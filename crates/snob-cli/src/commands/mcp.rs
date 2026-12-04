@@ -1,6 +1,6 @@
 //! `snob mcp config` and `snob mcp settings`: the engine's use cases
 //! (`api::mcp::ClientConfig`, `api::mcp::Settings`); this file prints what
-//! came back. `snob mcp` itself and its key are `snob_mcp`'s.
+//! came back. The key is `mcp_key.rs`; `snob mcp` itself is `snob_mcp`'s.
 
 use std::ffi::OsString;
 use std::time::Duration;
@@ -49,6 +49,8 @@ pub async fn run(
                 );
             }
         }
+        #[cfg(feature = "mcp-http")]
+        Some(McpCommand::Key(key)) => return super::mcp_key::run(key).await,
         // Answered before the engine opens.
         _ => {}
     }

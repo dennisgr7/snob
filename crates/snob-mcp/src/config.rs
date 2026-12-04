@@ -107,12 +107,11 @@ impl clap::builder::TypedValueParser for RemoteUrl {
 
 #[cfg(test)]
 mod tests {
-    /// Two homes would drift: the key's and the server's modules are behind
-    /// `mcp-http`, and what this refuses and points at is not.
+    /// Two homes would drift: the server's module is behind `mcp-http`, and
+    /// what this refuses and points at is not.
     #[cfg(feature = "http")]
     #[test]
-    fn the_key_prefix_and_the_path_are_the_servers() {
-        assert_eq!(super::super::KEY_PREFIX, super::super::key::PREFIX);
+    fn the_path_is_the_servers() {
         assert_eq!(super::super::HTTP_PATH, super::super::http::PATH);
     }
 }

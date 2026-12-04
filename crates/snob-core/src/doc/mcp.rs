@@ -173,12 +173,31 @@ impl Document for McpClientConfig {
 }
 
 /// The key, for a person to copy: its fingerprint in the JSON, the key
-/// itself beside it and never in it.
+/// itself beside it and never in it. **Where no key is held** (`held` is
+/// `nowhere` or `unreadable`) the fingerprint is `null` in the JSON, and the
+/// key is empty.
 #[derive(Clone)]
 pub struct McpKey {
     pub held: KeyHeld,
     pub fingerprint: String,
     pub key: Secret,
+}
+
+impl McpKey {
+    /// A key is held, in the keyring or in `SNOB_MCP_KEY`.
+    pub fn is_held(&self) -> bool {
+        matches!(self.held, KeyHeld::Keyring | KeyHeld::Environment)
+    }
+
+    /// No key is held: `held` says whether there is none or it cannot be
+    /// read.
+    pub fn none(held: KeyHeld) -> Self {
+        Self {
+            held,
+            fingerprint: String::new(),
+            key: Secret::new(""),
+        }
+    }
 }
 
 impl std::fmt::Debug for McpKey {
@@ -193,7 +212,7 @@ impl std::fmt::Debug for McpKey {
 #[derive(Serialize)]
 struct Told<'a> {
     held: KeyHeld,
-    fingerprint: &'a str,
+    fingerprint: Option<&'a str>,
 }
 
 impl Document for McpKey {
@@ -201,9 +220,22 @@ impl Document for McpKey {
     fn to_json(&self) -> serde_json::Value {
         json(&Told {
             held: self.held,
-            fingerprint: &self.fingerprint,
+            fingerprint: Some(self.fingerprint.as_str()).filter(|print| !print.is_empty()),
         })
     }
+}
+
+/// What the keyring held before the key was made or removed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum KeyringBefore {
+    /// A key.
+    Key,
+    Nothing,
+    /// There is no keyring on this machine.
+    Unreachable,
+    /// It was not asked: a key made for `SNOB_MCP_KEY` leaves it alone.
+    Untouched,
 }
 
 /// What making or removing the key left: where the key now is, and a key
@@ -212,6 +244,12 @@ impl Document for McpKey {
 pub struct McpKeyChanged {
     pub key: KeyState,
     pub made: Option<Secret>,
+    /// A key made was kept in the keyring; `false` for one kept nowhere.
+    pub kept: bool,
+    pub before: KeyringBefore,
+    /// The fingerprint of the key the keyring held before, when it was one
+    /// snob made.
+    pub was: Option<String>,
 }
 
 impl std::fmt::Debug for McpKeyChanged {
@@ -219,6 +257,9 @@ impl std::fmt::Debug for McpKeyChanged {
         f.debug_struct("McpKeyChanged")
             .field("key", &self.key)
             .field("made", &self.made.is_some())
+            .field("kept", &self.kept)
+            .field("before", &self.before)
+            .field("was", &self.was)
             .finish()
     }
 }
@@ -227,6 +268,9 @@ impl std::fmt::Debug for McpKeyChanged {
 struct Changed<'a> {
     key: &'a KeyState,
     made: bool,
+    kept: bool,
+    before: KeyringBefore,
+    was: &'a Option<String>,
 }
 
 impl Document for McpKeyChanged {
@@ -235,6 +279,9 @@ impl Document for McpKeyChanged {
         json(&Changed {
             key: &self.key,
             made: self.made.is_some(),
+            kept: self.kept,
+            before: self.before,
+            was: &self.was,
         })
     }
 }
@@ -301,6 +348,9 @@ pub fn key_changed() -> McpKeyChanged {
         made: Some(Secret::new(
             "snob_mcp_N2u3l9q0aYyK0w7mQxk1vR4cT8bZp5sJdE6fGhIoUjA",
         )),
+        kept: true,
+        before: KeyringBefore::Key,
+        was: Some("f0e1d2c3b4a5".into()),
     }
 }
 
@@ -335,6 +385,18 @@ mod tests {
         let made = key_changed();
         assert!(!made.to_json().to_string().contains("snob_mcp_"));
         assert!(!format!("{made:?}").contains("snob_mcp_"));
+    }
+
+    /// Where no key is held, the document says so and names nothing.
+    #[test]
+    fn no_key_held_is_a_document_with_a_null_fingerprint() {
+        let none = McpKey::none(KeyHeld::Nowhere);
+        assert!(!none.is_held());
+        assert_eq!(
+            none.to_json(),
+            serde_json::json!({ "held": "nowhere", "fingerprint": null })
+        );
+        assert!(key().is_held());
     }
 
     #[test]

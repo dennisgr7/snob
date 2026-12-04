@@ -295,7 +295,7 @@ pub(crate) fn username(value: &str) -> Result<String, String> {
 }
 
 /// The line of [`EXAMPLES`] that announces `SNOB_MCP_KEY`, in a build that
-/// reads it (`snob_mcp::key`, feature `mcp-http`) and in no other: a
+/// reads it (`snob_engine::agents::mcp_server::key`, feature `mcp-http`) and in no other: a
 /// build without the HTTP half has no key to read.
 #[cfg(feature = "mcp-http")]
 macro_rules! mcp_key_variable {

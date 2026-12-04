@@ -74,6 +74,18 @@ async fn main() -> std::process::ExitCode {
     std::process::ExitCode::from(snob_engine::foundations::exit::code(code))
 }
 
+/// `snob mcp key`, which the engine answers like `config` and `settings`.
+#[cfg(feature = "mcp")]
+fn is_mcp_key(command: &Option<snob_cli::cli::McpCommand>) -> bool {
+    #[cfg(feature = "mcp-http")]
+    return matches!(command, Some(snob_cli::cli::McpCommand::Key(_)));
+    #[cfg(not(feature = "mcp-http"))]
+    {
+        let _ = command;
+        false
+    }
+}
+
 /// Makes a future in a frame of its own and hands it back on the heap.
 ///
 /// **Every future `main`, `run` and `dispatch` await is made through this,
@@ -372,20 +384,14 @@ async fn run(
             args.command,
             Some(snob_cli::cli::McpCommand::Config(_) | snob_cli::cli::McpCommand::Settings(_))
         )
+        && !is_mcp_key(&args.command)
     {
         let store = SecretStore::new(paths.clone(), no_keyring);
         let store = match &keyring_namespace {
             Some(service) => store.with_service(service),
             None => store,
         };
-        return match &args.command {
-            // The key is the machine's, in the keyring whatever
-            // `--no-keyring` says (`snob_mcp::key`); a sandbox's under
-            // its own name, like everything else it keeps there.
-            #[cfg(feature = "mcp-http")]
-            Some(snob_cli::cli::McpCommand::Key(key)) => snob_mcp::key::run(key, &store),
-            _ => boxed(|| serve_mcp(&cli, args, paths, store, trust)).await,
-        };
+        return boxed(|| serve_mcp(&cli, args, paths, store, trust)).await;
     }
     if let Command::BrowserOwner = cli.command {
         let linger = if keyring_namespace.is_some() {
@@ -724,11 +730,11 @@ async fn dispatch(cli: Cli, store: SecretStore, paths: &AppPaths) -> anyhow::Res
         | Command::Jobs(_)
         | Command::Update(_)
         | Command::Updater(_) => Ok(Outcome::Ok),
-        // The server and its key are answered in `run`.
+        // The server is answered above, its key and settings here.
         #[cfg(feature = "mcp")]
         Command::Mcp(ref args) => {
             let globals = mcp_globals(&cli, cli.max_wait)?;
-            snob_cli::commands::mcp::run(args, globals, cli.max_wait).await
+            boxed(|| snob_cli::commands::mcp::run(args, globals, cli.max_wait)).await
         }
     }
 }

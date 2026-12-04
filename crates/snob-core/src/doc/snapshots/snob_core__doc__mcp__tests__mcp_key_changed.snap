@@ -3,9 +3,12 @@ source: crates/snob-core/src/doc/mcp.rs
 expression: "serde_json::to_string_pretty(&told).unwrap()"
 ---
 {
+  "before": "key",
+  "kept": true,
   "key": {
     "fingerprint": "0a1b2c3d4e5f",
     "held": "keyring"
   },
-  "made": true
+  "made": true,
+  "was": "f0e1d2c3b4a5"
 }

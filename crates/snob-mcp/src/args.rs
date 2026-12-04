@@ -196,7 +196,7 @@ pub enum McpCommand {
     Key(McpKeyCommand),
 }
 
-/// `snob mcp key` (`key.rs`).
+/// `snob mcp key` (`snob-cli`'s `commands/mcp_key.rs`).
 #[cfg(feature = "http")]
 #[derive(Subcommand, Debug)]
 pub enum McpKeyCommand {

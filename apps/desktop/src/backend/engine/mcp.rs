@@ -100,6 +100,7 @@ impl McpBackend for EngineBackend {
                 .run::<api::mcp::Key>(Call::quiet(Who::Nobody), api::mcp::key::Request)
                 .await
                 .ok()
+                .filter(|told| told.is_held())
                 .map(|told| told.key)
         })
     }

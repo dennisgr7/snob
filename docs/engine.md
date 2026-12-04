@@ -164,7 +164,7 @@ GPUI workspace of its own, links `snob-engine` and `snob-core` in process.
 | `snob-core` | The domain: `Pk`, the models (the JSON contract), the documents every front answers (`doc/`), set arithmetic, filters (`filters.rs`), an automation (`automation.rs`), the monitor's diff and schedule (`watch/`), webhook signing and the one constant-time comparison (`watch::sign::same`), `Secret`, `Session`, the `RateBudget` trait and cooldown policy, `clock`, the vocabulary of what snob records of its own use (`telemetry/`), and pure `watch.toml` parsing and rendering (`watch::config`, feature `watch-config`, for `snob-engine` and `fuzz/`) | Do I/O: no file, database, network or directory (`clock` excepted) |
 | `snob-ig` | The Instagram web client, hidden from all three fronts: `client/` (transport, headers, reads, the one writer `write.rs`, the CDN), `web/` (the page's request shapes and the Reels section's calls), `allowlist/`, `pager.rs`, `pace.rs`, `graphql.rs`, `error.rs` (the classifier of answers), `http.rs` (the one place `reqwest` is configured), `client_hints.rs`, `page_values.rs`, `login/`, and the readers of what Instagram answers (`model/`) | Touch SQLite or the keyring, or drive a browser: it only defines the page's request shapes |
 | `snob-engine` | The door and every part below it, mapped in `src/lib.rs`: `api/`, `engine.rs`, `foundations/`, `session/`, `accounts/`, `local/`, `agents/`, `actions/`, `reels/`, `automation/`, `jobs/`, `browser/`, `platform/`, `telemetry/`, the private `store/`, `sandbox` (feature `testing`) and `fixtures` (feature `fixtures`) | Depend on `clap`, `console`, `indicatif`, `ratatui`, `crossterm`, `dialoguer`, `snob-mcp` or `snob-cli`; ask anybody anything; decide how anything looks |
-| `snob-mcp` | `snob mcp`: the server over stdio and, with its feature `http`, over HTTP (`http.rs`); `tools/` by area, with `tools/cases/` for the tools on use cases; `answer.rs`, `front.rs` (`ServerEnv`, `McpFront`), `seal.rs`, `tasks.rs`, `card.rs`, `limits.rs`, `key.rs`, `config.rs`, `args.rs` | Build an Instagram client or open a database; depend on `snob-cli`, its tests included (the lines it builds are parsed in `crates/snob-cli/tests/mcp_lines.rs`) |
+| `snob-mcp` | `snob mcp`: the server over stdio and, with its feature `http`, over HTTP (`http.rs`); `tools/` by area, with `tools/cases/` for the tools on use cases; `answer.rs`, `front.rs` (`ServerEnv`, `McpFront`), `seal.rs`, `tasks.rs`, `card.rs`, `limits.rs`, `config.rs`, `args.rs` | Build an Instagram client or open a database; depend on `snob-cli`, its tests included (the lines it builds are parsed in `crates/snob-cli/tests/mcp_lines.rs`) |
 | `snob-cli` | The `snob` binary and its library: `cli.rs`, `main.rs`, `commands/`, `output/`, `report.rs`, `progress.rs`, `front.rs`, `ui/`, the clap-tied half of jobs (`jobs/argv.rs`, `jobs/start.rs`, `jobs/dispatch.rs`), `snob mcp`, and the hidden workers the engine starts (`__browser-owner`, `__job start\|run`, `__update`, `watch once --automation`) | |
 | `apps/desktop` | The app, linking `snob-engine` in process (docs/app.md) | Depend on `snob-ig`, `rusqlite`, `keyring-core`, `reqwest` in builds, a terminal crate, `snob-mcp` or `snob-cli` (`layers.rs`) |
 | `snob-fake-ig` | `testing/fake-ig`: the fake Instagram the tests talk to (`world.rs`; its reels feed, documents, play report, like and comments, `clips.rs`) and a tab on it with no browser (`tab.rs`). Never published | Depend on anything above `snob-ig`; be named outside `[dev-dependencies]` (`layers.rs`) |
@@ -266,14 +266,15 @@ Inside the engine:
   through `expose()` (keep it greppable), `==` in constant time. Never log or print a
   token. The headers that carry one (`Cookie`, `X-CSRFToken`, `X-FB-LSD`, a webhook's
   stored `Authorization`) are marked sensitive.
-- **The MCP key** (`agents::mcp_server::key`; `snob mcp key` in `snob-mcp`'s `key.rs`):
+- **The MCP key** (`agents::mcp_server::key`, the one home of its form and of where it is read from; `snob mcp key` in `snob-cli`'s `commands/mcp_key.rs` says what the use cases answer):
   `snob_mcp_` and 43 base64url characters, nothing else accepted. Keyring only, whatever
   `--no-keyring` says; where there is none, `SNOB_MCP_KEY` in the server's environment,
   which wins wherever it is set. Clients read theirs from `SNOB_MCP_TOKEN`. Printed only
-  to a terminal unless `--print`, otherwise named by a 12-digit fingerprint; the app
-  copies it for the person (`api::mcp::Key`, the key beside its document, never in its
-  JSON), and makes, replaces or revokes it in the keyring alone (`api::mcp::KeyChange`,
-  a key made handed over the same way, once). Neither variable reaches a child
+  to a terminal unless `--print` (the command line's alone), otherwise named by a 12-digit
+  fingerprint; the command line and the app copy it for the person (`api::mcp::Key`, the
+  key beside its document, never in its JSON), and make, replace or revoke it in the
+  keyring alone (`api::mcp::KeyChange`, a key made handed over the same way, once; one
+  for `SNOB_MCP_KEY` is made and kept nowhere). Neither variable reaches a child
   (`jobs::NEVER_INHERITED`).
 - **The webhook's token and signing key** live in the keyring, never in `watch.toml`,
   and stay `Secret` until the request is made (`automation::monitor::webhook::Webhook`).

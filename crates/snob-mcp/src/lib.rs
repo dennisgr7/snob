@@ -31,8 +31,6 @@ pub(crate) mod front;
 #[cfg(feature = "http")]
 pub mod http;
 pub(crate) mod job;
-#[cfg(feature = "http")]
-pub mod key;
 pub(crate) mod limits;
 pub(crate) mod pages;
 pub(crate) mod seal;
@@ -116,9 +114,6 @@ fn discovered(versions: Vec<ProtocolVersion>, info: ServerConfig) -> DiscoverRes
 }
 
 pub use snob_engine::agents::mcp_server::{HTTP_PATH, JOB_MAX_WAIT, MAX_WAIT, longest_call};
-
-/// What every MCP key starts with (`key::PREFIX`).
-pub const KEY_PREFIX: &str = snob_engine::agents::mcp_server::key::PREFIX;
 
 /// How long the children of a call may wait for the request budget
 /// (`--max-wait`): the server's own `--max-wait` for both when it was given

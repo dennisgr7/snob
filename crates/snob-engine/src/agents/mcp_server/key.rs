@@ -137,14 +137,33 @@ impl Source {
 /// keyring past a variable somebody set on purpose would have the server
 /// take a key they did not mean, and say nothing about it.
 pub fn load(store: &SecretStore) -> Result<Option<(Key, Source)>> {
+    match look(store)? {
+        Looked::Found(key, source) => Ok(Some((key, source))),
+        Looked::Nothing => Ok(None),
+        Looked::NoKeyring => Err(no_keyring().into()),
+    }
+}
+
+/// What [`look`] found.
+pub enum Looked {
+    Found(Key, Source),
+    /// No key anywhere.
+    Nothing,
+    /// No key in [`ENV`], and no keyring to look in.
+    NoKeyring,
+}
+
+/// [`load`], with a machine that has no keyring told apart from one that
+/// has no key, and neither an error.
+pub fn look(store: &SecretStore) -> Result<Looked> {
     if let Some(key) = from_env(std::env::var_os(ENV).as_deref())? {
-        return Ok(Some((key, Source::Environment)));
+        return Ok(Looked::Found(key, Source::Environment));
     }
-    match from_store(store)? {
-        InStore::Found(key) => Ok(Some((key, Source::Keyring))),
-        InStore::Nothing => Ok(None),
-        InStore::Unreachable => Err(no_keyring().into()),
-    }
+    Ok(match from_store(store)? {
+        InStore::Found(key) => Looked::Found(key, Source::Keyring),
+        InStore::Nothing => Looked::Nothing,
+        InStore::Unreachable => Looked::NoKeyring,
+    })
 }
 
 /// The key in the variable's value, when there is one.
