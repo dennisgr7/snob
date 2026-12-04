@@ -18,6 +18,12 @@
 //! nothing fades and nothing glows: the lines that outline the panel are
 //! what set it apart.
 //!
+//! **The panel's top corners are painted over what is under them**, in the
+//! frame's color, below the band: the panel scrolls with the frame, which
+//! takes its own rounded corner up under the band, and GPUI clips to
+//! rectangles only, so a picture or a background at a screen's top would
+//! square it too.
+//!
 //! **The brand never leaves the middle**: the status and what is right of
 //! the brand each get half of what the brand leaves. The status sits at the
 //! band's left edge, and is cut short with an ellipsis before it pushes
@@ -28,8 +34,9 @@ use std::rc::Rc;
 use gpui_kit::base::{Button, ObservedElement, TestSupportExt as _};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, BoxShadow, Context, CursorStyle, Decorations, Div, Edges, FontWeight, MouseButton,
-    NavigationDirection, ResizeEdge, Role, Stateful, Window, WindowControlArea, accesskit, div, px,
+    AnyElement, BoxShadow, Canvas, Context, CursorStyle, Decorations, Div, Edges, FontWeight,
+    MouseButton, NavigationDirection, PathBuilder, ResizeEdge, Role, Stateful, Window,
+    WindowControlArea, accesskit, canvas, div, point, px,
 };
 
 use super::assets;
@@ -256,6 +263,7 @@ pub fn render(
                 ),
         )
         .children(sides(&geometry, &look))
+        .child(corners(&geometry, &look))
         // A screen that scrolls on its own fades its own edges.
         .children(
             super::scroll::edges(
@@ -317,6 +325,47 @@ fn sides(geometry: &frame_shape::Geometry, look: &Look) -> Option<Div> {
                 .inset(),
             ]),
     )
+}
+
+/// What is outside the panel's round top corners, in the frame's color, over
+/// whatever the screen draws there and fixed under the band: the panel's own
+/// corners go with its scroll and are cut square by what it shows. Takes no
+/// room and no press.
+fn corners(geometry: &frame_shape::Geometry, look: &Look) -> Canvas<()> {
+    let color = look.palette.frame;
+    let (left, right) = (geometry.left, geometry.right);
+    let [top_left, top_right, ..] = geometry.radii;
+    canvas(
+        |_, _, _| {},
+        move |bounds, (), window, _| {
+            let top = bounds.origin.y + px(frame::BAND);
+            for (radius, x, leftward) in [
+                (top_left, bounds.origin.x + px(left), false),
+                (top_right, bounds.right() - px(right), true),
+            ] {
+                if radius < 0.5 {
+                    continue;
+                }
+                let (edge, reach) = (px(radius), if leftward { -1. } else { 1. });
+                let mut path = PathBuilder::fill();
+                path.move_to(point(x, top));
+                path.line_to(point(x + edge * reach, top));
+                path.arc_to(
+                    point(edge, edge),
+                    px(0.),
+                    false,
+                    leftward,
+                    point(x, top + edge),
+                );
+                path.close();
+                if let Ok(path) = path.build() {
+                    window.paint_path(path, color_at(color, 1.0));
+                }
+            }
+        },
+    )
+    .absolute()
+    .inset_0()
 }
 
 fn band(
