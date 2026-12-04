@@ -545,6 +545,9 @@ steps as pictures, one of the window when it failed, and the app's log.
   (`fixed_scan`) and that the MCP settings say one version of snob, 1.2.3
   (`fixed_version`). That changes what is shown alone: clearing the cache still
   removes it.
+- **A screen whose content is a path of this machine is audited and not pictured**: the
+  visual suite skips the screens of `NOT_PICTURED` (`examples/harness/suites.rs`) once
+  reached, since a picture approved on one machine would never match another.
 - **A test build says every moment against the now it is told** (`--fixed-now`,
   `ui::now`), so a picture says the same whatever the day it is taken; told one, an
   automation's page does not read its runs again by itself, and the Reels progress bar

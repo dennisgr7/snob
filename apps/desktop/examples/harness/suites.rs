@@ -361,7 +361,7 @@ const STDERR_LINES: usize = 40;
 
 /// The screens a picture is taken of and an audit made of, and how each is
 /// reached from the screen before it.
-const SCREENS: [&str; 62] = [
+const SCREENS: [&str; 66] = [
     "start",
     "paste",
     "failed",
@@ -374,6 +374,10 @@ const SCREENS: [&str; 62] = [
     "palette",
     "settings-search",
     "settings-mcp",
+    "settings-mcp-connect",
+    "settings-mcp-connect-claude",
+    "settings-mcp-permissions",
+    "settings-mcp-advanced",
     "settings-storage",
     "settings-accounts",
     "settings-forget",
@@ -425,6 +429,11 @@ const SCREENS: [&str; 62] = [
     "reels-no-ffmpeg-es",
     "reels-loading",
 ];
+
+/// The screens that are audited and never pictured: what they say is a path of
+/// this machine (where the `snob` beside the app is, where downloads go), so a
+/// picture approved on one machine would never match another.
+const NOT_PICTURED: [&str; 2] = ["settings-mcp-connect-claude", "settings-mcp-advanced"];
 
 /// The settings' keys.
 const SETTINGS_KEYS: &str = if cfg!(target_os = "macos") {
@@ -494,14 +503,65 @@ async fn reach(stage: &mut Stage<'_>, screen: &str) -> anyhow::Result<()> {
             app.until_screen("settings").await?;
             turned_to(app, "settings-list", "settings-mcp", "settings-search").await?;
         }
-        "settings-storage" => {
+        "settings-mcp-connect" => {
+            let app = stage.app()?;
+            app.click("settings-mcp-tile-grok").await?;
+            app.until("the dialog", |seen| shown(seen, "settings-mcp-connect"))
+                .await?;
+        }
+        "settings-mcp-connect-claude" => {
+            let app = stage.app()?;
+            app.press("escape").await?;
+            app.until("the dialog closed", |seen| {
+                !shown(seen, "settings-mcp-connect")
+            })
+            .await?;
+            app.click("settings-mcp-tile-claude").await?;
+            app.until("the code", |seen| shown(seen, "settings-mcp-connect-code"))
+                .await?;
+        }
+        "settings-mcp-permissions" => {
+            let app = stage.app()?;
+            app.press("escape").await?;
+            app.until("the dialog closed", |seen| {
+                !shown(seen, "settings-mcp-connect")
+            })
+            .await?;
+            app.click("settings-mcp-permissions").await?;
+            app.until("the permissions", |seen| shown(seen, "settings-mcp-card"))
+                .await?;
             turned_to(
-                stage.app()?,
+                app,
                 "settings-list",
-                "settings-storage",
+                "settings-mcp-permissions",
                 "settings-search",
             )
             .await?;
+        }
+        "settings-mcp-advanced" => {
+            let app = stage.app()?;
+            app.click("settings-mcp-advanced").await?;
+            app.until("the advanced", |seen| shown(seen, "settings-mcp-copy-key"))
+                .await?;
+            turned_to(
+                app,
+                "settings-list",
+                "settings-mcp-advanced",
+                "settings-search",
+            )
+            .await?;
+        }
+        "settings-storage" => {
+            let app = stage.app()?;
+            for fold in ["settings-mcp-advanced", "settings-mcp-permissions"] {
+                turned_to(app, "settings-list", fold, "settings-search").await?;
+                app.click(fold).await?;
+            }
+            app.until("the folds closed", |seen| {
+                !shown(seen, "settings-mcp-card") && !shown(seen, "settings-mcp-copy-key")
+            })
+            .await?;
+            turned_to(app, "settings-list", "settings-storage", "settings-search").await?;
         }
         "settings-accounts" => {
             // Turned down to the end: the accounts and what they hold.
@@ -1582,6 +1642,11 @@ async fn settled(app: &mut Driven) -> anyhow::Result<Answer> {
     }
 }
 
+/// Is the control `id` drawn, where a list may have it turned out of sight.
+fn shown(seen: &Answer, id: &str) -> bool {
+    seen.nodes.iter().any(|node| node.id == id)
+}
+
 /// How far the profile is turned under the band, and a list of people in
 /// its own box, at the usual text.
 const PROFILE_TURN: f32 = 240.0;
@@ -1592,7 +1657,10 @@ const PEOPLE_TURN: f32 = 300.0;
 /// on another part. Nothing for any other screen.
 async fn turned_for(app: &mut Driven, screen: &str, looks: Looks) -> anyhow::Result<()> {
     let (over, by) = match screen {
-        "settings-mcp" | "settings-storage" => {
+        "settings-mcp"
+        | "settings-mcp-permissions"
+        | "settings-mcp-advanced"
+        | "settings-storage" => {
             return turned_to(app, "settings-list", screen, "settings-search").await;
         }
         "settings-accounts" => ("settings-list", 100_000.0),
@@ -1678,6 +1746,9 @@ async fn visual(lab: &Lab, asked: &Asked) -> Vec<Outcome> {
             outcomes.push(not_reached(&mut stage, &asked.out, "visual", screen, failed).await);
             break;
         }
+        if NOT_PICTURED.contains(&screen) {
+            continue;
+        }
         for look in LOOKS {
             let since = Instant::now();
             let name = format!("{screen}.{}", look.name);
@@ -1729,7 +1800,7 @@ fn acted_on(role: Option<&str>) -> bool {
 /// while it is open, and nothing under it. A list of suggestions or a
 /// select's options is no such thing: **the arrows walk them, not Tab**,
 /// and Tab leaves the field they hang from, which closes them.
-const OVER: [&str; 15] = [
+const OVER: [&str; 16] = [
     "account-menu",
     "sign-out",
     "palette",
@@ -1745,6 +1816,7 @@ const OVER: [&str; 15] = [
     "node-menu",
     "reels-comments-panel",
     "reels-share-menu",
+    "settings-mcp-connect",
 ];
 
 /// What is wrong with a screen for somebody who does not see it, does not

@@ -556,6 +556,7 @@ fn address_field(
     look: &Look,
 ) -> Div {
     let (save, remove) = (page.clone(), page.clone());
+    let field = look.tr(&format!("{id}-label"));
     sub_line(
         &format!("{id}-label"),
         look.tr(&format!("{id}-label")),
@@ -583,6 +584,7 @@ fn address_field(
                     true,
                     look,
                 )
+                .accessibility_label(look.tr_with("settings-mcp-save-named", &[("field", &field)]))
                 .on_click(move |_, window, cx| {
                     save.update(cx, |page, cx| page.keep_address(public, window, cx));
                 }),
@@ -593,6 +595,9 @@ fn address_field(
                     look.tr("settings-mcp-remove"),
                     kept,
                     look,
+                )
+                .accessibility_label(
+                    look.tr_with("settings-mcp-remove-named", &[("field", &field)]),
                 )
                 .on_click(move |_, _, cx| {
                     remove.update(cx, |page, cx| page.remove_address(public, cx));
