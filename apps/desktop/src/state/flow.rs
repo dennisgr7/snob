@@ -136,6 +136,11 @@ impl Screen {
     }
 }
 
+/// Whether the Search section is offered: its rail button, its command in
+/// the palette, and a `Go` to it. Off, its screen, its look and its approved
+/// pictures stay in place, so turning it back on is this line alone.
+pub const SEARCH_SHOWN: bool = false;
+
 /// A section of the app, which the rail goes to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Place {
@@ -146,8 +151,16 @@ pub enum Place {
 }
 
 impl Place {
-    /// The sections, in the rail's order.
+    /// Every section, in the rail's order, shown or not.
     pub const ALL: [Self; 4] = [Self::Home, Self::Search, Self::Reels, Self::Automations];
+
+    /// The sections the app offers, in the rail's order: the rail's buttons,
+    /// the palette's commands, and what `Go` takes the app to.
+    pub const SHOWN: &'static [Self] = if SEARCH_SHOWN {
+        &Self::ALL
+    } else {
+        &[Self::Home, Self::Reels, Self::Automations]
+    };
 
     /// The screen of this section.
     pub fn screen(self) -> Screen {
@@ -525,7 +538,7 @@ impl Flow {
                 None => return Vec::new(),
             },
 
-            (screen, Event::Go(place)) if screen.signed_in() => {
+            (screen, Event::Go(place)) if screen.signed_in() && Place::SHOWN.contains(&place) => {
                 match self.stepped(place.screen()) {
                     Some(stepped) => stepped,
                     None => return Vec::new(),
@@ -871,7 +884,7 @@ mod tests {
     #[test]
     fn the_sections_and_the_settings_are_reached_from_one_another() {
         let (mut flow, _) = after([loaded(Found::SignedIn(me()))]);
-        for place in [Place::Search, Place::Reels, Place::Automations, Place::Home] {
+        for place in [Place::Reels, Place::Automations, Place::Home] {
             flow.on(Event::OpenSettings);
             assert_eq!(flow.screen(), &Screen::Settings);
             assert!(flow.on(Event::Go(place)).is_empty());
@@ -891,15 +904,24 @@ mod tests {
         );
         flow.on(Event::Back);
         assert_eq!(flow.screen(), &Screen::Home);
-        flow.on(Event::Go(Place::Search));
+        flow.on(Event::Go(Place::Reels));
         flow.on(Event::SignedOut { next: None });
         assert_eq!(flow.screen(), &start());
     }
 
     #[test]
+    fn search_is_reached_only_while_it_is_shown() {
+        let (mut flow, _) = after([loaded(Found::SignedIn(me()))]);
+        assert_eq!(Place::SHOWN.contains(&Place::Search), SEARCH_SHOWN);
+        flow.on(Event::Go(Place::Search));
+        assert_eq!(flow.screen() == &Screen::Search, SEARCH_SHOWN);
+        assert_eq!(flow.screen() == &Screen::Home, !SEARCH_SHOWN);
+    }
+
+    #[test]
     fn no_section_is_reached_before_somebody_is_signed_in() {
         let (mut flow, _) = after([loaded(Found::Nobody)]);
-        for event in [Event::Go(Place::Search), Event::OpenSettings] {
+        for event in [Event::Go(Place::Reels), Event::OpenSettings] {
             assert!(flow.on(event).is_empty());
             assert_eq!(flow.screen(), &start());
         }
@@ -935,10 +957,10 @@ mod tests {
     #[test]
     fn a_profile_and_its_lists_go_back_the_way_they_came() {
         let (mut flow, _) = after([loaded(Found::SignedIn(me()))]);
-        flow.on(Event::Go(Place::Search));
+        flow.on(Event::Go(Place::Reels));
         flow.on(Event::OpenProfile(me()));
         assert_eq!(flow.screen(), &Screen::Profile(me()));
-        assert_eq!(flow.section(), Some(Place::Search), "still in its section");
+        assert_eq!(flow.section(), Some(Place::Reels), "still in its section");
         assert!(flow.can_go_back());
         flow.on(Event::OpenList {
             owner: me(),
@@ -946,14 +968,14 @@ mod tests {
         });
         flow.on(Event::OpenProfile(someone()));
         assert_eq!(flow.screen(), &Screen::Profile(someone()));
-        assert_eq!(flow.trail().len(), 4, "home, search, a profile, a list");
+        assert_eq!(flow.trail().len(), 4, "home, reels, a profile, a list");
 
         flow.on(Event::Back);
         assert!(matches!(flow.screen(), Screen::People { .. }));
         flow.on(Event::Back);
         assert_eq!(flow.screen(), &Screen::Profile(me()));
         flow.on(Event::Back);
-        assert_eq!(flow.screen(), &Screen::Search);
+        assert_eq!(flow.screen(), &Screen::Reels);
         flow.on(Event::Back);
         assert_eq!(flow.screen(), &Screen::Home);
         assert!(!flow.can_go_back() && flow.trail().is_empty());
@@ -1103,7 +1125,7 @@ mod tests {
     fn the_way_back_forgets_its_oldest_steps_past_its_length() {
         let (mut flow, _) = after([loaded(Found::SignedIn(me()))]);
         for _ in 0..MOST_STEPS_BACK {
-            flow.on(Event::Go(Place::Search));
+            flow.on(Event::Go(Place::Reels));
             flow.on(Event::Go(Place::Home));
         }
         assert_eq!(flow.trail().len(), MOST_STEPS_BACK);

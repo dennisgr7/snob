@@ -1554,7 +1554,7 @@ async fn the_rail_goes_to_each_section_and_says_which_one_the_app_is_in(cx: &mut
     let app = at_home(cx, Scripted::with(vec![account(42, "me", true)])).await;
     let chosen = |app: &App, cx: &mut TestAppContext| {
         app.in_window(cx, |window, _| {
-            ["rail-home", "rail-search", "rail-reels", "rail-automations"]
+            ["rail-home", "rail-reels", "rail-automations"]
                 .into_iter()
                 .filter(|id| window.find(*id).selected() == Some(true))
                 .collect::<Vec<_>>()
@@ -1563,7 +1563,6 @@ async fn the_rail_goes_to_each_section_and_says_which_one_the_app_is_in(cx: &mut
     app.in_window(cx, |window, _| {
         for (id, name) in [
             ("rail-home", "Home"),
-            ("rail-search", "Search"),
             ("rail-reels", "Reels"),
             ("rail-automations", "Automations"),
         ] {
@@ -1575,12 +1574,6 @@ async fn the_rail_goes_to_each_section_and_says_which_one_the_app_is_in(cx: &mut
         }
     });
     assert_eq!(chosen(&app, cx), ["rail-home"]);
-
-    app.click(cx, "rail-search");
-    app.until_screen(cx, |screen| *screen == Screen::Search)
-        .await;
-    assert_eq!(app.title(cx), ("Search".to_string(), true));
-    assert_eq!(chosen(&app, cx), ["rail-search"]);
 
     app.click(cx, "rail-reels");
     app.until_screen(cx, |screen| *screen == Screen::Reels)

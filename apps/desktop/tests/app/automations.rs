@@ -537,7 +537,9 @@ async fn the_grid_drifts_only_while_looked_at_and_lets_the_app_rest(cx: &mut Tes
 }
 
 #[gpui_kit::test]
-async fn home_and_search_have_their_titles_where_the_settings_have_theirs(cx: &mut TestAppContext) {
+async fn home_and_settings_have_their_titles_where_the_settings_have_theirs(
+    cx: &mut TestAppContext,
+) {
     let app = open_with(cx, Scripted::with(vec![account(42, "me", true)]), still());
     app.until_screen(cx, |screen| *screen == Screen::Home).await;
     settle(&app, cx);
@@ -552,18 +554,12 @@ async fn home_and_search_have_their_titles_where_the_settings_have_theirs(cx: &m
         })
     };
     let home = at(&app, cx);
-    app.click(cx, "rail-search");
-    app.until_screen(cx, |screen| *screen == Screen::Search)
-        .await;
-    settle(&app, cx);
-    let search = at(&app, cx);
     app.press(cx, snob_desktop::ui::SETTINGS_KEYS);
     app.until_screen(cx, |screen| *screen == Screen::Settings)
         .await;
     settle(&app, cx);
     let settings = at(&app, cx);
     assert_eq!(home, settings);
-    assert_eq!(search, settings);
     assert!(settings.0 < 40.0 && settings.1 < 40.0, "{settings:?}");
 }
 

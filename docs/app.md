@@ -22,8 +22,8 @@ whether or not it is enabled.
 
 - **Signing in** through snob's own browser window or with a pasted session ID; several
   accounts; signing out; a command palette.
-- **Once somebody is signed in, the frame opens on a rail of sections** (home, search,
-  reels, automations). The band holds a way back over every step taken (`state::flow`'s
+- **Once somebody is signed in, the frame opens on a rail of sections** (home, reels,
+  automations; Search is hidden, below). The band holds a way back over every step taken (`state::flow`'s
   trail, at most `MOST_STEPS_BACK`; also Alt+Left and the pointer's back button), out of
   the editor and an automation's page first.
 - **After a failure worth it, or at the next start after a crash or a failure nobody
@@ -76,7 +76,11 @@ whether or not it is enabled.
   once, since the harness takes its pictures as soon as the controls hold still and a
   fade moves none. **At rest all of it is drawn exactly as without it**, and asks for
   no frame.
-- **Search** is a title until what it shows comes next.
+- **Search is hidden**: `state::flow::SEARCH_SHOWN` is off, so the rail, the palette and
+  `Place::SHOWN` leave it out and `Go` to it does nothing. Its screen stays in the code,
+  a title until what it shows comes next, and so do its approved pictures. Turning it
+  back on takes the flag and the harness's `search` entry in `SCREENS`
+  (`examples/harness/suites.rs`), with its step.
 
 ### Home
 

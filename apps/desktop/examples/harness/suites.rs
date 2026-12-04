@@ -361,7 +361,7 @@ const STDERR_LINES: usize = 40;
 
 /// The screens a picture is taken of and an audit made of, and how each is
 /// reached from the screen before it.
-const SCREENS: [&str; 63] = [
+const SCREENS: [&str; 62] = [
     "start",
     "paste",
     "failed",
@@ -377,7 +377,6 @@ const SCREENS: [&str; 63] = [
     "settings-storage",
     "settings-accounts",
     "settings-forget",
-    "search",
     "automations",
     "automations-list",
     "automations-editor",
@@ -519,12 +518,6 @@ async fn reach(stage: &mut Stage<'_>, screen: &str) -> anyhow::Result<()> {
         }
         "settings-forget" => {
             stage.app()?.click("settings-forget-all").await?;
-        }
-        "search" => {
-            let app = stage.app()?;
-            app.press("escape").await?;
-            app.click("rail-search").await?;
-            app.until_screen("search").await?;
         }
         "automations" => {
             let app = stage.app()?;

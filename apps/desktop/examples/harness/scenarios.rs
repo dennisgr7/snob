@@ -1287,12 +1287,10 @@ async fn frame_and_sections(stage: &mut Stage<'_>) -> anyhow::Result<()> {
     )?;
 
     // By the pointer, then by the keyboard alone.
-    app.click("rail-search").await?;
-    app.until_screen("search").await?;
     expect_eq(
         label(&seen, "rail-reels")?.as_str(),
         "Reels",
-        "the third section's name",
+        "the second section's name",
     )?;
     app.click("rail-reels").await?;
     let reels = app.until_screen("reels").await?;

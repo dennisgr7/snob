@@ -801,8 +801,8 @@ async fn the_band_goes_back_over_the_steps_taken_by_its_arrow_and_its_keys(
         assert!(status.left() >= back.right(), "the status after it");
     });
 
-    app.click(cx, "rail-search");
-    app.until_screen(cx, |screen| *screen == Screen::Search)
+    app.click(cx, "rail-reels");
+    app.until_screen(cx, |screen| *screen == Screen::Reels)
         .await;
     app.press(cx, snob_desktop::ui::SETTINGS_KEYS);
     app.until_screen(cx, |screen| *screen == Screen::Settings)
@@ -810,7 +810,7 @@ async fn the_band_goes_back_over_the_steps_taken_by_its_arrow_and_its_keys(
     assert!(!disabled(&app, cx, "band-back"));
 
     app.click(cx, "band-back");
-    app.until_screen(cx, |screen| *screen == Screen::Search)
+    app.until_screen(cx, |screen| *screen == Screen::Reels)
         .await;
     app.press(cx, snob_desktop::ui::BACK_KEYS);
     app.until_screen(cx, |screen| *screen == Screen::Home).await;

@@ -80,7 +80,7 @@ pub(crate) fn render(now: &FrameNow, look: &Look, cx: &mut Context<Shell>) -> Op
             )
     });
 
-    let buttons = Place::ALL.into_iter().enumerate().map(|(at, place)| {
+    let buttons = Place::SHOWN.iter().copied().enumerate().map(|(at, place)| {
         let icon = now.icons[at];
         let chosen = now.selected == Some(at);
         let name = super::screens::section_title(place, look);
@@ -119,7 +119,7 @@ pub(crate) fn render(now: &FrameNow, look: &Look, cx: &mut Context<Shell>) -> Op
 
     // In the line's own color, the contrast's included, and there as the
     // section under it is.
-    let apart = Place::ALL
+    let apart = Place::SHOWN
         .iter()
         .position(|place| *place == frame_shape::SET_APART)
         .and_then(|at| now.icons.get(at))

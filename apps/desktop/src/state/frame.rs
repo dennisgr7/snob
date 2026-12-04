@@ -49,8 +49,8 @@ pub fn shape_of(screen: &Screen) -> Shape {
     }
 }
 
-/// How many sections the rail holds.
-pub const SECTIONS: usize = 4;
+/// How many sections the rail holds: those the app shows.
+pub const SECTIONS: usize = Place::SHOWN.len();
 
 /// One of the rail's icons, on its way in or out.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -222,7 +222,7 @@ pub const SET_APART: Place = Place::Automations;
 /// further down as `row` grows**, across the line too, which the selection
 /// passes over.
 pub fn rail_top(row: f32) -> f32 {
-    let apart = Place::ALL
+    let apart = Place::SHOWN
         .iter()
         .position(|place| *place == SET_APART)
         .unwrap_or(SECTIONS) as f32;
@@ -234,7 +234,7 @@ pub fn rail_top(row: f32) -> f32 {
 /// Where the line above [`SET_APART`] is: in the middle of the gap above
 /// its row, one pixel tall.
 pub fn rail_line_top() -> f32 {
-    let apart = Place::ALL
+    let apart = Place::SHOWN
         .iter()
         .position(|place| *place == SET_APART)
         .unwrap_or(SECTIONS) as f32;
@@ -397,11 +397,7 @@ mod tests {
         };
         assert_eq!(at(MS(100)), [0.0; SECTIONS], "not before the frame moved");
         let staggered = at(MS(400));
-        assert!(
-            staggered[0] > staggered[1]
-                && staggered[1] > staggered[2]
-                && staggered[2] > staggered[3]
-        );
+        assert!(staggered.windows(2).all(|pair| pair[0] > pair[1]));
         assert_eq!(at(MS(700)), [1.0; SECTIONS]);
         let first = opening.icon(0, MS(250));
         assert!(first.shift < 0.0 && first.scale < 1.0, "{first:?}");
@@ -476,17 +472,16 @@ mod tests {
         let tops: Vec<f32> = (0..SECTIONS).map(|at| rail_top(at as f32)).collect();
         assert_eq!(tops[0], frame::RAIL_GAP);
         let step = frame::RAIL_BUTTON + frame::RAIL_GAP;
-        assert_eq!(tops[1] - tops[0], step, "home and search sit together");
-        assert_eq!(tops[2] - tops[1], step, "search and reels sit together");
+        assert_eq!(tops[1] - tops[0], step, "home and reels sit together");
         assert_eq!(
-            tops[3] - tops[2],
+            tops[2] - tops[1],
             step + frame::RAIL_APART,
             "automations is set apart"
         );
         let line = rail_line_top();
-        assert!(line > tops[2] + frame::RAIL_BUTTON && line + 1.0 < tops[3]);
-        let above = line - (tops[2] + frame::RAIL_BUTTON);
-        let below = tops[3] - (line + 1.0);
+        assert!(line > tops[1] + frame::RAIL_BUTTON && line + 1.0 < tops[2]);
+        let above = line - (tops[1] + frame::RAIL_BUTTON);
+        let below = tops[2] - (line + 1.0);
         assert!((above - below).abs() < 1e-3, "{above} above, {below} below");
         let mut before = rail_top(0.0);
         for step in 1..=300 {
@@ -494,7 +489,7 @@ mod tests {
             assert!(now > before, "never back: {now} after {before}");
             before = now;
         }
-        assert_eq!(Place::ALL[3], SET_APART);
+        assert_eq!(Place::SHOWN[SECTIONS - 1], SET_APART);
     }
 
     #[test]

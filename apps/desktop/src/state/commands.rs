@@ -34,8 +34,9 @@ pub fn offered(screen: &Screen, others: &[Pk]) -> Vec<Command> {
     if !screen.signed_in() {
         return Vec::new();
     }
-    let mut commands: Vec<Command> = Place::ALL
-        .into_iter()
+    let mut commands: Vec<Command> = Place::SHOWN
+        .iter()
+        .copied()
         .filter(|place| place.screen() != *screen)
         .map(Command::Go)
         .collect();
@@ -61,6 +62,7 @@ pub fn matches(label: &str, typed: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::state::flow::SEARCH_SHOWN;
 
     #[test]
     fn every_word_typed_is_looked_for_whatever_its_case_and_order() {
@@ -88,7 +90,6 @@ mod tests {
         assert_eq!(
             offered(&Screen::Home, &[other]),
             [
-                Command::Go(Place::Search),
                 Command::Go(Place::Reels),
                 Command::Go(Place::Automations),
                 Command::Settings,
@@ -101,16 +102,22 @@ mod tests {
             ]
         );
         assert_eq!(
-            offered(&Screen::Settings, &[])[..4],
+            offered(&Screen::Settings, &[])[..3],
             [
                 Command::Go(Place::Home),
-                Command::Go(Place::Search),
                 Command::Go(Place::Reels),
                 Command::Go(Place::Automations)
             ]
         );
         assert!(!offered(&Screen::Settings, &[]).contains(&Command::Settings));
         assert_eq!(offered(&Screen::Search, &[])[0], Command::Go(Place::Home));
+        for screen in [Screen::Home, Screen::Reels, Screen::Settings] {
+            assert_eq!(
+                offered(&screen, &[]).contains(&Command::Go(Place::Search)),
+                SEARCH_SHOWN,
+                "{screen:?}"
+            );
+        }
         for on_the_way in [Screen::Splash, Screen::Browser, Screen::Paste] {
             assert!(offered(&on_the_way, &[other]).is_empty());
         }

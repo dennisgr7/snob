@@ -565,7 +565,7 @@ impl Shell {
         let selected = self
             .flow
             .section()
-            .and_then(|place| Place::ALL.iter().position(|each| *each == place));
+            .and_then(|place| Place::SHOWN.iter().position(|each| *each == place));
         if selected != self.pill.1 {
             self.pill = (self.pill.1, selected, now);
         }
