@@ -243,8 +243,13 @@ mod tests {
             c.args(["/C", "ping -n 30 127.0.0.1 >NUL"]);
             c
         } else {
+            // `exec`, so the process killed is the one holding standard
+            // error. Ubuntu's `sh` is dash, which forks `sleep` rather than
+            // becoming it: the kill then left `sleep` holding the pipe, and
+            // the reader waited out its thirty seconds (seen on every Linux
+            // runner, never on macOS, whose `sh` is bash and does exec).
             let mut c = Command::new("sh");
-            c.args(["-c", "sleep 30"]);
+            c.args(["-c", "exec sleep 30"]);
             c
         };
         waiting
