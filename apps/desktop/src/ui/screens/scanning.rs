@@ -185,6 +185,7 @@ pub fn stored_words(kept: Option<&Scan>, told: Option<&Told>, now: Epoch, look: 
     let line = scan::line(kept);
     let mut said = Vec::new();
     match told {
+        Some(Told::Unchanged) => said.push(look.tr("scan-unchanged")),
         Some(Told::Stopped) => said.push(look.tr("scan-stopped")),
         Some(Told::Failed(code)) => {
             said.push(look.tr_with("scan-short-failed", &[("code", &code.to_string())]));

@@ -300,6 +300,8 @@ pub fn band(progress: &ScanProgress) -> Status {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Told {
     Whole,
+    /// Whole, and nothing was read: the lists had not changed.
+    Unchanged,
     /// Stopped: what was read is kept, and the next scan goes on from there.
     Stopped,
     /// A list ended short, and why: no crossing of this scan is shown.
@@ -312,6 +314,7 @@ pub enum Told {
 pub fn told(end: &ScanEnd) -> Told {
     match end {
         ScanEnd::Whole => Told::Whole,
+        ScanEnd::Unchanged => Told::Unchanged,
         ScanEnd::Stopped => Told::Stopped,
         ScanEnd::Short { side, why } => Told::Short(*side, *why),
         ScanEnd::Apart => Told::Apart,

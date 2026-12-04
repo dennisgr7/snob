@@ -226,6 +226,11 @@ for any other account opened from one of its lists:
 - **It goes on when the page is left or the app closed**, says its list, how far and a
   rest on the page (in the card, as far as the band says), on Home and in the band, and
   can be stopped, what was read kept.
+- **A scan that read nothing says so** (`jobs::scan::End::Unchanged`): both lists were
+  answered from what is stored because their counters had not moved, so the job ends in
+  a second and stores nothing new. The card says, under the counters, that nothing has
+  changed since the last scan; without it the page looks as it did and the press seems
+  to have done nothing.
 - **After it the two lists stay the card's main counts**, and its crossings come small
   under them: its friends (mutual on another's), fans, those not following back and, on
   another's, who of the account in use's following follow it, each opening its set, each

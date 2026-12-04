@@ -285,6 +285,7 @@ fn end_of(look: &snob_engine::jobs::scan::Look, reading: Option<Side>) -> Option
     use snob_engine::jobs::scan::End;
     Some(match look.end(reading.map(kind_of))? {
         End::Whole => ScanEnd::Whole,
+        End::Unchanged => ScanEnd::Unchanged,
         End::Stopped => ScanEnd::Stopped,
         End::Apart => ScanEnd::Apart,
         End::Failed(exit) => ScanEnd::Failed(i32::from(snob_engine::foundations::exit::code(exit))),

@@ -762,6 +762,7 @@ narrow-no-pfp = Sin foto de perfil
 profile-scan-whole-before = Último escaneo completo { $when }.
 scan-latest-unfinished = Una lectura posterior no terminó:
 scan-stopped = Detenido. Lo leído se guarda y el próximo escaneo sigue desde ahí.
+scan-unchanged = No ha cambiado nada desde el último escaneo, así que no se leyó nada.
 scan-short-limited-followers = Instagram muestra solo parte de los seguidores, así que no se cruzaron.
 scan-short-limited-following = Instagram muestra solo parte de los seguidos, así que no se cruzaron.
 scan-short-truncated-followers = Los seguidores se quedaron cortos de lo que cuenta Instagram, así que no se cruzaron.

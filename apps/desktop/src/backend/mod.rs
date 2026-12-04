@@ -758,6 +758,8 @@ pub struct ScanProgress {
 pub enum ScanEnd {
     /// Both lists whole, of one moment.
     Whole,
+    /// As `Whole`, and neither list was read: their counters had not moved.
+    Unchanged,
     /// Asked to stop: what was read is kept.
     Stopped,
     /// A list ended short, and why.

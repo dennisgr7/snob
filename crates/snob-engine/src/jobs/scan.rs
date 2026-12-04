@@ -474,6 +474,9 @@ impl Ended {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum End {
     Whole,
+    /// Whole, and no list was read: each one's counter had not moved, so what
+    /// was stored is what the scan crossed.
+    Unchanged,
     /// Stopped by its `stop` file or an interruption: what was read is kept.
     Stopped,
     /// A list ended short, and why: the scan is not crossed.
@@ -559,9 +562,26 @@ impl Look {
 }
 
 impl Ended {
+    /// Both lists were answered from the store after a counter said they had
+    /// not moved.
+    fn all_stored_unchanged(&self) -> bool {
+        let unchanged = crate::foundations::facts::Provenance::CounterVerified.as_str();
+        [ListKind::Followers, ListKind::Following]
+            .into_iter()
+            .all(|kind| {
+                self.served
+                    .iter()
+                    .any(|served| served.list == kind && served.from == unchanged)
+            })
+    }
+
     fn end(&self, reading: Option<ListKind>) -> End {
         if self.exit == Outcome::Ok {
-            return End::Whole;
+            return if self.all_stored_unchanged() {
+                End::Unchanged
+            } else {
+                End::Whole
+            };
         }
         let cooldown = self.cooldown_until;
         if let Some(short) = self.served.iter().find_map(|served| {
@@ -812,6 +832,26 @@ mod tests {
         );
         let whole = Ended::of(&json!({"exit_number": 0}));
         assert_eq!(whole.end(None), End::Whole);
+        let served = |list: &str, from: &str| json!({"event": "served", "list": list, "from": from, "taken_at": 100, "reason": "completed"});
+        let unchanged = Ended::of(&json!({
+            "exit_number": 0,
+            "served": [served("followers", "stored_unchanged"), served("following", "stored_unchanged")],
+        }));
+        assert_eq!(unchanged.end(None), End::Unchanged);
+        let one_read = Ended::of(&json!({
+            "exit_number": 0,
+            "served": [served("followers", "walked"), served("following", "stored_unchanged")],
+        }));
+        assert_eq!(
+            one_read.end(None),
+            End::Whole,
+            "a list read is a scan that read"
+        );
+        let one_only = Ended::of(&json!({
+            "exit_number": 0,
+            "served": [served("followers", "stored_unchanged")],
+        }));
+        assert_eq!(one_only.end(None), End::Whole);
     }
 
     #[test]

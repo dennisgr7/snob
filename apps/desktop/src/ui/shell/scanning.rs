@@ -940,6 +940,7 @@ pub(crate) fn told_words(told: &Told, owner: &Named, now: snob_core::Epoch, look
             "scan-done",
             &[("account", &crate::ui::screens::handle(owner))],
         ),
+        Told::Unchanged => look.tr("scan-unchanged"),
         Told::Stopped => look.tr("scan-stopped"),
         Told::Short(side, why) => words::short_words(*side, *why, now, look),
         Told::Apart => look.tr("scan-short-apart"),

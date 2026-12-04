@@ -226,6 +226,40 @@ async fn a_yes_starts_the_job_and_the_page_and_the_band_say_how_far_until_it_end
 }
 
 #[gpui_kit::test]
+async fn a_scan_that_read_nothing_because_the_lists_had_not_moved_says_so_on_the_page(
+    cx: &mut TestAppContext,
+) {
+    let backend = me();
+    backend.script(|script| {
+        script.scan_goes(42, vec![step(Side::Followers, 12, 25)]);
+        script.scan_ends(42, ScanEnd::Unchanged);
+    });
+    let app = open(cx, backend.clone());
+    own_profile(cx, &app).await;
+    app.click(cx, "profile-scan");
+    app.until(cx, |window, _| {
+        window.try_find("scan-question-confirm").is_some()
+    })
+    .await;
+    app.click(cx, "scan-question-confirm");
+    until_said(&app, cx, |said| said.starts_with("Reading the followers")).await;
+
+    backend.release();
+    until_said(&app, cx, |said| {
+        said.contains("Nothing has changed since the last scan, so nothing was read.")
+    })
+    .await;
+    assert_eq!(
+        app.label_of(cx, "announcements"),
+        "Nothing has changed since the last scan, so nothing was read."
+    );
+    app.in_window(cx, |window, _| {
+        assert!(window.try_find("profile-scan-stop").is_none());
+        assert!(window.try_find("profile-scan").is_some());
+    });
+}
+
+#[gpui_kit::test]
 async fn a_scan_whose_job_cannot_be_read_for_a_moment_is_never_said_to_have_ended(
     cx: &mut TestAppContext,
 ) {
