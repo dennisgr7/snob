@@ -53,7 +53,7 @@ pub(crate) use pages::{
 pub use pages::{PeopleList, Results, moving};
 pub(crate) use reels::ReelsPage;
 pub(crate) use scanning::not_started_words;
-pub(crate) use settings::{Done, McpSaid, SettingsPage, TelemetrySaid};
+pub(crate) use settings::{Done, KeyAsk, McpSaid, SettingsPage, TelemetrySaid};
 
 /// How long the window rests before where it is gets remembered: a drag
 /// says it moved many times a second.
@@ -981,10 +981,10 @@ impl Shell {
             return;
         }
         let settled = name(&self.shown) == name(self.flow.screen());
-        let asking = self.settings.as_ref().is_some_and(|page| {
-            let page = page.read(cx);
-            page.forgetting.is_some() || page.recorded.is_some()
-        });
+        let asking = self
+            .settings
+            .as_ref()
+            .is_some_and(|page| page.read(cx).asks());
         if !settled
             || self.signing_out.is_some()
             || self.offer_is_asked(cx)
@@ -1104,18 +1104,10 @@ impl Shell {
         } else if self
             .settings
             .as_ref()
-            .is_some_and(|page| page.read(cx).recorded.is_some())
+            .is_some_and(|page| page.read(cx).asks())
         {
             if let Some(page) = self.settings.clone() {
-                page.update(cx, |page, cx| page.close_recorded(window, cx));
-            }
-        } else if self
-            .settings
-            .as_ref()
-            .is_some_and(|page| page.read(cx).forgetting.is_some())
-        {
-            if let Some(page) = self.settings.clone() {
-                page.update(cx, |page, cx| page.keep_the_history(window, cx));
+                page.update(cx, |page, cx| page.dismiss_dialog(window, cx));
             }
         } else if self
             .settings
@@ -1400,7 +1392,7 @@ impl Shell {
             || self.paste.as_ref().is_some_and(|form| form.choosing)
             || self.settings.as_ref().is_some_and(|page| {
                 let page = page.read(cx);
-                page.forgetting.is_some() || page.recorded.is_some() || page.choosing_language
+                page.asks() || page.choosing_language
             })
             || self.automations_ask(cx)
             || self.a_page_overlay_is_open(cx)

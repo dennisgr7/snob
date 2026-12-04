@@ -244,14 +244,24 @@ The theme and the language chosen over the system's, whether the app starts with
 system and whether closing the window keeps it running next to the clock; the agents'
 section, the
 MCP server's settings as the engine keeps them (`api::mcp`, the same `snob mcp settings`
-changes): first a grid of apps, each a tile that copies the configuration its client
-reads (ChatGPT's app reads Codex's), or, for a client that reaches only a public HTTPS
-address (Grok, Muse), copies that address once one is kept and otherwise says how to
-serve it; then, folded until opened, the permissions (follow and unfollow, and a reel's like, each its own switch, and how many a day
-only while there are any) and the advanced part (where downloads go, the HTTP address and
-the key, named by its fingerprint and copied on a press). A yes in the chat, any account
-and the card are left to the command line: the app keeps their defaults, the card always
-drawn where a client can. The diagnostic data, one section for what snob records of
+changes): first the server itself (the version, the MCP revisions it answers, standard
+input and output, and HTTP: where it is served and whether something answers there now,
+a look at the loopback address alone, with the address copied on a press); then a grid
+of apps, one tile each: Claude, ChatGPT (whose app reads Codex's configuration),
+Antigravity, Cursor, Grok, Muse and Other. A tile opens a dialog that shows, in the
+app's language, how to add snob to that client and what to add, the one command for
+Claude Code (`McpClientConfig::command`) and otherwise the configuration, copied only on
+its button; Claude's tile chooses there between Claude Desktop and Claude Code, and
+Other shows the `mcpServers` most clients take. A client that reaches only a public
+HTTPS address (Grok, Muse) copies that address once one is kept and otherwise says how
+to serve it. Then, folded until opened, the permissions (follow and unfollow, and a
+reel's like, each its own switch, how many a day only while there are any, which yes a
+chat may give, any account and the card) and the advanced part (where downloads go,
+chosen in the system's dialog or back to the default; the address to serve at and the
+public one, typed and kept as the engine takes them, a refusal said in the app's words;
+and the key, named by its fingerprint, copied, made when there is none, changed or
+revoked after a question through `api::mcp::KeyChange`, a key made copied once and never
+shown; a key from `SNOB_MCP_KEY` is only copied). The diagnostic data, one section for what snob records of
 its use (`api::telemetry`, as `snob telemetry`) and the app's log: first the level an
 export holds (counts, failures or everything, `Depth`; the counts until the person
 chooses more, remembered in `desktop.json`), with a lock and the sentence that none of it

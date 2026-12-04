@@ -112,7 +112,45 @@ pub fn local(
         whereto: whereto.to_string(),
         warnings: Vec::new(),
         advice,
+        command: (client == McpClient::ClaudeCode)
+            .then(|| claude_add(exe, &server_args))
+            .flatten(),
     }
+}
+
+/// Claude Code's own command that adds a server it starts, for every
+/// project (`claude mcp add --transport stdio --scope user <name> --
+/// <command> <args>`, code.claude.com/docs/en/mcp, read 2026-12-04). The
+/// program is quoted, and so is an argument with a space; **none when a word
+/// holds what a shell would read**, since PowerShell, cmd and a Unix shell
+/// each read it their own way.
+fn claude_add(exe: &str, args: &[String]) -> Option<String> {
+    let word = |text: &str, always: bool| {
+        let read_by_a_shell = text.is_empty()
+            || text.contains(r"\\")
+            || text
+                .chars()
+                .any(|c| c.is_control() || matches!(c, '"' | '$' | '`' | '%' | '!'));
+        if read_by_a_shell {
+            None
+        } else if always
+            || text
+                .chars()
+                .any(|c| !(c.is_ascii_alphanumeric() || "-_.:/=".contains(c)))
+        {
+            Some(format!("\"{text}\""))
+        } else {
+            Some(text.to_string())
+        }
+    };
+    let mut line = vec![
+        "claude mcp add --transport stdio --scope user snob --".to_string(),
+        word(exe, true)?,
+    ];
+    for arg in args {
+        line.push(word(arg, false)?);
+    }
+    Some(line.join(" "))
 }
 
 /// The configuration of `client` to reach the server at `url`, already
@@ -170,6 +208,7 @@ pub fn remote(
         remote: Some(url.to_string()),
         snippet,
         whereto: whereto.to_string(),
+        command: None,
         warnings,
         // The writes are the server's to offer (`--allow-writes` on its own
         // command line), so the advice is given whether or not it does.
@@ -466,6 +505,60 @@ mod tests {
         let parsed: Value = serde_json::from_str(&snippet).unwrap();
         assert_eq!(parsed["mcpServers"]["snob"]["command"], EXE);
         assert_eq!(parsed["mcpServers"]["snob"]["args"][0], "mcp");
+    }
+
+    /// Claude Code gets the one command that adds it for every project, the
+    /// program quoted; the other clients have none, and nor has a program a
+    /// shell would read.
+    #[test]
+    fn claude_code_is_given_the_command_that_adds_it() {
+        let told = local(
+            McpClient::ClaudeCode,
+            EXE,
+            &[],
+            &ServerFlags::default(),
+            within(),
+        );
+        assert_eq!(
+            told.command.as_deref(),
+            Some(
+                r#"claude mcp add --transport stdio --scope user snob -- "C:\Program Files\snob\snob.exe" mcp"#
+            )
+        );
+        let flagged = local(
+            McpClient::ClaudeCode,
+            "/usr/bin/snob",
+            &[],
+            &ServerFlags {
+                downloads_dir: Some("/home/me/My Downloads".into()),
+                ..ServerFlags::default()
+            },
+            within(),
+        );
+        assert_eq!(
+            flagged.command.as_deref(),
+            Some(
+                r#"claude mcp add --transport stdio --scope user snob -- "/usr/bin/snob" mcp --downloads-dir "/home/me/My Downloads""#
+            )
+        );
+        for client in every_client().filter(|client| *client != McpClient::ClaudeCode) {
+            let told = local(client, EXE, &[], &ServerFlags::default(), within());
+            assert_eq!(told.command, None, "{client:?}");
+        }
+        for read in [
+            r"C:\100%\snob.exe",
+            "/opt/$HOME/snob",
+            r"\\server\share\snob.exe",
+        ] {
+            let told = local(
+                McpClient::ClaudeCode,
+                read,
+                &[],
+                &ServerFlags::default(),
+                within(),
+            );
+            assert_eq!(told.command, None, "{read}");
+        }
     }
 
     #[test]

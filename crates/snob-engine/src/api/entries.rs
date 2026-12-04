@@ -61,6 +61,7 @@ pub fn entries() -> Vec<Entry> {
         lists::stored_scan::entry(),
         mcp::client_config::entry(),
         mcp::key::entry(),
+        mcp::key_change::entry(),
         mcp::settings::entry(),
         media::download_highlights::entry(),
         media::download_post::entry(),

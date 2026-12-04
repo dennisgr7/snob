@@ -26,7 +26,9 @@ use snob_engine::local::storage::Kind;
 use snob_core::telemetry::Depth;
 
 use super::Shell;
-use crate::backend::{Backend, Cleared, Forgotten, McpChange, McpClient, McpSettings, Storage};
+use crate::backend::{
+    Backend, Cleared, Forgotten, McpChange, McpClient, McpClientConfig, McpSettings, Storage,
+};
 use crate::state::prefs::{Appearance, ThemeChoice};
 use crate::ui::input::act;
 use crate::ui::look::Look;
@@ -45,19 +47,67 @@ pub(crate) enum Done {
 /// What the agents' section last said of what was done there.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum McpSaid {
-    /// A client's configuration was copied, by its tile, with where it goes.
-    Copied(&'static str, String),
+    /// A client's configuration was copied, by its tile.
+    Copied(&'static str),
     /// A client that takes a public address alone, by its tile: the address
     /// was copied, or there is none to copy yet.
     Remote { tile: &'static str, copied: bool },
-    /// It could not be made: no `snob` beside the app.
-    NotMade,
     /// The address was copied.
     AddressCopied,
     /// The key was copied.
     KeyCopied,
+    /// A key was made, and copied: the only time it is handed over.
+    KeyMade,
+    /// The key was revoked.
+    KeyRevoked,
+    /// The key was not made or revoked: why is in the log.
+    KeyNotChanged,
     /// A change was refused or not kept: why is in the log.
     Refused,
+    /// A value given was not kept, by the message that says what it takes.
+    NotKept(&'static str),
+}
+
+/// What a client's tile shows over the settings: how to add snob to it,
+/// and what to add, to copy.
+pub(crate) struct Connecting {
+    pub tile: &'static str,
+    /// The client whose configuration is shown: for Claude's tile, Claude
+    /// Desktop or Claude Code, as chosen.
+    pub client: McpClient,
+    /// What it adds, once made; `Some(None)` when it could not be.
+    pub config: Option<Option<McpClientConfig>>,
+    pub copied: bool,
+    pub focus: FocusHandle,
+    /// Where focus starts: the answer that copies nothing.
+    pub close: FocusHandle,
+    pub from: Option<FocusHandle>,
+}
+
+impl Connecting {
+    /// What is copied: the one command a client has to add snob, else what
+    /// goes in its configuration.
+    pub(crate) fn text(&self) -> Option<&str> {
+        let config = self.config.as_ref()?.as_ref()?;
+        Some(config.command.as_deref().unwrap_or(&config.snippet))
+    }
+}
+
+/// What the question about the key asks.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum KeyAsk {
+    /// A new key in place of the one kept.
+    Change,
+    Revoke,
+}
+
+/// The question changing or revoking the key asks first.
+pub(crate) struct KeyQuestion {
+    pub ask: KeyAsk,
+    pub focus: FocusHandle,
+    /// The answer focus starts on: the one that changes nothing.
+    pub cancel: FocusHandle,
+    pub from: Option<FocusHandle>,
 }
 
 /// What the diagnostic data's section last said of what was done there.
@@ -135,6 +185,13 @@ pub(crate) struct SettingsPage {
     pub mcp_permissions_open: bool,
     /// Whether the agents' advanced part is unfolded.
     pub mcp_advanced_open: bool,
+    /// A client's tile pressed: how to connect it, over the settings.
+    pub connecting: Option<Connecting>,
+    /// The question changing or revoking the key asks, while asked.
+    pub key_question: Option<KeyQuestion>,
+    /// The address to serve at and the public one, as typed.
+    pub listen_input: Entity<InputState>,
+    pub public_input: Entity<InputState>,
     /// The one section a search last narrowed the page to: recorded as the
     /// screen gone to when it changes.
     pub searched: Option<crate::state::settings::Section>,
@@ -174,6 +231,11 @@ impl SettingsPage {
         let placeholder = Look::now(cx).tr("settings-search");
         let search = cx.new(|cx| InputState::new(window, cx).placeholder(placeholder));
         let scroll = OutlinedScroll::new();
+        let listen_input =
+            cx.new(|cx| InputState::new(window, cx).placeholder("127.0.0.1:8750".to_string()));
+        let public_input = cx.new(|cx| {
+            InputState::new(window, cx).placeholder("https://snob.example.com/mcp".to_string())
+        });
         let watching = cx.subscribe_in(&search, window, |page, _, event: &InputEvent, _, cx| {
             if let InputEvent::Change = event {
                 // What is found is read from the top.
@@ -201,6 +263,10 @@ impl SettingsPage {
             mcp_said: None,
             mcp_permissions_open: false,
             mcp_advanced_open: false,
+            connecting: None,
+            key_question: None,
+            listen_input,
+            public_input,
             searched: None,
             telemetry: None,
             depth: Depth::Stats,
@@ -464,70 +530,381 @@ impl SettingsPage {
     /// Changes the MCP server's settings as `change` says, and shows them
     /// as kept after, or why not.
     pub(crate) fn change_mcp(&mut self, change: McpChange, cx: &mut Context<Self>) {
+        self.change_mcp_saying(change, McpSaid::Refused, cx);
+    }
+
+    /// Changes the settings as `change` says, `refused` said when they are
+    /// not kept.
+    fn change_mcp_saying(&mut self, change: McpChange, refused: McpSaid, cx: &mut Context<Self>) {
         act!(cx, self.backend, AppAction::ChangeMcpSettings);
         let changing = self.backend.change_mcp(change);
         cx.spawn(async move |this, cx| {
             let Ok(changed) = changing.await else {
                 return;
             };
-            this.update(cx, |this, cx| {
-                match changed {
-                    Ok(settings) => {
-                        this.mcp = Some(Some(settings));
-                        this.mcp_said = None;
-                    }
-                    Err(_) => this.mcp_said = Some(McpSaid::Refused),
+            this.update(cx, |this, cx| match changed {
+                Ok(settings) => {
+                    this.mcp = Some(Some(settings));
+                    this.mcp_said = None;
+                    cx.notify();
                 }
-                cx.notify();
+                Err(_) => {
+                    this.mcp_said = Some(refused);
+                    this.say_mcp(cx);
+                }
             })
             .ok();
         })
         .detach();
     }
 
-    /// Does what a client's tile says: copies its configuration, or for a
-    /// client that takes a public address alone, the address.
-    pub(crate) fn connect(&mut self, tile: &'static str, connect: Connect, cx: &mut Context<Self>) {
-        match connect {
-            Connect::Config(client) => self.copy_the_config(client, tile, cx),
-            Connect::Other => self.copy_the_config(McpClient::ClaudeDesktop, tile, cx),
-            Connect::Remote => self.copy_the_public_address(tile, cx),
-        }
+    /// Asks the person for the folder an agent's downloads go to, and keeps
+    /// it.
+    pub(crate) fn choose_downloads(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let folder = self.system.choose_folder(cx);
+        cx.spawn_in(window, async move |this, cx| {
+            let Ok(Some(folder)) = folder.await else {
+                return;
+            };
+            this.update(cx, |this, cx| {
+                let refused = McpSaid::NotKept("settings-mcp-downloads-refused");
+                match folder.to_str() {
+                    Some(folder) => this.change_mcp_saying(
+                        McpChange {
+                            downloads_dir: Some(Some(folder.to_string())),
+                            ..McpChange::default()
+                        },
+                        refused,
+                        cx,
+                    ),
+                    None => {
+                        this.mcp_said = Some(refused);
+                        this.say_mcp(cx);
+                    }
+                }
+            })
+            .ok();
+        })
+        .detach();
     }
 
-    /// Copies what `client` adds to its configuration, and says where it
-    /// goes, for the tile `tile`.
-    fn copy_the_config(&mut self, client: McpClient, tile: &'static str, cx: &mut Context<Self>) {
+    /// Keeps the address typed for `snob mcp --listen` to serve at, or the
+    /// public one, as `public` says; nothing typed changes nothing.
+    pub(crate) fn keep_address(
+        &mut self,
+        public: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let input = if public {
+            self.public_input.clone()
+        } else {
+            self.listen_input.clone()
+        };
+        let typed = input.read(cx).value().trim().to_string();
+        if typed.is_empty() {
+            return;
+        }
+        let (change, refused) = if public {
+            (
+                McpChange {
+                    public_url: Some(Some(typed)),
+                    ..McpChange::default()
+                },
+                "settings-mcp-public-refused",
+            )
+        } else {
+            (
+                McpChange {
+                    listen: Some(Some(typed)),
+                    ..McpChange::default()
+                },
+                "settings-mcp-listen-refused",
+            )
+        };
+        act!(cx, self.backend, AppAction::ChangeMcpSettings);
+        let changing = self.backend.change_mcp(change);
+        cx.spawn_in(window, async move |this, cx| {
+            let Ok(changed) = changing.await else {
+                return;
+            };
+            this.update_in(cx, |this, window, cx| match changed {
+                Ok(settings) => {
+                    this.mcp = Some(Some(settings));
+                    this.mcp_said = None;
+                    input.update(cx, |input, cx| input.set_value("", window, cx));
+                    cx.notify();
+                }
+                Err(_) => {
+                    this.mcp_said = Some(McpSaid::NotKept(refused));
+                    this.say_mcp(cx);
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Forgets the address to serve at, or the public one.
+    pub(crate) fn remove_address(&mut self, public: bool, cx: &mut Context<Self>) {
+        let change = if public {
+            McpChange {
+                public_url: Some(None),
+                ..McpChange::default()
+            }
+        } else {
+            McpChange {
+                listen: Some(None),
+                ..McpChange::default()
+            }
+        };
+        self.change_mcp(change, cx);
+    }
+
+    /// Does what a client's tile says: shows how to connect it, or for a
+    /// client that takes a public address alone, copies the address.
+    pub(crate) fn connect(
+        &mut self,
+        tile: &'static str,
+        connect: Connect,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let client = match connect {
+            Connect::Config(client) => client,
+            Connect::Claude | Connect::Other => McpClient::ClaudeDesktop,
+            Connect::Remote => return self.copy_the_public_address(tile, cx),
+        };
         act!(
             cx,
             self.backend,
-            AppAction::CopyMcpConfig,
+            AppAction::OpenMcpConnect,
             client = client.as_str()
         );
+        self.backend.record(snob_core::telemetry::Event::Screen {
+            screen: snob_core::telemetry::Screen::McpConnect,
+        });
+        self.choosing_language = false;
+        let from = window.focused(cx);
+        let (focus, close) = (cx.focus_handle(), cx.focus_handle());
+        window.focus(&close, cx);
+        self.connecting = Some(Connecting {
+            tile,
+            client,
+            config: None,
+            copied: false,
+            focus,
+            close,
+            from,
+        });
+        self.make_the_config(cx);
+    }
+
+    /// Shows `client`'s configuration in place of the one shown: Claude's
+    /// tile shows Claude Desktop's or Claude Code's.
+    pub(crate) fn connect_as(&mut self, client: McpClient, cx: &mut Context<Self>) {
+        let Some(connecting) = &mut self.connecting else {
+            return;
+        };
+        if connecting.client == client {
+            return;
+        }
+        connecting.client = client;
+        connecting.config = None;
+        connecting.copied = false;
+        self.make_the_config(cx);
+    }
+
+    /// Makes the configuration of the client shown.
+    fn make_the_config(&mut self, cx: &mut Context<Self>) {
+        let Some(client) = self.connecting.as_ref().map(|shown| shown.client) else {
+            return;
+        };
         let making = self.backend.mcp_client_config(client);
         cx.spawn(async move |this, cx| {
             let Ok(made) = making.await else {
                 return;
             };
             this.update(cx, |this, cx| {
+                if let Some(shown) = &mut this.connecting
+                    && shown.client == client
+                {
+                    shown.config = Some(made);
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+        cx.notify();
+    }
+
+    /// Copies what the client shown adds, the command or the configuration,
+    /// and says so.
+    pub(crate) fn copy_the_config(&mut self, cx: &mut Context<Self>) {
+        let Some(shown) = &mut self.connecting else {
+            return;
+        };
+        let Some(text) = shown.text().map(str::to_string) else {
+            return;
+        };
+        let (client, tile) = (shown.client, shown.tile);
+        shown.copied = true;
+        act!(
+            cx,
+            self.backend,
+            AppAction::CopyMcpConfig,
+            client = client.as_str()
+        );
+        self.system.copy(&text, cx);
+        self.mcp_said = Some(McpSaid::Copied(tile));
+        self.say_mcp(cx);
+    }
+
+    /// Closes how to connect a client, focus back where it was.
+    pub(crate) fn close_connect(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(shown) = self.connecting.take() else {
+            return;
+        };
+        if let Some(from) = shown.from {
+            window.focus(&from, cx);
+        }
+        cx.notify();
+    }
+
+    /// Whether a dialog of the settings is over them.
+    pub(crate) fn asks(&self) -> bool {
+        self.forgetting.is_some()
+            || self.recorded.is_some()
+            || self.connecting.is_some()
+            || self.key_question.is_some()
+    }
+
+    /// Closes the dialog over the settings, as its answer that changes
+    /// nothing does: whether one was open.
+    pub(crate) fn dismiss_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if self.recorded.is_some() {
+            self.close_recorded(window, cx);
+        } else if self.forgetting.is_some() {
+            self.keep_the_history(window, cx);
+        } else if self.key_question.is_some() {
+            self.keep_the_key(window, cx);
+        } else if self.connecting.is_some() {
+            self.close_connect(window, cx);
+        } else {
+            return false;
+        }
+        true
+    }
+
+    /// Makes a key when none is kept, and copies it: the one time it is
+    /// handed over.
+    pub(crate) fn new_key(&mut self, cx: &mut Context<Self>) {
+        act!(cx, self.backend, AppAction::NewMcpKey, replace = false);
+        self.make_key(false, cx);
+    }
+
+    fn make_key(&mut self, replace: bool, cx: &mut Context<Self>) {
+        let making = self.backend.new_mcp_key(replace);
+        cx.spawn(async move |this, cx| {
+            let Ok(made) = making.await else {
+                return;
+            };
+            this.update(cx, |this, cx| {
                 this.mcp_said = Some(match made {
-                    Some(config) => {
-                        this.system.copy(&config.snippet, cx);
-                        let look = Look::now(cx).clone();
-                        let whereto = match tile {
-                            "mcp-tile-other" => look.tr("settings-mcp-other-whereto"),
-                            "mcp-tile-chatgpt" => format!(
-                                "{} {}",
-                                config.whereto,
-                                look.tr("settings-mcp-chatgpt-whereto")
-                            ),
-                            _ => config.whereto,
-                        };
-                        McpSaid::Copied(tile, whereto)
+                    Ok(key) => {
+                        this.system.copy(key.expose(), cx);
+                        drop(key);
+                        McpSaid::KeyMade
                     }
-                    None => McpSaid::NotMade,
+                    Err(_) => McpSaid::KeyNotChanged,
                 });
                 this.say_mcp(cx);
+                this.read_mcp_again(cx);
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Asks before changing or revoking the key.
+    pub(crate) fn ask_about_the_key(
+        &mut self,
+        ask: KeyAsk,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.choosing_language = false;
+        let from = window.focused(cx);
+        let (focus, cancel) = (cx.focus_handle(), cx.focus_handle());
+        window.focus(&cancel, cx);
+        self.key_question = Some(KeyQuestion {
+            ask,
+            focus,
+            cancel,
+            from,
+        });
+        cx.notify();
+    }
+
+    /// The answer was no: the key stays as it is.
+    pub(crate) fn keep_the_key(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(asked) = self.key_question.take() else {
+            return;
+        };
+        if let Some(from) = asked.from {
+            window.focus(&from, cx);
+        }
+        cx.notify();
+    }
+
+    /// The answer was yes: a new key in place of the one kept, copied, or
+    /// none at all.
+    pub(crate) fn change_the_key(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(asked) = self.key_question.take() else {
+            return;
+        };
+        if let Some(from) = &asked.from {
+            window.focus(from, cx);
+        }
+        match asked.ask {
+            KeyAsk::Change => {
+                act!(cx, self.backend, AppAction::NewMcpKey, replace = true);
+                self.make_key(true, cx);
+            }
+            KeyAsk::Revoke => {
+                act!(cx, self.backend, AppAction::RevokeMcpKey);
+                let revoking = self.backend.revoke_mcp_key();
+                cx.spawn(async move |this, cx| {
+                    let Ok(revoked) = revoking.await else {
+                        return;
+                    };
+                    this.update(cx, |this, cx| {
+                        this.mcp_said = Some(match revoked {
+                            Ok(()) => McpSaid::KeyRevoked,
+                            Err(_) => McpSaid::KeyNotChanged,
+                        });
+                        this.say_mcp(cx);
+                        this.read_mcp_again(cx);
+                    })
+                    .ok();
+                })
+                .detach();
+            }
+        }
+        cx.notify();
+    }
+
+    /// Reads the settings again, as after the key changed.
+    fn read_mcp_again(&mut self, cx: &mut Context<Self>) {
+        let reading = self.backend.mcp_settings();
+        cx.spawn(async move |this, cx| {
+            let Ok(Some(read)) = reading.await else {
+                return;
+            };
+            this.update(cx, |this, cx| {
+                this.mcp = Some(Some(read));
+                cx.notify();
             })
             .ok();
         })

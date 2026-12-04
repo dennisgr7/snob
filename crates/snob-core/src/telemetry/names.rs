@@ -56,6 +56,7 @@ closed! {
         TelemetryRecorded = "telemetry_recorded",
         TelemetryExport = "telemetry_export",
         AutomationLibrary = "automation_library",
+        McpKeyChange = "mcp_key_change",
     }
 }
 
@@ -361,6 +362,7 @@ closed! {
         AutomationEditor = "automation_editor",
         RecordedView = "recorded_view",
         SettingsTelemetry = "settings_telemetry",
+        McpConnect = "mcp_connect",
     }
 }
 
@@ -474,5 +476,8 @@ closed! {
         DismissExportOffer = "dismiss_export_offer",
         AutomationDelete = "automation_delete",
         AutomationRename = "automation_rename",
+        OpenMcpConnect = "open_mcp_connect",
+        NewMcpKey = "new_mcp_key",
+        RevokeMcpKey = "revoke_mcp_key",
     }
 }

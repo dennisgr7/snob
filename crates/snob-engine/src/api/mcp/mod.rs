@@ -4,10 +4,12 @@
 
 pub mod client_config;
 pub mod key;
+pub mod key_change;
 pub mod settings;
 
 pub use client_config::ClientConfig;
 pub use key::Key;
+pub use key_change::KeyChange;
 pub use settings::Settings;
 
 /// Why the MCP server offers none of these.

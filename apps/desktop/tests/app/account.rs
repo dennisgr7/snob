@@ -359,8 +359,8 @@ async fn the_agents_section_changes_the_mcp_settings_and_copies_what_a_client_ne
     });
     let app = at_the_settings(cx, backend.clone()).await;
     let system = app.system.clone();
-    // The section is found by its name, and shown alone: the apps first,
-    // then the permissions and the advanced part, folded.
+    // The section is found by its name, and shown alone: the server first,
+    // then the apps, then the permissions and the advanced part, folded.
     search(&app, cx, "mcp");
     app.until(cx, move |window, _| {
         window.try_find("settings-mcp-permissions").is_some()
@@ -368,17 +368,34 @@ async fn the_agents_section_changes_the_mcp_settings_and_copies_what_a_client_ne
     .await;
     app.in_window(cx, |window, _| {
         assert_eq!(window.find("settings-mcp").role(), Some(Role::Heading));
-        assert!(window.try_find("settings-mcp-tile-claude").is_some());
+        let server = window
+            .find("settings-mcp-server-label-note")
+            .label()
+            .unwrap_or_default()
+            .to_string();
+        assert!(server.starts_with("snob "), "{server}");
+        assert!(server.contains("It answers MCP 2024-11-05 to "), "{server}");
+        assert_eq!(
+            window.find("settings-mcp-http-label-note").label(),
+            Some("Not served. Keep an address to serve at under Advanced.")
+        );
+        for tile in [
+            "settings-mcp-tile-claude",
+            "settings-mcp-tile-chatgpt",
+            "settings-mcp-tile-antigravity",
+            "settings-mcp-tile-cursor",
+            "settings-mcp-tile-grok",
+            "settings-mcp-tile-muse",
+            "settings-mcp-tile-other",
+        ] {
+            assert!(window.try_find(tile).is_some(), "{tile}");
+        }
+        for gone in ["settings-mcp-tile-claude-code", "settings-mcp-tile-vscode"] {
+            assert!(window.try_find(gone).is_none(), "{gone} is no tile");
+        }
         let permissions = window.find("settings-mcp-permissions");
         assert_eq!(permissions.expanded(), Some(false));
         assert!(window.try_find("settings-mcp-follows").is_none(), "folded");
-        for gone in [
-            "settings-mcp-card",
-            "settings-mcp-chat",
-            "settings-mcp-accounts",
-        ] {
-            assert!(window.try_find(gone).is_none(), "{gone} is no setting");
-        }
     });
 
     app.click(cx, "settings-mcp-permissions");
@@ -387,16 +404,33 @@ async fn the_agents_section_changes_the_mcp_settings_and_copies_what_a_client_ne
     })
     .await;
     app.in_window(cx, |window, _| {
-        for kind in ["settings-mcp-follows", "settings-mcp-likes"] {
+        for kind in [
+            "settings-mcp-follows",
+            "settings-mcp-likes",
+            "settings-mcp-accounts",
+        ] {
             let switch = window.find(kind);
             assert_eq!(switch.role(), Some(Role::Switch));
             assert_eq!(switch.checked(), Some(false));
         }
+        assert_eq!(window.find("settings-mcp-card").checked(), Some(true));
+        assert_eq!(
+            window.find("settings-mcp-chat").role(),
+            Some(Role::RadioGroup)
+        );
         assert!(
             window.try_find("settings-mcp-fewer").is_none(),
             "how many a day only while there are writes"
         );
     });
+    // Which yes the chat may give: the lists alone.
+    to_the_end(&app, cx);
+    app.click(cx, "settings-mcp-chat-lists");
+    assert!(backend.asked().iter().any(|asked| matches!(
+        asked,
+        Asked::ChangeMcp(change)
+            if change.confirm_in_chat == Some(Some(snob_core::doc::mcp::ChatYes::Lists))
+    )));
     // The likes alone: the follows stay off.
     app.click(cx, "settings-mcp-likes");
     app.until(cx, |window, _| {
@@ -440,7 +474,8 @@ async fn the_agents_section_changes_the_mcp_settings_and_copies_what_a_client_ne
     })
     .await;
 
-    // ChatGPT's tile copies Codex's configuration, which its app reads.
+    // ChatGPT's tile shows Codex's configuration, which its app reads, and
+    // copies it only when asked.
     again_at_the_settings(&app, cx).await;
     search(&app, cx, "chatgpt");
     app.until(cx, |window, _| {
@@ -448,13 +483,71 @@ async fn the_agents_section_changes_the_mcp_settings_and_copies_what_a_client_ne
     })
     .await;
     app.click(cx, "settings-mcp-tile-chatgpt");
+    app.until(cx, |window, _| {
+        window.try_find("settings-mcp-connect-code").is_some()
+    })
+    .await;
+    assert!(system.clipboard().is_none(), "nothing copied yet");
+    app.in_window(cx, |window, _| {
+        assert_eq!(
+            window.find("settings-mcp-connect").role(),
+            Some(Role::Dialog)
+        );
+        assert_eq!(
+            window.find("settings-mcp-connect-title").label(),
+            Some("Connect ChatGPT")
+        );
+        let steps = window
+            .find("settings-mcp-connect-steps")
+            .label()
+            .unwrap_or_default()
+            .to_string();
+        assert!(steps.contains("same configuration as Codex"), "{steps}");
+        assert!(steps.contains("~/.codex/config.toml"), "{steps}");
+    });
+    app.click(cx, "settings-mcp-connect-copy");
     let copied = system.clone();
     app.until(cx, move |_, _| copied.clipboard().is_some())
         .await;
     assert!(system.clipboard().unwrap().contains("codex"));
-    let said = app.label_of(cx, "announcements");
-    assert!(said.starts_with("Copied for ChatGPT."), "{said}");
-    assert!(said.contains("same configuration as Codex"), "{said}");
+    assert_eq!(app.label_of(cx, "announcements"), "Copied for ChatGPT.");
+    app.press(cx, "escape");
+    app.until(cx, |window, _| {
+        window.try_find("settings-mcp-connect").is_none()
+    })
+    .await;
+
+    // Claude's one tile offers its desktop app and Claude Code, which is
+    // given the one command that adds snob.
+    app.click(cx, "settings-mcp-tile-claude");
+    app.until(cx, |window, _| {
+        window.try_find("settings-mcp-connect-code").is_some()
+    })
+    .await;
+    app.click(cx, "settings-mcp-connect-claude-code");
+    app.until(cx, |window, _| {
+        window
+            .try_find("settings-mcp-connect-code")
+            .and_then(|code| code.label().map(|said| said.contains("claude mcp add")))
+            == Some(true)
+    })
+    .await;
+    app.click(cx, "settings-mcp-connect-copy");
+    let copied = system.clone();
+    app.until(cx, move |_, _| {
+        copied.clipboard().is_some_and(|text| {
+            text.starts_with("claude mcp add --transport stdio --scope user snob -- ")
+        })
+    })
+    .await;
+    assert!(backend.asked().contains(&Asked::McpClientConfig(
+        snob_core::doc::mcp::McpClient::ClaudeCode
+    )));
+    app.click(cx, "settings-mcp-connect-close");
+    app.until(cx, |window, _| {
+        window.try_find("settings-mcp-connect").is_none()
+    })
+    .await;
 
     // Grok takes a public address alone, and none is kept: it says how.
     app.click(cx, "settings-mcp-tile-grok");
@@ -477,6 +570,7 @@ async fn the_agents_section_changes_the_mcp_settings_and_copies_what_a_client_ne
         window.try_find("settings-mcp-copy-key").is_some()
     })
     .await;
+    to_the_end(&app, cx);
     app.click(cx, "settings-mcp-copy-key");
     let copied = system.clone();
     app.until(cx, move |_, _| {
@@ -493,6 +587,110 @@ async fn the_agents_section_changes_the_mcp_settings_and_copies_what_a_client_ne
         );
     });
     assert!(backend.asked().contains(&Asked::McpKey));
+
+    // Changing the key asks first; the new one is copied, never shown.
+    to_the_end(&app, cx);
+    app.click(cx, "settings-mcp-change-key");
+    app.until(cx, |window, _| {
+        window.try_find("mcp-key-question").is_some()
+    })
+    .await;
+    app.click(cx, "mcp-key-confirm");
+    let copied = system.clone();
+    app.until(cx, move |_, _| {
+        copied
+            .clipboard()
+            .is_some_and(|text| text.starts_with("snob_mcp_M1"))
+    })
+    .await;
+    assert!(
+        backend
+            .asked()
+            .contains(&Asked::NewMcpKey { replace: true })
+    );
+    app.in_window(cx, |window, _| {
+        assert!(window.try_find("mcp-key-question").is_none());
+        let note = window
+            .find("settings-mcp-key-label-note")
+            .label()
+            .map(str::to_string);
+        assert!(
+            note.as_deref()
+                .is_some_and(|said| said.starts_with("Key created and copied.")),
+            "{note:?}"
+        );
+    });
+
+    // Revoking asks too; then there is none, and one can be made.
+    app.click(cx, "settings-mcp-revoke-key");
+    app.until(cx, |window, _| {
+        window.try_find("mcp-key-question").is_some()
+    })
+    .await;
+    app.click(cx, "mcp-key-confirm");
+    app.until(cx, |window, _| {
+        window.try_find("settings-mcp-new-key").is_some()
+    })
+    .await;
+    assert!(backend.asked().contains(&Asked::RevokeMcpKey));
+}
+
+/// The advanced part of the agents' section keeps the address to serve at
+/// as the engine takes it, and says so in the app's words when it refuses.
+#[gpui_kit::test]
+async fn the_agents_section_keeps_an_address_to_serve_at(cx: &mut TestAppContext) {
+    let backend = Scripted::with(vec![account(42, "me", true)]);
+    let app = at_the_settings(cx, backend.clone()).await;
+    search(&app, cx, "address to serve");
+    app.until(cx, |window, _| {
+        window.try_find("settings-mcp-advanced").is_some()
+    })
+    .await;
+    app.click(cx, "settings-mcp-advanced");
+    app.until(cx, |window, _| {
+        window.try_find("settings-mcp-listen-input").is_some()
+    })
+    .await;
+
+    app.click(cx, "settings-mcp-public-input");
+    app.in_window(cx, |window, cx| {
+        window.input("http://snob.example.com/mcp", cx)
+    });
+    app.click(cx, "settings-mcp-public-save");
+    app.until(cx, |window, _| {
+        window.find("settings-mcp-public-label-note").label()
+            == Some("Not kept: give an https address with its host.")
+    })
+    .await;
+
+    app.click(cx, "settings-mcp-listen-input");
+    app.in_window(cx, |window, cx| window.input("127.0.0.1:8750", cx));
+    app.click(cx, "settings-mcp-listen-save");
+    app.until(cx, |window, _| {
+        window.find("settings-mcp-listen-label-note").label()
+            == Some("\"snob mcp --listen\" serves at 127.0.0.1:8750.")
+    })
+    .await;
+    assert!(backend.asked().iter().any(|asked| matches!(
+        asked,
+        Asked::ChangeMcp(change) if change.listen == Some(Some("127.0.0.1:8750".into()))
+    )));
+
+    // No key is kept: one is made here, and copied.
+    to_the_end(&app, cx);
+    app.click(cx, "settings-mcp-new-key");
+    let system = app.system.clone();
+    app.until(cx, move |_, _| {
+        system
+            .clipboard()
+            .is_some_and(|text| text.starts_with("snob_mcp_"))
+    })
+    .await;
+    assert!(
+        backend
+            .asked()
+            .contains(&Asked::NewMcpKey { replace: false })
+    );
 }
 
 /// Leaves the settings and comes back, with nothing typed in their search.
@@ -502,6 +700,17 @@ async fn again_at_the_settings(app: &App, cx: &mut TestAppContext) {
     app.press(cx, snob_desktop::ui::SETTINGS_KEYS);
     app.until_screen(cx, |screen| *screen == Screen::Settings)
         .await;
+}
+
+/// Scrolls the settings to their end.
+fn to_the_end(app: &App, cx: &mut TestAppContext) {
+    app.in_window(cx, |window, cx| {
+        window.scroll(
+            "settings-list",
+            gpui_kit::ScrollDelta::Pixels(gpui_kit::point(gpui_kit::px(0.), gpui_kit::px(-4000.))),
+            cx,
+        );
+    });
 }
 
 /// Types `typed` into the settings' search.

@@ -558,6 +558,14 @@ pub trait McpBackend: Send + Sync + 'static {
 
     /// The key; `None` when there is none to copy.
     fn mcp_key(&self) -> Answer<Option<Secret>>;
+
+    /// Makes a key and keeps it in the keyring, in place of the one there
+    /// with `replace`: the key made, for the clipboard alone, or that it was
+    /// not made.
+    fn new_mcp_key(&self, replace: bool) -> Answer<Result<Secret, NotKept>>;
+
+    /// Removes the key from the keyring, or says it was not.
+    fn revoke_mcp_key(&self) -> Answer<Result<(), NotKept>>;
 }
 
 /// What snob records of its own use (`snob_engine::telemetry`,

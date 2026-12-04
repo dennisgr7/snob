@@ -16,8 +16,14 @@ expression: "serde_json::to_string_pretty(&told).unwrap()"
     "held": "keyring"
   },
   "listen": "127.0.0.1:8750",
+  "listening": true,
   "max_writes_per_day": 5,
   "public_url": "https://snob.example.com/mcp",
+  "revisions": [
+    "2025-11-25",
+    "2026-07-28"
+  ],
+  "version": "1.2.3",
   "writes_a_day": 5,
   "writes_a_day_most": 99
 }

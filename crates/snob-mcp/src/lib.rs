@@ -1966,6 +1966,17 @@ fn refusal(code: &str, why: &str) -> CallToolResult {
 mod tests {
     use super::*;
 
+    /// The revisions the settings say a server answers are every one `rmcp`
+    /// knows, which is what the server offers while it narrows none.
+    #[test]
+    fn the_revisions_the_settings_say_are_the_ones_served() {
+        let served: Vec<&str> = ProtocolVersion::KNOWN_VERSIONS
+            .iter()
+            .map(ProtocolVersion::as_str)
+            .collect();
+        assert_eq!(served, snob_engine::agents::mcp_server::REVISIONS);
+    }
+
     #[test]
     fn the_newest_revisions_are_asked_in_the_call_and_the_older_ones_by_request() {
         assert!(stateless(Some(ProtocolVersion::V_2026_07_28)));

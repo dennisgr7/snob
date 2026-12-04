@@ -36,15 +36,18 @@ pub enum Row {
     Accounts,
     /// What an account with a directory here holds, signed in or not.
     Account(Pk),
-    /// The clients, each a tile that copies what it adds to its
+    /// The server itself: its version, the revisions it answers, its
+    /// transports and whether something answers at its address.
+    McpServer,
+    /// The clients, each a tile that shows and copies what it adds to its
     /// configuration, or says how it reaches snob.
     McpClients,
     /// What agents may do: follow and unfollow, like a reel, each on its
-    /// own, and how many writes a day. Folded until
-    /// opened.
+    /// own, how many writes a day, which yeses the chat may give, any
+    /// account and the card. Folded until opened.
     McpPermissions,
-    /// Where downloads go, the address over HTTP and its key. Folded until
-    /// opened.
+    /// Where downloads go, the address over HTTP, the public one, and the
+    /// key, made, copied or revoked. Folded until opened.
     McpAdvanced,
     /// How much the diagnostic data handed over holds, the counts at
     /// least, and that none of it leaves this computer.
@@ -57,7 +60,12 @@ pub enum Row {
 }
 
 /// The rows of the MCP section, in their order.
-pub const MCP: [Row; 3] = [Row::McpClients, Row::McpPermissions, Row::McpAdvanced];
+pub const MCP: [Row; 4] = [
+    Row::McpServer,
+    Row::McpClients,
+    Row::McpPermissions,
+    Row::McpAdvanced,
+];
 
 /// The rows of the diagnostic data's section, in their order. **Nothing
 /// here removes**: forgetting it is the storage's, with its size.
@@ -150,6 +158,7 @@ mod tests {
             Row::StorageKind(_) => "Databases Lists and walks",
             Row::Accounts => "Accounts Clear all cache Delete all history",
             Row::Account(_) => "@me Clear cache Delete history",
+            Row::McpServer => "Server Version Protocol HTTP standard input",
             Row::McpClients => "Connect an app Claude ChatGPT Codex Cursor Grok",
             Row::McpPermissions => "Permissions Follow and unfollow Like reels Writes a day",
             Row::McpAdvanced => "Advanced Downloads HTTP Copy address Key",

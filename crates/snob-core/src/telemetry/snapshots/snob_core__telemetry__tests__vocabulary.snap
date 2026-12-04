@@ -45,6 +45,7 @@ Case
   telemetry_recorded
   telemetry_export
   automation_library
+  mcp_key_change
 Op
   profile_page
   hover_card
@@ -309,6 +310,7 @@ Screen
   automation_editor
   recorded_view
   settings_telemetry
+  mcp_connect
 FlowEvent
   loaded
   chose
@@ -412,6 +414,9 @@ AppAction
   dismiss_export_offer
   automation_delete
   automation_rename
+  open_mcp_connect
+  new_mcp_key
+  revoke_mcp_key
 EventKind
   started
   ended

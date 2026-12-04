@@ -115,7 +115,7 @@ workspace of its own with its own `Cargo.lock`, links `snob-engine` and `snob-co
   `content::{Likers, Post, Posts, Profile, ProfilePage}`,
   `history::{Changes, Scans, Snapshots}`, `jobs::{JobCancel, JobList, JobShow}`,
   `lists::{DryRun, List, Scan, StoredList, StoredScan}`,
-  `mcp::{ClientConfig, Key, Settings}`,
+  `mcp::{ClientConfig, Key, KeyChange, Settings}`,
   `media::{DownloadHighlights, DownloadPost, DownloadStories, Fetch, Highlights, Pfp, Stories}`,
   `telemetry::{Export, Recorded, Settings}`, `writes::{Card, Follow, Like}`.
   <!-- end of api::entries() -->

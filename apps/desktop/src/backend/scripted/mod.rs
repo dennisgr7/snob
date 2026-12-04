@@ -95,6 +95,10 @@ pub enum Asked {
     ChangeMcp(super::McpChange),
     McpClientConfig(super::McpClient),
     McpKey,
+    NewMcpKey {
+        replace: bool,
+    },
+    RevokeMcpKey,
     Telemetry,
     TurnTelemetry(bool),
     ForgetRecorded,

@@ -89,7 +89,17 @@ fn describe(told: &McpSettings) -> String {
         ("Listens at (--listen):", or_none(&told.listen)),
         ("Public address:", or_none(&told.public_url)),
         ("Clients reach it at:", or_none(&told.address)),
+        (
+            "Something answers there now:",
+            match told.listening {
+                Some(true) => "yes",
+                Some(false) => "no",
+                None => "-",
+            }
+            .to_string(),
+        ),
         ("Key:", key),
+        ("MCP revisions answered:", told.revisions.join(", ")),
     ]
     .iter()
     .map(|(label, value)| format!("{label:<34}{value}"))

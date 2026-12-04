@@ -26,7 +26,7 @@ use snob_engine::local::storage::Kind;
 
 use super::home;
 use crate::backend::Telemetry;
-use crate::backend::{AccountStorage, McpChange, McpClient, McpSettings, Storage};
+use crate::backend::{AccountStorage, ChatYes, McpChange, McpClient, McpSettings, Storage};
 use crate::state::prefs::ThemeChoice;
 use crate::state::settings::{self as listed, Row, Section};
 use crate::state::storage;
@@ -37,7 +37,7 @@ use crate::ui::frame::clock;
 use crate::ui::look::{Look, color, color_at, sp};
 use crate::ui::parts::{self, Kind as ButtonKind, icon};
 use crate::ui::scroll;
-use crate::ui::shell::{Done, McpSaid, Phase, SettingsPage, Shell, TelemetrySaid};
+use crate::ui::shell::{Done, KeyAsk, McpSaid, Phase, SettingsPage, Shell, TelemetrySaid};
 use crate::ui::turns::{Shift, Thumb};
 use snob_core::doc::mcp::KeyHeld;
 use snob_core::doc::telemetry::OffBy;
@@ -274,22 +274,35 @@ fn words(row: Row, storage: Option<&Storage>, look: &Look) -> String {
                 ])
             )
         }
+        Row::McpServer => all(&[
+            "settings-mcp-server",
+            "settings-mcp-stdio",
+            "settings-mcp-http",
+            "settings-mcp-copy-address",
+            "settings-mcp-keywords",
+        ]),
         Row::McpPermissions => all(&[
             "settings-mcp-permissions",
             "settings-mcp-permissions-note",
             "settings-mcp-follows",
             "settings-mcp-likes",
             "settings-mcp-writes-a-day",
+            "settings-mcp-chat",
+            "settings-mcp-accounts",
+            "settings-mcp-card",
             "settings-mcp-keywords",
         ]),
         Row::McpAdvanced => all(&[
             "settings-mcp-advanced",
             "settings-mcp-advanced-note",
             "settings-mcp-downloads-label",
-            "settings-mcp-address-label",
-            "settings-mcp-copy-address",
+            "settings-mcp-downloads-choose",
+            "settings-mcp-listen-label",
+            "settings-mcp-public-label",
             "settings-mcp-key",
             "settings-mcp-copy-key",
+            "settings-mcp-new-key",
+            "settings-mcp-revoke-key",
             "settings-mcp-keywords",
         ]),
         Row::DiagnosticsLevel => all(&[
@@ -321,7 +334,8 @@ fn words(row: Row, storage: Option<&Storage>, look: &Look) -> String {
                 all(&[
                     "settings-mcp-clients",
                     "settings-mcp-clients-note",
-                    "mcp-tile-other",
+                    "mcp-tile-claude-desktop",
+                    "mcp-tile-claude-code",
                     "settings-mcp-keywords",
                 ]),
                 all(&names)
@@ -333,8 +347,10 @@ fn words(row: Row, storage: Option<&Storage>, look: &Look) -> String {
 /// What a client's tile does when pressed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Connect {
-    /// Copies what this client adds to its configuration.
+    /// Shows how to add snob to this client, and what, to copy.
     Config(McpClient),
+    /// Claude: its desktop app or Claude Code, as chosen in what is shown.
+    Claude,
     /// A client that reaches only a public https address, as a connector:
     /// copies the address, or says how to serve one.
     Remote,
@@ -343,68 +359,66 @@ pub(crate) enum Connect {
     Other,
 }
 
-/// A client's tile: its id, which is also its name's message, its logo or
-/// the letters drawn in its place, and what a press does.
+/// A client's tile: its id, which is also its name's message, its logo,
+/// and what a press does.
 pub(crate) struct Tile {
     pub id: &'static str,
-    logo: Option<&'static str>,
-    letters: &'static str,
+    logo: &'static str,
     pub connect: Connect,
 }
 
-/// The clients, as tiles, in the order they are shown. **ChatGPT is
-/// Codex's configuration**, which its desktop app reads; Grok and Muse
-/// take a public address alone.
-pub(crate) const TILES: [Tile; 8] = [
+/// The clients, as tiles, in the order they are shown, any other last.
+/// **ChatGPT is Codex's configuration**, which its desktop app reads; Grok
+/// and Muse take a public address alone.
+pub(crate) const TILES: [Tile; 7] = [
     Tile {
         id: "mcp-tile-claude",
-        logo: Some(assets::CLIENT_CLAUDE),
-        letters: "C",
-        connect: Connect::Config(McpClient::ClaudeDesktop),
-    },
-    Tile {
-        id: "mcp-tile-claude-code",
-        logo: Some(assets::CLIENT_CLAUDE),
-        letters: "CC",
-        connect: Connect::Config(McpClient::ClaudeCode),
+        logo: assets::CLIENT_CLAUDE,
+        connect: Connect::Claude,
     },
     Tile {
         id: "mcp-tile-chatgpt",
-        logo: Some(assets::CLIENT_OPENAI),
-        letters: "G",
+        logo: assets::CLIENT_OPENAI,
         connect: Connect::Config(McpClient::Codex),
     },
     Tile {
         id: "mcp-tile-antigravity",
-        logo: None,
-        letters: "A",
+        logo: assets::CLIENT_ANTIGRAVITY,
         connect: Connect::Config(McpClient::Agy),
     },
     Tile {
         id: "mcp-tile-cursor",
-        logo: Some(assets::CLIENT_CURSOR),
-        letters: "Cu",
+        logo: assets::CLIENT_CURSOR,
         connect: Connect::Config(McpClient::Cursor),
     },
     Tile {
-        id: "mcp-tile-vscode",
-        logo: None,
-        letters: "VS",
-        connect: Connect::Config(McpClient::Vscode),
-    },
-    Tile {
         id: "mcp-tile-grok",
-        logo: None,
-        letters: "G",
+        logo: assets::CLIENT_GROK,
         connect: Connect::Remote,
     },
     Tile {
         id: "mcp-tile-muse",
-        logo: Some(assets::CLIENT_META),
-        letters: "M",
+        logo: assets::CLIENT_META,
         connect: Connect::Remote,
     },
+    Tile {
+        id: "mcp-tile-other",
+        logo: assets::MORE,
+        connect: Connect::Other,
+    },
 ];
+
+/// The steps of adding snob to `client`, by their message.
+fn steps(client: McpClient, tile: &str) -> &'static str {
+    match (client, tile) {
+        (_, "mcp-tile-other") => "settings-mcp-steps-other",
+        (McpClient::ClaudeCode, _) => "settings-mcp-steps-claude-code",
+        (McpClient::Codex, _) => "settings-mcp-steps-codex",
+        (McpClient::Agy, _) => "settings-mcp-steps-agy",
+        (McpClient::Cursor, _) => "settings-mcp-steps-cursor",
+        (McpClient::ClaudeDesktop | McpClient::Vscode, _) => "settings-mcp-steps-claude-desktop",
+    }
+}
 
 /// A client's tile: its logo over its name, a press doing what
 /// [`Tile::connect`] says.
@@ -420,14 +434,7 @@ fn tile(tile: &Tile, page: Entity<SettingsPage>, look: &Look) -> Button {
         .justify_center()
         .rounded(px(10.))
         .bg(color(palette.frame))
-        .text_color(color(palette.text));
-    let mark = match tile.logo {
-        Some(logo) => mark.child(icon(logo, 22.).text_color(color(palette.text))),
-        None => mark
-            .text_size(sp(15.))
-            .font_weight(FontWeight::SEMIBOLD)
-            .child(tile.letters),
-    };
+        .child(icon(tile.logo, 22.).text_color(color(palette.text)));
     parts::plain_button(
         SharedString::from(format!("settings-{id}")),
         name.clone(),
@@ -445,8 +452,8 @@ fn tile(tile: &Tile, page: Entity<SettingsPage>, look: &Look) -> Button {
     .text_size(sp(13.))
     .child(mark)
     .child(name)
-    .on_click(move |_, _, cx| {
-        page.update(cx, |page, cx| page.connect(id, connect, cx));
+    .on_click(move |_, window, cx| {
+        page.update(cx, |page, cx| page.connect(id, connect, window, cx));
     })
 }
 
@@ -504,10 +511,7 @@ fn key_words(mcp: &McpSettings, look: &Look) -> String {
 /// What the agents' section says of what was done there.
 pub(crate) fn mcp_said_words(said: &McpSaid, look: &Look) -> String {
     match said {
-        McpSaid::Copied(tile, whereto) => look.tr_with(
-            "settings-mcp-copied",
-            &[("client", &look.tr(tile)), ("whereto", whereto)],
-        ),
+        McpSaid::Copied(tile) => look.tr_with("settings-mcp-copied", &[("client", &look.tr(tile))]),
         McpSaid::Remote { tile, copied: true } => {
             look.tr_with("settings-mcp-remote-copied", &[("client", &look.tr(tile))])
         }
@@ -515,11 +519,93 @@ pub(crate) fn mcp_said_words(said: &McpSaid, look: &Look) -> String {
             tile,
             copied: false,
         } => look.tr_with("settings-mcp-remote-needed", &[("client", &look.tr(tile))]),
-        McpSaid::NotMade => look.tr("settings-mcp-not-made"),
         McpSaid::AddressCopied => look.tr("settings-mcp-address-copied"),
         McpSaid::KeyCopied => look.tr("settings-mcp-key-copied"),
+        McpSaid::KeyMade => look.tr("settings-mcp-key-made"),
+        McpSaid::KeyRevoked => look.tr("settings-mcp-key-revoked"),
+        McpSaid::KeyNotChanged => look.tr("settings-mcp-key-not-changed"),
         McpSaid::Refused => look.tr("settings-mcp-refused"),
+        McpSaid::NotKept(why) => look.tr(why),
     }
+}
+
+/// How the server is reached over HTTP, in words: where it is served, and
+/// whether something answers there now.
+fn http_words(mcp: &McpSettings, look: &Look) -> String {
+    match (mcp.listen.as_deref(), mcp.listening) {
+        (None, _) => look.tr("settings-mcp-http-none"),
+        (Some("socket"), _) => look.tr("settings-mcp-http-socket"),
+        (Some(address), Some(true)) => {
+            look.tr_with("settings-mcp-http-answering", &[("address", address)])
+        }
+        (Some(address), _) => look.tr_with("settings-mcp-http-silent", &[("address", address)]),
+    }
+}
+
+/// Which yes typed in the chat is taken: each option's id, its message,
+/// and the setting it keeps.
+const CHAT_YES: [(&str, Option<ChatYes>); 4] = [
+    ("settings-mcp-chat-default", None),
+    ("settings-mcp-chat-none", Some(ChatYes::None)),
+    ("settings-mcp-chat-lists", Some(ChatYes::Lists)),
+    ("settings-mcp-chat-all", Some(ChatYes::All)),
+];
+
+/// A line of the advanced part with a field: what is kept, what to type,
+/// and buttons to keep it or remove what is.
+fn address_field(
+    id: &'static str,
+    note: String,
+    input: &Entity<gpui_kit::component::input::InputState>,
+    kept: bool,
+    public: bool,
+    page: &Entity<SettingsPage>,
+    look: &Look,
+) -> Div {
+    let (save, remove) = (page.clone(), page.clone());
+    sub_line(
+        &format!("{id}-label"),
+        look.tr(&format!("{id}-label")),
+        Some(note),
+        look,
+    )
+    .child(
+        div()
+            .w_full()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap(sp(8.))
+            .child(
+                div().flex_1().min_w(sp(200.)).child(
+                    Input::new(input)
+                        .id(SharedString::from(format!("{id}-input")))
+                        .aria_label(look.tr(&format!("{id}-label"))),
+                ),
+            )
+            .child(
+                parts::small_button(
+                    SharedString::from(format!("{id}-save")),
+                    look.tr("settings-mcp-save"),
+                    true,
+                    look,
+                )
+                .on_click(move |_, window, cx| {
+                    save.update(cx, |page, cx| page.keep_address(public, window, cx));
+                }),
+            )
+            .child(
+                parts::small_button(
+                    SharedString::from(format!("{id}-remove")),
+                    look.tr("settings-mcp-remove"),
+                    kept,
+                    look,
+                )
+                .on_click(move |_, _, cx| {
+                    remove.update(cx, |page, cx| page.remove_address(public, cx));
+                }),
+            ),
+    )
 }
 
 /// The agents' section while its settings are read, or once they could
@@ -1356,17 +1442,68 @@ fn row(
             )
             .into_any_element()
         }
+        Row::McpServer => {
+            let Some(mcp) = mcp else {
+                return mcp_unread(mcp_reading, first, look);
+            };
+            let page_address = page_entity.clone();
+            let note = look.tr_with(
+                "settings-mcp-server-note",
+                &[
+                    ("version", &mcp.version),
+                    ("oldest", mcp.revisions.first().map_or("", String::as_str)),
+                    ("newest", mcp.revisions.last().map_or("", String::as_str)),
+                ],
+            );
+            let http = if mcp_said == Some(McpSaid::AddressCopied) {
+                look.tr("settings-mcp-address-copied")
+            } else {
+                http_words(mcp, look)
+            };
+            div()
+                .flex()
+                .flex_col()
+                .child(line(
+                    "settings-mcp-server-label",
+                    look.tr("settings-mcp-server"),
+                    Some(note),
+                    first,
+                    look,
+                ))
+                .child(sub_line(
+                    "settings-mcp-stdio-label",
+                    look.tr("settings-mcp-stdio"),
+                    Some(look.tr("settings-mcp-stdio-note")),
+                    look,
+                ))
+                .child(
+                    sub_line(
+                        "settings-mcp-http-label",
+                        look.tr("settings-mcp-http"),
+                        Some(http),
+                        look,
+                    )
+                    .child(
+                        parts::small_button(
+                            "settings-mcp-copy-address",
+                            look.tr("settings-mcp-copy-address"),
+                            mcp.address.is_some(),
+                            look,
+                        )
+                        .on_click(move |_, _, cx| {
+                            page_address.update(cx, |page, cx| page.copy_the_address(cx));
+                        }),
+                    ),
+                )
+                .into_any_element()
+        }
         Row::McpClients => {
             let note = match &mcp_said {
-                Some(
-                    said @ (McpSaid::Copied(..)
-                    | McpSaid::Remote { .. }
-                    | McpSaid::NotMade
-                    | McpSaid::Refused),
-                ) => mcp_said_words(said, look),
+                Some(said @ (McpSaid::Copied(..) | McpSaid::Remote { .. } | McpSaid::Refused)) => {
+                    mcp_said_words(said, look)
+                }
                 _ => look.tr("settings-mcp-clients-note"),
             };
-            let page_other = page_entity.clone();
             div()
                 .flex()
                 .flex_col()
@@ -1385,30 +1522,12 @@ fn row(
                         .px(sp(18.))
                         .pb(sp(14.))
                         .flex()
-                        .flex_col()
+                        .flex_wrap()
                         .gap(sp(10.))
-                        .child(
-                            div().flex().flex_wrap().gap(sp(10.)).children(
-                                TILES
-                                    .iter()
-                                    .map(|each| tile(each, page_entity.clone(), look)),
-                            ),
-                        )
-                        .child(
-                            parts::plain_button(
-                                "settings-mcp-tile-other",
-                                look.tr("mcp-tile-other"),
-                                ButtonKind::Secondary,
-                                true,
-                                look,
-                            )
-                            .w_full()
-                            .child(look.tr("mcp-tile-other"))
-                            .on_click(move |_, _, cx| {
-                                page_other.update(cx, |page, cx| {
-                                    page.connect("mcp-tile-other", Connect::Other, cx);
-                                });
-                            }),
+                        .children(
+                            TILES
+                                .iter()
+                                .map(|each| tile(each, page_entity.clone(), look)),
                         ),
                 )
                 .into_any_element()
@@ -1539,6 +1658,66 @@ fn row(
                                 ),
                             )
                         })
+                        .child(
+                            sub_line(
+                                "settings-mcp-chat-label",
+                                look.tr("settings-mcp-chat"),
+                                Some(look.tr("settings-mcp-chat-note")),
+                                look,
+                            )
+                            .child(
+                                parts::segmented(
+                                    "settings-mcp-chat",
+                                    look.tr("settings-mcp-chat"),
+                                    look,
+                                )
+                                .children(CHAT_YES.iter().map(
+                                    |(id, yes)| {
+                                        let (id, yes) = (*id, *yes);
+                                        let page = page_entity.clone();
+                                        parts::segment(
+                                            id,
+                                            look.tr(id),
+                                            mcp.confirm_in_chat == yes,
+                                            look,
+                                        )
+                                        .on_click(
+                                            move |_, _, cx| {
+                                                page.update(cx, |page, cx| {
+                                                    page.change_mcp(
+                                                        McpChange {
+                                                            confirm_in_chat: Some(yes),
+                                                            ..McpChange::default()
+                                                        },
+                                                        cx,
+                                                    );
+                                                });
+                                            },
+                                        )
+                                    },
+                                )),
+                            ),
+                        )
+                        .child(write_switch(
+                            "settings-mcp-accounts",
+                            mcp.any_account,
+                            McpChange {
+                                any_account: Some(!mcp.any_account),
+                                ..McpChange::default()
+                            },
+                            page_entity.clone(),
+                            look,
+                        ))
+                        .child(write_switch(
+                            "settings-mcp-card",
+                            mcp.card,
+                            McpChange {
+                                card: Some(!mcp.card),
+                                ..McpChange::default()
+                            },
+                            page_entity.clone(),
+                            look,
+                        ))
                 })
                 .into_any_element()
         }
@@ -1546,24 +1725,55 @@ fn row(
             let Some(mcp) = mcp else {
                 return mcp_unread(mcp_reading, first, look);
             };
-            let open = page_entity.read(cx).mcp_advanced_open;
+            let (open, listen_input, public_input) = {
+                let page = page_entity.read(cx);
+                (
+                    page.mcp_advanced_open,
+                    page.listen_input.clone(),
+                    page.public_input.clone(),
+                )
+            };
             let page_fold = page_entity.clone();
-            let page_address = page_entity.clone();
-            let page_key = page_entity.clone();
-            let downloads = match &mcp.downloads_dir {
+            let (page_choose, page_default) = (page_entity.clone(), page_entity.clone());
+            let (page_copy, page_new, page_revoke) = (
+                page_entity.clone(),
+                page_entity.clone(),
+                page_entity.clone(),
+            );
+            let refused = |id: &str| match &mcp_said {
+                Some(McpSaid::NotKept(why)) if *why == id => Some(look.tr(why)),
+                _ => None,
+            };
+            let downloads = refused("settings-mcp-downloads-refused").unwrap_or_else(|| match &mcp
+                .downloads_dir
+            {
                 Some(dir) => look.tr_with("settings-mcp-downloads", &[("dir", dir)]),
                 None => look.tr("settings-mcp-no-downloads"),
+            });
+            let listen =
+                refused("settings-mcp-listen-refused").unwrap_or_else(|| match &mcp.listen {
+                    Some(address) => look.tr_with("settings-mcp-listen", &[("address", address)]),
+                    None => look.tr("settings-mcp-listen-none"),
+                });
+            let public =
+                refused("settings-mcp-public-refused").unwrap_or_else(|| match &mcp.public_url {
+                    Some(address) => look.tr_with("settings-mcp-public", &[("address", address)]),
+                    None => look.tr("settings-mcp-public-none"),
+                });
+            let key = match &mcp_said {
+                Some(
+                    said @ (McpSaid::KeyCopied
+                    | McpSaid::KeyMade
+                    | McpSaid::KeyRevoked
+                    | McpSaid::KeyNotChanged),
+                ) => mcp_said_words(said, look),
+                _ => key_words(mcp, look),
             };
-            let address = match (&mcp.address, &mcp_said) {
-                (Some(_), Some(McpSaid::AddressCopied)) => look.tr("settings-mcp-address-copied"),
-                (Some(address), _) => look.tr_with("settings-mcp-address", &[("address", address)]),
-                (None, _) => look.tr("settings-mcp-no-address"),
-            };
-            let key = if mcp_said == Some(McpSaid::KeyCopied) {
-                look.tr("settings-mcp-key-copied")
-            } else {
-                key_words(mcp, look)
-            };
+            // A key set where snob starts is the environment's: copied
+            // here, never changed.
+            let in_keyring = mcp.key.held == KeyHeld::Keyring;
+            let kept = mcp.key.fingerprint.is_some();
+            let changeable = !matches!(mcp.key.held, KeyHeld::Environment | KeyHeld::Unreadable);
             div()
                 .flex()
                 .flex_col()
@@ -1585,31 +1795,74 @@ fn row(
                 )
                 .when(open, |group| {
                     group
-                        .child(sub_line(
-                            "settings-mcp-downloads-label",
-                            look.tr("settings-mcp-downloads-label"),
-                            Some(downloads),
-                            look,
-                        ))
                         .child(
                             sub_line(
-                                "settings-mcp-address-label",
-                                look.tr("settings-mcp-address-label"),
-                                Some(address),
+                                "settings-mcp-downloads-label",
+                                look.tr("settings-mcp-downloads-label"),
+                                Some(downloads),
                                 look,
                             )
                             .child(
-                                parts::small_button(
-                                    "settings-mcp-copy-address",
-                                    look.tr("settings-mcp-copy-address"),
-                                    mcp.address.is_some(),
-                                    look,
-                                )
-                                .on_click(move |_, _, cx| {
-                                    page_address.update(cx, |page, cx| page.copy_the_address(cx));
-                                }),
+                                div()
+                                    .flex()
+                                    .flex_wrap()
+                                    .gap(sp(8.))
+                                    .child(
+                                        parts::small_button(
+                                            "settings-mcp-downloads-choose",
+                                            look.tr("settings-mcp-downloads-choose"),
+                                            true,
+                                            look,
+                                        )
+                                        .on_click(
+                                            move |_, window, cx| {
+                                                page_choose.update(cx, |page, cx| {
+                                                    page.choose_downloads(window, cx);
+                                                });
+                                            },
+                                        ),
+                                    )
+                                    .child(
+                                        parts::small_button(
+                                            "settings-mcp-downloads-default",
+                                            look.tr("settings-mcp-downloads-default"),
+                                            true,
+                                            look,
+                                        )
+                                        .on_click(
+                                            move |_, _, cx| {
+                                                page_default.update(cx, |page, cx| {
+                                                    page.change_mcp(
+                                                        McpChange {
+                                                            downloads_dir: Some(None),
+                                                            ..McpChange::default()
+                                                        },
+                                                        cx,
+                                                    );
+                                                });
+                                            },
+                                        ),
+                                    ),
                             ),
                         )
+                        .child(address_field(
+                            "settings-mcp-listen",
+                            listen,
+                            &listen_input,
+                            mcp.listen.is_some(),
+                            false,
+                            page_entity,
+                            look,
+                        ))
+                        .child(address_field(
+                            "settings-mcp-public",
+                            public,
+                            &public_input,
+                            mcp.public_url.is_some(),
+                            true,
+                            page_entity,
+                            look,
+                        ))
                         .child(
                             sub_line(
                                 "settings-mcp-key-label",
@@ -1618,15 +1871,68 @@ fn row(
                                 look,
                             )
                             .child(
-                                parts::small_button(
-                                    "settings-mcp-copy-key",
-                                    look.tr("settings-mcp-copy-key"),
-                                    mcp.key.fingerprint.is_some(),
-                                    look,
-                                )
-                                .on_click(move |_, _, cx| {
-                                    page_key.update(cx, |page, cx| page.copy_the_key(cx));
-                                }),
+                                div()
+                                    .flex()
+                                    .flex_wrap()
+                                    .gap(sp(8.))
+                                    .child(
+                                        parts::small_button(
+                                            "settings-mcp-copy-key",
+                                            look.tr("settings-mcp-copy-key"),
+                                            kept,
+                                            look,
+                                        )
+                                        .on_click(
+                                            move |_, _, cx| {
+                                                page_copy
+                                                    .update(cx, |page, cx| page.copy_the_key(cx));
+                                            },
+                                        ),
+                                    )
+                                    .when(changeable, |buttons| {
+                                        let (id, label) = if kept {
+                                            ("settings-mcp-change-key", "settings-mcp-change-key")
+                                        } else {
+                                            ("settings-mcp-new-key", "settings-mcp-new-key")
+                                        };
+                                        buttons.child(
+                                            parts::small_button(id, look.tr(label), true, look)
+                                                .on_click(move |_, window, cx| {
+                                                    page_new.update(cx, |page, cx| {
+                                                        if kept {
+                                                            page.ask_about_the_key(
+                                                                KeyAsk::Change,
+                                                                window,
+                                                                cx,
+                                                            );
+                                                        } else {
+                                                            page.new_key(cx);
+                                                        }
+                                                    });
+                                                }),
+                                        )
+                                    })
+                                    .when(in_keyring, |buttons| {
+                                        buttons.child(
+                                            parts::small_button(
+                                                "settings-mcp-revoke-key",
+                                                look.tr("settings-mcp-revoke-key"),
+                                                true,
+                                                look,
+                                            )
+                                            .on_click(
+                                                move |_, window, cx| {
+                                                    page_revoke.update(cx, |page, cx| {
+                                                        page.ask_about_the_key(
+                                                            KeyAsk::Revoke,
+                                                            window,
+                                                            cx,
+                                                        );
+                                                    });
+                                                },
+                                            ),
+                                        )
+                                    }),
                             ),
                         )
                 })
@@ -2136,6 +2442,283 @@ pub fn recorded_view(shell: &Shell, look: &Look, window: &Window, cx: &App) -> O
             .child(arrival.lands(dialog))
             .into_any_element(),
     )
+}
+
+/// A dialog's heading.
+fn dialog_title(id: &'static str, title: String, look: &Look) -> impl IntoElement {
+    div()
+        .id(id)
+        .test_support()
+        .role(Role::Heading)
+        .aria_level(2)
+        .aria_label(title.clone())
+        .font_weight(FontWeight::BOLD)
+        .text_size(sp(18.))
+        .line_height(sp(26.))
+        .text_color(color(look.palette.text))
+        .child(title)
+}
+
+/// `dialog` over the window, behind a veil, arriving as the others do.
+fn over_the_window(
+    id: &'static str,
+    dialog: impl IntoElement + gpui_kit::Styled,
+    look: &Look,
+    window: &Window,
+) -> AnyElement {
+    let arrival = crate::ui::arrive::dialog(id, look, window);
+    div()
+        .id(SharedString::from(format!("{id}-backdrop")))
+        .absolute()
+        .inset_0()
+        .occlude()
+        .flex()
+        .items_center()
+        .justify_center()
+        .p(px(frame::SIDE * 2.))
+        .bg(arrival.veil(id, &look.palette, window))
+        .child(arrival.lands(dialog))
+        .into_any_element()
+}
+
+/// How to connect the client of a tile pressed, over the settings: for
+/// Claude, which of its apps; the steps, in the app's language; what to
+/// add, as it is copied; and a button that copies it.
+pub fn connect_view(shell: &Shell, look: &Look, window: &Window, cx: &App) -> Option<AnyElement> {
+    let palette = look.palette;
+    let page_entity = shell.settings.as_ref()?;
+    let shown = page_entity.read(cx).connecting.as_ref()?;
+    let client_name = look.tr(match shown.client {
+        McpClient::ClaudeCode => "mcp-tile-claude-code",
+        McpClient::ClaudeDesktop if shown.tile == "mcp-tile-claude" => "mcp-tile-claude-desktop",
+        _ => shown.tile,
+    });
+    let title = look.tr_with(
+        "settings-mcp-connect-title",
+        &[("client", &look.tr(shown.tile))],
+    );
+    let steps_said = look.tr(steps(shown.client, shown.tile));
+    let text = shown.text().map(str::to_string);
+    let note = match &shown.config {
+        None => look.tr("settings-mcp-connect-reading"),
+        Some(None) => look.tr("settings-mcp-not-made"),
+        Some(Some(_)) => steps_said,
+    };
+    let (trap, close): (FocusHandle, FocusHandle) = (shown.focus.clone(), shown.close.clone());
+    let copied = shown.copied;
+    let (page_copy, page_close) = (page_entity.clone(), page_entity.clone());
+    let which = (shown.tile == "mcp-tile-claude").then(|| {
+        let label = look.tr("settings-mcp-connect-which");
+        parts::segmented("settings-mcp-connect-which", label, look).children(
+            [
+                (McpClient::ClaudeDesktop, "mcp-tile-claude-desktop"),
+                (McpClient::ClaudeCode, "mcp-tile-claude-code"),
+            ]
+            .map(|(client, id)| {
+                let page = page_entity.clone();
+                parts::segment(
+                    SharedString::from(format!("settings-mcp-connect-{}", client.as_str())),
+                    look.tr(id),
+                    shown.client == client,
+                    look,
+                )
+                .on_click(move |_, _, cx| {
+                    page.update(cx, |page, cx| page.connect_as(client, cx));
+                })
+            }),
+        )
+    });
+    let code = text.clone().map(|text| {
+        div()
+            .id("settings-mcp-connect-code")
+            .test_support()
+            .role(Role::Group)
+            .aria_label(format!("{}: {text}", look.tr("settings-mcp-connect-code")))
+            .w_full()
+            .max_h(sp(240.))
+            .overflow_y_scroll()
+            .p(sp(12.))
+            .rounded(px(shape::CONTROL_RADIUS))
+            .border_1()
+            .border_color(color(palette.line))
+            .bg(color(palette.frame))
+            .font_family(crate::theme::fonts::MONO)
+            .text_size(sp(12.))
+            .line_height(sp(18.))
+            .text_color(color(palette.text))
+            .child(text)
+    });
+    let dialog = div()
+        .id("settings-mcp-connect")
+        .test_support()
+        .role(Role::Dialog)
+        .aria_label(title.clone())
+        .aria_description(format!("{client_name}. {note}"))
+        .occlude()
+        .w(sp(560.))
+        .max_w_full()
+        .max_h(relative(0.85))
+        .flex()
+        .flex_col()
+        .gap(sp(14.))
+        .p(sp(24.))
+        .bg(color(palette.panel))
+        .border_1()
+        .border_color(color(palette.control_line))
+        .rounded(px(shape::CARD_RADIUS))
+        .shadow_lg()
+        .child(
+            div()
+                .flex_1()
+                .min_h_0()
+                .flex()
+                .flex_col()
+                .gap(sp(14.))
+                .child(dialog_title("settings-mcp-connect-title", title, look))
+                .children(which)
+                .child(
+                    div()
+                        .text_size(sp(14.))
+                        .line_height(sp(21.))
+                        .text_color(color(palette.secondary))
+                        .child(said("settings-mcp-connect-steps".into(), note)),
+                )
+                .children(code)
+                .child(
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .justify_end()
+                        .gap(sp(10.))
+                        .pt(sp(6.))
+                        .child(
+                            parts::button(
+                                "settings-mcp-connect-close",
+                                look.tr("settings-mcp-connect-close"),
+                                ButtonKind::Secondary,
+                                true,
+                                look,
+                            )
+                            .track_focus(&close)
+                            .on_click(move |_, window, cx| {
+                                page_close.update(cx, |page, cx| page.close_connect(window, cx));
+                            }),
+                        )
+                        .child(
+                            parts::button(
+                                "settings-mcp-connect-copy",
+                                look.tr(if copied {
+                                    "settings-mcp-connect-copied"
+                                } else {
+                                    "settings-mcp-connect-copy"
+                                }),
+                                ButtonKind::Primary,
+                                text.is_some(),
+                                look,
+                            )
+                            .on_click(move |_, _, cx| {
+                                page_copy.update(cx, |page, cx| page.copy_the_config(cx));
+                            }),
+                        ),
+                )
+                .focus_trap("settings-mcp-connect-answers", &trap),
+        );
+    Some(over_the_window(
+        "settings-mcp-connect",
+        dialog,
+        look,
+        window,
+    ))
+}
+
+/// The question changing or revoking the key asks first: focus kept inside
+/// it, starting on the answer that changes nothing.
+pub fn key_question(shell: &Shell, look: &Look, window: &Window, cx: &App) -> Option<AnyElement> {
+    let palette = look.palette;
+    let page_entity = shell.settings.as_ref()?;
+    let asked = page_entity.read(cx).key_question.as_ref()?;
+    let (title, body, confirm) = match asked.ask {
+        KeyAsk::Change => (
+            "mcp-key-change-title",
+            "mcp-key-change-body",
+            "mcp-key-change-confirm",
+        ),
+        KeyAsk::Revoke => (
+            "mcp-key-revoke-title",
+            "mcp-key-revoke-body",
+            "mcp-key-revoke-confirm",
+        ),
+    };
+    let (title, body) = (look.tr(title), look.tr(body));
+    let (trap, cancel): (FocusHandle, FocusHandle) = (asked.focus.clone(), asked.cancel.clone());
+    let (page_cancel, page_confirm) = (page_entity.clone(), page_entity.clone());
+    let dialog = div()
+        .id("mcp-key-question")
+        .test_support()
+        .role(Role::AlertDialog)
+        .aria_label(title.clone())
+        .aria_description(body.clone())
+        .occlude()
+        .w(sp(460.))
+        .max_w_full()
+        .flex()
+        .flex_col()
+        .gap(sp(14.))
+        .p(sp(24.))
+        .bg(color(palette.panel))
+        .border_1()
+        .border_color(color(palette.control_line))
+        .rounded(px(shape::CARD_RADIUS))
+        .shadow_lg()
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .gap(sp(14.))
+                .child(dialog_title("mcp-key-question-title", title, look))
+                .child(
+                    div()
+                        .text_size(sp(14.))
+                        .line_height(sp(21.))
+                        .text_color(color(palette.secondary))
+                        .child(said("mcp-key-question-body".into(), body)),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .justify_end()
+                        .gap(sp(10.))
+                        .pt(sp(6.))
+                        .child(
+                            parts::button(
+                                "mcp-key-cancel",
+                                look.tr("cancel"),
+                                ButtonKind::Secondary,
+                                true,
+                                look,
+                            )
+                            .track_focus(&cancel)
+                            .on_click(move |_, window, cx| {
+                                page_cancel.update(cx, |page, cx| page.keep_the_key(window, cx));
+                            }),
+                        )
+                        .child(
+                            parts::button(
+                                "mcp-key-confirm",
+                                look.tr(confirm),
+                                ButtonKind::Primary,
+                                true,
+                                look,
+                            )
+                            .on_click(move |_, window, cx| {
+                                page_confirm.update(cx, |page, cx| page.change_the_key(window, cx));
+                            }),
+                        ),
+                )
+                .focus_trap("mcp-key-answers", &trap),
+        );
+    Some(over_the_window("mcp-key-question", dialog, look, window))
 }
 
 /// How far the outline of the sections has come in, now: in while the

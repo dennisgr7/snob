@@ -61,6 +61,9 @@ impl McpBackend for Scripted {
                 whereto: "Add it where the client keeps its servers.".into(),
                 warnings: Vec::new(),
                 advice: Vec::new(),
+                command: (client == McpClient::ClaudeCode).then(|| {
+                    "claude mcp add --transport stdio --scope user snob -- snob mcp".into()
+                }),
             })
         })
     }
@@ -70,6 +73,26 @@ impl McpBackend for Scripted {
             state
                 .mcp_key
                 .then(|| Secret::new("snob_mcp_N2u3l9q0aYyK0w7mQxk1vR4cT8bZp5sJdE6fGhIoUjA"))
+        })
+    }
+
+    fn new_mcp_key(&self, replace: bool) -> Answer<Result<Secret, NotKept>> {
+        self.answer(Asked::NewMcpKey { replace }, move |state| {
+            // Refused as the engine refuses it: one is kept already.
+            if state.mcp_key && !replace {
+                return Err(NotKept);
+            }
+            state.mcp_key = true;
+            Ok(Secret::new(
+                "snob_mcp_M1t2k8p9ZxXj9v6lPwj0uQ3bS7aYo4rIcD5eFgHnTiz",
+            ))
+        })
+    }
+
+    fn revoke_mcp_key(&self) -> Answer<Result<(), NotKept>> {
+        self.answer(Asked::RevokeMcpKey, |state| {
+            state.mcp_key = false;
+            Ok(())
         })
     }
 }

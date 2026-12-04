@@ -47,6 +47,21 @@ pub const MOST_WAIT_SECONDS: u64 = 50;
 /// The file the settings are kept in, in the configuration directory.
 const FILE: &str = "mcp.json";
 
+/// The MCP revisions `snob mcp` answers, oldest first: every one `rmcp`
+/// knows, since the server narrows none (`snob-mcp`'s tests hold the two
+/// together).
+pub const REVISIONS: [&str; 5] = [
+    "2024-11-05",
+    "2025-03-26",
+    "2025-06-18",
+    "2025-11-25",
+    "2026-07-28",
+];
+
+/// How long a look at the kept address waits for an answer: a server on
+/// this machine's loopback answers well within it.
+const LOOK_WITHIN: Duration = Duration::from_millis(300);
+
 /// Which writes a server offers, each kind on its own: follow and unfollow,
 /// and a reel's like with taking it back.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -296,7 +311,26 @@ pub fn settings_doc(stored: &Stored, key: KeyState) -> McpSettings {
         public_url: stored.public_url.clone(),
         address: address(stored),
         key,
+        version: env!("CARGO_PKG_VERSION").to_string(),
+        revisions: REVISIONS
+            .iter()
+            .map(|revision| (*revision).to_string())
+            .collect(),
+        listening: None,
     }
+}
+
+/// Whether something answers at `stored`'s loopback address now: a
+/// connection opened and closed, nothing sent. `None` when no address is
+/// kept, or a socket.
+pub async fn listening(stored: &Stored) -> Option<bool> {
+    let ListenAt::Address(at) = listen_at(stored.listen.as_deref()?).ok()? else {
+        return None;
+    };
+    Some(matches!(
+        tokio::time::timeout(LOOK_WITHIN, tokio::net::TcpStream::connect(at)).await,
+        Ok(Ok(_))
+    ))
 }
 
 /// The address a client reaches a server serving on `stored`'s address at:
@@ -654,6 +688,21 @@ mod tests {
         // A file kept before there were two reads as both.
         let old: Stored = serde_json::from_str(r#"{"allow_writes":true}"#).unwrap();
         assert_eq!(old.writes(), Writes::both(true));
+    }
+
+    /// A port something listens on is said to answer, one nothing listens
+    /// on is not, and with no address kept nothing is said.
+    #[tokio::test]
+    async fn the_kept_address_is_looked_at_on_this_machine_alone() {
+        assert_eq!(listening(&Stored::default()).await, None);
+        let open = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let kept = Stored {
+            listen: Some(open.local_addr().unwrap().to_string()),
+            ..Stored::default()
+        };
+        assert_eq!(listening(&kept).await, Some(true));
+        drop(open);
+        assert_eq!(listening(&kept).await, Some(false));
     }
 
     #[test]

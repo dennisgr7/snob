@@ -158,6 +158,12 @@ pub fn render(
     over.extend(super::screens::settings::recorded_view(
         shell, &look, window, cx,
     ));
+    over.extend(super::screens::settings::connect_view(
+        shell, &look, window, cx,
+    ));
+    over.extend(super::screens::settings::key_question(
+        shell, &look, window, cx,
+    ));
     over.extend(super::overlays::render(shell, &look, window, cx));
     over.extend(super::palette::render(shell, &look, window, cx));
     let lifting = super::arrive::lifting(&look, window);

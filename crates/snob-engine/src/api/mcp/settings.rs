@@ -1,6 +1,8 @@
 //! `mcp_settings`: the MCP server's settings as kept here, shown or changed.
 //! **A change is checked whole before anything is kept**, as each flag checks
 //! its value, and a server already running keeps what it started with.
+//! Whether one answers at the kept address is looked at on this machine's
+//! loopback alone, nothing sent.
 
 use serde::Serialize;
 use snob_core::doc::mcp::McpSettings;
@@ -48,6 +50,7 @@ impl UseCase for Settings {
             told.downloads_dir = told
                 .downloads_dir
                 .or_else(|| mcp_server::system_downloads(paths));
+            told.listening = mcp_server::listening(&kept).await;
             Ok(told)
         })
     }

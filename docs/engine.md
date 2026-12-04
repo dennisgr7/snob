@@ -272,7 +272,9 @@ Inside the engine:
   which wins wherever it is set. Clients read theirs from `SNOB_MCP_TOKEN`. Printed only
   to a terminal unless `--print`, otherwise named by a 12-digit fingerprint; the app
   copies it for the person (`api::mcp::Key`, the key beside its document, never in its
-  JSON). Neither variable reaches a child (`jobs::NEVER_INHERITED`).
+  JSON), and makes, replaces or revokes it in the keyring alone (`api::mcp::KeyChange`,
+  a key made handed over the same way, once). Neither variable reaches a child
+  (`jobs::NEVER_INHERITED`).
 - **The webhook's token and signing key** live in the keyring, never in `watch.toml`,
   and stay `Secret` until the request is made (`automation::monitor::webhook::Webhook`).
   **Each webhook of an app automation has its own** (`WebhookSecret`, entries

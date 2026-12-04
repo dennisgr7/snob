@@ -7,6 +7,7 @@ expression: "serde_json::to_string_pretty(&told).unwrap()"
     "Set SNOB_MCP_TOKEN to the key."
   ],
   "client": "codex",
+  "command": null,
   "remote": "https://snob.example.com/mcp",
   "snippet": "[mcp_servers.snob]\nurl = \"https://snob.example.com/mcp\"",
   "warnings": [

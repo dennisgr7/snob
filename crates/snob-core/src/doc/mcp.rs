@@ -131,6 +131,13 @@ pub struct McpSettings {
     pub allow_follows: bool,
     /// A reel's like and taking it back offered, each after a yes.
     pub allow_likes: bool,
+    /// The version of snob these settings are read by.
+    pub version: String,
+    /// The MCP revisions a server started now answers, oldest first.
+    pub revisions: Vec<String>,
+    /// Whether something answers at the loopback address kept, now; `null`
+    /// when none is kept or it is a socket.
+    pub listening: Option<bool>,
 }
 
 impl Document for McpSettings {
@@ -153,6 +160,9 @@ pub struct McpClientConfig {
     pub whereto: String,
     pub warnings: Vec<String>,
     pub advice: Vec<String>,
+    /// One command that adds the snippet, for a client that has one;
+    /// `null` otherwise.
+    pub command: Option<String>,
 }
 
 impl Document for McpClientConfig {
@@ -196,6 +206,39 @@ impl Document for McpKey {
     }
 }
 
+/// What making or removing the key left: where the key now is, and a key
+/// just made, beside the JSON and never in it, for a person to copy.
+#[derive(Clone)]
+pub struct McpKeyChanged {
+    pub key: KeyState,
+    pub made: Option<Secret>,
+}
+
+impl std::fmt::Debug for McpKeyChanged {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("McpKeyChanged")
+            .field("key", &self.key)
+            .field("made", &self.made.is_some())
+            .finish()
+    }
+}
+
+#[derive(Serialize)]
+struct Changed<'a> {
+    key: &'a KeyState,
+    made: bool,
+}
+
+impl Document for McpKeyChanged {
+    const NAME: &'static str = "mcp_key_changed";
+    fn to_json(&self) -> serde_json::Value {
+        json(&Changed {
+            key: &self.key,
+            made: self.made.is_some(),
+        })
+    }
+}
+
 /// Settings with every field filled.
 #[cfg(any(test, feature = "samples"))]
 pub fn settings() -> McpSettings {
@@ -217,6 +260,9 @@ pub fn settings() -> McpSettings {
         },
         allow_follows: true,
         allow_likes: true,
+        version: "1.2.3".into(),
+        revisions: vec!["2025-11-25".into(), "2026-07-28".into()],
+        listening: Some(true),
     }
 }
 
@@ -230,6 +276,7 @@ pub fn client_config() -> McpClientConfig {
         whereto: "Add it to ~/.codex/config.toml.".into(),
         warnings: vec!["the server answers at /mcp only".into()],
         advice: vec!["Set SNOB_MCP_TOKEN to the key.".into()],
+        command: None,
     }
 }
 
@@ -243,12 +290,27 @@ pub fn key() -> McpKey {
     }
 }
 
+/// A key just made, as a person copies it.
+#[cfg(any(test, feature = "samples"))]
+pub fn key_changed() -> McpKeyChanged {
+    McpKeyChanged {
+        key: KeyState {
+            held: KeyHeld::Keyring,
+            fingerprint: Some("0a1b2c3d4e5f".into()),
+        },
+        made: Some(Secret::new(
+            "snob_mcp_N2u3l9q0aYyK0w7mQxk1vR4cT8bZp5sJdE6fGhIoUjA",
+        )),
+    }
+}
+
 #[cfg(any(test, feature = "samples"))]
 pub fn samples() -> Vec<super::Sample> {
     vec![
         (McpSettings::NAME, settings().to_json()),
         (McpClientConfig::NAME, client_config().to_json()),
         (McpKey::NAME, key().to_json()),
+        (McpKeyChanged::NAME, key_changed().to_json()),
     ]
 }
 
@@ -270,6 +332,9 @@ mod tests {
         let told = key().to_json().to_string();
         assert!(!told.contains("snob_mcp_"), "{told}");
         assert!(!format!("{:?}", key()).contains("snob_mcp_"));
+        let made = key_changed();
+        assert!(!made.to_json().to_string().contains("snob_mcp_"));
+        assert!(!format!("{made:?}").contains("snob_mcp_"));
     }
 
     #[test]
