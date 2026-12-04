@@ -1,4 +1,5 @@
 use super::*;
+use crate::store::telemetry::Meta;
 use snob_core::EpochMs;
 use snob_core::outcome::Outcome;
 use snob_core::telemetry::{Front, OfferAfter};
@@ -384,6 +385,53 @@ fn each_front_shows_an_offer_once() {
     );
     assert_eq!(offer::due(&paths, Front::Cli), None);
     drop((recorder, unattended));
+}
+
+/// A person who answered is not asked again for a failure within a day;
+/// after it, a failure is offered; a crash is offered whenever.
+#[test]
+fn a_failure_soon_after_an_answer_raises_no_offer_but_a_crash_does() {
+    use super::super::offer;
+    use snob_core::telemetry::OfferAnswer;
+
+    let (_tmp, paths) = sandbox();
+    let recorder = Recorder::start(&paths, COMMAND, false);
+    recorder.record(failure());
+    assert!(soon(|| offer::pending(&paths).is_some()));
+    offer::answered(&paths, OfferAnswer::Dismissed);
+    assert_eq!(offer::pending(&paths), None);
+
+    let store = Telemetry::open_existing(&paths).unwrap().unwrap();
+    let answered = store.moment(Meta::AnsweredMs).unwrap().unwrap();
+    let hour = 3_600_000;
+    assert!(!offer::raise(
+        &store,
+        OfferAfter::Failure,
+        EpochMs::new(answered.get() + hour)
+    ));
+    assert!(!offer::raise(
+        &store,
+        OfferAfter::Unattended,
+        EpochMs::new(answered.get() - hour)
+    ));
+    assert_eq!(offer::pending(&paths), None, "a failure within a day");
+
+    let day = 24 * hour;
+    assert!(offer::raise(
+        &store,
+        OfferAfter::Failure,
+        EpochMs::new(answered.get() + day)
+    ));
+    assert_eq!(offer::pending(&paths), Some(OfferAfter::Failure));
+    store.forget_the_offer().unwrap();
+
+    assert!(offer::raise(
+        &store,
+        OfferAfter::Crash,
+        EpochMs::new(answered.get() + hour)
+    ));
+    assert_eq!(offer::pending(&paths), Some(OfferAfter::Crash), "a crash");
+    drop(recorder);
 }
 
 /// An offer leaves with what raised it: once the sweep has taken every

@@ -813,7 +813,9 @@ hand over as a file. **Nothing is ever sent**: there is no network client in any
   `offer_shown_<front>`): a line on a terminal is a mention, and leaves the offer for
   the app. **It is cleared** when the person exports from any front or says "Not now"
   in the app (`offer::answered`), or by the sweep once every event as old as what
-  raised it has left the file. A front that suggests an export after a failure it saw
+  raised it has left the file. **An answer is kept** (`answered_ms`, past the offer):
+  **a failure recorded within a day of it raises no offer** (`SUGGEST_EVERY`), so a
+  task that fails again and again asks once; a crash is always offered. A front that suggests an export after a failure it saw
   does so at most once a day (`offer::suggest_after`, kept as `suggested_ms`), and that
   counts as showing it. On the command line, docs/cli.md, "What snob records"; in the
   app, a strip on every screen (docs/app.md, "The frame") and the settings (docs/app.md,

@@ -7,8 +7,10 @@
 //! line is a mention, not an answer, and leaves it for the app. **It is
 //! cleared** when the person exports from any front or says "Not now"
 //! ([`answered`]), or once what raised it has left the file (the sweep,
-//! `store::telemetry`). A front that suggests an export after a failure it
-//! saw does so at most once a day ([`suggest_after`]).
+//! `store::telemetry`). **A person who answered is not asked again for a
+//! failure within [`SUGGEST_EVERY`]** ([`raise`]); a crash is always
+//! offered. A front that suggests an export after a failure it saw does so
+//! at most once a day ([`suggest_after`]).
 
 use std::time::Duration;
 
@@ -19,8 +21,9 @@ use snob_core::telemetry::{Event, Front, OfferAfter, OfferAnswer};
 use crate::store::paths::AppPaths;
 use crate::store::telemetry::{Meta, Telemetry};
 
-/// How often a front suggests an export after a failure, at most: a person
-/// who failed twice in an hour has heard it.
+/// How often a front suggests an export after a failure, at most, and how
+/// long after an answer a failure raises none: a person who failed twice in
+/// an hour has heard it.
 pub const SUGGEST_EVERY: Duration = Duration::from_secs(24 * 3600);
 
 /// The export waiting to be offered, if any.
@@ -68,25 +71,38 @@ pub fn answered(paths: &AppPaths, answer: OfferAnswer) {
     if answer == OfferAnswer::Shown {
         return;
     }
-    if let Ok(Some(store)) = Telemetry::open_existing(paths)
-        && let Err(e) = store.forget_the_offer()
-    {
-        tracing::debug!(error = %e, "the offer was not cleared");
+    if let Ok(Some(store)) = Telemetry::open_existing(paths) {
+        if let Err(e) = store.set_moment(Meta::AnsweredMs, now_ms()) {
+            tracing::debug!(error = %e, "that the offer was answered was not kept");
+        }
+        if let Err(e) = store.forget_the_offer() {
+            tracing::debug!(error = %e, "the offer was not cleared");
+        }
     }
 }
 
 /// Keeps `after`, raised by what was recorded `at`, as the export to offer.
 /// A crash is never replaced by less. The same offer raised again is the
 /// one already kept, now ending `at`: a front that showed it does not show
-/// it again. Another one is new to every front.
-pub(super) fn raise(store: &Telemetry, after: OfferAfter, at: EpochMs) {
+/// it again. Another one is new to every front. A failure recorded less
+/// than [`SUGGEST_EVERY`] after the person answered an offer raises none
+/// (a crash always does). Whether it was kept.
+pub(super) fn raise(store: &Telemetry, after: OfferAfter, at: EpochMs) -> bool {
+    if after != OfferAfter::Crash
+        && let Ok(Some(answered)) = store.moment(Meta::AnsweredMs)
+    {
+        let every = i64::try_from(SUGGEST_EVERY.as_millis()).unwrap_or(i64::MAX);
+        if at.get().saturating_sub(answered.get()) < every {
+            return false;
+        }
+    }
     let kept = store
         .token(Meta::Offer)
         .ok()
         .flatten()
         .and_then(|token| OfferAfter::parse(&token));
     if kept == Some(OfferAfter::Crash) && after != OfferAfter::Crash {
-        return;
+        return false;
     }
     let kept_at = store.moment(Meta::OfferMs).ok().flatten();
     let kept = (|| {
@@ -96,9 +112,10 @@ pub(super) fn raise(store: &Telemetry, after: OfferAfter, at: EpochMs) {
         }
         store.set_moment(Meta::OfferMs, kept_at.map_or(at, |kept_at| kept_at.max(at)))
     })();
-    if let Err(e) = kept {
+    if let Err(e) = &kept {
         tracing::debug!(error = %e, "the offer was not kept");
     }
+    kept.is_ok()
 }
 
 /// Keeps `after` as the export to offer, as a failure worth one would:

@@ -588,8 +588,9 @@ impl Writer {
                 tracing::debug!(error = %e, "an answer's structure could not be written");
             }
         }
-        if let Some((after, at)) = offer_of(&batch, inner.role) {
-            super::offer::raise(store, after, at);
+        if let Some((after, at)) = offer_of(&batch, inner.role)
+            && super::offer::raise(store, after, at)
+        {
             inner.offers.send_modify(|raised| *raised += 1);
         }
         if !self.adopted {

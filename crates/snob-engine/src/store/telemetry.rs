@@ -89,6 +89,9 @@ pub enum Meta {
     OfferShown(Front),
     /// When a front last suggested an export.
     SuggestedMs,
+    /// When the person last answered an offer, by exporting or "Not now":
+    /// kept past the offer, so a failure soon after raises none.
+    AnsweredMs,
 }
 
 impl Meta {
@@ -102,6 +105,7 @@ impl Meta {
             Meta::OfferShown(Front::App) => "offer_shown_app",
             Meta::OfferShown(Front::Other) => "offer_shown_other",
             Meta::SuggestedMs => "suggested_ms",
+            Meta::AnsweredMs => "answered_ms",
         }
     }
 
