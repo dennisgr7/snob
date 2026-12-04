@@ -38,12 +38,12 @@ pub fn said(id: impl Into<ElementId>, text: impl Into<SharedString>) -> Text {
     Text::new(id.into(), text.into())
 }
 
-/// A username as every screen writes it: in the emphasis color, underlined
-/// in pink. The size and weight are the caller's.
+/// A username as every screen writes it: in the text's color in both
+/// schemes, underlined in pink. The size and weight are the caller's.
 pub fn username(look: &Look) -> Div {
     let palette = look.palette;
     div()
-        .text_color(color(palette.emphasis))
+        .text_color(color(palette.text))
         .underline()
         .text_decoration_2()
         .text_decoration_color(color(palette.underline))
