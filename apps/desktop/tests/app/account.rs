@@ -571,6 +571,11 @@ async fn the_agents_section_changes_the_mcp_settings_and_copies_what_a_client_ne
             .to_string();
         assert!(steps.starts_with("Grok connects only"), "{steps}");
         assert!(steps.ends_with("Then open this again."), "{steps}");
+        assert_eq!(
+            window.find("settings-mcp-connect-close").label(),
+            Some("Close Connect Grok"),
+            "named apart from the window's own Close"
+        );
         assert!(window.try_find("settings-mcp-connect-code").is_none());
         assert_eq!(
             window.find("settings-mcp-connect-copy").disabled(),

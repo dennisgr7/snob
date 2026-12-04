@@ -2493,6 +2493,7 @@ pub fn connect_view(shell: &Shell, look: &Look, window: &Window, cx: &App) -> Op
         "settings-mcp-connect-title",
         &[("client", &look.tr(shown.tile))],
     );
+    let close_name = look.tr_with("settings-mcp-connect-close-name", &[("title", &title)]);
     let no_command = shown.client == McpClient::ClaudeCode
         && matches!(&shown.config, Some(Some(config)) if config.command.is_none());
     let steps_said = if shown.remote {
@@ -2611,6 +2612,9 @@ pub fn connect_view(shell: &Shell, look: &Look, window: &Window, cx: &App) -> Op
                                 true,
                                 look,
                             )
+                            // Named apart from the window's own Close, the
+                            // dialog's title in the name.
+                            .accessibility_label(close_name)
                             .track_focus(&close)
                             .on_click(move |_, window, cx| {
                                 page_close.update(cx, |page, cx| page.close_connect(window, cx));
