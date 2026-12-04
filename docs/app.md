@@ -273,14 +273,15 @@ Other shows the `mcpServers` most clients take, and Claude Code, given no comman
 configuration for `.mcp.json`. A client that reaches only a public HTTPS address (Grok,
 Muse) opens the same dialog with no configuration made: once a public address is kept it
 says to add a custom connector with it, shows it and copies it, and otherwise says how
-to serve one, with nothing to copy. Then, folded until opened, the permissions (follow and unfollow, and a
-reel's like, each its own switch, how many a day only while there are any, which yes a
-chat may give, any account and the card) and the advanced part (where downloads go,
-chosen in the system's dialog or back to the default; the address to serve at and the
-public one, typed and kept as the engine takes them, a refusal said in the app's words;
-and the key, named by its fingerprint, copied, made when there is none, changed or
-revoked after a question through `api::mcp::KeyChange`, a key made copied once and never
-shown; a key from `SNOB_MCP_KEY` is only copied). The diagnostic data, one section for what snob records of
+to serve one, with nothing to copy. Then, folded until opened, the permissions (follow
+and unfollow, and a reel's like, each its own switch, how many a day only while there are
+any, which yes a chat may give, any account and the card) and the advanced part (where
+downloads go, chosen in the system's dialog or back to the default; the address to serve
+at and the public one, typed and kept as the engine takes them, a refusal said in the
+app's words; and the key, named by its fingerprint, copied, made when there is none,
+changed or revoked after a question through `api::mcp::KeyChange`, a key made copied once
+and never shown; a key from `SNOB_MCP_KEY` is only copied). The diagnostic data, one
+section for what snob records of
 its use (`api::telemetry`, as `snob telemetry`) and the app's log: first the level an
 export holds (counts, failures or everything, `Depth`; the counts until the person
 chooses more, remembered in `desktop.json`), with a lock and the sentence that none of it
