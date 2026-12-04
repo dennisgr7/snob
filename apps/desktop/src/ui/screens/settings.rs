@@ -369,7 +369,7 @@ pub(crate) struct Tile {
 
 /// The clients, as tiles, in the order they are shown, any other last.
 /// **ChatGPT is Codex's configuration**, which its desktop app reads; Grok
-/// and Muse take a public address alone.
+/// Bot and Muse take a public address alone.
 pub(crate) const TILES: [Tile; 7] = [
     Tile {
         id: "mcp-tile-claude",
@@ -392,8 +392,8 @@ pub(crate) const TILES: [Tile; 7] = [
         connect: Connect::Config(McpClient::Cursor),
     },
     Tile {
-        id: "mcp-tile-grok",
-        logo: assets::CLIENT_GROK,
+        id: "mcp-tile-grok-bot",
+        logo: assets::CLIENT_GROK_BOT,
         connect: Connect::Remote,
     },
     Tile {
@@ -781,6 +781,122 @@ fn sub_line(id: &str, label: String, note: Option<String>, look: &Look) -> Div {
         .border_t_1()
         .border_color(color(look.palette.line))
         .child(words_of(id, label, note, look))
+}
+
+/// A line inside a group that opens and closes, with a chevron: what it is,
+/// what it holds said under it.
+fn sub_fold(id: &'static str, label: String, note: String, open: bool, look: &Look) -> Button {
+    let palette = look.palette;
+    Button::new(id)
+        .accessibility_label(label.clone())
+        .aria_expanded(open)
+        .flex()
+        .items_center()
+        .gap(sp(14.))
+        .mx(sp(18.))
+        .py(sp(12.))
+        .border_t_1()
+        .border_color(color(palette.line))
+        .cursor_pointer()
+        .focus_visible(parts::focus_ring(&palette))
+        .child(words_of(&format!("{id}-label"), label, Some(note), look))
+        .child(
+            icon(assets::CHEVRON, 14.)
+                .text_color(color(palette.secondary))
+                .when(open, |chevron| {
+                    chevron.with_transformation(gpui_kit::Transformation::rotate(
+                        gpui_kit::radians(std::f32::consts::PI),
+                    ))
+                }),
+        )
+}
+
+/// The accounts agents can reach, folded until opened: each account signed
+/// in here with a box that is ticked while agents can reach it. **Every one
+/// is ticked until the person unticks it**, one signed in later too.
+fn exposed_accounts(
+    mcp: &McpSettings,
+    shell: &Shell,
+    page_entity: Entity<SettingsPage>,
+    look: &Look,
+    cx: &App,
+) -> Div {
+    let palette = look.palette;
+    let accounts = shell.accounts();
+    let open = page_entity.read(cx).mcp_accounts_open;
+    let reachable = accounts
+        .iter()
+        .filter(|account| !mcp.hidden_accounts.contains(&account.named.pk))
+        .count();
+    let note = if accounts.is_empty() {
+        look.tr("settings-mcp-expose-no-accounts")
+    } else if reachable == 0 {
+        look.tr("settings-mcp-expose-none")
+    } else {
+        look.tr_with(
+            "settings-mcp-expose-note",
+            &[
+                ("exposed", &reachable.to_string()),
+                ("count", &accounts.len().to_string()),
+            ],
+        )
+    };
+    let page_fold = page_entity.clone();
+    div()
+        .flex()
+        .flex_col()
+        .child(
+            sub_fold(
+                "settings-mcp-expose",
+                look.tr("settings-mcp-expose"),
+                note,
+                open,
+                look,
+            )
+            .on_click(move |_, _, cx| {
+                page_fold.update(cx, |page, cx| {
+                    page.mcp_accounts_open = !page.mcp_accounts_open;
+                    cx.notify();
+                });
+            }),
+        )
+        .when(open, |group| {
+            group.children(accounts.iter().enumerate().map(|(at, account)| {
+                let pk = account.named.pk;
+                let on = !mcp.hidden_accounts.contains(&pk);
+                let page = page_entity.clone();
+                let shown = parts::shown_of(shell.pictures_shown(), account);
+                let name = super::handle(&account.named);
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(sp(12.))
+                    .mx(sp(18.))
+                    .py(sp(8.))
+                    .border_t_1()
+                    .border_color(color(palette.line))
+                    .child(parts::avatar(account, 28., look, shown).flex_none())
+                    .child(
+                        parts::checkbox(format!("settings-mcp-account-{at}"), name, on, look)
+                            .items_center()
+                            .on_click(move |_, _, cx| {
+                                let who = vec![pk.to_string()];
+                                let change = if on {
+                                    McpChange {
+                                        hide: who,
+                                        ..McpChange::default()
+                                    }
+                                } else {
+                                    McpChange {
+                                        expose: who,
+                                        ..McpChange::default()
+                                    }
+                                };
+                                page.update(cx, |page, cx| page.change_mcp(change, cx));
+                            }),
+                    )
+            }))
+        })
 }
 
 /// One kind of write an agent may ask for, `id` its switch and the name of
@@ -1694,26 +1810,7 @@ fn row(
                                 )),
                             ),
                         )
-                        .child(write_switch(
-                            "settings-mcp-accounts",
-                            mcp.any_account,
-                            McpChange {
-                                any_account: Some(!mcp.any_account),
-                                ..McpChange::default()
-                            },
-                            page_entity.clone(),
-                            look,
-                        ))
-                        .child(write_switch(
-                            "settings-mcp-card",
-                            mcp.card,
-                            McpChange {
-                                card: Some(!mcp.card),
-                                ..McpChange::default()
-                            },
-                            page_entity.clone(),
-                            look,
-                        ))
+                        .child(exposed_accounts(mcp, shell, page_entity.clone(), look, cx))
                 })
                 .into_any_element()
         }
@@ -2494,6 +2591,11 @@ pub fn connect_view(shell: &Shell, look: &Look, window: &Window, cx: &App) -> Op
         &[("client", &look.tr(shown.tile))],
     );
     let close_name = look.tr_with("settings-mcp-connect-close-name", &[("title", &title)]);
+    // The mark of its tile, beside the title.
+    let logo = TILES
+        .iter()
+        .find(|each| each.id == shown.tile)
+        .map_or(assets::MORE, |each| each.logo);
     let no_command = shown.client == McpClient::ClaudeCode
         && matches!(&shown.config, Some(Some(config)) if config.command.is_none());
     let steps_said = if shown.remote {
@@ -2587,7 +2689,14 @@ pub fn connect_view(shell: &Shell, look: &Look, window: &Window, cx: &App) -> Op
                 .flex()
                 .flex_col()
                 .gap(sp(14.))
-                .child(dialog_title("settings-mcp-connect-title", title, look))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(sp(12.))
+                        .child(icon(logo, 24.).text_color(color(palette.text)))
+                        .child(dialog_title("settings-mcp-connect-title", title, look)),
+                )
                 .children(which)
                 .child(
                     div()

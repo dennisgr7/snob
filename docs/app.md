@@ -265,17 +265,22 @@ changes): first the server itself (the version, the MCP revisions it answers, st
 input and output, and HTTP: where it is served and whether something answers there now,
 a look at the loopback address alone, with the address copied on a press); then a grid
 of apps, one tile each: Claude, ChatGPT (whose app reads Codex's configuration),
-Antigravity, Cursor, Grok, Muse and Other. A tile opens a dialog that shows, in the
+Antigravity, Cursor, Grok Bot, Muse and Other. A tile opens a dialog, headed by the
+tile's mark and its name, that shows, in the
 app's language, how to add snob to that client and what to add, the one command for
 Claude Code (`McpClientConfig::command`) and otherwise the configuration, copied only on
 its button; Claude's tile chooses there between Claude Desktop and Claude Code, and
 Other shows the `mcpServers` most clients take, and Claude Code, given no command, the
-configuration for `.mcp.json`. A client that reaches only a public HTTPS address (Grok,
+configuration for `.mcp.json`. A client that reaches only a public HTTPS address (Grok Bot,
 Muse) opens the same dialog with no configuration made: once a public address is kept it
 says to add a custom connector with it, shows it and copies it, and otherwise says how
 to serve one, with nothing to copy. Then, folded until opened, the permissions (follow
 and unfollow, and a reel's like, each its own switch, how many a day only while there are
-any, which yes a chat may give, any account and the card) and the advanced part (where
+any, which yes a chat may give, and the accounts to expose: a line that opens a list of
+every account signed in here, picture and name, each with a box ticked until the person
+unticks it, which agents can reach (`hidden_accounts`; the app says so when none is
+ticked; **the card has no switch**: it is always on in the app, and `api::mcp::Settings`
+still keeps and reports it for `snob mcp settings --card`) and the advanced part (where
 downloads go, chosen in the system's dialog or back to the default; the address to serve
 at and the public one, typed and kept as the engine takes them, a refusal said in the
 app's words; and the key, named by its fingerprint, copied, made when there is none,

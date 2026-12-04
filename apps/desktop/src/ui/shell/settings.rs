@@ -189,6 +189,8 @@ pub(crate) struct SettingsPage {
     pub mcp_said: Option<McpSaid>,
     /// Whether the agents' permissions are unfolded.
     pub mcp_permissions_open: bool,
+    /// Whether the list of accounts agents can reach is unfolded.
+    pub mcp_accounts_open: bool,
     /// Whether the agents' advanced part is unfolded.
     pub mcp_advanced_open: bool,
     /// A client's tile pressed: how to connect it, over the settings.
@@ -268,6 +270,7 @@ impl SettingsPage {
             mcp: None,
             mcp_said: None,
             mcp_permissions_open: false,
+            mcp_accounts_open: false,
             mcp_advanced_open: false,
             connecting: None,
             key_question: None,

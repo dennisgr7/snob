@@ -59,7 +59,7 @@ icons! {
     CLIENT_CURSOR = "client-cursor.svg";
     CLIENT_META = "client-meta.svg";
     CLIENT_ANTIGRAVITY = "client-antigravity.svg";
-    CLIENT_GROK = "client-grok.svg";
+    CLIENT_GROK_BOT = "client-grok-bot.svg";
     FOLLOWERS = "followers.svg";
     WEBHOOK = "webhook.svg";
     CONDITION = "condition.svg";

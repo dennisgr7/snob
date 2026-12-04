@@ -361,7 +361,7 @@ const STDERR_LINES: usize = 40;
 
 /// The screens a picture is taken of and an audit made of, and how each is
 /// reached from the screen before it.
-const SCREENS: [&str; 66] = [
+const SCREENS: [&str; 67] = [
     "start",
     "paste",
     "failed",
@@ -377,6 +377,7 @@ const SCREENS: [&str; 66] = [
     "settings-mcp-connect",
     "settings-mcp-connect-claude",
     "settings-mcp-permissions",
+    "settings-mcp-exposed",
     "settings-mcp-advanced",
     "settings-storage",
     "settings-accounts",
@@ -505,7 +506,7 @@ async fn reach(stage: &mut Stage<'_>, screen: &str) -> anyhow::Result<()> {
         }
         "settings-mcp-connect" => {
             let app = stage.app()?;
-            app.click("settings-mcp-tile-grok").await?;
+            app.click("settings-mcp-tile-grok-bot").await?;
             app.until("the dialog", |seen| shown(seen, "settings-mcp-connect"))
                 .await?;
         }
@@ -528,7 +529,20 @@ async fn reach(stage: &mut Stage<'_>, screen: &str) -> anyhow::Result<()> {
             })
             .await?;
             app.click("settings-mcp-permissions").await?;
-            app.until("the permissions", |seen| shown(seen, "settings-mcp-card"))
+            app.until("the permissions", |seen| shown(seen, "settings-mcp-expose"))
+                .await?;
+            turned_to(
+                app,
+                "settings-list",
+                "settings-mcp-permissions",
+                "settings-search",
+            )
+            .await?;
+        }
+        "settings-mcp-exposed" => {
+            let app = stage.app()?;
+            app.click("settings-mcp-expose").await?;
+            app.until("the accounts", |seen| shown(seen, "settings-mcp-account-0"))
                 .await?;
             turned_to(
                 app,
@@ -558,7 +572,7 @@ async fn reach(stage: &mut Stage<'_>, screen: &str) -> anyhow::Result<()> {
                 app.click(fold).await?;
             }
             app.until("the folds closed", |seen| {
-                !shown(seen, "settings-mcp-card") && !shown(seen, "settings-mcp-copy-key")
+                !shown(seen, "settings-mcp-expose") && !shown(seen, "settings-mcp-copy-key")
             })
             .await?;
             turned_to(app, "settings-list", "settings-storage", "settings-search").await?;
@@ -1662,6 +1676,15 @@ async fn turned_for(app: &mut Driven, screen: &str, looks: Looks) -> anyhow::Res
         | "settings-mcp-advanced"
         | "settings-storage" => {
             return turned_to(app, "settings-list", screen, "settings-search").await;
+        }
+        "settings-mcp-exposed" => {
+            return turned_to(
+                app,
+                "settings-list",
+                "settings-mcp-permissions",
+                "settings-search",
+            )
+            .await;
         }
         "settings-accounts" => ("settings-list", 100_000.0),
         "profile-scrolled" => ("panel", PROFILE_TURN * looks.text_scale),

@@ -348,6 +348,83 @@ async fn the_settings_hold_the_log_s_switch_its_folder_and_the_report(cx: &mut T
     app.until_screen(cx, |screen| *screen == Screen::Home).await;
 }
 
+/// Every account can be reached by agents until it is unticked, and ticked
+/// again: the app asks for the account by its pk, and shows what the engine
+/// kept.
+#[gpui_kit::test]
+async fn the_accounts_to_expose_are_ticked_until_unticked(cx: &mut TestAppContext) {
+    let backend = two_accounts();
+    let app = at_the_settings(cx, backend.clone()).await;
+    search(&app, cx, "permissions");
+    app.until(cx, |window, _| {
+        window.try_find("settings-mcp-permissions").is_some()
+    })
+    .await;
+    app.click(cx, "settings-mcp-permissions");
+    app.until(cx, |window, _| {
+        window.try_find("settings-mcp-expose").is_some()
+    })
+    .await;
+    app.in_window(cx, |window, _| {
+        assert_eq!(
+            window.find("settings-mcp-expose-label-note").label(),
+            Some("2 of 2 can be reached by agents.")
+        );
+        assert!(
+            window.try_find("settings-mcp-account-0").is_none(),
+            "folded"
+        );
+    });
+    app.click(cx, "settings-mcp-expose");
+    app.until(cx, |window, _| {
+        window.try_find("settings-mcp-account-1").is_some()
+    })
+    .await;
+    app.in_window(cx, |window, _| {
+        for account in ["settings-mcp-account-0", "settings-mcp-account-1"] {
+            let account = window.find(account);
+            assert_eq!(account.role(), Some(Role::CheckBox));
+            assert_eq!(account.checked(), Some(true), "exposed by default");
+        }
+        assert_eq!(
+            window.find("settings-mcp-account-1").label(),
+            Some("@someone")
+        );
+    });
+    app.click(cx, "settings-mcp-account-1");
+    app.until(cx, |window, _| {
+        window.find("settings-mcp-account-1").checked() == Some(false)
+    })
+    .await;
+    assert!(backend.asked().iter().any(|asked| matches!(
+        asked,
+        Asked::ChangeMcp(change) if change.hide == ["9001"] && change.expose.is_empty()
+    )));
+    app.in_window(cx, |window, _| {
+        assert_eq!(window.find("settings-mcp-account-0").checked(), Some(true));
+        assert_eq!(
+            window.find("settings-mcp-expose-label-note").label(),
+            Some("1 of 2 can be reached by agents.")
+        );
+    });
+    // Nobody left: it is said, and a box ticked again brings one back.
+    app.click(cx, "settings-mcp-account-0");
+    app.until(cx, |window, _| {
+        window.find("settings-mcp-expose-label-note").label()
+            == Some("Agents can reach no account. Tick one for them to use snob.")
+    })
+    .await;
+    app.click(cx, "settings-mcp-account-1");
+    app.until(cx, |window, _| {
+        window.find("settings-mcp-account-1").checked() == Some(true)
+    })
+    .await;
+    assert!(backend.asked().iter().any(|asked| matches!(
+        asked,
+        Asked::ChangeMcp(change) if change.expose == ["9001"] && change.hide.is_empty()
+    )));
+}
+
 /// The agents' section shows the MCP server's settings as the engine keeps
 /// them and changes them there; a client's configuration and the key go to
 /// the clipboard alone, and the key's own words are never on the screen.
@@ -386,7 +463,7 @@ async fn the_agents_section_changes_the_mcp_settings_and_copies_what_a_client_ne
             "settings-mcp-tile-chatgpt",
             "settings-mcp-tile-antigravity",
             "settings-mcp-tile-cursor",
-            "settings-mcp-tile-grok",
+            "settings-mcp-tile-grok-bot",
             "settings-mcp-tile-muse",
             "settings-mcp-tile-other",
         ] {
@@ -406,16 +483,17 @@ async fn the_agents_section_changes_the_mcp_settings_and_copies_what_a_client_ne
     })
     .await;
     app.in_window(cx, |window, _| {
-        for kind in [
-            "settings-mcp-follows",
-            "settings-mcp-likes",
-            "settings-mcp-accounts",
-        ] {
+        for kind in ["settings-mcp-follows", "settings-mcp-likes"] {
             let switch = window.find(kind);
             assert_eq!(switch.role(), Some(Role::Switch));
             assert_eq!(switch.checked(), Some(false));
         }
-        assert_eq!(window.find("settings-mcp-card").checked(), Some(true));
+        // The card is always on, and no switch is offered for it; every
+        // account can be reached until it is unticked.
+        for gone in ["settings-mcp-card", "settings-mcp-accounts"] {
+            assert!(window.try_find(gone).is_none(), "{gone} is no switch");
+        }
+        assert_eq!(window.find("settings-mcp-expose").expanded(), Some(false));
         assert_eq!(
             window.find("settings-mcp-chat").role(),
             Some(Role::RadioGroup)
@@ -551,10 +629,10 @@ async fn the_agents_section_changes_the_mcp_settings_and_copies_what_a_client_ne
     })
     .await;
 
-    // Grok takes a public address alone, and none is kept: its dialog says
+    // Grok Bot takes a public address alone, and none is kept: its dialog says
     // how to serve one, with nothing to copy and no configuration asked.
     let (configs, clipboard) = (configs_asked(&backend), system.clipboard());
-    app.click(cx, "settings-mcp-tile-grok");
+    app.click(cx, "settings-mcp-tile-grok-bot");
     app.until(cx, |window, _| {
         window.try_find("settings-mcp-connect").is_some()
     })
@@ -562,18 +640,18 @@ async fn the_agents_section_changes_the_mcp_settings_and_copies_what_a_client_ne
     app.in_window(cx, |window, _| {
         assert_eq!(
             window.find("settings-mcp-connect-title").label(),
-            Some("Connect Grok")
+            Some("Connect Grok Bot")
         );
         let steps = window
             .find("settings-mcp-connect-steps")
             .label()
             .unwrap_or_default()
             .to_string();
-        assert!(steps.starts_with("Grok connects only"), "{steps}");
+        assert!(steps.starts_with("Grok Bot connects only"), "{steps}");
         assert!(steps.ends_with("Then open this again."), "{steps}");
         assert_eq!(
             window.find("settings-mcp-connect-close").label(),
-            Some("Close Connect Grok"),
+            Some("Close Connect Grok Bot"),
             "named apart from the window's own Close"
         );
         assert!(window.try_find("settings-mcp-connect-code").is_none());
@@ -582,7 +660,7 @@ async fn the_agents_section_changes_the_mcp_settings_and_copies_what_a_client_ne
             Some(true)
         );
     });
-    assert_eq!(configs_asked(&backend), configs, "none made for Grok");
+    assert_eq!(configs_asked(&backend), configs, "none made for Grok Bot");
     assert_eq!(system.clipboard(), clipboard, "nothing copied");
     app.press(cx, "escape");
     app.until(cx, |window, _| {

@@ -43,8 +43,8 @@ pub enum Row {
     /// configuration, or says how it reaches snob.
     McpClients,
     /// What agents may do: follow and unfollow, like a reel, each on its
-    /// own, how many writes a day, which yeses the chat may give, any
-    /// account and the card. Folded until opened.
+    /// own, how many writes a day, which yeses the chat may give, and which
+    /// accounts they can reach. Folded until opened.
     McpPermissions,
     /// Where downloads go, the address over HTTP, the public one, and the
     /// key, made, copied or revoked. Folded until opened.
@@ -159,7 +159,7 @@ mod tests {
             Row::Accounts => "Accounts Clear all cache Delete all history",
             Row::Account(_) => "@me Clear cache Delete history",
             Row::McpServer => "Server Version Protocol HTTP standard input",
-            Row::McpClients => "Connect an app Claude ChatGPT Codex Cursor Grok",
+            Row::McpClients => "Connect an app Claude ChatGPT Codex Cursor Grok Bot",
             Row::McpPermissions => "Permissions Follow and unfollow Like reels Writes a day",
             Row::McpAdvanced => "Advanced Downloads HTTP Copy address Key",
             Row::DiagnosticsLevel => "Level Counts Failures Everything Stays on this computer",
