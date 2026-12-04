@@ -1090,7 +1090,11 @@ async fn session_already_here(stage: &mut Stage<'_>) -> anyhow::Result<()> {
     // The next start: no start screen, no question.
     let app = stage.open().await?;
     let seen = app.until_screen("home").await?;
-    expect_eq(label(&seen, "title")?.as_str(), "Home", "the title")?;
+    // Home's title is a greeting of the day, not the section's name.
+    let title = label(&seen, "title")?;
+    expect(!title.is_empty() && title != "Home", || {
+        format!("the title: found {title:?}, a greeting")
+    })?;
     expect_eq(
         label(&seen, "account-photo")?.as_str(),
         "Profile picture of @me",

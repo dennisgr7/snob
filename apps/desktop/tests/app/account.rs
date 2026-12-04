@@ -197,6 +197,7 @@ async fn adding_an_account_goes_to_the_start_screen_and_can_be_backed_out_of(
 async fn signing_out_asks_first_and_no_is_the_answer_focus_starts_on(cx: &mut TestAppContext) {
     let backend = Scripted::with(vec![account(42, "me", true)]);
     let app = at_home(cx, backend.clone()).await;
+    let greeted = app.title(cx).0;
     app.click(cx, "account");
     app.click(cx, "menu-sign-out");
 
@@ -216,7 +217,7 @@ async fn signing_out_asks_first_and_no_is_the_answer_focus_starts_on(cx: &mut Te
     app.press(cx, "escape");
     assert!(!shown(&app, cx, "sign-out"));
     assert!(!backend.asked().contains(&Asked::SignOut(42.into())));
-    assert_eq!(app.title(cx).0, "Home");
+    assert_eq!(app.title(cx).0, greeted);
 
     // Asked again, and answered yes: nobody is left, so on to the start.
     app.click(cx, "account");
@@ -240,6 +241,7 @@ async fn a_sign_out_that_did_not_happen_is_said_and_the_account_stays(cx: &mut T
         script.sign_out_fails("E7Q2");
     });
     let app = at_home(cx, backend.clone()).await;
+    let greeted = app.title(cx).0;
     app.click(cx, "account");
     app.click(cx, "menu-sign-out");
     app.click(cx, "sign-out-confirm");
@@ -260,7 +262,7 @@ async fn a_sign_out_that_did_not_happen_is_said_and_the_account_stays(cx: &mut T
     });
     assert!(focused(&app, cx, "sign-out-cancel"));
     app.press(cx, "escape");
-    assert_eq!(app.title(cx).0, "Home");
+    assert_eq!(app.title(cx).0, greeted);
     assert!(shown(&app, cx, "account"), "still signed in");
 }
 
@@ -279,7 +281,7 @@ async fn signing_out_of_one_account_leaves_the_other_in_use(cx: &mut TestAppCont
             .is_some_and(|active| active.named.pk == 9001.into())
     })
     .await;
-    assert_eq!(app.title(cx).0, "Home");
+    assert_eq!(app.title(cx).0, "Welcome back, Invented");
     assert_eq!(
         app.label_of(cx, "account-photo"),
         "Profile picture of @someone"

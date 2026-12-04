@@ -100,7 +100,10 @@ async fn an_account_signed_in_already_goes_straight_home_with_its_picture_in_the
     let app = open(cx, Scripted::with(vec![account(42, "me", true)]));
     app.until_screen(cx, |screen| *screen == Screen::Home).await;
 
-    assert_eq!(app.title(cx), ("Home".to_string(), true));
+    assert_eq!(
+        app.title(cx),
+        ("Any stories worth a look, Invented?".to_string(), true)
+    );
     app.in_window(cx, |window, _| {
         let picture = window.find("account-photo");
         assert_eq!(picture.label(), Some("Profile picture of @me"));

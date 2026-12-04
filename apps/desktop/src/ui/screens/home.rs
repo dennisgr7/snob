@@ -5,7 +5,8 @@
 //! come; each with its title at the top left as the settings have theirs;
 //! the report of the last crash, which home and the settings show until
 //! the person has dealt with it; and, once, the notice of what snob records
-//! of its own use. **Nothing of it is sent anywhere**: the scans are read
+//! of its own use; its title greets the person (`state::greeting`).
+//! **Nothing of it is sent anywhere**: the scans are read
 //! from files, and the report can be read and copied here.
 
 use gpui_kit::base::TestSupportExt as _;
@@ -17,6 +18,7 @@ use super::profile::grouped;
 use super::{handle, scanning, words};
 use crate::backend::{Account, Tally};
 use crate::state::flow::Place;
+use crate::state::greeting;
 use crate::state::home::{self, Moved, Note, Part, Row};
 use crate::state::profile::Side;
 use crate::theme::fonts::MONO;
@@ -195,10 +197,26 @@ pub(super) fn page(shell: &mut Shell, title: String, phase: Phase, look: &Look) 
         .child(parts::title(&shell.title, title, look).text_left())
 }
 
+/// Home's title: a greeting of the hour and the day, for the first name of
+/// the account in use when it has one (`state::greeting`).
+fn greeting(shell: &Shell, look: &Look, cx: &Context<Shell>) -> String {
+    let at = crate::ui::now::on_the_clock(crate::ui::now::steady(cx));
+    let day = i64::from(at.year()) * 366 + i64::from(at.date().day_of_year());
+    let account = shell.active();
+    let name = greeting::first_name(account.and_then(|account| account.full_name.as_deref()));
+    let seed = account.map_or(0, |account| account.named.pk.get());
+    let chosen = greeting::pick(at.hour() as u8, day, name.as_deref(), seed);
+    match &chosen.name {
+        Some(name) => look.tr_with(&chosen.id, &[("name", name)]),
+        None => look.tr(&chosen.id),
+    }
+}
+
 pub fn home(shell: &mut Shell, phase: Phase, cx: &mut Context<Shell>) -> AnyElement {
     let look = Look::now(cx).clone();
     let scans = scans(shell, &look, cx);
-    page(shell, look.tr("home-title"), phase, &look)
+    let title = greeting(shell, &look, cx);
+    page(shell, title, phase, &look)
         .children(crash(shell, &look, cx))
         .children(notice(shell, &look, cx))
         .children(scans)

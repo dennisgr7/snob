@@ -80,6 +80,14 @@ whether or not it is enabled.
 
 ### Home
 
+Home's title greets the person by the first word of the account in use's full name
+(`state::greeting`, the `greeting-*` messages): one of the hour's own (morning,
+afternoon, evening, night) or a general or playful one, chosen from the hour, the day and
+the account, so it does not change on a redraw, and said without a name when the account
+has none. The rail and the palette still say "Home". A test build not told the moment
+(`ui::now::steady`) greets as at one fixed moment, so the pictures do not depend on the
+clock.
+
 Home lists the scans stored (`api::history::Scans`, as `snob scans`): the account in use's
 own first, with its counts and what moved since the scan before, then other accounts'
 newest first, each row opening its profile. A scan going is said on its row with how far

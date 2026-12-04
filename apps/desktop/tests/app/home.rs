@@ -11,7 +11,7 @@ use gpui_kit::TestAppContext;
 use gpui_kit::test::TestWindowExt as _;
 use snob_core::{Epoch, Pk};
 use snob_desktop::backend::scripted::{Asked, Scripted, account};
-use snob_desktop::backend::{ScanProgress, ScanRow, Tally};
+use snob_desktop::backend::{Account, ScanProgress, ScanRow, Tally};
 use snob_desktop::state::flow::{Named, Screen};
 use snob_desktop::state::profile::Side;
 use snob_desktop::state::scan::READ_EVERY;
@@ -208,4 +208,26 @@ async fn home_with_no_scan_says_how_to_make_one(cx: &mut TestAppContext) {
         |screen| matches!(screen, Screen::Profile(who) if who.pk == Pk::new(42)),
     )
     .await;
+}
+
+#[gpui_kit::test]
+async fn home_greets_by_the_first_name_or_without_one_and_keeps_its_greeting(
+    cx: &mut TestAppContext,
+) {
+    let app = open(cx, me());
+    app.until_screen(cx, |screen| *screen == Screen::Home).await;
+    let named = app.title(cx).0;
+    assert!(named.contains("Invented"), "{named}");
+    assert!(!named.contains("Invented me"), "{named}");
+    app.click(cx, "rail-search");
+    app.click(cx, "rail-home");
+    assert_eq!(app.title(cx).0, named);
+
+    let nameless = Account {
+        full_name: None,
+        ..account(42, "me", true)
+    };
+    let app = open(cx, Scripted::with(vec![nameless]));
+    app.until_screen(cx, |screen| *screen == Screen::Home).await;
+    assert_eq!(app.title(cx).0, "Your followers say hi");
 }

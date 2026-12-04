@@ -22,6 +22,17 @@ pub fn of(cx: &App) -> Epoch {
     snob_core::clock::now()
 }
 
+/// The moment for what must not change with the clock a picture is taken
+/// by, as Home's greeting: `of`, and in a test build not told the moment, a
+/// fixed one.
+pub fn steady(cx: &App) -> Epoch {
+    #[cfg(feature = "testing")]
+    if !is_fixed(cx) {
+        return Epoch::new(1_790_000_000);
+    }
+    of(cx)
+}
+
 /// `at` on the clock a person reads: this computer's, **UTC in a test
 /// build**, so a picture of one is the same in every time zone.
 pub fn on_the_clock(at: Epoch) -> DateTime {

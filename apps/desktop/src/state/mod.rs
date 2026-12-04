@@ -28,6 +28,7 @@ pub mod flow;
 pub mod frame;
 pub mod frames;
 pub mod glow;
+pub mod greeting;
 pub mod home;
 pub mod panel;
 pub mod paste;
