@@ -30,6 +30,12 @@ async function frameFromThePortfolio(page: Page, baseURL: string, theme: string)
 const background = (html: ReturnType<Page['locator']>) =>
   html.evaluate((node) => getComputedStyle(node).backgroundColor);
 
+// The hero video's route can still be in flight when the page closes, which
+// Playwright reports as errors outside any test.
+test.afterEach(async ({ page }) => {
+  await page.unrouteAll({ behavior: 'ignoreErrors' });
+});
+
 test('the portfolio preview paints in the theme the portfolio shows', async ({ page, baseURL }) => {
   await page.emulateMedia({ colorScheme: 'light' });
   const html = await frameFromThePortfolio(page, baseURL!, 'dark');
