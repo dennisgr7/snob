@@ -137,9 +137,9 @@ impl Screen {
 }
 
 /// Whether the Search section is offered: its rail button, its command in
-/// the palette, and a `Go` to it. Off, its screen, its look and its approved
-/// pictures stay in place, so turning it back on is this line alone.
-pub const SEARCH_SHOWN: bool = false;
+/// the palette, and a `Go` to it. What its flag ships as; off, its screen,
+/// its look and its approved pictures stay in place.
+pub const SEARCH_SHOWN: bool = snob_core::flags::Flag::Search.ships();
 
 /// A section of the app, which the rail goes to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

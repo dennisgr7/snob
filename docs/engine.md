@@ -161,7 +161,7 @@ GPUI workspace of its own, links `snob-engine` and `snob-core` in process.
 
 | Crate | Holds | Must not |
 |---|---|---|
-| `snob-core` | The domain: `Pk`, the models (the JSON contract), the documents every front answers (`doc/`), set arithmetic, filters (`filters.rs`), an automation (`automation.rs`), the monitor's diff and schedule (`watch/`), webhook signing and the one constant-time comparison (`watch::sign::same`), `Secret`, `Session`, the `RateBudget` trait and cooldown policy, `clock`, the vocabulary of what snob records of its own use (`telemetry/`), and pure `watch.toml` parsing and rendering (`watch::config`, feature `watch-config`, for `snob-engine` and `fuzz/`) | Do I/O: no file, database, network or directory (`clock` excepted) |
+| `snob-core` | The domain: `Pk`, the models (the JSON contract), the documents every front answers (`doc/`), set arithmetic, filters (`filters.rs`), the development flags' registry and resolution (`flags.rs`), an automation (`automation.rs`), the monitor's diff and schedule (`watch/`), webhook signing and the one constant-time comparison (`watch::sign::same`), `Secret`, `Session`, the `RateBudget` trait and cooldown policy, `clock`, the vocabulary of what snob records of its own use (`telemetry/`), and pure `watch.toml` parsing and rendering (`watch::config`, feature `watch-config`, for `snob-engine` and `fuzz/`) | Do I/O: no file, database, network or directory (`clock` excepted) |
 | `snob-ig` | The Instagram web client, hidden from all three fronts: `client/` (transport, headers, reads, the one writer `write.rs`, the CDN), `web/` (the page's request shapes and the Reels section's calls), `allowlist/`, `pager.rs`, `pace.rs`, `graphql.rs`, `error.rs` (the classifier of answers), `http.rs` (the one place `reqwest` is configured), `client_hints.rs`, `page_values.rs`, `login/`, and the readers of what Instagram answers (`model/`) | Touch SQLite or the keyring, or drive a browser: it only defines the page's request shapes |
 | `snob-engine` | The door and every part below it, mapped in `src/lib.rs`: `api/`, `engine.rs`, `foundations/`, `session/`, `accounts/`, `local/`, `agents/`, `actions/`, `reels/`, `automation/`, `jobs/`, `browser/`, `platform/`, `telemetry/`, the private `store/`, `sandbox` (feature `testing`) and `fixtures` (feature `fixtures`) | Depend on `clap`, `console`, `indicatif`, `ratatui`, `crossterm`, `dialoguer`, `snob-mcp` or `snob-cli`; ask anybody anything; decide how anything looks |
 | `snob-mcp` | `snob mcp`: the server over stdio and, with its feature `http`, over HTTP (`http.rs`); `tools/` by area, with `tools/cases/` for the tools on use cases; `answer.rs`, `front.rs` (`ServerEnv`, `McpFront`), `seal.rs`, `tasks.rs`, `card.rs`, `limits.rs`, `config.rs`, `args.rs` | Build an Instagram client or open a database; depend on `snob-cli`, its tests included (the lines it builds are parsed in `crates/snob-cli/tests/mcp_lines.rs`) |
@@ -183,7 +183,7 @@ Inside the engine:
     account's card, `status`, sign-outs and purges.
   - `local`: is it the safe face of what is kept on this computer, read with no account
     in use and nothing sent? Directories, secrets, private files and locks, the disk,
-    the old layout, `watch.toml`, storage.
+    the old layout, `watch.toml`, the development flags, storage.
   - `agents`: is it about AI agents alone? The MCP server's settings, key and client
     configurations, and the acts agents asked for.
 - **An account is reached through an `Acting`**, opened by the engine for a use case
@@ -500,6 +500,52 @@ as not known.
   it still updates the other two. The app counts as a running snob while it is open
   (`Role::Counted`), so nothing is applied under it. `edition` is in `snob update
   --status --json` and `snob status --json`.
+
+## Flags
+
+A development flag decides whether a build offers something still being made, and how
+it is shown: a section of the app, a control, a way a page is laid out. **It never widens
+a rule of the engine**: no flag adds a write, quickens the pace, skips a consent, marks
+anything as seen or lets a call out of the allowlist. `crates/snob-core/tests/flags.rs`
+keeps every name of the flags out of `snob-ig` and out of the engine's pace, consent,
+writes and Reels feed (`NEVER_FLAGGED`).
+
+- **The registry is `snob_core::flags::Flag`**: a closed enum, a variant a flag, each
+  with its `id` (a lowercase token), the value it ships with (`ships`) and one sentence
+  saying what it shows (`shows`). Code names a variant, never an id: an id is written in
+  the registry alone (the guard). It holds `Search` (`search`), shipped off: the app's
+  Search section.
+- **Two kinds of build**, decided at compile time in one place
+  (`local::flags::BUILD`): a **released** build, the release profile without the
+  `testing` feature, which is all `release.yml` packages, and a **development** build,
+  one with `debug_assertions` or the `testing` seam. A released build's flags are fixed:
+  each is what it ships, no file or variable is read, and a change is refused before
+  anything is written (`flags_fixed`).
+- **In a development build**, `SNOB_FLAGS` wins over the file, which wins over the
+  registry (`snob_core::flags::resolve`, pure, taking the kind of build as an argument,
+  so both kinds are tested from a debug run). `SNOB_FLAGS=search,-other`: a name turns
+  its flag on, a leading `-` turns it off, the last word on a flag wins; an unknown name
+  is ignored and logged. The file is `<config>/flags.json`
+  (`{"schema": 1, "set": {"search": true}}`), per user and not per account, written whole
+  under a lock as `telemetry.json` is. It keeps only what was changed (a reset removes
+  the key) and **keeps an id this build does not know** when it is written again, so a
+  newer snob's flag is neither lost nor a reason the file does not read. A file that
+  does not read is the registry's values, said in the log, and the next change writes it
+  again.
+- **The engine reads them at its open and keeps the snapshot** (`Engine::flags`, a value
+  of the engine, no static); `Engine::read_flags_again` reads the file and the variable
+  again, as the app does when its window is looked at again. A front reads the snapshot
+  and resolves no flag itself. `api::flags::Flags` lists every flag (its id, on or off,
+  where that came from, its sentence, and whether the build's flags are fixed: the
+  document `doc::flags::Flags`) and `api::flags::FlagChange` turns flags on, off or back
+  to the build. Both send nothing and act as nobody. **Only the command line offers
+  them** (docs/cli.md, "Development flags"): an agent never changes what the person is
+  offered, and the app follows the flags without a page of them.
+- **Adding a flag**: its variant and its three arms in the registry, shipped off, and
+  the code that reads it (`Flags::on`), which the guard requires: a flag nothing reads
+  fails it. **Removing one**, once what it gates ships or is dropped: the code reading
+  it keeps the branch that stays, then the variant goes. A file still naming its id is
+  left as it is, and an older snob reading it still knows it.
 
 ## Rust
 

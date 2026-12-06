@@ -471,6 +471,8 @@ const ENGINE_MAY_NAME: [(&str, &[&str]); 15] = [
             "foundations::facts",
             "foundations::host",
             "local::layout",
+            // The development flags, read at the open and kept as a value.
+            "local::flags",
             "agents::mcp_acts",
             "foundations::sentences",
             "foundations::tls",

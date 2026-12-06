@@ -835,6 +835,19 @@ pub enum Command {
     )]
     Telemetry(TelemetryArgs),
 
+    /// The development flags: whether this build offers what is still being
+    /// made
+    #[command(
+        args_conflicts_with_subcommands = true,
+        after_help = "A flag decides what snob offers of something still being made, and how \
+                      it is shown; never what it sends or how fast. A released snob is what \
+                      it ships: its flags are fixed, and a change is refused. A build for \
+                      development takes them from SNOB_FLAGS first (\"search,-other\": a name \
+                      turns its flag on, a leading - turns it off), then from what \"on\", \
+                      \"off\" and \"reset\" kept, then from what the build ships."
+    )]
+    Flags(FlagsArgs),
+
     /// The process that runs the browsers for every command (`owner`).
     /// Started by the commands themselves; nobody types it.
     #[command(name = snob_engine::browser::owner::COMMAND, hide = true)]
@@ -849,6 +862,60 @@ pub enum Command {
     /// `snob mcp`; nobody types them.
     #[command(name = snob_engine::jobs::COMMAND, hide = true, subcommand)]
     Job(JobCommand),
+}
+
+/// `snob flags`.
+#[derive(Args, Debug)]
+pub struct FlagsArgs {
+    #[command(subcommand)]
+    pub command: Option<FlagsCommand>,
+
+    #[command(flatten)]
+    pub output: StatusOutputArgs,
+}
+
+#[derive(Subcommand, Debug)]
+pub enum FlagsCommand {
+    /// Turn flags on
+    On(FlagsNamed),
+    /// Turn flags off
+    Off(FlagsNamed),
+    /// Back to what the build ships: these flags, or every one
+    Reset(FlagsReset),
+}
+
+#[derive(Args, Debug)]
+pub struct FlagsNamed {
+    /// The flags, by id
+    #[arg(required = true, value_name = "ID", value_parser = flag_id)]
+    pub ids: Vec<snob_core::flags::Flag>,
+
+    #[command(flatten)]
+    pub output: StatusOutputArgs,
+}
+
+#[derive(Args, Debug)]
+pub struct FlagsReset {
+    /// The flags, by id; every one when none is named
+    #[arg(value_name = "ID", value_parser = flag_id)]
+    pub ids: Vec<snob_core::flags::Flag>,
+
+    #[command(flatten)]
+    pub output: StatusOutputArgs,
+}
+
+/// A flag this build knows, by its id.
+fn flag_id(id: &str) -> Result<snob_core::flags::Flag, String> {
+    snob_core::flags::Flag::parse(id).ok_or_else(|| {
+        let known: Vec<&str> = snob_core::flags::Flag::ALL
+            .iter()
+            .map(|flag| flag.id())
+            .collect();
+        format!(
+            "this build has no flag of that id; it has: {}",
+            known.join(", ")
+        )
+    })
 }
 
 /// `snob telemetry`.

@@ -191,6 +191,7 @@ pub fn command_of(program: &Path, root: &Path, instagram: Option<&MockServer>) -
         "SSH_CLIENT",
         "SSH_TTY",
         "SNOB_TEST_UPDATE_ORIGIN",
+        "SNOB_FLAGS",
     ] {
         command.env_remove(inherited);
     }

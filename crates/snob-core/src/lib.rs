@@ -1,6 +1,7 @@
 //! snob's domain: models, set arithmetic, the diff between two captures, the
 //! monitor's schedule, a report's signature, the request budget's interface,
-//! and the vocabulary of what snob records of its own use (`telemetry`).
+//! the development flags (`flags`), and the vocabulary of what snob records
+//! of its own use (`telemetry`).
 //!
 //! **No I/O.** Nothing here opens a database, makes a request, reads a file or
 //! names a directory; [`clock`] is the single exception. That is what lets
@@ -15,6 +16,7 @@ pub mod clock;
 pub mod doc;
 pub mod duration;
 pub mod filters;
+pub mod flags;
 pub mod model;
 pub mod outcome;
 pub mod secret;

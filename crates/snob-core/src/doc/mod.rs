@@ -10,6 +10,7 @@ pub mod automations;
 pub mod confirm;
 pub mod error;
 pub mod estimate;
+pub mod flags;
 pub mod history;
 pub mod jobs;
 pub mod likers;
@@ -122,6 +123,7 @@ pub fn samples() -> Vec<Sample> {
         confirm::samples(),
         error::samples(),
         estimate::samples(),
+        flags::samples(),
         history::samples(),
         jobs::samples(),
         likers::samples(),

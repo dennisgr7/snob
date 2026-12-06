@@ -57,6 +57,8 @@ closed! {
         TelemetryExport = "telemetry_export",
         AutomationLibrary = "automation_library",
         McpKeyChange = "mcp_key_change",
+        Flags = "flags",
+        FlagChange = "flag_change",
     }
 }
 
@@ -222,6 +224,10 @@ closed! {
         TelemetryForget = "telemetry_forget",
         TelemetryExport = "telemetry_export",
         WatchLibrary = "watch_library",
+        Flags = "flags",
+        FlagsOn = "flags_on",
+        FlagsOff = "flags_off",
+        FlagsReset = "flags_reset",
     }
 }
 

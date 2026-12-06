@@ -8,6 +8,7 @@ mod client;
 
 mod autojobs;
 mod failures;
+mod flags;
 mod likers;
 mod lists;
 mod media;
