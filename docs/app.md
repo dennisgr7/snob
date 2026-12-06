@@ -622,7 +622,8 @@ steps as pictures, one of the window when it failed, and the app's log.
 | The list of several browsers under the field | drawn and audited from a test build told to list three; never seen with several installed |
 | The app's own update | the command line replaces it with itself (the desktop edition, docs/engine.md, "Updates"), tested in `crates/snob-cli/tests/sandbox.rs` on Unix only; the app's own update screens still ask a backend that answers none, tested on the scripted backend |
 | System notifications | shown through GPUI; on macOS only from inside a bundle |
-| `cargo deny` for this workspace, packaging, signing, an installer | none |
+| `cargo deny` for this workspace | `supply-chain.yml`, with `apps/desktop/deny.toml` (docs/testing.md) |
+| Packaging, signing, an installer | none |
 
 ## At rest
 

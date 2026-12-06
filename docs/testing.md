@@ -121,8 +121,11 @@ SNOB_TEST_REQUIRE_FFMPEG=1 dbus-run-session -- bash -c '
   snob-cli` for the five targets, `--version`, a static check of the musl binaries, and
   the `.deb` with `cargo-deb@3.8.0`.
 - **`supply-chain.yml`** (pushes, pull requests, Mondays): `cargo deny check advisories
-  sources licenses`, never a bare `cargo deny check` (`bans` is off on purpose). Every
-  `ignore` in `deny.toml` says why and when it goes.
+  sources licenses`, never a bare `cargo deny check` (`bans` is off on purpose), on the
+  root workspace (`deny.toml`) and, in a job of its own, on the app's
+  (`--manifest-path apps/desktop/Cargo.toml`, `apps/desktop/deny.toml`: the same policy,
+  the app's targets). Every `ignore` in either says why and when it goes. `fuzz/` is
+  covered by Dependabot alone.
 - **`weekly.yml`** (Mondays, manual): `feature-powerset` (`cargo hack check --workspace
   --feature-powerset --no-dev-deps` on Linux and Windows, without `--locked`, which
   refuses the lockfile `--no-dev-deps` prunes); `fuzz` (`cargo-fuzz` in `fuzz/`, a
