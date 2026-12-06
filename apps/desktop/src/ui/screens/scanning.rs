@@ -297,13 +297,13 @@ mod tests {
                 "en",
                 "Up to 1 account",
                 "About a day: it waits for the day's accounts once",
-                "1 of today's accounts left",
+                "1 account left to read today",
             ),
             (
                 "es",
                 "Hasta 1 cuenta", // i18n-allow
                 "Un día, más o menos: espera una vez a las cuentas del día", // i18n-allow
-                "Queda 1 cuenta de hoy", // i18n-allow
+                "Queda 1 cuenta por leer hoy", // i18n-allow
             ),
         ] {
             let look = speaking(locale);

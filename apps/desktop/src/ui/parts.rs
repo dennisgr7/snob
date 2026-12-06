@@ -283,15 +283,37 @@ pub fn icon_button(
 }
 
 /// A button for a row of the settings or a card: lower and narrower than
-/// [`button`], an outline all the same, and still at least 24 pixels square.
+/// [`button`], an outline, and still at least 24 pixels square.
 pub fn small_button(
     id: impl Into<ElementId>,
     label: impl Into<SharedString>,
     enabled: bool,
     look: &Look,
 ) -> Button {
+    small_of(id, label, Kind::Secondary, enabled, look)
+}
+
+/// A [`small_button`] for a clear or a delete the row does at once: the
+/// error's color, never the accent, so it is not the same control as
+/// opening a folder.
+pub fn small_danger_button(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    enabled: bool,
+    look: &Look,
+) -> Button {
+    small_of(id, label, Kind::Danger, enabled, look)
+}
+
+fn small_of(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    kind: Kind,
+    enabled: bool,
+    look: &Look,
+) -> Button {
     let label = label.into();
-    plain_button(id, label.clone(), Kind::Secondary, enabled, look)
+    plain_button(id, label.clone(), kind, enabled, look)
         .h(sp(30.))
         .px(sp(12.))
         .gap(sp(6.))

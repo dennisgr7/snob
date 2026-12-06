@@ -1256,7 +1256,7 @@ async fn a_card_says_its_steps_and_when_it_runs_in_the_apps_language(cx: &mut Te
         );
         assert_eq!(
             window.find(("automation", 1usize)).label(),
-            Some("Fans by hand. Fans (@other) \u{2192} Solo lo que cambi\u{f3}. A mano") // i18n-allow
+            Some("Fans by hand. No les sigues (@other) \u{2192} Solo lo que cambi\u{f3}. A mano") // i18n-allow
         );
     });
 }

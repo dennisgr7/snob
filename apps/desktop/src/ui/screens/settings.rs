@@ -1484,7 +1484,7 @@ fn row(
             line(name, look.tr(name), Some(note), first, look)
                 .child(size(bytes, look))
                 .child(
-                    parts::small_button(
+                    parts::small_danger_button(
                         "storage-telemetry-forget",
                         look.tr("diagnostics-forget"),
                         anything,
@@ -1530,7 +1530,7 @@ fn row(
                     window,
                 )
                 .child(
-                    parts::small_button(
+                    parts::small_danger_button(
                         "settings-clear-cache",
                         look.tr("settings-clear-cache"),
                         cache > 0 && !busy,
@@ -1541,7 +1541,7 @@ fn row(
                     }),
                 )
                 .child(
-                    parts::small_button(
+                    parts::small_danger_button(
                         "settings-forget-all",
                         everyone.clone(),
                         history && !busy,
@@ -1561,7 +1561,6 @@ fn row(
                 return mcp_unread(mcp_reading, first, look);
             };
             let page_address = page_entity.clone();
-            let note = look.tr_with("settings-mcp-server-note", &[("version", &mcp.version)]);
             let http = if mcp_said == Some(McpSaid::AddressCopied) {
                 look.tr("settings-mcp-address-copied")
             } else {
@@ -1573,7 +1572,7 @@ fn row(
                 .child(line(
                     "settings-mcp-server-label",
                     look.tr("settings-mcp-server"),
-                    Some(note),
+                    None,
                     first,
                     look,
                 ))
@@ -2229,7 +2228,7 @@ fn row(
                     },
                 );
             let page_clear = page_entity.clone();
-            let clear = parts::small_button(
+            let clear = parts::small_danger_button(
                 format!("{id}-clear"),
                 look.tr("storage-account-clear"),
                 held.cache.bytes > 0 && !busy,
@@ -2243,7 +2242,7 @@ fn row(
             });
             let asked = name.clone();
             let page_forget = page_entity.clone();
-            let forget = parts::small_button(
+            let forget = parts::small_danger_button(
                 format!("{id}-forget"),
                 look.tr("storage-account-forget"),
                 held.history.bytes > 0 && !busy,
@@ -2294,7 +2293,8 @@ fn row(
 
 /// The question deleting history asks first, while it is asked: over the
 /// window, focus kept inside it and starting on the answer that changes
-/// nothing.
+/// nothing. That answer takes the accent, as the editor's leave dialog
+/// does; deleting is the error color, so it is not an ordinary outline.
 pub fn forget_question(
     shell: &Shell,
     look: &Look,
@@ -2366,7 +2366,7 @@ pub fn forget_question(
                             parts::button(
                                 "forget-cancel",
                                 look.tr("cancel"),
-                                ButtonKind::Secondary,
+                                ButtonKind::Primary,
                                 true,
                                 look,
                             )
@@ -2380,7 +2380,7 @@ pub fn forget_question(
                             parts::button(
                                 "forget-confirm",
                                 look.tr("forget-confirm"),
-                                ButtonKind::Primary,
+                                ButtonKind::Danger,
                                 true,
                                 look,
                             )
