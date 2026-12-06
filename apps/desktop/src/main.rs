@@ -331,6 +331,10 @@ fn main() -> anyhow::Result<()> {
     if simulated.is_some() {
         snob_desktop::system::hidden::at_one_scale();
     }
+    #[cfg(all(feature = "testing", target_os = "macos"))]
+    if simulated.is_some() {
+        snob_desktop::system::unconstrained::any_size();
+    }
     let reopen: Rc<RefCell<Option<Opens>>> = Rc::default();
     let app = gpui_kit::application().with_assets(Assets);
     {

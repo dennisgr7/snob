@@ -7539,6 +7539,7 @@ dependencies = [
  "image",
  "jiff",
  "memchr",
+ "objc2 0.6.5",
  "proptest",
  "raw-window-handle",
  "serde",

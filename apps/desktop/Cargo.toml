@@ -79,15 +79,21 @@ zbus = { version = "5", default-features = false, features = ["async-io", "block
 # a `Networking_WinSock` type) and the session ending (`System_Shutdown`),
 # heard in a window of its own (`System_LibraryLoader`). A test build's
 # hidden window is drawn at one scale whatever the display (`UI_HiDpi`,
-# `system/hidden.rs`), and the Reels player paces frames on a
+# `system/hidden.rs`), at the size it is asked whatever the display
+# (`UI_Shell`, the window's subclass), and the Reels player paces frames on a
 # high-resolution waitable timer (`System_Threading`, `player/pace.rs`).
 # The version the engine already links.
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_NetworkManagement_IpHelper", "Win32_Networking_WinSock", "Win32_System_LibraryLoader", "Win32_System_Power", "Win32_System_Registry", "Win32_System_Shutdown", "Win32_System_Threading", "Win32_UI_Accessibility", "Win32_UI_HiDpi", "Win32_UI_WindowsAndMessaging"] }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_NetworkManagement_IpHelper", "Win32_Networking_WinSock", "Win32_System_LibraryLoader", "Win32_System_Power", "Win32_System_Registry", "Win32_System_Shutdown", "Win32_System_Threading", "Win32_UI_Accessibility", "Win32_UI_HiDpi", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 # The test build's window that is never shown (`system/hidden.rs`) is
 # placed and drawn by its handle, which GPUI hands out only through this
 # trait and does not re-export: the version it already locks, no features.
 raw-window-handle = { version = "0.6", optional = true, default-features = false }
+
+# A test build's window on macOS at the size it is asked, whatever the
+# display (`system/unconstrained.rs`): the version GPUI already locks.
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = { version = "0.6", optional = true }
 
 # The app's icon in the Windows executable (`build.rs`): the version GPUI
 # already locks.
@@ -137,7 +143,7 @@ required-features = ["testing"]
 [features]
 # The test build: never part of a release. GPUI's own test support renders a
 # window to a picture and drives it without a display.
-testing = ["gpui-kit/test-support", "snob-engine/testing", "dep:raw-window-handle"]
+testing = ["gpui-kit/test-support", "snob-engine/testing", "dep:raw-window-handle", "dep:objc2"]
 
 [lints.clippy]
 # The root workspace's rule, kept here by hand: this crate is outside it.
