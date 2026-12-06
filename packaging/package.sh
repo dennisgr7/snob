@@ -15,7 +15,10 @@
 #
 # both with README.md and LICENSE, and the desktop edition with ffmpeg's
 # COPYING.LGPLv2.1 and FFMPEG-SOURCE.txt, under one directory named as the
-# archive. The debug symbols of each edition's own program are an archive
+# archive. On Linux the desktop edition also carries share/: the hicolor
+# icons and dev.dennisgr7.snob.desktop (docs/icons.md). Windows carries the
+# icon in the executable, and there is no macOS archive until there is a
+# bundle. The debug symbols of each edition's own program are an archive
 # of their own beside it, `<edition's name>.symbols`, holding the files
 # handed in under their names (docs/release.md, "Debug symbols"); nothing
 # installs or updates from them, and no install or update reads that name.
@@ -94,6 +97,12 @@ if [ "$edition" = desktop ]; then
   cp "$root/packaging/ffmpeg/COPYING.LGPLv2.1" \
     "$root/packaging/ffmpeg/FFMPEG-SOURCE.txt" \
     "staging/$name/"
+  # Linux only: the hicolor icons and the desktop entry, beside the
+  # binary. Windows carries the icon inside the executable. There is no
+  # macOS archive until the app has a bundle (docs/icons.md).
+  if [ -z "$exe" ]; then
+    cp -a "$root/apps/desktop/assets/app/linux/share" "staging/$name/share"
+  fi
 fi
 
 if [ -n "$exe" ]; then

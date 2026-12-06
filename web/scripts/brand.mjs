@@ -1,24 +1,31 @@
 // @ts-check
 /**
- * Draws the brand images into public/: og.png (1200×630, the preview a link
- * shows), favicon-32.png and apple-touch-icon.png (180×180). An SVG favicon
- * cannot use the web font, so the mark is rendered here instead. The output is
+ * Draws the Open Graph image into public/og.png (1200×630, the preview a
+ * link shows). The favicon, the apple touch icon and every other size of
+ * the squircle mark are drawn by apps/desktop/assets/app/generate.py, which
+ * this runs first: one drawing, from the Plex outlines. The output is
  * committed; run this again only when the mark, the headline or the domain
  * changes.
  *
- * Usage, after `pnpm build` (it reads the Plex files Astro downloaded):
+ * Usage, after `pnpm build` (the Open Graph image reads the Plex files
+ * Astro downloaded):
  *   pnpm brand
  *
- * No new dependency: Playwright's Chromium does the drawing, and the fonts go
- * in as data URLs (fonts.mjs), which load where a file:// font would not.
+ * No new dependency for the page image: Playwright's Chromium does the
+ * drawing, and the fonts go in as data URLs (fonts.mjs), which load where
+ * a file:// font would not. The icon script needs Pillow and fontTools.
  */
+import { execFile } from 'node:child_process';
 import { rename, rm } from 'node:fs/promises';
 import path from 'node:path';
 import process from 'node:process';
+import { promisify } from 'node:util';
 import { chromium } from '@playwright/test';
 import { HERO, HERO_INSTALL } from '../src/lib/content.ts';
 import { fontCss } from './fonts.mjs';
 import { SITE } from '../src/lib/site.ts';
+
+const exec = promisify(execFile);
 
 const PUBLIC = path.join(process.cwd(), 'public');
 
@@ -46,25 +53,14 @@ const og = `
   <div class="foot"><span class="mono"><span class="accent">$</span> ${HERO_INSTALL.macos.commands.at(-1)}</span><span>${domain}</span></div>
 `;
 
-/**
- * The "s." on a dark tile: legible on light and dark tabs alike.
- * @param {number} size
- */
-const icon = (size) => `
-  <style>
-    body { width: ${size}px; height: ${size}px; display: grid; place-items: center; background: transparent; }
-    .tile { width: ${size}px; height: ${size}px; border-radius: ${Math.round(size * 0.22)}px; background: var(--bg);
-            display: grid; place-items: center; font-weight: 700; font-style: italic;
-            font-size: ${Math.round(size * 0.6)}px; letter-spacing: -0.08em; line-height: 1; padding-bottom: ${Math.round(size * 0.08)}px; }
-  </style>
-  <div class="tile mono"><span>s<span class="accent">.</span></span></div>
-`;
-
 const targets = [
   { file: 'og.png', width: 1200, height: 630, body: og, transparent: false },
-  { file: 'favicon-32.png', width: 32, height: 32, body: icon(32), transparent: true },
-  { file: 'apple-touch-icon.png', width: 180, height: 180, body: icon(180), transparent: false },
 ];
+
+// The icon, before the page image, so a failure there leaves og.png alone.
+await exec('python3', [path.join(process.cwd(), '..', 'apps', 'desktop', 'assets', 'app', 'generate.py')], {
+  cwd: path.join(process.cwd(), '..'),
+});
 
 const fonts = fontCss();
 const browser = await chromium.launch({ headless: true });

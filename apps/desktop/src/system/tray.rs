@@ -182,15 +182,29 @@ mod tests {
 
     #[test]
     fn both_pictures_are_made_into_an_icon() {
-        for png in [
-            include_bytes!("../../assets/tray/template-64.png").as_slice(),
-            include_bytes!("../../assets/tray/color-64.png").as_slice(),
+        for (png, side) in [
+            (
+                include_bytes!("../../assets/tray/template-64.png").as_slice(),
+                64,
+            ),
+            (
+                include_bytes!("../../assets/tray/color-64.png").as_slice(),
+                64,
+            ),
+            (
+                include_bytes!("../../assets/tray/template-32.png").as_slice(),
+                32,
+            ),
+            (
+                include_bytes!("../../assets/tray/color-32.png").as_slice(),
+                32,
+            ),
         ] {
             let decoded = image::load_from_memory_with_format(png, image::ImageFormat::Png)
                 .unwrap()
                 .into_rgba8();
-            assert_eq!(decoded.dimensions(), (64, 64));
-            Icon::from_rgba(decoded.into_raw(), 64, 64).unwrap();
+            assert_eq!(decoded.dimensions(), (side, side));
+            Icon::from_rgba(decoded.into_raw(), side, side).unwrap();
         }
         picture().unwrap();
     }

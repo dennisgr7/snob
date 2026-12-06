@@ -64,7 +64,7 @@ definition of what each holds; it rebuilds 0.9.0's archives byte for byte):
 
 | Edition | Archive | Holds | Targets |
 |---|---|---|---|
-| desktop | `snob-desktop-v<version>-<target>` | `snob-desktop`, `snob` and `ffmpeg` (with its LGPL v2.1 license and source offer) | the two Windows ones, and Linux as `-gnu` (GPUI needs glibc); no macOS until there is a bundle |
+| desktop | `snob-desktop-v<version>-<target>` | `snob-desktop`, `snob` and `ffmpeg` (with its LGPL v2.1 license and source offer). On Linux, also `share/` with the hicolor icons and the desktop entry (docs/icons.md) | the two Windows ones, and Linux as `-gnu` (GPUI needs glibc); no macOS until there is a bundle |
 | cli | `snob-v<version>-<target>`, and the `.deb` | `snob` | the five |
 
 - **The cli archive keeps the name** every released snob updates from and Homebrew,

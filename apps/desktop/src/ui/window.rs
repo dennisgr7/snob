@@ -25,6 +25,11 @@ use crate::system::System;
 use crate::theme::fonts;
 
 /// What the system's taskbar or dock groups the app's windows by.
+///
+/// On Wayland this is the surface's `app_id`, and on X11 its `WM_CLASS`.
+/// The desktop entry in the Linux archive is named the same, which is how
+/// those desktops find the icon (docs/icons.md). Windows takes the icon
+/// from the executable instead (`build.rs`).
 pub const APP_ID: &str = "dev.dennisgr7.snob";
 
 /// Everything the window needs before it opens: the toolkit, the fonts, the

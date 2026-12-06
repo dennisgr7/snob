@@ -1,0 +1,28 @@
+{
+  "fill-specializations": [
+    { "value": { "solid": "extended-srgb:0.74510,0.09412,0.36471,1.00000" } },
+    { "appearance": "dark", "value": { "solid": "extended-srgb:0.43137,0.07059,0.20392,1.00000" } }
+  ],
+  "groups": [
+    {
+      "name": "Mark",
+      "layers": [
+        {
+          "name": "Monogram",
+          "image-name": "monogram.svg",
+          "glass": true,
+          "fill-specializations": [
+            { "value": { "solid": "extended-srgb:1.00000,1.00000,1.00000,1.00000" } },
+            { "appearance": "dark", "value": { "solid": "extended-srgb:1.00000,1.00000,1.00000,1.00000" } },
+            { "appearance": "tinted", "value": "automatic" }
+          ]
+        }
+      ],
+      "shadow": { "kind": "neutral", "opacity": 0.3 },
+      "specular": true,
+      "translucency": { "enabled": true, "value": 0.15 }
+    }
+  ],
+  "supported-platforms": { "squares": ["iOS", "macOS"] },
+  "features": ["refractivity", "specular-location"]
+}
