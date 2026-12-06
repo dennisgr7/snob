@@ -29,6 +29,7 @@ pnpm check && pnpm build && pnpm test   # Playwright against `wrangler dev` serv
   not.** The version is read from `Cargo.toml`; never copy it.
 - **Scripts are hashed into the CSP**: no `is:inline` code, no `style` attributes;
   everything works without JavaScript.
-- **Generated media is committed**: `pnpm brand` regenerates the `public/` images, and
-  `bash web/video/record.sh` then `pnpm video` film the hero again when a view it shows
-  changes.
+- **Generated media is committed**: `pnpm brand` regenerates `public/og.png` and,
+  through `apps/desktop/assets/app/generate.py`, the favicons (docs/icons.md).
+  `bash web/video/record.sh` then `pnpm video` film the hero again when a view it
+  shows changes.

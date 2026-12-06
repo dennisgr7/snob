@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Version=1.5
+Name=snob
+Comment=A native Instagram client
+Exec=snob-desktop
+Icon=dev.dennisgr7.snob
+Terminal=false
+Categories=Network;
+StartupWMClass=dev.dennisgr7.snob

@@ -25,7 +25,8 @@ Dennis", linking to dennisgr7.dev.
 
 - **Mark**: *snob.* set in IBM Plex Mono bold italic, with the period in the accent
   color: the nose turned up, and the last word on the matter. The favicon is the
-  same "s." on a dark tile, which reads on light and dark tabs alike.
+  "s." monogram, white, on a `#be185d` squircle (`apps/desktop/assets/app/`). The
+  wordmark on the page is unchanged.
 - **Accent**: magenta, `#be185d` on light and `#f472b6` on dark. It says
   "Instagram" without borrowing Instagram's gradient or logo, which the site never
   uses. It is the only brand color: the cursor, the key word of a headline, links,

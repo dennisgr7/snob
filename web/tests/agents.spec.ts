@@ -65,6 +65,11 @@ test('the head tells search, previews and agents what the page is', async ({ pag
     expect(response.status(), icon).toBe(200);
     expect(response.headers()['content-type'], icon).toContain('image/png');
   }
+  const svg = await page.request.get('/favicon.svg');
+  expect(svg.status()).toBe(200);
+  expect(svg.headers()['content-type']).toContain('image/svg+xml');
+  const ico = await page.request.get('/favicon.ico');
+  expect(ico.status()).toBe(200);
 });
 
 test('the JSON-LD describes the tool at the released version', async ({ page }) => {
