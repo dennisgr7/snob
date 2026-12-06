@@ -25,8 +25,9 @@ here and its glass rendering was not checked on a Mac.
 Older macOS reads `CFBundleIconFile` (`snob.icns`, PNG frames from 16 to
 1024, including the `@2x` types). Ship both: `Assets.car` with
 `CFBundleIconName` for macOS 26+, and `snob.icns` with `CFBundleIconFile` for
-the rest. There is no macOS app bundle in the release yet
-(docs/release.md), so neither key is in a plist a build installs. The menu
+the rest. Snob.app (docs/release.md, "The macOS bundle") ships
+`snob.icns` with `CFBundleIconFile`; `Assets.car` and `CFBundleIconName`
+wait for a Mac with Xcode to compile `snob.icon`. The menu
 bar icon stays a template image (`assets/tray/template-64.png`), black on
 clear, so the bar tints it.
 
@@ -62,7 +63,8 @@ Android app, so nothing installs them.
 |---|---|
 | `apps/desktop/assets/app/snob.svg`, `monogram.svg` | the masters |
 | `snob.ico`, `snob.rc` | the Windows executable, resource 1; the installer (`packaging/windows/snob.iss`) |
-| `snob.icns`, `macos/snob.icon/` | a future macOS bundle |
+| `snob.icns` | Snob.app, `Contents/Resources/` (`packaging/package.sh desktop-bundle`) |
+| `macos/snob.icon/` | not compiled yet (no `Assets.car`) |
 | `linux/share/` | the Linux archive (`packaging/package.sh`) |
 | `android/` | the adaptive layers, not installed |
 | `assets/tray/color-64.png`, `color-32.png` | the tray on Linux (the code uses 64) |
@@ -86,7 +88,7 @@ Android app, so nothing installs them.
 - [`_NET_WM_ICON`](https://specifications.freedesktop.org/wm-spec/1.4/ar01s05.html#id-1.6.13)
 
 Not checked on a real machine: Liquid Glass rendering of `snob.icon` (no
-`ictool` or `actool` here), the macOS dock for an unbundled binary (there is
-no bundle yet; the dock reads `CFBundleIconName` or `CFBundleIconFile`), an
+`ictool` or `actool` here), Snob.app's icon in the Dock and the Finder (the
+bundle is built and signed in CI, never opened on a Mac), an
 MSIX taskbar, and a Wayland compositor resolving the desktop entry after
 `share/` is copied into place.

@@ -319,7 +319,8 @@ jobs:
   # The desktop edition: the app, with the very `snob` the command line's
   # archive for that machine holds, taken out of it rather than built again.
   # Only when `check` says the app ships; otherwise skipped, and the release
-  # is the command line's alone. No macOS: the app waits for a bundle there.
+  # is the command line's alone. On macOS it is Snob.app (docs/release.md,
+  # "The macOS bundle").
   desktop:
     name: Build the app for ${{ matrix.target }}
     needs: [check, build]
@@ -343,6 +344,9 @@ jobs:
           - target: aarch64-unknown-linux-gnu
             cli: aarch64-unknown-linux-musl
             runner: ubuntu-24.04-arm
+          - target: aarch64-apple-darwin
+            cli: aarch64-apple-darwin
+            runner: macos-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -385,14 +389,18 @@ jobs:
           {
             echo '[profile.release]'
             echo 'debug = "line-tables-only"'
-            if [ "$RUNNER_OS" = Linux ]; then echo 'strip = false'; fi
+            case "$RUNNER_OS" in
+              Linux) echo 'strip = false' ;;
+              macOS) echo 'split-debuginfo = "packed"' ;;
+            esac
           } >> "$CARGO_HOME/config.toml"
       - name: Build the app
         working-directory: apps/desktop
         run: cargo build --release --locked --target ${{ matrix.target }}
       # On Linux the app keeps its symbol table and loses its debug sections,
       # as cargo's default for its manifest's profile (`strip = "debuginfo"`
-      # without debug information) would have left it.
+      # without debug information) would have left it. On macOS `dsymutil`
+      # has written them apart already, and the app keeps its symbol table.
       - name: Take the app's debug symbols out
         shell: bash
         env:
@@ -403,6 +411,8 @@ jobs:
           dir="apps/desktop/target/$TARGET/release"
           if [ "$RUNNER_OS" = Windows ]; then
             symbols="$dir/snob_desktop.pdb"
+          elif [ "$RUNNER_OS" = macOS ]; then
+            symbols="$dir/snob-desktop.dSYM"
           else
             objcopy --only-keep-debug "$dir/snob-desktop" "$dir/snob-desktop.debug"
             objcopy --strip-debug "$dir/snob-desktop"
@@ -416,8 +426,8 @@ jobs:
           bash packaging/package.sh desktop-symbols "$VERSION" "$TARGET" "$symbols"
       # Minimal LGPL ffmpeg from the source archive pinned in
       # `packaging/ffmpeg/source.env`, verified by SHA-256.
-      - name: Build ffmpeg (Linux)
-        if: runner.os == 'Linux'
+      - name: Build ffmpeg (Linux, macOS)
+        if: runner.os != 'Windows'
         env:
           TARGET: ${{ matrix.target }}
         run: bash packaging/ffmpeg/build.sh "$TARGET" ffmpeg-out/ffmpeg
@@ -478,7 +488,9 @@ jobs:
             exe=
             tar -xzf "cli/$top.tar.gz" -C cli
           fi
-          bash packaging/package.sh desktop "$VERSION" "$TARGET" \
+          kind=desktop
+          if [ "$RUNNER_OS" = macOS ]; then kind=desktop-bundle; fi
+          bash packaging/package.sh "$kind" "$VERSION" "$TARGET" \
             "cli/$top/snob$exe" "apps/desktop/target/$TARGET/release/snob-desktop$exe" \
             "ffmpeg-out/ffmpeg$exe"
       # Inno Setup, pinned with its SHA-256 in `packaging/windows/inno.env`,
@@ -522,6 +534,7 @@ jobs:
             snob-desktop-v*.zip
             snob-desktop-v*.tar.gz
             snob-desktop-v*-setup.exe
+            snob-desktop-v*.dmg
           if-no-files-found: error
 
   # Everything a release publishes, put together with read-only permissions:
@@ -570,7 +583,11 @@ jobs:
           server alone, for a server or a container. On Windows,
           `snob-desktop-v...-setup.exe` installs the same three for your
           account alone, without administrator rights, with a Start menu
-          entry and an uninstaller.
+          entry and an uninstaller. On macOS, `snob-desktop-v...` is
+          Snob.app, the same three inside, as a `.dmg` and a `.zip`: move
+          it to Applications. It is signed ad hoc, by no developer Apple
+          knows, so the first time it opens from System Settings, Privacy
+          & Security, Open Anyway.
 
           The `.symbols` archives hold each build's debug symbols, which
           turn the address of a crash into a line of the source; nothing

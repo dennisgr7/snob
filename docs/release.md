@@ -11,7 +11,7 @@ Releases: `x86_64-pc-windows-msvc` (`x86-64-v2`, Windows 11 only),
 `release.yml`, `deny.toml` and `packaging/render.sh`: a new target touches all four. The
 desktop edition adds `x86_64-unknown-linux-gnu` and `aarch64-unknown-linux-gnu` for the
 app alone (`release.yml`'s job `desktop`, `platform::update::edition::APP_TARGET`,
-`install.sh`).
+`install.sh`), and is a bundle on `aarch64-apple-darwin` ("The macOS bundle").
 
 Platform code compiles only on that OS's CI job. The engine's is under
 `platform/system/`, but for what a browser alone needs (`browser/`) and the relay
@@ -64,7 +64,7 @@ definition of what each holds; it rebuilds 0.9.0's archives byte for byte):
 
 | Edition | Archive | Holds | Targets |
 |---|---|---|---|
-| desktop | `snob-desktop-v<version>-<target>` | `snob-desktop`, `snob` and `ffmpeg` (with its LGPL v2.1 license and source offer). On Linux, also `share/` with the hicolor icons and the desktop entry (docs/icons.md) | the two Windows ones, and Linux as `-gnu` (GPUI needs glibc); no macOS until there is a bundle |
+| desktop | `snob-desktop-v<version>-<target>` | `snob-desktop`, `snob` and `ffmpeg` (with its LGPL v2.1 license and source offer). On Linux, also `share/` with the hicolor icons and the desktop entry (docs/icons.md) | the two Windows ones, and Linux as `-gnu` (GPUI needs glibc); on macOS, Snob.app instead ("The macOS bundle") |
 | cli | `snob-v<version>-<target>`, and the `.deb` | `snob` | the five |
 
 The desktop edition also comes as `snob-desktop-v<version>-<target>-setup.exe` on the two
@@ -123,6 +123,36 @@ administrator).
   runner (`packaging/windows/check-installer.ps1`, which runs on GitHub Actions alone)
   before keeping it.
 
+### The macOS bundle
+
+**Snob.app is the desktop edition on `aarch64-apple-darwin`**, written by `package.sh
+desktop-bundle` as `snob-desktop-v<version>-aarch64-apple-darwin.zip`, Snob.app at its
+top and the same bytes twice, and as a `.dmg` holding Snob.app and a link to
+`/Applications`, which differs from build to build (hdiutil writes its own identifiers
+and times) around the same bundle.
+
+- **Inside**: the three programs in `Contents/MacOS/`, beside each other as everywhere
+  else (`snob-desktop` is `CFBundleExecutable`); `snob.icns` and the license texts in
+  `Contents/Resources/`; `Contents/Info.plist` from `packaging/macos/Info.plist` with
+  the release's version: `dev.dennisgr7.snob`, macOS 11 or later, which `ffmpeg` is
+  built for too.
+- **Signed ad hoc, inside out**: `snob` and `ffmpeg`, then the bundle, whose signature
+  seals them and every resource; `codesign --verify --strict --deep` checks it in the
+  build. No Developer ID and no notarization, so Gatekeeper refuses a download's first
+  open until the person allows it (System Settings, Privacy & Security, Open Anyway).
+  **Apple silicon runs no code whose signature does not match its bytes**: a file of
+  the bundle changed in place stops it from opening, so nothing writes into it
+  (docs/engine.md, "Updates").
+- **Opened from the `.dmg` or from Downloads**, macOS runs it from a random read-only
+  copy (App Translocation), and "Start with the system" turned on then names that
+  copy: it belongs in Applications first.
+- **Read by no install or update**: `install.sh` and Homebrew install the cli edition on
+  macOS as before.
+- **What a bundle makes possible, none of it done**: notifications with the app's own
+  identity (`UNUserNotificationCenter`), `SMAppService` for "Start with the system"
+  instead of the launch agent, the Dock's menu, `Assets.car` compiled from `snob.icon`
+  (docs/icons.md).
+
 ### A rehearsal
 
 **`gh workflow run Release --ref <branch> -f rehearsal=true` builds and packages
@@ -151,7 +181,7 @@ config file, never in the manifest, and **the binaries ship as stripped as befor
 | System | In the archive | How it is made |
 |---|---|---|
 | Linux | `snob.debug`, `snob-desktop.debug` | linked into the binary (`strip = false` for that build), copied out with `objcopy --only-keep-debug`, then `objcopy --strip-all` (`snob`, as `strip = true`) or `--strip-debug` (the app, as cargo's default for its profile) |
-| macOS | `snob.dSYM` | `split-debuginfo = "packed"`: `dsymutil` before the binary is stripped |
+| macOS | `snob.dSYM`, `snob-desktop.dSYM` | `split-debuginfo = "packed"`: `dsymutil` before the binary is stripped (`snob`) or keeps only its symbol table (the app) |
 | Windows | `snob.pdb`, `snob_desktop.pdb` | the linker's `.pdb`; the executable holds only its name |
 
 **Reading a native crash's address** (`offset` of a `crashed` event: the distance from
