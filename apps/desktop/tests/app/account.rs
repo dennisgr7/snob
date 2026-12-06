@@ -447,16 +447,14 @@ async fn the_agents_section_changes_the_mcp_settings_and_copies_what_a_client_ne
     .await;
     app.in_window(cx, |window, _| {
         assert_eq!(window.find("settings-mcp").role(), Some(Role::Heading));
-        let server = window
-            .find("settings-mcp-server-label-note")
-            .label()
-            .unwrap_or_default()
-            .to_string();
-        assert!(server.starts_with("Running snob "), "{server}");
-        assert!(!server.contains("MCP"), "{server}");
+        assert!(window.try_find("settings-mcp-server-label-note").is_none());
+        assert_eq!(
+            window.find("settings-mcp-server-label").label(),
+            Some("Server")
+        );
         assert_eq!(
             window.find("settings-mcp-http-label-note").label(),
-            Some("Not served. Keep an address to serve at under Advanced.")
+            Some("Not running. Under Advanced, write an address to serve it at.")
         );
         for tile in [
             "settings-mcp-tile-claude",

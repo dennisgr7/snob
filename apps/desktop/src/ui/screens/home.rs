@@ -629,10 +629,10 @@ mod tests {
              following."
         );
         let es = [
-            "@me. 1204 seguidores, 380 seguidos, 120 mutuos, 1084 fans,", // i18n-allow
-            "1 no sigue de vuelta.",                                      // i18n-allow
-            "Desde el escaneo anterior: +12 seguidores, \u{2212}1 seguidor,", // i18n-allow
-            "\u{2212}3 seguidos.",                                        // i18n-allow
+            "@me. 1204 seguidores, 380 seguidos, 120 mutuos, 1084 que no sigues,", // i18n-allow
+            "1 no sigue de vuelta.",                                               // i18n-allow
+            "Desde el escaneo anterior: +12 seguidores, \u{2212}1 seguidor,",      // i18n-allow
+            "\u{2212}3 seguidos.",                                                 // i18n-allow
         ]
         .join(" ");
         assert_eq!(label(&row(false, moved), now, &speaking("es")), es);
