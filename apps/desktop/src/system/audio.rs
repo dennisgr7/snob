@@ -448,7 +448,19 @@ mod simulated {
                         let mut next_tick = Instant::now();
                         while !stop.load(Ordering::SeqCst) {
                             let now = Instant::now();
-                            if !paused.load(Ordering::SeqCst) {
+                            // A device plays at its rate however late its
+                            // thread wakes, so every chunk owed is played
+                            // now; the player's clock counts what was
+                            // played. Only a second behind does it start
+                            // over, as a device that was stopped would.
+                            if now.saturating_duration_since(next_tick) > Duration::from_secs(1) {
+                                next_tick = now;
+                            }
+                            while next_tick <= now {
+                                next_tick += step;
+                                if paused.load(Ordering::SeqCst) {
+                                    continue;
+                                }
                                 buf.fill(0.0);
                                 let moment = Moment {
                                     at: now,
@@ -463,13 +475,8 @@ mod simulated {
                                 s.frames_played += chunk as u64;
                                 s.nonzero_samples += nonzero;
                             }
-                            next_tick += step;
                             let sleep = next_tick.saturating_duration_since(Instant::now());
-                            if sleep.is_zero() {
-                                next_tick = Instant::now();
-                            } else {
-                                std::thread::sleep(sleep.min(Duration::from_millis(20)));
-                            }
+                            std::thread::sleep(sleep.min(Duration::from_millis(20)));
                         }
                     })
                     .ok()
