@@ -87,6 +87,20 @@ definition of what each holds; it rebuilds 0.9.0's archives byte for byte):
 Workflows pin every action to a commit SHA with its version in a comment, and start from
 `permissions: contents: read`.
 
+### A rehearsal
+
+**`gh workflow run Release --ref <branch> -f rehearsal=true` builds and packages
+everything a release would, and publishes nothing.** Every job up to `assemble` runs as
+in a release, from any branch, with the version `Cargo.toml` says: both editions, the
+symbols, the `.deb`, `SHA256SUMS` and the notes, kept as the run's artifact `release`;
+the manifests `packaging/render.sh` writes from that `SHA256SUMS` as the artifact
+`manifests`. **The desktop edition is built even while the app says `0.0.0`**, the one
+check a rehearsal relaxes besides the tag's ancestry and the tag itself. Skipped:
+`publish` (no attestation, no release, no tag), `packaging` (no commit) and `image`,
+which installs from the published release and so has nothing to install from. The
+choice is `check`'s output `rehearsal`: the checks are skipped only on `true`, and the
+jobs that publish run only on `false`, so a tag's push is always a release.
+
 ### Debug symbols
 
 **Each release keeps the debug symbols of what it ships, attached to it** as one archive
