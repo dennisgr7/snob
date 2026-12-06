@@ -593,7 +593,7 @@ async fn the_schedule_dialog_says_what_is_wrong_in_the_persons_words_and_saves_w
     });
 
     app.in_window(cx, |window, cx| {
-        window.press("ctrl-a", cx);
+        window.press(crate::common::SELECT_ALL, cx);
         window.input("09:00", cx);
     });
     settle(&app, cx);
@@ -935,14 +935,14 @@ async fn a_name_typed_renames_the_automation_and_an_empty_one_is_what_leaving_as
     let app = in_editor(cx, backend.clone()).await;
     click(&app, cx, "editor-name");
     app.in_window(cx, |window, cx| {
-        window.press("ctrl-a", cx);
+        window.press(crate::common::SELECT_ALL, cx);
         window.input("Weekly lists", cx);
     });
     settle(&app, cx);
     assert_eq!(backend.automations()[0].name, "Weekly lists");
 
     app.in_window(cx, |window, cx| {
-        window.press("ctrl-a", cx);
+        window.press(crate::common::SELECT_ALL, cx);
         window.press("backspace", cx);
     });
     settle(&app, cx);
@@ -1856,7 +1856,7 @@ async fn changing_the_account_unticks_the_yes_and_asks_it_again_for_the_new_name
 
     click(&app, cx, "action-username");
     app.in_window(cx, |window, cx| {
-        window.press("ctrl-a", cx);
+        window.press(crate::common::SELECT_ALL, cx);
         window.input("bob", cx);
     });
     settle(&app, cx);
@@ -1868,7 +1868,7 @@ async fn changing_the_account_unticks_the_yes_and_asks_it_again_for_the_new_name
     );
 
     app.in_window(cx, |window, cx| {
-        window.press("ctrl-a", cx);
+        window.press(crate::common::SELECT_ALL, cx);
         window.input("anna", cx);
     });
     settle(&app, cx);

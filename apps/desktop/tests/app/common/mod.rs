@@ -19,6 +19,14 @@ use snob_desktop::ui::shell::Shell;
 /// clock: longer than every wait the app makes by itself.
 pub const SOON: Duration = Duration::from_secs(20);
 
+/// The keys that select all of a field: on macOS Ctrl+A goes to the start of
+/// the line, as it does in every text field there.
+pub const SELECT_ALL: &str = if cfg!(target_os = "macos") {
+    "cmd-a"
+} else {
+    "ctrl-a"
+};
+
 pub struct App {
     pub window: AnyWindowHandle,
     pub shell: Entity<Shell>,
