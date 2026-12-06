@@ -341,14 +341,32 @@ fn cargo_test() -> std::io::Result<Tested> {
         return Ok(Tested::Passed(passed));
     }
     Ok(Tested::Failed {
-        failed: said
-            .lines()
-            .filter(|line| line.ends_with("FAILED") || line.starts_with("---- "))
-            .map(str::to_string)
-            .collect(),
+        failed: failures_of(&said),
         stderr: String::from_utf8_lossy(&ran.stderr).into_owned(),
     })
 }
+
+/// Each test that failed, and what it said as it failed: its panic and the
+/// values it compared, at most [`SAID_LINES`] lines a test.
+fn failures_of(said: &str) -> Vec<String> {
+    let mut kept = Vec::new();
+    let mut telling = 0;
+    for line in said.lines() {
+        if line.ends_with("FAILED") || line.starts_with("---- ") {
+            kept.push(line.to_string());
+            telling = usize::from(line.starts_with("---- ")) * SAID_LINES;
+        } else if line == "failures:" || line.starts_with("test result:") {
+            telling = 0;
+        } else if telling > 0 && !line.trim().is_empty() {
+            kept.push(format!("    {line}"));
+            telling -= 1;
+        }
+    }
+    kept
+}
+
+/// How many lines of what a failed test said are kept.
+const SAID_LINES: usize = 12;
 
 /// The last [`STDERR_LINES`] of what cargo said.
 fn last_lines(said: &str) -> String {
