@@ -1,8 +1,9 @@
 //! The colors, as data: the website's, with a pure white or black panel and
 //! one pink in both themes. **Every pair that carries text or marks a control
 //! is checked against WCAG 2.2 AA in this file's tests**, in both themes and
-//! in their high-contrast variants; a color changed here that no longer
-//! passes fails the build's tests, not a review.
+//! in their high-contrast variants, and on the glass of what floats over the
+//! screen ([`Glass`]) over pure black and pure white; a color changed here
+//! that no longer passes fails the build's tests, not a review.
 
 /// An opaque color.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -179,6 +180,104 @@ impl Palette {
     }
 }
 
+/// What floats over the screen (a dialog, a menu, the palette, a list of
+/// choices, a tip) is drawn on: a neutral fill that lets a little of what is
+/// under show, a hairline of light along its top, a soft edge and a large
+/// soft shadow. **No color of its own**: never the pink. Opaque, and the
+/// panel's own colors, where the frame is opaque ([`Glass::opaque`]). Every
+/// text color is held to AA on it over pure black and pure white, which is
+/// what sets its alpha: the lowest at which the error (light) and the
+/// secondary text on a chosen row (dark) still read.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Glass {
+    pub fill: Rgb,
+    /// The fill of a dialog or the palette, over the veil that dims the
+    /// screen.
+    pub alpha: f32,
+    /// The fill of a menu, a list of choices or a tip, with no veil under
+    /// it: denser, so the words under it do not read through its own.
+    pub bare_alpha: f32,
+    /// The outline.
+    pub edge: Rgb,
+    pub edge_alpha: f32,
+    /// The hairline inside its top edge; alpha 0 draws none.
+    pub light: Rgb,
+    pub light_alpha: f32,
+    /// The shadow's color, and how much of it the far and the near shadow
+    /// lay.
+    pub shade: Rgb,
+    pub far_alpha: f32,
+    pub near_alpha: f32,
+    /// What a row chosen or under the pointer lays over the fill: the
+    /// text's color at this much; none where the glass is opaque, whose row
+    /// takes the frame's color as it always did.
+    pub wash: f32,
+}
+
+const WHITE: Rgb = Rgb::hex(0xffffff);
+const BLACK: Rgb = Rgb::hex(0x000000);
+
+impl Glass {
+    /// The glass of a frame that may show what is under it.
+    pub const fn of(scheme: Scheme) -> Self {
+        match scheme {
+            Scheme::Light => Self {
+                fill: WHITE,
+                alpha: 0.86,
+                bare_alpha: 0.96,
+                edge: BLACK,
+                edge_alpha: 0.10,
+                light: WHITE,
+                light_alpha: 0.70,
+                shade: BLACK,
+                // Low: a shadow shows through the fill above it.
+                far_alpha: 0.14,
+                near_alpha: 0.08,
+                wash: 0.06,
+            },
+            Scheme::Dark => Self {
+                fill: Rgb::hex(0x0b0d10),
+                alpha: 0.88,
+                bare_alpha: 0.96,
+                edge: WHITE,
+                edge_alpha: 0.12,
+                light: WHITE,
+                light_alpha: 0.08,
+                shade: BLACK,
+                far_alpha: 0.45,
+                near_alpha: 0.25,
+                wash: 0.06,
+            },
+        }
+    }
+
+    /// The glass where the frame is opaque: the panel, the control line
+    /// round it, the shadow a card always had, no hairline.
+    pub const fn opaque(palette: &Palette) -> Self {
+        Self {
+            fill: palette.panel,
+            alpha: 1.0,
+            bare_alpha: 1.0,
+            edge: palette.control_line,
+            edge_alpha: 1.0,
+            light: WHITE,
+            light_alpha: 0.0,
+            shade: BLACK,
+            far_alpha: 0.1,
+            near_alpha: 0.1,
+            wash: 0.0,
+        }
+    }
+}
+
+/// `fg` at `alpha` over `under`, as the screen composes them.
+pub fn over(fg: Rgb, alpha: f32, under: Rgb) -> Rgb {
+    let mix = |top: u8, bottom: u8| {
+        (f32::from(top) * alpha + f32::from(bottom) * (1.0 - alpha)).round() as u8
+    };
+    Rgb(mix(fg.0, under.0), mix(fg.1, under.1), mix(fg.2, under.2))
+}
+
 /// The frame's measures, in logical pixels.
 pub mod frame {
     /// The top band: the height of the system's own window buttons.
@@ -208,6 +307,9 @@ pub mod frame {
     /// through it (at 0.8 they were). A picture under the band lights it
     /// besides, in colors held to the same contrast (`state::glow`).
     pub const VEIL: f32 = 0.88;
+    /// How much of the frame's color the veil behind a dialog lays over the
+    /// screen.
+    pub const DIALOG_VEIL: f32 = 0.72;
     /// How tall the fade is at an edge content is scrolled past: under the
     /// band or a heading it goes on from their veil, at the bottom it is
     /// the frame's color.
@@ -236,6 +338,33 @@ pub mod shape {
     pub const BUTTON_HEIGHT: f32 = 36.0;
     /// No text is drawn smaller: a reduced screenshot still reads it.
     pub const MIN_TEXT: f32 = 12.0;
+    /// A key's cap: a 12 px label with 4 px above and below, which sits
+    /// beside 14 px text in a row without growing it.
+    pub const KEY: f32 = 20.0;
+    pub const KEY_RADIUS: f32 = 4.0;
+}
+
+/// The glass's measures, in logical pixels.
+pub mod glass {
+    /// A menu's rows are rounded 6 in a padding of 6, so 12 keeps their
+    /// corners concentric with the card's.
+    pub const RADIUS: f32 = 12.0;
+    /// The far shadow, then the near one.
+    pub const FAR_Y: f32 = 18.0;
+    pub const FAR_BLUR: f32 = 48.0;
+    pub const FAR_SPREAD: f32 = -8.0;
+    pub const NEAR_Y: f32 = 2.0;
+    pub const NEAR_BLUR: f32 = 6.0;
+    /// The opaque glass's shadow: the toolkit's `shadow_lg`, which every
+    /// card floating had.
+    pub const OPAQUE_FAR_Y: f32 = 10.0;
+    pub const OPAQUE_FAR_BLUR: f32 = 15.0;
+    pub const OPAQUE_FAR_SPREAD: f32 = -3.0;
+    pub const OPAQUE_NEAR_Y: f32 = 4.0;
+    pub const OPAQUE_NEAR_BLUR: f32 = 6.0;
+    pub const OPAQUE_NEAR_SPREAD: f32 = -4.0;
+    /// The hairline's offset: under a border of 1 px, so 1 px of it shows.
+    pub const LIGHT_Y: f32 = 2.0;
 }
 
 #[cfg(test)]
@@ -339,6 +468,126 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// What the glass is drawn over at worst: pure black and pure white,
+    /// and what a dialog's veil makes of them, and the panel and the frame.
+    fn under_the_glass(p: &Palette) -> [(&'static str, Rgb); 6] {
+        [
+            ("black", BLACK),
+            ("white", WHITE),
+            ("the panel", p.panel),
+            ("the frame", p.frame),
+            (
+                "the veil over black",
+                over(p.frame, frame::DIALOG_VEIL, BLACK),
+            ),
+            (
+                "the veil over white",
+                over(p.frame, frame::DIALOG_VEIL, WHITE),
+            ),
+        ]
+    }
+
+    /// Every look's glass: the translucent one where the frame may be, and
+    /// the opaque one in every look.
+    fn every_glass() -> Vec<(String, Palette, Glass)> {
+        let mut glasses = Vec::new();
+        for (name, scheme) in [("light", Scheme::Light), ("dark", Scheme::Dark)] {
+            glasses.push((
+                format!("{name}, glass"),
+                Palette::of(scheme, false),
+                Glass::of(scheme),
+            ));
+        }
+        for (name, p) in every() {
+            glasses.push((format!("{name}, opaque"), p, Glass::opaque(&p)));
+        }
+        glasses
+    }
+
+    #[test]
+    fn every_text_reads_on_the_glass_over_anything() {
+        for (name, p, g) in every_glass() {
+            for (under_name, under) in under_the_glass(&p) {
+                let on = over(g.fill, g.alpha, under);
+                let washed = over(p.text, g.wash, on);
+                for (what, text, on) in [
+                    ("text", p.text, on),
+                    ("secondary text", p.secondary, on),
+                    ("emphasis", p.emphasis, on),
+                    ("an error", p.error, on),
+                    ("text on a chosen row", p.text, washed),
+                    ("secondary text on a chosen row", p.secondary, washed),
+                ] {
+                    let ratio = contrast(text, on);
+                    assert!(
+                        ratio >= TEXT,
+                        "{name} over {under_name}: {what} is {ratio:.2}:1"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn what_marks_a_control_stands_out_on_the_glass() {
+        for (name, p, g) in every_glass() {
+            for (under_name, under) in under_the_glass(&p) {
+                let on = over(g.fill, g.alpha, under);
+                for (what, mark) in [
+                    ("the focus ring", best_of(p.accent, p.focus_inner, on)),
+                    ("a primary button", best_of(p.accent, p.on_accent, on)),
+                ] {
+                    let ratio = contrast(mark, on);
+                    assert!(
+                        ratio >= MARK,
+                        "{name} over {under_name}: {what} is {ratio:.2}:1"
+                    );
+                }
+            }
+        }
+        // A field and an outlined button draw the panel's fill inside their
+        // outline (the toolkit's `Input`, `parts::button`), so their outline
+        // is told from that, which the palette's own test holds.
+    }
+
+    #[test]
+    fn the_glass_has_no_color() {
+        for scheme in [Scheme::Light, Scheme::Dark] {
+            let g = Glass::of(scheme);
+            let Rgb(r, gr, b) = g.fill;
+            let spread = r.max(gr).max(b) - r.min(gr).min(b);
+            assert!(spread <= 8, "{scheme:?}: the fill leans to a color");
+            assert_ne!(g.fill, PINK);
+            assert!(g.bare_alpha >= g.alpha, "{scheme:?}: a menu is no clearer");
+            for neutral in [g.edge, g.light, g.shade] {
+                assert!(
+                    neutral == WHITE || neutral == BLACK,
+                    "{scheme:?}: {neutral:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn the_opaque_glass_is_the_panel() {
+        for (name, p) in every() {
+            let g = Glass::opaque(&p);
+            assert_eq!(g.fill, p.panel, "{name}");
+            assert_eq!(g.alpha, 1.0, "{name}");
+            assert_eq!(g.bare_alpha, 1.0, "{name}");
+            assert_eq!(g.edge, p.control_line, "{name}");
+            assert_eq!(g.light_alpha, 0.0, "{name}");
+        }
+    }
+
+    #[test]
+    fn a_color_over_another_is_composed_as_the_screen_does() {
+        let half = over(WHITE, 0.5, BLACK);
+        assert!((127..=128).contains(&half.0) && half.0 == half.1 && half.1 == half.2);
+        assert_eq!(over(PINK, 1.0, BLACK), PINK);
+        assert_eq!(over(PINK, 0.0, WHITE), WHITE);
     }
 
     /// Whichever of two colors stands out more from `on`.

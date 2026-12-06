@@ -46,6 +46,29 @@ whether or not it is enabled.
   plain color, and it is opaque where the system asks for more contrast or less
   transparency. A heading that stays is drawn after its list, so a screen reader meets
   it after the list; Tab still reaches it first (the list is a tab group).
+- **What floats over the screen is on glass** (`tokens::Glass`, `ui::parts::glass`): a
+  dialog, a menu, the palette, a list of choices and a tip. A neutral fill, white at
+  0.86 in the light theme and near black at 0.88 in the dark, the least at which every
+  text color holds AA over pure black and pure white (the tokens' tests); what has no
+  veil under it, a menu, a list or a tip, at 0.96, so the words under it do not read
+  through its own. It has a soft edge, a hairline of light inside its top, and a large
+  soft shadow; **no color of its own, never the pink**. A row under the pointer or chosen on it lays the text's color
+  over it. It is opaque, the panel with the control line round it and the shadow a card
+  had, under more contrast, less transparency and the battery saver. What is part of the
+  screen is not glass: the filters' sheet, a reel's comments, the editor's panels, and
+  the picture viewer's dark backdrop (its menu is glass).
+- **Every dialog has one shape** (`ui::parts::dialog`): a header with the dialog's
+  drawing in a tile, its title and an X, what it holds (scrolling where the window is
+  short), and its answers at the right of a foot set off by the glass's edge, the one
+  that does it last. **The X does what Cancel does**, recorded the same, and is named
+  "Close" and the title, apart from the window's own Close; where a dialog's one answer
+  was to close ("About this account", what snob recorded, how to connect a client) the X
+  is that answer and focus starts on it. The two offers have no X: each is answered
+  before anything else, and an X would be a "Not now" that does not say so.
+- **Keys are shown as caps, from one table** (`ui::keys`, `ui::parts::kbd`): the account
+  menu's Settings and the palette's rows show theirs, the band's way back says them in
+  its tip, and each control tells a screen reader the same keys (`aria-keyshortcuts`),
+  bound from the same row, so a shortcut shown is the one bound.
 - **A picture under the band lights it** (`ui::glow`, `state::glow`), as frosted glass
   would: a profile's posts and its highlights' covers as they scroll under it, and in
   Reels the still of the reel left above, which goes on under it. Each picture is
@@ -70,12 +93,14 @@ whether or not it is enabled.
   its end once), a box's tick grows into it, and the fill of a segment, a chip or a
   switch's track fades from the state it left. Under less motion each is there at once.
 - **What opens over the screen comes in, and its veil lifts after it** (`ui::arrive`):
-  a dialog and the palette fade in while they rise onto their place on the spring, the
-  veil behind darkening with them; the account's menu and a list of choices drop from
-  what opened them. A dialog gone is gone at once, and its veil lifts over
-  `motion::VEIL_LIFTS`. Under less motion each is there at once and a veil lifts at
-  once, since the harness takes its pictures as soon as the controls hold still and a
-  fade moves none. **At rest all of it is drawn exactly as without it**, and asks for
+  a dialog and the palette fade in while they rise onto their place on the spring, their
+  glass growing into its place from 8 px inside it on the same spring (no transform, so
+  nothing they hold is laid out again), the veil behind darkening with them; the
+  account's menu and a list of choices drop from what opened them. A dialog gone leaves
+  its glass, with nothing on it, fading and sinking over `motion::MODAL_EXIT` while its
+  veil lifts over `motion::VEIL_LIFTS`; a menu closes at once. Under less motion each is
+  there at once and gone at once, since the harness takes its pictures as soon as the
+  controls hold still and a fade moves none. **At rest all of it is drawn exactly as without it**, and asks for
   no frame.
 - **Search is hidden**: `state::flow::SEARCH_SHOWN` is off, so the rail, the palette and
   `Place::SHOWN` leave it out and `Go` to it does nothing. Its screen stays in the code,

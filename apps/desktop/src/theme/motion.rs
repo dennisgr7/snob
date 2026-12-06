@@ -6,7 +6,8 @@
 //! the window is looked at, and never under "reduce motion". **One curve
 //! for every move** ([`STANDARD`]) but the frame's, which starts and ends
 //! slowly ([`ease_in_out`]), and what lands on something ([`spring`]): a
-//! dialog over the screen, a switch's thumb.
+//! dialog over the screen, a switch's thumb. A dialog leaves faster than it
+//! came ([`MODAL_EXIT`]).
 
 use std::time::Duration;
 
@@ -47,6 +48,11 @@ pub const MENU_ENTER: Duration = Duration::from_millis(220);
 /// The veil behind a dialog lifting once the dialog is gone, so what was
 /// under it is not back at full strength in one frame.
 pub const VEIL_LIFTS: Duration = Duration::from_millis(200);
+
+/// The glass of a dialog gone, fading and sinking while its veil lifts:
+/// under [`VEIL_LIFTS`], so it is gone first, and about as long as a
+/// system's own dialog takes to close.
+pub const MODAL_EXIT: Duration = Duration::from_millis(140);
 
 /// A switch's thumb crossing its track, or a box's tick growing into it,
 /// landing on a [`spring`].

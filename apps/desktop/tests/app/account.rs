@@ -219,6 +219,13 @@ async fn signing_out_asks_first_and_no_is_the_answer_focus_starts_on(cx: &mut Te
     assert!(!backend.asked().contains(&Asked::SignOut(42.into())));
     assert_eq!(app.title(cx).0, greeted);
 
+    // Its X keeps the account signed in, as Cancel does.
+    app.click(cx, "account");
+    app.click(cx, "menu-sign-out");
+    app.click(cx, "sign-out-dismiss");
+    assert!(!shown(&app, cx, "sign-out"));
+    assert!(!backend.asked().contains(&Asked::SignOut(42.into())));
+
     // Asked again, and answered yes: nobody is left, so on to the start.
     app.click(cx, "account");
     app.click(cx, "menu-sign-out");
@@ -294,7 +301,7 @@ async fn the_settings_hold_the_log_s_switch_its_folder_and_the_report(cx: &mut T
     let app = at_home(cx, backend.clone()).await;
 
     // By its shortcut, which the menu shows.
-    app.press(cx, snob_desktop::ui::SETTINGS_KEYS);
+    app.press(cx, snob_desktop::ui::keys::SETTINGS.binding);
     app.until_screen(cx, |screen| *screen == Screen::Settings)
         .await;
     assert_eq!(app.title(cx), ("Settings".to_string(), true));
@@ -947,7 +954,7 @@ async fn claude_code_with_no_command_is_told_to_add_the_configuration(cx: &mut T
 async fn again_at_the_settings(app: &App, cx: &mut TestAppContext) {
     app.click(cx, "rail-home");
     app.until_screen(cx, |screen| *screen == Screen::Home).await;
-    app.press(cx, snob_desktop::ui::SETTINGS_KEYS);
+    app.press(cx, snob_desktop::ui::keys::SETTINGS.binding);
     app.until_screen(cx, |screen| *screen == Screen::Settings)
         .await;
 }
@@ -971,7 +978,7 @@ fn search(app: &App, cx: &mut TestAppContext, typed: &str) {
 
 async fn at_the_settings(cx: &mut TestAppContext, backend: Scripted) -> App {
     let app = at_home(cx, backend).await;
-    app.press(cx, snob_desktop::ui::SETTINGS_KEYS);
+    app.press(cx, snob_desktop::ui::keys::SETTINGS.binding);
     app.until_screen(cx, |screen| *screen == Screen::Settings)
         .await;
     app
@@ -1212,7 +1219,7 @@ async fn a_clearing_left_behind_runs_on_and_is_said_when_the_settings_are_back(
 
     app.click(cx, "rail-home");
     app.until_screen(cx, |screen| *screen == Screen::Home).await;
-    app.press(cx, snob_desktop::ui::SETTINGS_KEYS);
+    app.press(cx, snob_desktop::ui::keys::SETTINGS.binding);
     app.until_screen(cx, |screen| *screen == Screen::Settings)
         .await;
     cx.run_until_parked();
@@ -1841,7 +1848,7 @@ async fn the_rail_goes_to_each_section_and_says_which_one_the_app_is_in(cx: &mut
         .await;
 
     // The settings are none of them.
-    app.press(cx, snob_desktop::ui::SETTINGS_KEYS);
+    app.press(cx, snob_desktop::ui::keys::SETTINGS.binding);
     app.until_screen(cx, |screen| *screen == Screen::Settings)
         .await;
     assert!(chosen(&app, cx).is_empty());

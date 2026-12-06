@@ -552,7 +552,7 @@ async fn home_has_its_title_where_the_settings_have_theirs(cx: &mut TestAppConte
         })
     };
     let home = at(&app, cx);
-    app.press(cx, snob_desktop::ui::SETTINGS_KEYS);
+    app.press(cx, snob_desktop::ui::keys::SETTINGS.binding);
     app.until_screen(cx, |screen| *screen == Screen::Settings)
         .await;
     settle(&app, cx);

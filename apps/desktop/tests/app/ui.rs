@@ -804,7 +804,7 @@ async fn the_band_goes_back_over_the_steps_taken_by_its_arrow_and_its_keys(
     app.click(cx, "rail-reels");
     app.until_screen(cx, |screen| *screen == Screen::Reels)
         .await;
-    app.press(cx, snob_desktop::ui::SETTINGS_KEYS);
+    app.press(cx, snob_desktop::ui::keys::SETTINGS.binding);
     app.until_screen(cx, |screen| *screen == Screen::Settings)
         .await;
     assert!(!disabled(&app, cx, "band-back"));
@@ -812,7 +812,7 @@ async fn the_band_goes_back_over_the_steps_taken_by_its_arrow_and_its_keys(
     app.click(cx, "band-back");
     app.until_screen(cx, |screen| *screen == Screen::Reels)
         .await;
-    app.press(cx, snob_desktop::ui::BACK_KEYS);
+    app.press(cx, snob_desktop::ui::keys::BACK.binding);
     app.until_screen(cx, |screen| *screen == Screen::Home).await;
     assert!(disabled(&app, cx, "band-back"));
 }
@@ -850,4 +850,35 @@ async fn a_tip_is_drawn_in_the_dark_theme_s_colors(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 async fn a_tip_is_drawn_in_the_dark_theme_s_colors_with_more_contrast(cx: &mut TestAppContext) {
     a_tip_is_drawn_in_the_look_s_colors(cx, true).await;
+}
+
+/// What `ui::keys` says a shortcut is, which the caps and the screen reader
+/// are told, is what GPUI binds.
+#[gpui_kit::test]
+async fn the_keys_shown_are_the_keys_bound(cx: &mut TestAppContext) {
+    use gpui_kit::{Action, KeyBinding, KeyContext};
+    use snob_desktop::ui::keys::{self, Keys};
+    use snob_desktop::ui::{GoBack, OpenPalette, OpenSettings};
+
+    fn bound_as_shown<A: Action + Clone>(window: &Window, keys: Keys, action: A) {
+        let context = KeyContext::parse("Snob").expect("a context");
+        let bound = window
+            .highest_precedence_binding_for_action_in_context(&action, context)
+            .unwrap_or_else(|| panic!("{} is not bound", keys.binding));
+        let shown = KeyBinding::new(keys.binding, action, Some("Snob"));
+        assert_eq!(
+            format!("{:?}", bound.keystrokes()),
+            format!("{:?}", shown.keystrokes()),
+            "{}",
+            keys.binding
+        );
+    }
+
+    let app = open(cx, Scripted::with(Vec::new()));
+    app.until_screen(cx, start()).await;
+    app.in_window(cx, |window, _| {
+        bound_as_shown(window, keys::SETTINGS, OpenSettings);
+        bound_as_shown(window, keys::PALETTE, OpenPalette);
+        bound_as_shown(window, keys::BACK, GoBack);
+    });
 }

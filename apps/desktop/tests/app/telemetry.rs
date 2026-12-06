@@ -25,7 +25,7 @@ async fn at_home(cx: &mut TestAppContext, backend: Scripted) -> App {
 
 async fn at_the_diagnostic_data(cx: &mut TestAppContext, backend: Scripted) -> App {
     let app = at_home(cx, backend).await;
-    app.press(cx, snob_desktop::ui::SETTINGS_KEYS);
+    app.press(cx, snob_desktop::ui::keys::SETTINGS.binding);
     app.until_screen(cx, |screen| *screen == Screen::Settings)
         .await;
     app.click(cx, "settings-search");

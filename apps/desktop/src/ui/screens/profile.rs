@@ -892,7 +892,6 @@ fn popup_menu(
     window: &mut Window,
     cx: &mut Context<Shell>,
 ) -> Option<AnyElement> {
-    let palette = look.palette;
     let popup = shell
         .pages
         .popup
@@ -993,12 +992,8 @@ fn popup_menu(
         }))
         .occlude()
         .w(sp(250.))
-        .p(sp(6.))
-        .bg(color(palette.panel))
-        .border_1()
-        .border_color(color(palette.control_line))
-        .rounded(px(shape::CARD_RADIUS))
-        .shadow_lg()
+        .p(sp(6.));
+    let menu = parts::glass::surface(menu, look)
         .relative()
         .top(px(-moved.travels * (1.0 - came)))
         .opacity(came)

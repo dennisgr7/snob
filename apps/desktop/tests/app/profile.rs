@@ -388,6 +388,16 @@ async fn another_account_s_list_is_asked_about_first_and_a_no_reads_nothing(
         Screen::Profile(_)
     ));
 
+    // Its X is its no, named apart from the window's own Close.
+    app.click(cx, "profile-followers");
+    assert_eq!(
+        app.label_of(cx, "list-question-dismiss"),
+        "Close Read the followers of @user0?"
+    );
+    app.click(cx, "list-question-dismiss");
+    assert!(!shown(&app, cx, "list-question"));
+    assert!(!theirs(&app), "nor does its X");
+
     app.click(cx, "profile-followers");
     app.click(cx, "list-question-confirm");
     app.until_screen(cx, |screen| {

@@ -12,8 +12,8 @@
 //! paces an account (`snob_engine::storage::forget_history`).
 
 use gpui_kit::base::{
-    Align, Button, ElementExt as _, FocusTrapElement as _, ObservedElement, POPUP_PRIORITY,
-    Placement, Positioner, Scrollbar, ScrollbarMode, TestSupportExt as _,
+    Align, Button, ElementExt as _, ObservedElement, POPUP_PRIORITY, Placement, Positioner,
+    Scrollbar, ScrollbarMode, TestSupportExt as _,
 };
 use gpui_kit::component::input::Input;
 use gpui_kit::prelude::*;
@@ -31,10 +31,11 @@ use crate::state::prefs::ThemeChoice;
 use crate::state::settings::{self as listed, Row, Section};
 use crate::state::storage;
 use crate::theme::motion;
-use crate::theme::tokens::{frame, shape};
+use crate::theme::tokens::shape;
 use crate::ui::assets;
 use crate::ui::frame::clock;
 use crate::ui::look::{Look, color, color_at, sp};
+use crate::ui::parts::dialog::{Dialog, paragraph};
 use crate::ui::parts::{self, Kind as ButtonKind, icon};
 use crate::ui::scroll;
 use crate::ui::shell::{Done, KeyAsk, McpSaid, Phase, SettingsPage, Shell, TelemetrySaid};
@@ -1039,57 +1040,57 @@ fn languages(
                 .margin(px(8.))
                 .occlude()
                 .child(
-                    div()
-                        .id("settings-languages")
-                        .test_support()
-                        .role(Role::ListBox)
-                        .aria_label(field.clone())
-                        .occlude()
-                        .w(under.size.width)
-                        .p(sp(4.))
-                        .flex()
-                        .flex_col()
-                        .gap(px(2.))
-                        .rounded(px(shape::CONTROL_RADIUS + 2.))
-                        .border_1()
-                        .border_color(color(palette.control_line))
-                        .bg(color(palette.panel))
-                        .shadow_lg()
-                        .on_mouse_down_out(outside)
-                        .children(LANGUAGES.iter().enumerate().map(|(at_, (tag, id))| {
-                            let on = at_ == at;
-                            let tag = tag.map(str::to_string);
-                            let name = look.tr(id);
-                            let page = page_entity.clone();
-                            option(("settings-language-option", at_).into(), on)
-                                .track_focus(&options[at_])
-                                .role(Role::ListBoxOption)
-                                .accessibility_label(name.clone())
-                                .aria_selected(on)
-                                // The one chosen stands out by itself: a
-                                // wash, a bar and a heavier name.
-                                .when(on, |row| {
-                                    row.relative()
-                                        .bg(color_at(palette.text, 0.06))
-                                        .font_weight(FontWeight::MEDIUM)
-                                        .child(
-                                            div()
-                                                .absolute()
-                                                .left_0()
-                                                .top(sp(8.))
-                                                .bottom(sp(8.))
-                                                .w(px(3.))
-                                                .rounded_r(px(2.))
-                                                .bg(color(palette.text)),
-                                        )
-                                })
-                                .child(name)
-                                .on_click(move |_, window, cx| {
-                                    page.update(cx, |page, cx| {
-                                        page.choose_language(tag.clone(), window, cx);
-                                    });
-                                })
-                        })),
+                    // It hangs from a field, not a card: a field's corners.
+                    parts::glass::surface(
+                        div()
+                            .id("settings-languages")
+                            .test_support()
+                            .role(Role::ListBox)
+                            .aria_label(field.clone())
+                            .occlude()
+                            .w(under.size.width)
+                            .p(sp(4.))
+                            .flex()
+                            .flex_col()
+                            .gap(px(2.)),
+                        look,
+                    )
+                    .rounded(px(shape::CONTROL_RADIUS + 2.))
+                    .on_mouse_down_out(outside)
+                    .children(LANGUAGES.iter().enumerate().map(|(at_, (tag, id))| {
+                        let on = at_ == at;
+                        let tag = tag.map(str::to_string);
+                        let name = look.tr(id);
+                        let page = page_entity.clone();
+                        option(("settings-language-option", at_).into(), on)
+                            .track_focus(&options[at_])
+                            .role(Role::ListBoxOption)
+                            .accessibility_label(name.clone())
+                            .aria_selected(on)
+                            // The one chosen stands out by itself: a
+                            // wash, a bar and a heavier name.
+                            .when(on, |row| {
+                                row.relative()
+                                    .bg(color_at(palette.text, 0.06))
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .child(
+                                        div()
+                                            .absolute()
+                                            .left_0()
+                                            .top(sp(8.))
+                                            .bottom(sp(8.))
+                                            .w(px(3.))
+                                            .rounded_r(px(2.))
+                                            .bg(color(palette.text)),
+                                    )
+                            })
+                            .child(name)
+                            .on_click(move |_, window, cx| {
+                                page.update(cx, |page, cx| {
+                                    page.choose_language(tag.clone(), window, cx);
+                                });
+                            })
+                    })),
                 ),
         )
         .with_priority(POPUP_PRIORITY)
@@ -2301,7 +2302,6 @@ pub fn forget_question(
     window: &Window,
     cx: &App,
 ) -> Option<AnyElement> {
-    let palette = look.palette;
     let page_entity = shell.settings.as_ref()?;
     let page = page_entity.read(cx);
     let asking = page.forgetting.as_ref()?;
@@ -2315,97 +2315,42 @@ pub fn forget_question(
     let (trap, cancel): (FocusHandle, FocusHandle) = (asking.focus.clone(), asking.cancel.clone());
     let page_cancel = page_entity.clone();
     let page_confirm = page_entity.clone();
-    let dialog = div()
-        .id("forget")
-        .test_support()
-        .role(Role::AlertDialog)
-        .aria_label(question.clone())
-        .aria_description(body.clone())
-        .occlude()
-        .w(sp(460.))
-        .max_w_full()
-        .p(sp(24.))
-        .bg(color(palette.panel))
-        .border_1()
-        .border_color(color(palette.control_line))
-        .rounded(px(shape::CARD_RADIUS))
-        .shadow_lg()
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .gap(sp(14.))
-                .child(
-                    div()
-                        .id("forget-title")
-                        .test_support()
-                        .role(Role::Heading)
-                        .aria_level(2)
-                        .aria_label(question.clone())
-                        .font_weight(FontWeight::BOLD)
-                        .text_size(sp(18.))
-                        .line_height(sp(26.))
-                        .text_color(color(palette.text))
-                        .child(question),
-                )
-                .child(
-                    div()
-                        .text_size(sp(14.))
-                        .line_height(sp(21.))
-                        .text_color(color(palette.secondary))
-                        .child(said("forget-body".into(), body)),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .flex_wrap()
-                        .justify_end()
-                        .gap(sp(10.))
-                        .pt(sp(6.))
-                        .child(
-                            parts::button(
-                                "forget-cancel",
-                                look.tr("cancel"),
-                                ButtonKind::Primary,
-                                true,
-                                look,
-                            )
-                            .track_focus(&cancel)
-                            .on_click(move |_, window, cx| {
-                                page_cancel
-                                    .update(cx, |page, cx| page.keep_the_history(window, cx));
-                            }),
-                        )
-                        .child(
-                            parts::button(
-                                "forget-confirm",
-                                look.tr("forget-confirm"),
-                                ButtonKind::Danger,
-                                true,
-                                look,
-                            )
-                            .on_click(move |_, window, cx| {
-                                page_confirm
-                                    .update(cx, |page, cx| page.forget_the_history(window, cx));
-                            }),
-                        ),
-                )
-                .focus_trap("forget-answers", &trap),
-        );
-    let arrival = crate::ui::arrive::dialog("forget", look, window);
+    let page_close = page_entity.clone();
+    let answers = [
+        parts::button(
+            "forget-cancel",
+            look.tr("cancel"),
+            ButtonKind::Primary,
+            true,
+            look,
+        )
+        .track_focus(&cancel)
+        .on_click(move |_, window, cx| {
+            page_cancel.update(cx, |page, cx| page.keep_the_history(window, cx));
+        })
+        .into_any_element(),
+        parts::button(
+            "forget-confirm",
+            look.tr("forget-confirm"),
+            ButtonKind::Danger,
+            true,
+            look,
+        )
+        .on_click(move |_, window, cx| {
+            page_confirm.update(cx, |page, cx| page.forget_the_history(window, cx));
+        })
+        .into_any_element(),
+    ];
     Some(
-        div()
-            .id("forget-backdrop")
-            .absolute()
-            .inset_0()
-            .occlude()
-            .flex()
-            .items_center()
-            .justify_center()
-            .p(px(frame::SIDE * 2.))
-            .bg(arrival.veil("forget", &palette, window))
-            .child(arrival.lands(dialog))
-            .into_any_element(),
+        Dialog::new("forget", question, &trap)
+            .alert(body.clone())
+            .drawing(assets::TRASH)
+            .body([paragraph("forget-body", body, look).into_any_element()])
+            .answers(answers)
+            .close(None, move |_, window, cx| {
+                page_close.update(cx, |page, cx| page.keep_the_history(window, cx));
+            })
+            .render(look, window),
     )
 }
 
@@ -2433,138 +2378,47 @@ pub fn recorded_view(shell: &Shell, look: &Look, window: &Window, cx: &App) -> O
     };
     let (trap, close): (FocusHandle, FocusHandle) = (view.focus.clone(), view.close.clone());
     let page_close = page_entity.clone();
-    let dialog = div()
-        .id("recorded")
-        .test_support()
-        .role(Role::Dialog)
-        .aria_label(title.clone())
-        .aria_description(note.clone())
-        .occlude()
-        .w(sp(720.))
-        .max_w_full()
-        .max_h(relative(0.85))
-        .flex()
-        .flex_col()
-        .gap(sp(14.))
-        .p(sp(24.))
-        .bg(color(palette.panel))
-        .border_1()
-        .border_color(color(palette.control_line))
-        .rounded(px(shape::CARD_RADIUS))
-        .shadow_lg()
-        .child(
-            div()
-                .id("recorded-title")
-                .test_support()
-                .role(Role::Heading)
-                .aria_level(2)
-                .aria_label(title.clone())
-                .font_weight(FontWeight::BOLD)
-                .text_size(sp(18.))
-                .line_height(sp(26.))
-                .text_color(color(palette.text))
-                .child(title),
-        )
-        .child(
-            div()
-                .text_size(sp(14.))
-                .line_height(sp(21.))
-                .text_color(color(palette.secondary))
-                .child(said("recorded-note".into(), note)),
-        )
-        .when(!lines.is_empty(), |dialog| {
-            dialog.child(
-                div()
-                    .id("recorded-lines")
-                    .test_support()
-                    .role(Role::List)
-                    .flex_1()
-                    .min_h_0()
-                    .w_full()
-                    .overflow_y_scroll()
-                    .font_family(crate::theme::fonts::MONO)
-                    .text_size(sp(12.))
-                    .line_height(sp(18.))
-                    .text_color(color(palette.text))
-                    .children(lines.into_iter().enumerate().map(|(at, line)| {
-                        div()
-                            .id(("recorded-line", at))
-                            .test_support()
-                            .role(Role::ListItem)
-                            .aria_label(line.clone())
-                            .py(px(2.))
-                            .child(line)
-                    })),
-            )
-        })
-        .child(
-            div().flex().justify_end().pt(sp(6.)).child(
-                parts::button(
-                    "recorded-close",
-                    look.tr("recorded-close"),
-                    ButtonKind::Secondary,
-                    true,
-                    look,
-                )
-                .track_focus(&close)
-                .on_click(move |_, window, cx| {
-                    page_close.update(cx, |page, cx| page.close_recorded(window, cx));
-                }),
-            ),
-        )
-        .focus_trap("recorded-answers", &trap);
-    let arrival = crate::ui::arrive::dialog("recorded", look, window);
-    Some(
+    let lines = (!lines.is_empty()).then(|| {
         div()
-            .id("recorded-backdrop")
-            .absolute()
-            .inset_0()
-            .occlude()
-            .flex()
-            .items_center()
-            .justify_center()
-            .p(px(frame::SIDE * 2.))
-            .bg(arrival.veil("recorded", &palette, window))
-            .child(arrival.lands(dialog))
-            .into_any_element(),
+            .id("recorded-lines")
+            .test_support()
+            .role(Role::List)
+            .flex_1()
+            .min_h_0()
+            .w_full()
+            .overflow_y_scroll()
+            .font_family(crate::theme::fonts::MONO)
+            .text_size(sp(12.))
+            .line_height(sp(18.))
+            .text_color(color(palette.text))
+            .children(lines.into_iter().enumerate().map(|(at, line)| {
+                div()
+                    .id(("recorded-line", at))
+                    .test_support()
+                    .role(Role::ListItem)
+                    .aria_label(line.clone())
+                    .py(px(2.))
+                    .child(line)
+            }))
+            .into_any_element()
+    });
+    // Its one answer is to close: its X, where focus starts.
+    Some(
+        Dialog::new("recorded", title, &trap)
+            .described(note.clone())
+            .drawing(assets::LIST)
+            .width(720.)
+            .max_height(0.85)
+            .body(
+                std::iter::once(paragraph("recorded-note", note, look).into_any_element())
+                    .chain(lines),
+            )
+            .close(None, move |_, window, cx| {
+                page_close.update(cx, |page, cx| page.close_recorded(window, cx));
+            })
+            .close_as("recorded-close", &close)
+            .render(look, window),
     )
-}
-
-/// A dialog's heading.
-fn dialog_title(id: &'static str, title: String, look: &Look) -> impl IntoElement {
-    div()
-        .id(id)
-        .test_support()
-        .role(Role::Heading)
-        .aria_level(2)
-        .aria_label(title.clone())
-        .font_weight(FontWeight::BOLD)
-        .text_size(sp(18.))
-        .line_height(sp(26.))
-        .text_color(color(look.palette.text))
-        .child(title)
-}
-
-/// `dialog` over the window, behind a veil, arriving as the others do.
-fn over_the_window(
-    id: &'static str,
-    dialog: impl IntoElement + gpui_kit::Styled,
-    look: &Look,
-    window: &Window,
-) -> AnyElement {
-    let arrival = crate::ui::arrive::dialog(id, look, window);
-    div()
-        .id(SharedString::from(format!("{id}-backdrop")))
-        .absolute()
-        .inset_0()
-        .occlude()
-        .flex()
-        .items_center()
-        .justify_center()
-        .p(px(frame::SIDE * 2.))
-        .bg(arrival.veil(id, &look.palette, window))
-        .child(arrival.lands(dialog))
-        .into_any_element()
 }
 
 /// How to connect the client of a tile pressed, over the settings: for
@@ -2656,103 +2510,48 @@ pub fn connect_view(shell: &Shell, look: &Look, window: &Window, cx: &App) -> Op
             .text_color(color(palette.text))
             .child(text)
     });
-    let dialog = div()
-        .id("settings-mcp-connect")
-        .test_support()
-        .role(Role::Dialog)
-        .aria_label(title.clone())
-        .aria_description(format!("{client_name}. {note}"))
-        .occlude()
-        .w(sp(560.))
-        .max_w_full()
-        .max_h(relative(0.85))
-        .flex()
-        .flex_col()
-        .gap(sp(14.))
-        .p(sp(24.))
-        .bg(color(palette.panel))
-        .border_1()
-        .border_color(color(palette.control_line))
-        .rounded(px(shape::CARD_RADIUS))
-        .shadow_lg()
-        .child(
-            div()
-                .flex_1()
-                .min_h_0()
-                .flex()
-                .flex_col()
-                .gap(sp(14.))
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(sp(12.))
-                        .child(icon(logo, 24.).text_color(color(palette.text)))
-                        .child(dialog_title("settings-mcp-connect-title", title, look)),
-                )
-                .children(which)
-                .child(
-                    div()
-                        .text_size(sp(14.))
-                        .line_height(sp(21.))
-                        .text_color(color(palette.secondary))
-                        .child(said("settings-mcp-connect-steps".into(), note)),
-                )
-                .children(code)
-                .child(
-                    div()
-                        .flex()
-                        .flex_wrap()
-                        .justify_end()
-                        .gap(sp(10.))
-                        .pt(sp(6.))
-                        .child(
-                            parts::button(
-                                "settings-mcp-connect-close",
-                                look.tr("settings-mcp-connect-close"),
-                                ButtonKind::Secondary,
-                                true,
-                                look,
-                            )
-                            // Named apart from the window's own Close, the
-                            // dialog's title in the name.
-                            .accessibility_label(close_name)
-                            .track_focus(&close)
-                            .on_click(move |_, window, cx| {
-                                page_close.update(cx, |page, cx| page.close_connect(window, cx));
-                            }),
-                        )
-                        .child(
-                            parts::button(
-                                "settings-mcp-connect-copy",
-                                look.tr(if copied {
-                                    "settings-mcp-connect-copied"
-                                } else {
-                                    "settings-mcp-connect-copy"
-                                }),
-                                ButtonKind::Primary,
-                                text.is_some(),
-                                look,
-                            )
-                            .on_click(move |_, _, cx| {
-                                page_copy.update(cx, |page, cx| page.copy_the_config(cx));
-                            }),
-                        ),
-                )
-                .focus_trap("settings-mcp-connect-answers", &trap),
-        );
-    Some(over_the_window(
-        "settings-mcp-connect",
-        dialog,
+    let steps = paragraph("settings-mcp-connect-steps", note.clone(), look).into_any_element();
+    let copy = parts::button(
+        "settings-mcp-connect-copy",
+        look.tr(if copied {
+            "settings-mcp-connect-copied"
+        } else {
+            "settings-mcp-connect-copy"
+        }),
+        ButtonKind::Primary,
+        text.is_some(),
         look,
-        window,
-    ))
+    )
+    .on_click(move |_, _, cx| {
+        page_copy.update(cx, |page, cx| page.copy_the_config(cx));
+    })
+    .into_any_element();
+    // Its X is how it closes, named apart from the window's own Close.
+    Some(
+        Dialog::new("settings-mcp-connect", title, &trap)
+            .described(format!("{client_name}. {note}"))
+            .drawing(logo)
+            .width(560.)
+            .max_height(0.85)
+            .body(
+                which
+                    .map(IntoElement::into_any_element)
+                    .into_iter()
+                    .chain([steps])
+                    .chain(code.map(IntoElement::into_any_element)),
+            )
+            .answers([copy])
+            .close(Some(close_name), move |_, window, cx| {
+                page_close.update(cx, |page, cx| page.close_connect(window, cx));
+            })
+            .close_as("settings-mcp-connect-close", &close)
+            .render(look, window),
+    )
 }
 
 /// The question changing or revoking the key asks first: focus kept inside
 /// it, starting on the answer that changes nothing.
 pub fn key_question(shell: &Shell, look: &Look, window: &Window, cx: &App) -> Option<AnyElement> {
-    let palette = look.palette;
     let page_entity = shell.settings.as_ref()?;
     let asked = page_entity.read(cx).key_question.as_ref()?;
     let (title, body, confirm) = match asked.ask {
@@ -2770,73 +2569,46 @@ pub fn key_question(shell: &Shell, look: &Look, window: &Window, cx: &App) -> Op
     let (title, body) = (look.tr(title), look.tr(body));
     let (trap, cancel): (FocusHandle, FocusHandle) = (asked.focus.clone(), asked.cancel.clone());
     let (page_cancel, page_confirm) = (page_entity.clone(), page_entity.clone());
-    let dialog = div()
-        .id("mcp-key-question")
-        .test_support()
-        .role(Role::AlertDialog)
-        .aria_label(title.clone())
-        .aria_description(body.clone())
-        .occlude()
-        .w(sp(460.))
-        .max_w_full()
-        .flex()
-        .flex_col()
-        .gap(sp(14.))
-        .p(sp(24.))
-        .bg(color(palette.panel))
-        .border_1()
-        .border_color(color(palette.control_line))
-        .rounded(px(shape::CARD_RADIUS))
-        .shadow_lg()
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .gap(sp(14.))
-                .child(dialog_title("mcp-key-question-title", title, look))
-                .child(
-                    div()
-                        .text_size(sp(14.))
-                        .line_height(sp(21.))
-                        .text_color(color(palette.secondary))
-                        .child(said("mcp-key-question-body".into(), body)),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .flex_wrap()
-                        .justify_end()
-                        .gap(sp(10.))
-                        .pt(sp(6.))
-                        .child(
-                            parts::button(
-                                "mcp-key-cancel",
-                                look.tr("cancel"),
-                                ButtonKind::Secondary,
-                                true,
-                                look,
-                            )
-                            .track_focus(&cancel)
-                            .on_click(move |_, window, cx| {
-                                page_cancel.update(cx, |page, cx| page.keep_the_key(window, cx));
-                            }),
-                        )
-                        .child(
-                            parts::button(
-                                "mcp-key-confirm",
-                                look.tr(confirm),
-                                ButtonKind::Primary,
-                                true,
-                                look,
-                            )
-                            .on_click(move |_, window, cx| {
-                                page_confirm.update(cx, |page, cx| page.change_the_key(window, cx));
-                            }),
-                        ),
-                )
-                .focus_trap("mcp-key-answers", &trap),
-        );
-    Some(over_the_window("mcp-key-question", dialog, look, window))
+    let page_close = page_entity.clone();
+    let answers = [
+        parts::button(
+            "mcp-key-cancel",
+            look.tr("cancel"),
+            ButtonKind::Secondary,
+            true,
+            look,
+        )
+        .track_focus(&cancel)
+        .on_click(move |_, window, cx| {
+            page_cancel.update(cx, |page, cx| page.keep_the_key(window, cx));
+        })
+        .into_any_element(),
+        parts::button(
+            "mcp-key-confirm",
+            look.tr(confirm),
+            ButtonKind::Primary,
+            true,
+            look,
+        )
+        .on_click(move |_, window, cx| {
+            page_confirm.update(cx, |page, cx| page.change_the_key(window, cx));
+        })
+        .into_any_element(),
+    ];
+    Some(
+        Dialog::new("mcp-key-question", title, &trap)
+            .alert(body.clone())
+            .drawing(match asked.ask {
+                KeyAsk::Change => assets::EDIT,
+                KeyAsk::Revoke => assets::TRASH,
+            })
+            .body([paragraph("mcp-key-question-body", body, look).into_any_element()])
+            .answers(answers)
+            .close(None, move |_, window, cx| {
+                page_close.update(cx, |page, cx| page.keep_the_key(window, cx));
+            })
+            .render(look, window),
+    )
 }
 
 /// How far the outline of the sections has come in, now: in while the

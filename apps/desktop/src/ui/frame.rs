@@ -551,7 +551,8 @@ fn back(shell: &Shell, look: &Look, cx: &mut Context<Shell>) -> Option<AnyElemen
             .when(can, |button| {
                 button.cursor_pointer().child(Lively::tint(&palette, 0.07))
             })
-            .tooltip(parts::tip(tip))
+            .aria_keyshortcuts(super::keys::BACK.aria)
+            .tooltip(parts::tip_with_keys(tip, super::keys::BACK))
             // The frame's, as the rail's drawings are: not the text's size.
             .child(
                 icon(assets::BACK, 16.)

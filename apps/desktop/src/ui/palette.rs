@@ -47,11 +47,6 @@ pub fn label(command: Command, shell: &Shell, look: &Look) -> String {
     }
 }
 
-/// The keys that do a command without the palette, where there are some.
-fn shortcut(command: Command) -> Option<&'static str> {
-    (command == Command::Settings).then_some(super::SETTINGS_SHORTCUT)
-}
-
 /// The palette and what is under it, when it is open.
 pub fn render(
     shell: &mut Shell,
@@ -67,18 +62,20 @@ pub fn render(
     let listed = shell.listed(cx);
     let selected = open.selected.min(listed.len().saturating_sub(1));
     let title = look.tr("palette-title");
+    let arrival = super::arrive::dialog("palette", look, window);
+    let wash = parts::glass::wash(look);
 
     let rows: Vec<Button> = listed
         .iter()
         .enumerate()
         .map(|(row, (command, label))| {
             let command = *command;
-            let keys = shortcut(command);
+            let keys = super::keys::of(command);
             Button::new(("palette-command", row))
                 .role(Role::ListBoxOption)
                 .accessibility_label(label.clone())
                 .aria_selected(row == selected)
-                .when_some(keys, |row, keys| row.aria_keyshortcuts(keys))
+                .when_some(keys, |row, keys| row.aria_keyshortcuts(keys.aria))
                 .w_full()
                 .h(sp(ROW))
                 .flex_none()
@@ -91,22 +88,16 @@ pub fn render(
                 .when(row == selected, |row| {
                     // The frame's color is the panel's under more contrast:
                     // there the outline says which.
-                    row.bg(color(colors.frame))
-                        .when(look.settings.more_contrast, |row| {
-                            row.border_1().border_color(color(colors.text))
-                        })
+                    row.bg(wash).when(look.settings.more_contrast, |row| {
+                        row.border_1().border_color(color(colors.text))
+                    })
                 })
-                .hover(move |style| style.bg(color(colors.frame)))
+                .hover(move |style| style.bg(wash))
                 .focus_visible(parts::focus_ring(&colors))
                 .cursor_pointer()
                 .child(label.clone())
                 .child(div().flex_1())
-                .children(keys.map(|keys| {
-                    div()
-                        .text_size(sp(12.))
-                        .text_color(color(colors.secondary))
-                        .child(keys)
-                }))
+                .children(keys.map(|keys| parts::kbd::caps(keys.caps, look)))
                 .on_click(cx.listener(move |shell, _, window, cx| {
                     shell.run_from_the_palette(command, window, cx);
                 }))
@@ -129,14 +120,12 @@ pub fn render(
         .w(sp(WIDTH))
         .max_w_full()
         .max_h_full()
+        .relative()
         .flex()
         .flex_col()
         .p(sp(8.))
-        .bg(color(colors.panel))
-        .border_1()
-        .border_color(color(colors.control_line))
-        .rounded(px(shape::CARD_RADIUS))
-        .shadow_lg();
+        .text_color(color(colors.text))
+        .child(parts::glass::layer("palette", arrival, look));
     let inside = div()
         .min_h_0()
         .flex()
@@ -182,7 +171,6 @@ pub fn render(
         })
         .focus_trap("palette-inside", &trap);
 
-    let arrival = super::arrive::dialog("palette", look, window);
     vec![
         // A press anywhere else closes it.
         div()
