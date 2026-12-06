@@ -4,6 +4,7 @@
 #
 #     packaging/package.sh cli     VERSION TARGET path/to/snob
 #     packaging/package.sh desktop VERSION TARGET path/to/snob path/to/snob-desktop path/to/ffmpeg
+#     packaging/package.sh desktop-installer VERSION TARGET path/to/snob path/to/snob-desktop path/to/ffmpeg
 #     packaging/package.sh cli-symbols     VERSION TARGET path/to/symbols...
 #     packaging/package.sh desktop-symbols VERSION TARGET path/to/symbols...
 #
@@ -32,13 +33,18 @@
 # Windows target and a .tar.gz otherwise: a .tar.gz keeps the executable bit
 # a .zip would lose on Unix, and Windows opens a .zip with nothing installed.
 #
+# `desktop-installer` stages what the desktop archive holds, the same way,
+# and compiles it into `snob-desktop-v<version>-<target>-setup.exe` with
+# Inno Setup (`packaging/windows/snob.iss`, the compiler named by $ISCC)
+# instead of archiving it: Windows targets only.
+#
 # Two runs on one commit give the same bytes. Both formats embed a
 # modification time, so both are given one: SOURCE_DATE_EPOCH, else the
 # committer date of the commit checked out.
 
 set -euo pipefail
 
-usage="usage: package.sh cli|desktop VERSION TARGET SNOB [APP FFMPEG], or cli-symbols|desktop-symbols VERSION TARGET FILE..."
+usage="usage: package.sh cli|desktop|desktop-installer VERSION TARGET SNOB [APP FFMPEG], or cli-symbols|desktop-symbols VERSION TARGET FILE..."
 edition="${1:?$usage}"
 version="${2:?$usage}"
 target="${3:?$usage}"
@@ -54,10 +60,20 @@ case "$edition" in
   cli)
     name="snob-v$version-$target"
     ;;
-  desktop)
+  desktop | desktop-installer)
     app="${5:?the desktop edition needs the app too: $usage}"
     ffmpeg="${6:?the desktop edition needs ffmpeg too: $usage}"
     name="snob-desktop-v$version-$target"
+    if [ "$edition" = desktop-installer ]; then
+      case "$target" in
+        x86_64-pc-windows-msvc) arch=x64os ;;
+        aarch64-pc-windows-msvc) arch=arm64 ;;
+        *)
+          echo "the installer is for Windows; $target has none" >&2
+          exit 2
+          ;;
+      esac
+    fi
     ;;
   cli-symbols)
     name="snob-v$version-$target.symbols"
@@ -91,7 +107,7 @@ case "$edition" in
     cp "$snob" "staging/$name/snob$exe"
     ;;
 esac
-if [ "$edition" = desktop ]; then
+if [ "$edition" = desktop ] || [ "$edition" = desktop-installer ]; then
   cp "$app" "staging/$name/snob-desktop$exe"
   cp "$ffmpeg" "staging/$name/ffmpeg$exe"
   cp "$root/packaging/ffmpeg/COPYING.LGPLv2.1" \
@@ -105,7 +121,22 @@ if [ "$edition" = desktop ]; then
   fi
 fi
 
-if [ -n "$exe" ]; then
+if [ "$edition" = desktop-installer ]; then
+  # Every path in Windows' own form, and none rewritten by MSYS on the way:
+  # Inno Setup is a Windows program.
+  win() { cygpath -wa "$1"; }
+  MSYS2_ARG_CONV_EXCL='*' "${ISCC:-iscc}" -Q \
+    "-DVersion=$version" \
+    "-DSource=$(win "staging/$name")" \
+    "-DOutput=$(win "$PWD")" \
+    "-DName=$name-setup" \
+    "-DArch=$arch" \
+    "-DIcon=$(win "$root/apps/desktop/assets/app/snob.ico")" \
+    "-DDate=$(date -u -d "@$epoch" +%Y-%m-%d)" \
+    "-DTime=$(date -u -d "@$epoch" +%H:%M:%S)" \
+    "$(win "$root/packaging/windows/snob.iss")"
+  echo "$name-setup.exe"
+elif [ -n "$exe" ]; then
   # Compress-Archive rather than 7z: it ships with PowerShell, and the
   # Windows on ARM image cannot be assumed to carry 7-Zip.
   #

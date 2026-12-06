@@ -481,12 +481,47 @@ jobs:
           bash packaging/package.sh desktop "$VERSION" "$TARGET" \
             "cli/$top/snob$exe" "apps/desktop/target/$TARGET/release/snob-desktop$exe" \
             "ffmpeg-out/ffmpeg$exe"
+      # Inno Setup, pinned with its SHA-256 in `packaging/windows/inno.env`,
+      # unpacked in its portable mode. The x64 build, which Windows on ARM
+      # runs emulated: Inno Setup has no ARM64 one.
+      - name: Inno Setup
+        if: runner.os == 'Windows'
+        id: inno
+        shell: pwsh
+        run: |
+          $iscc = & packaging/windows/inno.ps1 -Into (Join-Path $env:RUNNER_TEMP 'inno')
+          "iscc=$iscc" >> $env:GITHUB_OUTPUT
+      # The archive's files as a per-user installer (docs/release.md, "The
+      # Windows installer"), then installed, upgraded over a running copy and
+      # uninstalled on this runner before it is kept.
+      - name: Installer
+        if: runner.os == 'Windows'
+        shell: bash
+        env:
+          VERSION: ${{ needs.check.outputs.version }}
+          TARGET: ${{ matrix.target }}
+          CLI: ${{ matrix.cli }}
+          ISCC: ${{ steps.inno.outputs.iscc }}
+        run: |
+          bash packaging/package.sh desktop-installer "$VERSION" "$TARGET" \
+            "cli/snob-v$VERSION-$CLI/snob.exe" \
+            "apps/desktop/target/$TARGET/release/snob-desktop.exe" "ffmpeg-out/ffmpeg.exe"
+      - name: Check the installer
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          VERSION: ${{ needs.check.outputs.version }}
+          TARGET: ${{ matrix.target }}
+        run: |
+          packaging/windows/check-installer.ps1 -Version $env:VERSION `
+            -Setup "snob-desktop-v$env:VERSION-$env:TARGET-setup.exe"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: desktop-${{ matrix.target }}
           path: |
             snob-desktop-v*.zip
             snob-desktop-v*.tar.gz
+            snob-desktop-v*-setup.exe
           if-no-files-found: error
 
   # Everything a release publishes, put together with read-only permissions:
@@ -532,7 +567,10 @@ jobs:
           Where a `snob-desktop-v...` archive is listed for your system, it
           is the desktop app with the same `snob` and `ffmpeg` beside it: keep
           them in one directory. `snob-v...` is the command line and the MCP
-          server alone, for a server or a container.
+          server alone, for a server or a container. On Windows,
+          `snob-desktop-v...-setup.exe` installs the same three for your
+          account alone, without administrator rights, with a Start menu
+          entry and an uninstaller.
 
           The `.symbols` archives hold each build's debug symbols, which
           turn the address of a crash into a line of the source; nothing

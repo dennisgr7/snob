@@ -33,9 +33,10 @@ clear, so the bar tints it.
 **Windows.** `snob.ico` holds 16, 20, 24, 32, 40, 48, 64 and 256.
 `build.rs` embeds it as resource 1, which GPUI loads for the window class
 (taskbar, Alt-Tab, the title bar). The tray asks that resource for
-`SM_CXSMICON`. The desktop edition is a zip of the executable, not an MSIX,
-so there is no manifest and no unplated `targetsize` asset for Start to
-pick up. The magenta tile reads on a light or a dark taskbar without one.
+`SM_CXSMICON`. The desktop edition is a zip of the executable, or the
+same installed by an Inno Setup installer whose own icon is `snob.ico` and
+whose Start menu entry shows the executable's; not an MSIX, so there is no
+manifest and no unplated `targetsize` asset for Start to pick up. The magenta tile reads on a light or a dark taskbar without one.
 Those assets matter only if the app is later packaged as MSIX: then
 `Square44x44Logo.targetsize-*_altform-unplated.png` and the `lightunplated`
 twin are what keep the taskbar from plating the icon.
@@ -60,7 +61,7 @@ Android app, so nothing installs them.
 | File | Used by |
 |---|---|
 | `apps/desktop/assets/app/snob.svg`, `monogram.svg` | the masters |
-| `snob.ico`, `snob.rc` | the Windows executable, resource 1 |
+| `snob.ico`, `snob.rc` | the Windows executable, resource 1; the installer (`packaging/windows/snob.iss`) |
 | `snob.icns`, `macos/snob.icon/` | a future macOS bundle |
 | `linux/share/` | the Linux archive (`packaging/package.sh`) |
 | `android/` | the adaptive layers, not installed |

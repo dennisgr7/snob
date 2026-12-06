@@ -67,6 +67,9 @@ definition of what each holds; it rebuilds 0.9.0's archives byte for byte):
 | desktop | `snob-desktop-v<version>-<target>` | `snob-desktop`, `snob` and `ffmpeg` (with its LGPL v2.1 license and source offer). On Linux, also `share/` with the hicolor icons and the desktop entry (docs/icons.md) | the two Windows ones, and Linux as `-gnu` (GPUI needs glibc); no macOS until there is a bundle |
 | cli | `snob-v<version>-<target>`, and the `.deb` | `snob` | the five |
 
+The desktop edition also comes as `snob-desktop-v<version>-<target>-setup.exe` on the two
+Windows targets: the same files, installed ("The Windows installer").
+
 - **The cli archive keeps the name** every released snob updates from and Homebrew,
   Scoop and WinGet install from.
 - **The desktop edition's `snob` is the file the cli archive for that machine holds**,
@@ -86,6 +89,39 @@ definition of what each holds; it rebuilds 0.9.0's archives byte for byte):
 
 Workflows pin every action to a commit SHA with its version in a comment, and start from
 `permissions: contents: read`.
+
+### The Windows installer
+
+**`snob-desktop-v<version>-<target>-setup.exe` installs the desktop archive's files for
+one person, without administrator rights.** Inno Setup compiles it
+(`packaging/windows/snob.iss`) from what `package.sh desktop-installer` staged, the same
+files the archive holds, every one dated the commit's time, so two builds give the same
+bytes. The compiler is the release pinned with its SHA-256 in `packaging/windows/inno.env`,
+unpacked by `inno.ps1` in Inno Setup's portable mode (no uninstaller, no entry, no
+administrator).
+
+- **Where**: `%LOCALAPPDATA%\Programs\snob`, fixed, the directory `install.ps1` uses
+  too; a Start menu entry for the app; the person's PATH for `snob` (a task, on by
+  default); an entry in their list of installed programs,
+  `HKCU\...\Uninstall\dev.dennisgr7.snob_is1`.
+- **One identity, `AppId=dev.dennisgr7.snob`**: a later installer upgrades in place.
+  The Restart Manager closes the app, `snob` and `ffmpeg` running from there before
+  their files are replaced (`CloseApplications=force`), and starts none again.
+- **The uninstaller** stops what runs from that directory (it has no Restart Manager:
+  PowerShell, matched by path), removes the files with what an update left beside them
+  (`.new`, `.old`, `install.ps1`'s `.old-<guid>`), the Start menu entry, the PATH entry,
+  and "Start with the system" with its Task Manager mark when it names that install's
+  app. The data directory and the automations' scheduled task stay: they are the
+  person's (`snob watch unit --remove` removes the task).
+- **Architectures**: the x64 installer refuses Windows on ARM (`x64os`), which has its
+  own; that one is Inno Setup's x64 program, run emulated, installing ARM64 binaries.
+- **It updates as `install.ps1`'s copy does**, with `snob update` (docs/engine.md,
+  "Updates"). The entry's version stays the installed one until the next installer
+  runs.
+- **Unsigned**, as the archives are: SmartScreen warns about a download few have run.
+- `release.yml` installs it, upgrades it over a running copy and uninstalls it on its
+  runner (`packaging/windows/check-installer.ps1`, which runs on GitHub Actions alone)
+  before keeping it.
 
 ### A rehearsal
 
