@@ -23,6 +23,13 @@ env:
   CARGO_TERM_COLOR: always
   # A failed build should not be followed by a slow one.
   CARGO_INCREMENTAL: 0
+  # Only main saves the Rust cache. A run restores what its own ref saved, its
+  # pull request's base branch and main, nothing else, so a pull request's own
+  # save is read by no other run and, at some 4 GB for these jobs against a
+  # 10 GB limit for the repository, evicts the ones every run reads. A pull
+  # request restores main's by prefix, whatever its lockfile. main moves only
+  # at a release: `gh workflow run CI --ref main` refreshes it.
+  SAVE_RUST_CACHE: ${{ github.ref == 'refs/heads/main' }}
 
 # Nothing here writes anything back. Said explicitly rather than inherited,
 # because these jobs compile third-party build scripts and a token they never
@@ -87,6 +94,8 @@ jobs:
         if: steps.filter.outputs.rust == 'false'
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         if: steps.filter.outputs.rust == 'false'
+        with:
+          save-if: ${{ env.SAVE_RUST_CACHE }}
       - name: Source-reading guards
         if: steps.filter.outputs.rust == 'false'
         run: cargo test -p snob-core --locked --test language --test docs --test no_seen --test keyring --test sandbox --test layers --test nextest
@@ -105,6 +114,8 @@ jobs:
           toolchain: stable
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          save-if: ${{ env.SAVE_RUST_CACHE }}
       # `--locked` on everything that resolves dependencies, here and in the
       # release. Without it a manifest change with no matching lockfile change
       # is silently re-resolved and passes, `cargo deny` audits that fresh graph
@@ -187,6 +198,8 @@ jobs:
         with:
           toolchain: stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          save-if: ${{ env.SAVE_RUST_CACHE }}
       - uses: taiki-e/install-action@1919c4a95903d2c33e4a221102edca87309fc14b # v2.89.0
         with:
           tool: cargo-nextest@0.9.150
@@ -305,9 +318,8 @@ jobs:
       - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
         with:
           toolchain: stable
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
-        with:
-          key: ${{ matrix.target }}
+      # No Rust cache: this job runs on pushes only, and five more caches of
+      # release builds would not fit beside the ones pull requests restore.
       # **`rustup`, not the action's `targets:` input.** The action installs
       # the `toolchain` it is given, the literal `stable` -- so `targets:`
       # installed the standard library into whatever stable is today, while

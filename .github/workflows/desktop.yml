@@ -11,7 +11,7 @@ name: Desktop
 # two that take long and compare with a baseline.
 on:
   push:
-    branches: [main, dev]
+    branches: [main, dev, feat/desktop-app]
     paths:
       - apps/desktop/**
       - crates/**
@@ -36,6 +36,11 @@ on:
 env:
   CARGO_TERM_COLOR: always
   CARGO_INCREMENTAL: 0
+  # Saved as ci.yml says, by one more ref: a pull request into the app's
+  # integration branch reads that branch and main, and main has no copy of
+  # this workflow yet, so pushes to the branch are what those pull requests
+  # restore. Drop the branch from here and from `push` when it is merged.
+  SAVE_RUST_CACHE: ${{ github.ref == 'refs/heads/main' || github.ref == 'refs/heads/feat/desktop-app' }}
 
 permissions:
   contents: read
@@ -68,6 +73,7 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           workspaces: apps/desktop
+          save-if: ${{ env.SAVE_RUST_CACHE }}
       # What GPUI and cpal link on Linux, and a display and a GPU that exist
       # nowhere: the packages of tools/ci/desktop.Dockerfile.
       - name: What GPUI and cpal need on Linux

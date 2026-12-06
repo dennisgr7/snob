@@ -141,6 +141,14 @@ SNOB_TEST_REQUIRE_FFMPEG=1 dbus-run-session -- bash -c '
   surviving equivalents do not fail CI); and `coverage` (`cargo llvm-cov nextest
   --workspace --all-features --locked` on Windows, which exports LCOV).
 - **`desktop.yml`** runs the app's lines (docs/app.md, "Its tests").
+- **The Rust cache** (`Swatinem/rust-cache`) is saved by pushes to `main` alone in
+  `ci.yml`, and to `main` and `feat/desktop-app` in `desktop.yml` (the `SAVE_RUST_CACHE`
+  of each): a run restores what its own ref, its pull request's base and `main` saved,
+  so a cache a pull request saves is read by no one and, at 4 to 6 GB per workflow
+  against 10 GB for the repository, evicts the ones everyone reads. A pull request
+  restores `main`'s by prefix whatever its lockfile. `main` moves at a release:
+  `gh workflow run CI --ref main` refreshes it. The `build` job has none; `release.yml`
+  never has one (a cache is an input to what ships).
 - **Locally**, `cargo xtask ci` runs the lines of this system; on Windows they skip
   `cfg(unix)` code. `bash tools/ci/run.sh` runs the Linux job in Docker, and
   `tools/ci/ci.sh` stays in step with `ci.yml`.
