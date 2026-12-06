@@ -125,7 +125,13 @@ SNOB_TEST_REQUIRE_FFMPEG=1 dbus-run-session -- bash -c '
   root workspace (`deny.toml`) and, in a job of its own, on the app's
   (`--manifest-path apps/desktop/Cargo.toml`, `apps/desktop/deny.toml`: the same policy,
   the app's targets). Every `ignore` in either says why and when it goes. `fuzz/` is
-  covered by Dependabot alone.
+  covered by Dependabot alone. A third job runs `zizmor` over `.github/workflows/`
+  (the action and its version pinned, no code scanning): a finding fails it, and what is
+  accepted is in `.github/zizmor.yml`, each with its reason. Locally,
+  `zizmor .github/workflows/`; its prebuilt binary is on the project's releases page.
+- **Every workflow checkout sets `persist-credentials: false`** (zizmor's `artipacked`),
+  but the one job that pushes (`packaging` in `release.yml`); what an event, a matrix
+  or a job's output gives a script reaches it through `env:`, never inside it.
 - **`weekly.yml`** (Mondays, manual): `feature-powerset` (`cargo hack check --workspace
   --feature-powerset --no-dev-deps` on Linux and Windows, without `--locked`, which
   refuses the lockfile `--no-dev-deps` prunes); `fuzz` (`cargo-fuzz` in `fuzz/`, a
