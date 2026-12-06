@@ -1583,7 +1583,7 @@ const USUAL: Looks = Looks {
     window: (1100.0, 760.0),
 };
 
-const LOOKS: [Looks; 6] = [
+const LOOKS: [Looks; 7] = [
     USUAL,
     Looks {
         name: "dark",
@@ -1609,6 +1609,12 @@ const LOOKS: [Looks; 6] = [
     Looks {
         name: "small-window",
         window: (800.0, 600.0),
+        ..USUAL
+    },
+    // Wider and taller than the window opens at, and than a runner's display.
+    Looks {
+        name: "large-window",
+        window: (1600.0, 1000.0),
         ..USUAL
     },
 ];
