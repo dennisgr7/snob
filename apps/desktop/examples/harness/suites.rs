@@ -1290,13 +1290,17 @@ async fn reach(stage: &mut Stage<'_>, screen: &str) -> anyhow::Result<()> {
                 })
                 .await?;
             }
-            for _ in 0..80 {
+            // Bounded by a while without a step on, not by a count: the
+            // feed's next page takes what the machine's load makes it.
+            let mut moved = Instant::now();
+            while moved.elapsed() < Duration::from_secs(10) {
                 let seen = app.look().await?;
                 if node(&seen, "reels-end-text").is_ok() {
                     break;
                 }
                 if node(&seen, "reels-next").is_ok_and(|n| n.disabled != Some(true)) {
                     app.press("j").await?;
+                    moved = Instant::now();
                 } else {
                     tokio::time::sleep(Duration::from_millis(40)).await;
                 }
@@ -1811,6 +1815,7 @@ async fn visual(lab: &Lab, asked: &Asked) -> Vec<Outcome> {
             let pictured = async {
                 let app = stage.app()?;
                 look_like(app, look).await?;
+                settled(app).await?;
                 turned_for(app, screen, look).await?;
                 app.capture(&taken).await
             }
