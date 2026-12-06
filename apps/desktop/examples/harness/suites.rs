@@ -328,7 +328,14 @@ enum Tested {
 
 fn cargo_test() -> std::io::Result<Tested> {
     let ran = Command::new(env!("CARGO"))
-        .args(["test", "--features", "testing", "--lib", "--tests"])
+        .args([
+            "test",
+            "--features",
+            "testing",
+            "--lib",
+            "--tests",
+            "--no-fail-fast",
+        ])
         .current_dir(app_dir())
         .output()?;
     let said = String::from_utf8_lossy(&ran.stdout);
