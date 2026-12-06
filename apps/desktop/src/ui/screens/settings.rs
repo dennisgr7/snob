@@ -1561,10 +1561,7 @@ fn row(
                 return mcp_unread(mcp_reading, first, look);
             };
             let page_address = page_entity.clone();
-            let note = look.tr_with(
-                "settings-mcp-server-note",
-                &[("version", &mcp.version)],
-            );
+            let note = look.tr_with("settings-mcp-server-note", &[("version", &mcp.version)]);
             let http = if mcp_said == Some(McpSaid::AddressCopied) {
                 look.tr("settings-mcp-address-copied")
             } else {
