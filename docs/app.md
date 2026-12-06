@@ -262,7 +262,7 @@ The theme and the language chosen over the system's, whether the app starts with
 system and whether closing the window keeps it running next to the clock; the agents'
 section, the
 MCP server's settings as the engine keeps them (`api::mcp`, the same `snob mcp settings`
-changes): first the server itself (the version, not the MCP revisions it answers; standard
+changes): first the server itself (standard
 input and output, and HTTP: where it is served and whether something answers there now,
 a look at the loopback address alone, with the address copied on a press); then a grid
 of apps, one tile each: Claude, ChatGPT (whose app reads Codex's configuration),

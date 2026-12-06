@@ -722,7 +722,10 @@ async fn the_sets_and_subfilters_are_said_in_both_languages(cx: &mut TestAppCont
     app.click(cx, "people-filters");
     app.in_window(cx, |window, _| {
         assert_eq!(window.find("people-filters").label(), Some("Filtros"));
-        assert_eq!(window.find(("people-set", 3usize)).label(), Some("Fans, 9"));
+        assert_eq!(
+            window.find(("people-set", 3usize)).label(),
+            Some("No les sigues, 9") // i18n-allow
+        );
         assert_eq!(
             window.find(("people-set", 4usize)).label(),
             Some("No te siguen de vuelta, 4")

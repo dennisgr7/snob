@@ -406,7 +406,10 @@ pub fn render(
     ]
 }
 
-/// The question signing out asks first, when it is being asked.
+/// The question signing out asks first, when it is being asked. The accent
+/// stays on Cancel, the answer that changes nothing, as the editor's leave
+/// dialog does. Signing out is the error color, so it is not that answer
+/// and not an ordinary outline.
 pub fn sign_out_question(
     shell: &mut Shell,
     look: &Look,
@@ -484,7 +487,7 @@ pub fn sign_out_question(
                     parts::button(
                         "sign-out-cancel",
                         look.tr("cancel"),
-                        Kind::Secondary,
+                        Kind::Primary,
                         true,
                         look,
                     )
@@ -497,7 +500,7 @@ pub fn sign_out_question(
                     parts::button(
                         "sign-out-confirm",
                         look.tr("sign-out-confirm"),
-                        Kind::Primary,
+                        Kind::Danger,
                         true,
                         look,
                     )
