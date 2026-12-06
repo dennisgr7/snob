@@ -270,13 +270,7 @@ impl System for Simulated {
         if self.hidden {
             return super::hidden::put(window, bounds, cx);
         }
-        let _ = bounds;
-        // A person's start goes through Launch Services, which brings the
-        // app forward; a test's starts the binary itself, which macOS leaves
-        // behind, so no window of it would ever be looked at.
-        #[cfg(target_os = "macos")]
-        cx.activate(true);
-        let _ = &cx;
+        let _ = (bounds, cx);
         window.activate_window();
     }
 
