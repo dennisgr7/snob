@@ -1948,7 +1948,7 @@ fn search_kept(on: bool) -> Flags {
 /// Whether the rail has a Search button, and the palette a Search command.
 fn search_offered(app: &App, cx: &mut TestAppContext) -> (bool, bool) {
     let rail = shown(app, cx, "rail-search");
-    app.press(cx, "ctrl-k");
+    app.press(cx, snob_desktop::ui::keys::PALETTE.binding);
     let palette = listed(app, cx).0.iter().any(|name| name == "Search");
     app.press(cx, "escape");
     assert!(!shown(app, cx, "palette"));
