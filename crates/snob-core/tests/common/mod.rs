@@ -178,12 +178,14 @@ fn normalize_path(path: &Path) -> String {
 /// so a guard would fail on them **and print them into the assertion
 /// message**. That is the "permanent noise and someone switches it off"
 /// outcome the language rule warns about, arriving with someone else's
-/// personal data attached. `research` holds untracked local investigation notes
-/// (for instance written in another language); anything tracked in git under it
-/// is still read through `git ls-files --cached`.
-pub const SKIP_DIRS: [&str; 7] = [
-    "target", ".git", ".claude", ".vscode", ".idea", "exports", "research",
-];
+/// personal data attached.
+pub const SKIP_DIRS: [&str; 6] = ["target", ".git", ".claude", ".vscode", ".idea", "exports"];
+
+/// Skipped at the repository's root alone: untracked notes of a local
+/// investigation, in whatever language they were written. A directory of that
+/// name anywhere deeper is source like any other, and what git tracks under
+/// the root's is still read.
+const NOTES_AT_THE_ROOT: &str = "research";
 
 /// Every file of the repository at `root` whose extension is one of
 /// `extensions`.
@@ -229,7 +231,8 @@ fn listed_by_git(root: &Path) -> Option<Vec<PathBuf>> {
     // An editor's settings are not ignored everywhere, and are not source.
     let new = list(&["--others", "--exclude-standard"])?
         .into_iter()
-        .filter(|name| !name.split('/').any(|part| SKIP_DIRS.contains(&part)));
+        .filter(|name| !name.split('/').any(|part| SKIP_DIRS.contains(&part)))
+        .filter(|name| name.split_once('/').map(|(top, _)| top) != Some(NOTES_AT_THE_ROOT));
     Some(
         tracked
             .into_iter()
@@ -256,7 +259,10 @@ fn walked(root: &Path) -> Vec<PathBuf> {
             let name = entry.file_name().to_string_lossy().to_string();
 
             if path.is_dir() {
-                if !SKIP_DIRS.contains(&name.as_str()) && path != root.join("docs") {
+                if !SKIP_DIRS.contains(&name.as_str())
+                    && path != root.join("docs")
+                    && path != root.join(NOTES_AT_THE_ROOT)
+                {
                     pending.push(path);
                 }
             } else {
@@ -496,6 +502,7 @@ fn the_walk_reads_what_git_would_commit() {
         ("src/new.rs", ""),
         (".vscode/settings.rs", ""),
         ("research/notes.rs", ""),
+        ("src/research/new.rs", ""),
     ] {
         let path = root.join(name);
         std::fs::create_dir_all(path.parent().expect("a parent")).expect("a directory");
@@ -508,7 +515,7 @@ fn the_walk_reads_what_git_would_commit() {
         .map(|file| relative(root, file))
         .collect();
     found.sort();
-    assert_eq!(found, ["src/new.rs", "tracked.rs"]);
+    assert_eq!(found, ["src/new.rs", "src/research/new.rs", "tracked.rs"]);
 }
 
 /// Guards refuse to validate a different checkout when a shared `target` hands
