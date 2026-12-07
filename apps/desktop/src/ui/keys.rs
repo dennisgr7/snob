@@ -64,6 +64,12 @@ pub const BACK: Keys = if MAC {
     }
 };
 
+/// Keys a legend shows and nothing binds for the whole window: those of a
+/// list, the same on every system.
+pub const UP_DOWN: &[&str] = &["\u{2191}", "\u{2193}"];
+pub const ENTER: &[&str] = &["\u{21b5}"];
+pub const ESCAPE: &[&str] = &["Esc"];
+
 /// Every shortcut bound for the whole window.
 pub const ALL: [Keys; 3] = [SETTINGS, PALETTE, BACK];
 

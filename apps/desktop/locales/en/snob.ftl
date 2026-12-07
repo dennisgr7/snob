@@ -491,6 +491,27 @@ palette-title = Command palette
 palette-placeholder = Type a command
 palette-empty = No command matches
 palette-switch = Switch to { $account }
+palette-keys = Up and down choose a command, Enter does it, Escape closes.
+palette-group-sign-in = Sign in
+palette-group-go = Go to
+palette-group-account = Account
+palette-group-diagnostics = Diagnostics
+palette-note-browser = Sign in through snob's own browser window
+palette-note-paste = Paste the session ID copied from your browser
+palette-note-home = What changed in your lists
+palette-note-search = Find an account
+palette-note-reels = Watch reels
+palette-note-automations = What runs on its own, and when
+palette-note-settings = Theme, language, agents and storage
+palette-note-add = Sign in with another account
+palette-note-switch = Use this account instead
+palette-note-profile = Your own profile page
+palette-note-sign-out = Asks first
+palette-note-logs = In the system's file manager
+palette-note-report = To paste into a bug report
+keys-hint-choose = Choose
+keys-hint-run = Run
+keys-hint-close = Close
 
 ## Notifications: only for what happens while the window is not looked at.
 notify-expired-title = Your session has expired

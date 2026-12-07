@@ -22,6 +22,15 @@ whether or not it is enabled.
 
 - **Signing in** through snob's own browser window or with a pasted session ID; several
   accounts; signing out; a command palette.
+- **The command palette** (Ctrl+K, Cmd+K on macOS, `ui::palette`) lists what the screen
+  can do, each command with its drawing, what it does in a line and its keys, under its
+  group's heading (Go to, Account, Diagnostics) while nothing is typed. **What is typed
+  ranks them** (`state::commands::rank`), whatever the case and the accents: a name that
+  starts with it, then one with a word that does, then one that holds it, then one whose
+  letters are in it in order from the start of a word; a command found only by what it
+  does (by the start of its words) after every name. The arrows keep the row chosen in
+  sight, and a legend at the card's foot shows the list's keys, which the card also says
+  to a screen reader in a sentence.
 - **Once somebody is signed in, the frame opens on a rail of sections** (home, reels,
   automations; Search is hidden, below). The band holds a way back over every step taken (`state::flow`'s
   trail, at most `MOST_STEPS_BACK`; also Alt+Left and the pointer's back button), out of
@@ -373,10 +382,10 @@ with what the app shows instead:
   and `PeopleList` (`ui/shell/pages.rs`).
 - **What is shown is decided apart from how it is drawn** (`state/`): the screen and why
   (`flow.rs`), the frame's shape and its way between them (`frame.rs`), what the band
-  says (`status.rs`), what a pasted ID is (`paste.rs`), what the palette offers
-  (`commands.rs`), what the settings hold and what their search shows (`settings.rs`,
-  `storage.rs`), what is remembered between runs (`prefs.rs`), when the app rests
-  (`rest.rs`), the automations section (`automations.rs`), the automation being edited
+  says (`status.rs`), what a pasted ID is (`paste.rs`), what the palette offers and how
+  what is typed ranks it (`commands.rs`), what the settings hold and what their search
+  shows (`settings.rs`, `storage.rs`), what is remembered between runs (`prefs.rs`), when
+  the app rests (`rest.rs`), the automations section (`automations.rs`), the automation being edited
   with its undo and its saves (`editing.rs`), its panel of steps (`shelf.rs`), what its
   dialogs turn what is typed into (`steps.rs`), a schedule as its dialog chooses it
   (`schedule.rs`), how a profile is laid out, zoomed, when its tabs read on and when its

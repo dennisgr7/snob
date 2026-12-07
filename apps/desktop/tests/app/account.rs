@@ -1644,6 +1644,11 @@ async fn the_palette_lists_what_the_screen_can_do_and_finds_it_by_typing(cx: &mu
         let palette = window.find("palette");
         assert_eq!(palette.role(), Some(Role::Dialog));
         assert_eq!(palette.label(), Some("Command palette"));
+        assert!(
+            palette
+                .description()
+                .is_some_and(|keys| keys.contains("Enter"))
+        );
         assert_eq!(window.find("palette-commands").role(), Some(Role::ListBox));
     });
     assert_eq!(
@@ -1655,16 +1660,57 @@ async fn the_palette_lists_what_the_screen_can_do_and_finds_it_by_typing(cx: &mu
                 "Settings",
                 "Add account",
                 "Switch to @someone",
+                "Your profile",
                 "Sign out",
                 "Open the logs folder",
                 "Copy the diagnostic report",
-                "Your profile",
             ]
             .map(str::to_string)
             .to_vec(),
             Some(0)
         )
     );
+    app.in_window(cx, |window, _| {
+        // Each row says what it does, and is told under its group.
+        for row in 0..9usize {
+            let described = window
+                .find(("palette-command", row))
+                .description()
+                .map(str::to_string);
+            assert!(described.is_some_and(|said| !said.is_empty()), "row {row}");
+        }
+        let groups: Vec<_> = (0..4usize)
+            .filter_map(|group| window.try_find(("palette-group", group)))
+            .map(|group| {
+                assert_eq!(group.role(), Some(Role::Group));
+                group.label().unwrap_or_default().to_string()
+            })
+            .collect();
+        assert_eq!(groups, ["Go to", "Account", "Diagnostics"]);
+    });
+
+    // What is typed ranks what answers it, a name that starts with it first.
+    app.in_window(cx, |window, cx| window.input("aut", cx));
+    assert_eq!(
+        listed(&app, cx).0.first().map(String::as_str),
+        Some("Automations")
+    );
+    assert!(
+        app.in_window(cx, |window, _| window
+            .try_find(("palette-group", 1usize))
+            .is_none()),
+        "no headings over a ranked list"
+    );
+    // And a description is found by the start of its words.
+    app.press(cx, "escape");
+    app.press(cx, "ctrl-k");
+    app.in_window(cx, |window, cx| window.input("file manager", cx));
+    assert_eq!(
+        listed(&app, cx),
+        (vec!["Open the logs folder".to_string()], Some(0))
+    );
+    app.press(cx, "escape");
+    app.press(cx, "ctrl-k");
 
     // What is typed goes to its field without a click, and narrows the list.
     app.in_window(cx, |window, cx| window.input("LOGS open", cx));
@@ -1701,7 +1747,7 @@ async fn the_palette_shows_six_rows_and_a_half_where_the_window_has_room_and_sta
             let palette = window.find("palette").bounds();
             let first = window.find(("palette-command", 0usize)).bounds();
             let room = px(FOCUS_ROOM);
-            let rows = px(44. * 6.5 * text_scale);
+            let rows = px(48. * 6.5 * text_scale);
             let bottom = window.viewport_size().height;
             if palette.bottom() < bottom - px(40.) {
                 assert_eq!(list.size.height - room * 2., rows, "at {text_scale}");
@@ -1719,9 +1765,37 @@ async fn the_palette_shows_six_rows_and_a_half_where_the_window_has_room_and_sta
             assert_eq!(first.size.height * 6.5, rows, "at {text_scale}");
             assert_eq!(first.left() - list.left(), room, "at {text_scale}");
             assert_eq!(list.right() - first.right(), room, "at {text_scale}");
-            assert_eq!(first.top() - list.top(), room, "at {text_scale}");
+            // Under the heading of its group, while nothing is typed.
+            let heading = px(28. * text_scale);
+            assert_eq!(first.top() - list.top(), room + heading, "at {text_scale}");
         });
     }
+}
+
+#[gpui_kit::test]
+async fn the_palette_keeps_the_chosen_row_in_sight(cx: &mut TestAppContext) {
+    let app = at_home(cx, two_accounts()).await;
+    cx.simulate_window_resize(app.window, size(px(800.), px(600.)));
+    cx.run_until_parked();
+    app.press(cx, "ctrl-k");
+    let in_sight = |app: &App, cx: &mut TestAppContext, row: usize| {
+        app.in_window(cx, |window, _| {
+            let list = window.find("palette-commands").bounds();
+            let chosen = window.find(("palette-command", row)).bounds();
+            chosen.top() >= list.top() && chosen.bottom() <= list.bottom()
+        })
+    };
+    assert!(!in_sight(&app, cx, 8), "the last row starts out of sight");
+    for row in 1..=8 {
+        app.press(cx, "down");
+        assert_eq!(listed(&app, cx).1, Some(row));
+        assert!(in_sight(&app, cx, row), "row {row}");
+    }
+    app.press(cx, "down");
+    assert_eq!(listed(&app, cx).1, Some(0));
+    assert!(in_sight(&app, cx, 0), "around the end, back to the top");
+    app.press(cx, "up");
+    assert!(in_sight(&app, cx, 8), "and around again");
 }
 
 #[gpui_kit::test]

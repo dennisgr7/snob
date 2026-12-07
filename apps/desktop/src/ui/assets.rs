@@ -74,6 +74,7 @@ icons! {
     MORE = "more.svg";
     DOWNLOAD = "download.svg";
     COPY = "copy.svg";
+    PASTE = "paste.svg";
     CLOSE = "close.svg";
     NEW_WINDOW = "new-window.svg";
     CAROUSEL = "carousel.svg";
@@ -135,7 +136,7 @@ mod tests {
 
     #[test]
     fn every_drawing_named_is_built_in_and_is_a_drawing() {
-        assert_eq!(ALL.len(), 76);
+        assert_eq!(ALL.len(), 77);
         for (name, bytes) in ALL {
             let loaded = Assets.load(name).unwrap().expect("built in");
             assert_eq!(&*loaded, *bytes);

@@ -490,6 +490,27 @@ palette-title = Paleta de comandos
 palette-placeholder = Escribe un comando
 palette-empty = Ningún comando coincide
 palette-switch = Cambiar a { $account }
+palette-keys = Arriba y abajo eligen un comando, Intro lo ejecuta y Escape cierra.
+palette-group-sign-in = Iniciar sesión
+palette-group-go = Ir a
+palette-group-account = Cuenta
+palette-group-diagnostics = Diagnóstico
+palette-note-browser = Entra con la ventana de navegador propia de snob
+palette-note-paste = Pega el ID de sesión copiado de tu navegador
+palette-note-home = Lo que ha cambiado en tus listas
+palette-note-search = Buscar una cuenta
+palette-note-reels = Ver reels
+palette-note-automations = Lo que se ejecuta solo, y cuándo
+palette-note-settings = Tema, idioma, agentes y almacenamiento
+palette-note-add = Inicia sesión con otra cuenta
+palette-note-switch = Usar esta cuenta en su lugar
+palette-note-profile = La página de tu perfil
+palette-note-sign-out = Pregunta antes
+palette-note-logs = En el explorador de archivos del sistema
+palette-note-report = Para pegarlo en un informe de error
+keys-hint-choose = Elegir
+keys-hint-run = Ejecutar
+keys-hint-close = Cerrar
 
 ## Notificaciones: solo para lo que pasa mientras no se mira la ventana.
 notify-expired-title = Tu sesión ha caducado

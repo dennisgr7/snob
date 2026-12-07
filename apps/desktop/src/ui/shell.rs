@@ -126,6 +126,8 @@ pub(crate) struct Palette {
     pub selected: usize,
     /// What keeps focus inside it.
     pub focus: FocusHandle,
+    /// What its list is scrolled by, so the row chosen stays in sight.
+    pub list: ScrollHandle,
     /// Where focus was, and returns when it closes.
     back_to: Option<FocusHandle>,
     _watching: Subscription,
@@ -952,9 +954,10 @@ impl Shell {
         }
     }
 
-    /// The commands the palette lists: what the screen offers that is what
-    /// was typed, each with what it is called.
-    pub(crate) fn listed(&self, cx: &App) -> Vec<(Command, String)> {
+    /// The commands the palette lists: what the screen offers that answers
+    /// what was typed, the best first, each with what it is called and
+    /// what it does.
+    pub(crate) fn listed(&self, cx: &App) -> Vec<super::palette::Listed> {
         let Some(palette) = &self.palette else {
             return Vec::new();
         };
@@ -966,11 +969,22 @@ impl Shell {
             .filter(|account| !account.active)
             .map(|account| account.named.pk)
             .collect();
-        commands::offered(self.flow.screen(), &others)
+        let offered = commands::offered(self.flow.screen(), &others)
             .into_iter()
-            .map(|command| (command, super::palette::label(command, self, look)))
-            .filter(|(_, label)| commands::matches(label, &typed))
-            .collect()
+            .map(|command| super::palette::Listed {
+                command,
+                name: super::palette::label(command, self, look),
+                note: super::palette::note(command, look),
+            })
+            .collect();
+        commands::rank(offered, &typed, |listed| (&listed.name, &listed.note))
+    }
+
+    /// Whether what the palette has typed in it is nothing.
+    pub(crate) fn palette_untyped(&self, cx: &App) -> bool {
+        self.palette
+            .as_ref()
+            .is_none_or(|palette| palette.input.read(cx).value().trim().is_empty())
     }
 
     /// Opens the command palette, or closes it. Not over the question
@@ -1010,6 +1024,7 @@ impl Shell {
                 InputEvent::Change => {
                     if let Some(palette) = &mut shell.palette {
                         palette.selected = 0;
+                        palette.list.set_offset(point(px(0.), px(0.)));
                     }
                     cx.notify();
                 }
@@ -1023,6 +1038,7 @@ impl Shell {
             input,
             selected: 0,
             focus: cx.focus_handle(),
+            list: ScrollHandle::new(),
             back_to,
             _watching: watching,
         });
@@ -1037,13 +1053,23 @@ impl Shell {
         }
     }
 
-    /// Chooses the command `by` rows further down, around the ends.
-    pub(crate) fn palette_moves(&mut self, by: isize, cx: &mut Context<Self>) {
-        let listed = self.listed(cx).len() as isize;
+    /// Chooses the command `by` rows further down, around the ends, and
+    /// scrolls it into sight.
+    pub(crate) fn palette_moves(&mut self, by: isize, window: &Window, cx: &mut Context<Self>) {
+        let listed = self.listed(cx);
+        let headed = super::palette::headed(&listed, self.palette_untyped(cx));
         if let Some(palette) = &mut self.palette
-            && listed > 0
+            && !listed.is_empty()
         {
-            palette.selected = (palette.selected as isize + by).rem_euclid(listed) as usize;
+            palette.selected =
+                (palette.selected as isize + by).rem_euclid(listed.len() as isize) as usize;
+            super::palette::keep_in_sight(
+                &palette.list,
+                &listed,
+                headed,
+                palette.selected,
+                f32::from(window.rem_size()) / 16.0,
+            );
             cx.notify();
         }
     }
@@ -1051,7 +1077,7 @@ impl Shell {
     /// Enter in the palette: does the command chosen.
     fn run_the_selected(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let chosen = self.palette.as_ref().map(|palette| palette.selected);
-        let command = chosen.and_then(|at| self.listed(cx).get(at).map(|(command, _)| *command));
+        let command = chosen.and_then(|at| self.listed(cx).get(at).map(|listed| listed.command));
         if let Some(command) = command {
             self.run_from_the_palette(command, window, cx);
         }
