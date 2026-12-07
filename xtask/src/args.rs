@@ -11,6 +11,7 @@ pub struct Args {
     /// window, off Windows: a real browser window on this desktop.
     pub browser_window: bool,
     pub no_desktop: bool,
+    pub lint: bool,
     pub base: Option<String>,
     pub extra: Vec<String>,
 }
@@ -21,6 +22,7 @@ pub enum Flag {
     Browser,
     BrowserWindow,
     NoDesktop,
+    Lint,
     Base,
 }
 
@@ -30,6 +32,7 @@ impl Flag {
             Flag::Browser => "--browser",
             Flag::BrowserWindow => "--open-browser-window",
             Flag::NoDesktop => "--no-desktop",
+            Flag::Lint => "--lint",
             Flag::Base => "--base",
         }
     }
@@ -53,6 +56,7 @@ pub fn parse(args: &[String], takes: &[Flag]) -> Result<Args, String> {
                 parsed.browser_window = true
             }
             "--no-desktop" if takes_it(Flag::NoDesktop) => parsed.no_desktop = true,
+            "--lint" if takes_it(Flag::Lint) => parsed.lint = true,
             "--base" if takes_it(Flag::Base) => {
                 let rev = args.get(i).ok_or("--base takes a revision")?;
                 parsed.base = Some(rev.clone());

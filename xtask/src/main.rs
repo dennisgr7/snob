@@ -60,15 +60,18 @@ adds about 5 minutes in the workspace and 6 for the app.
       screen, 3.5 min, 19 min), all (every part, 5 min; 7 to 12 min with
       --browser).
 
-  affected [--base <rev>] [--browser] [--open-browser-window] 30 s to 5 min
-      Before each commit: the tests the files changed since the merge
-      base with origin/dev (else dev, or <rev>) can reach: the crates
-      depending on them (on a crate's tests/ alone, that crate's tests)
-      and the source-reading guards, snob-ig's doc tests when snob-ig
-      or snob-core changed, then, in the app's own cargo, the app's
-      tests when the app, a crate it links or what builds both
-      changed. A change to the app alone runs the guards and
-      the app (30 s and 96 s). Everything changed is `test all`.
+  affected [--base <rev>] [--lint] [--browser]                30 s to 5 min
+      Before each commit: checks `cargo fmt` first (and in apps/desktop
+      when the app is reached), with --lint runs clippy on the reached
+      crates with CI's flags, then runs the tests the files changed since
+      the merge base with origin/dev (else dev, or <rev>) can reach: the
+      crates depending on them (on a crate's tests/ alone, that crate's
+      tests) and the source-reading guards, snob-ig's doc tests when
+      snob-ig or snob-core changed, then, in the app's own cargo, the
+      app's tests when the app, a crate it links or what builds both
+      changed. Takes --open-browser-window like `test`. A change to the
+      app alone runs fmt, the guards and the app (30 s and 96 s).
+      Everything changed is `test all`.
 
   verify [cli|mcp|browser|app]...                             2.5 to 40 min
       Before handing over a change a person would see: the real binary
@@ -140,8 +143,11 @@ fn main() -> ExitCode {
                 asked.print,
             ))
         }),
-        "affected" => args::parse(rest, &[Flag::Base, Flag::Browser, Flag::BrowserWindow])
-            .and_then(|asked| Ok((affected::steps(root, &asked, Screen::this())?, asked.print))),
+        "affected" => args::parse(
+            rest,
+            &[Flag::Base, Flag::Lint, Flag::Browser, Flag::BrowserWindow],
+        )
+        .and_then(|asked| Ok((affected::steps(root, &asked, Screen::this())?, asked.print))),
         "verify" => args::parse(rest, &[]).and_then(|asked| {
             Ok((
                 parts::verify_steps(root, &asked, Screen::this())?,
