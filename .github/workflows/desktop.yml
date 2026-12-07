@@ -36,11 +36,14 @@ on:
 env:
   CARGO_TERM_COLOR: always
   CARGO_INCREMENTAL: 0
-  # Saved as ci.yml says, by one more ref: a pull request into the app's
-  # integration branch reads that branch and main, and main has no copy of
-  # this workflow yet, so pushes to the branch are what those pull requests
-  # restore. Drop the branch from here and from `push` when it is merged.
-  SAVE_RUST_CACHE: ${{ github.ref == 'refs/heads/main' || github.ref == 'refs/heads/feat/desktop-app' }}
+  # Only the integration branches pull requests target save the app's Rust
+  # cache (`dev`, and `feat/desktop-app` until merged). Saving on `main` as
+  # well would hold two copies of GPUI's dependencies after a release and push
+  # the repository over its 10 GB limit. Linux caches only the Cargo registry
+  # (`cache-targets: false`) because it is off the critical path; Windows and
+  # macOS keep full targets. Drop `feat/desktop-app` from here and from `push`
+  # when it is merged; `gh workflow run Desktop --ref <branch>` refreshes it.
+  SAVE_RUST_CACHE: ${{ github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/feat/desktop-app' }}
 
 permissions:
   contents: read
@@ -72,7 +75,9 @@ jobs:
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
+          shared-key: desktop
           workspaces: apps/desktop
+          cache-targets: ${{ runner.os != 'Linux' }}
           save-if: ${{ env.SAVE_RUST_CACHE }}
       # What GPUI and cpal link on Linux, and a display and a GPU that exist
       # nowhere: the packages of tools/ci/desktop.Dockerfile.

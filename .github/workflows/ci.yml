@@ -8,7 +8,10 @@ name: CI
 # supply-chain.yml and weekly.yml.
 on:
   push:
-    branches: [main, dev]
+    # `feat/desktop-app` stays here while the desktop integration branch is
+    # open so pushes to it warm the Rust cache its pull requests restore; drop
+    # it once merged into `dev`.
+    branches: [main, dev, feat/desktop-app]
   pull_request:
   workflow_dispatch:
 
@@ -23,13 +26,15 @@ env:
   CARGO_TERM_COLOR: always
   # A failed build should not be followed by a slow one.
   CARGO_INCREMENTAL: 0
-  # Only main saves the Rust cache. A run restores what its own ref saved, its
-  # pull request's base branch and main, nothing else, so a pull request's own
-  # save is read by no other run and, at some 4 GB for these jobs against a
-  # 10 GB limit for the repository, evicts the ones every run reads. A pull
-  # request restores main's by prefix, whatever its lockfile. main moves only
-  # at a release: `gh workflow run CI --ref main` refreshes it.
-  SAVE_RUST_CACHE: ${{ github.ref == 'refs/heads/main' }}
+  # Only the base branches save the Rust cache. A run restores what its own ref
+  # saved, its pull request's base branch and main, nothing else, so a pull
+  # request's own save is read by no other run and evicts the ones everyone
+  # reads against the repository's 10 GB limit. Linux `test` jobs cache only
+  # the Cargo registry (`cache-targets: false`) because they are off the
+  # critical path; Windows, macOS and `lint` keep full targets so all three
+  # branches fit beside desktop.yml. Drop `feat/desktop-app` when it is merged;
+  # `gh workflow run CI --ref <branch>` refreshes a branch on demand.
+  SAVE_RUST_CACHE: ${{ github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/feat/desktop-app' }}
 
 # Nothing here writes anything back. Said explicitly rather than inherited,
 # because these jobs compile third-party build scripts and a token they never
@@ -95,7 +100,8 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         if: steps.filter.outputs.rust == 'false'
         with:
-          save-if: ${{ env.SAVE_RUST_CACHE }}
+          shared-key: ci-lint
+          save-if: false
       - name: Source-reading guards
         if: steps.filter.outputs.rust == 'false'
         run: cargo test -p snob-core --locked --test language --test docs --test no_seen --test keyring --test sandbox --test layers --test nextest
@@ -115,6 +121,7 @@ jobs:
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
+          shared-key: ci-lint
           save-if: ${{ env.SAVE_RUST_CACHE }}
       # `--locked` on everything that resolves dependencies, here and in the
       # release. Without it a manifest change with no matching lockfile change
@@ -199,6 +206,8 @@ jobs:
           toolchain: stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
+          shared-key: ci-test
+          cache-targets: ${{ runner.os != 'Linux' }}
           save-if: ${{ env.SAVE_RUST_CACHE }}
       - uses: taiki-e/install-action@1919c4a95903d2c33e4a221102edca87309fc14b # v2.89.0
         with:
