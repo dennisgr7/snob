@@ -88,8 +88,8 @@ whether or not it is enabled.
   text color holds AA over pure black and pure white (the tokens' tests); what has no
   veil under it, a menu, a list or a tip, at 0.96, so the words under it do not read
   through its own. It has a soft edge, a hairline of light inside its top, and a large
-  soft shadow; **no color of its own, never the pink**. A row under the pointer or chosen on it lays the text's color
-  over it. It is opaque, the panel with the control line round it and the shadow a card
+  soft shadow; **no color of its own, never the pink**. A row under the pointer or
+  chosen on it lays the text's color over it. It is opaque, the panel with the control line round it and the shadow a card
   had, under more contrast, less transparency and the battery saver. What is part of the
   screen is not glass: the filters' sheet, a reel's comments, the editor's panels, and
   the picture viewer's dark backdrop (its menu is glass).
@@ -136,8 +136,8 @@ whether or not it is enabled.
   its glass, with nothing on it, fading and sinking over `motion::MODAL_EXIT` while its
   veil lifts over `motion::VEIL_LIFTS`; a menu closes at once. Under less motion each is
   there at once and gone at once, since the harness takes its pictures as soon as the
-  controls hold still and a fade moves none. **At rest all of it is drawn exactly as without it**, and asks for
-  no frame.
+  controls hold still and a fade moves none. **At rest all of it is drawn exactly as
+  without it**, and asks for no frame.
 - **Search is hidden**: `state::flow::SEARCH_SHOWN` is off, so the rail, the palette and
   `Place::SHOWN` leave it out and `Go` to it does nothing. Its screen stays in the code,
   a title until what it shows comes next, and so do its approved pictures. Turning it
@@ -432,9 +432,9 @@ with what the app shows instead:
   (`flow.rs`), the frame's shape and its way between them (`frame.rs`), what the band
   says (`status.rs`), what a pasted ID is (`paste.rs`), what the palette offers and how
   what is typed ranks it (`commands.rs`), what the settings hold, what their search
-  shows and which section is read (`settings.rs`, `storage.rs`), what is remembered between runs (`prefs.rs`), when
-  the app rests (`rest.rs`), the automations section (`automations.rs`), the automation being edited
-  with its undo and its saves (`editing.rs`), its panel of steps (`shelf.rs`), what its
+  shows and which section is read (`settings.rs`, `storage.rs`), what is remembered
+  between runs (`prefs.rs`), when the app rests (`rest.rs`), the automations section
+  (`automations.rs`), the automation being edited with its undo and its saves (`editing.rs`), its panel of steps (`shelf.rs`), what its
   dialogs turn what is typed into (`steps.rs`), a schedule as its dialog chooses it
   (`schedule.rs`), how a profile is laid out, zoomed, when its tabs read on and when its
   lists ask first (`profile.rs`), which pictures a list asks for and what it copies
@@ -656,10 +656,10 @@ steps as pictures, one of the window when it failed, and the app's log.
   the control channel's `Said::Front` and `Said::Visible` drive the window's activation
   and visibility.
 - **Every scenario starts with the notice read** (`suites::read_the_notice` writes the
-  setting's file into its root), so the card is on no picture of Home but `notice`,
-  and the one scenario that reads it removes the file; the visual and accessibility stages remove the file at `start`, as a first start
-  finds it, so the way in is pictured with its three steps and `notice` pictures the
-  card under the last; `Said::ChosenFolder` answers the next choice of a folder, and
+  setting's file into its root), so the card is on no picture of Home but `notice`.
+  The one scenario that reads it removes the file, and so do the visual and
+  accessibility stages at `start`, as a first start finds it, so the way in is pictured
+  with its three steps and `notice` pictures the card under the last; `Said::ChosenFolder` answers the next choice of a folder, and
   the harness starts the app without `SNOB_TELEMETRY` and `DO_NOT_TRACK`.
 - **A test build's window is never laid on the material**: `Settings::material` is false
   in a simulated system and in any test build, so no picture depends on the desktop. The
