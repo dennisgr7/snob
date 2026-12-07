@@ -49,8 +49,8 @@ pub fn shape_of(screen: &Screen) -> Shape {
     }
 }
 
-/// How many sections the rail holds: those the app shows.
-pub const SECTIONS: usize = Place::SHOWN.len();
+/// How many sections the rail can hold: every one, offered or not.
+pub const SECTIONS: usize = Place::ALL.len();
 
 /// One of the rail's icons, on its way in or out.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -161,13 +161,14 @@ impl Morph {
         }
     }
 
-    /// Whether anything still moves `elapsed` into the move.
-    pub fn moving(&self, elapsed: Duration) -> bool {
+    /// Whether anything still moves `elapsed` into the move, with
+    /// `sections` icons on the rail.
+    pub fn moving(&self, elapsed: Duration, sections: usize) -> bool {
         let icons = match (self.to() == Shape::Open, self.reduce) {
             (true, true) => motion::FADE,
             (true, false) => {
                 motion::RAIL_ICON_DELAY
-                    + motion::RAIL_ICON_STAGGER * (SECTIONS as u32 - 1)
+                    + motion::RAIL_ICON_STAGGER * (sections.max(1) as u32 - 1)
                     + motion::RAIL_ICON_ENTER
             }
             (false, true) => Duration::ZERO,
@@ -217,29 +218,31 @@ pub fn geometry(openness: f32) -> Geometry {
 /// from those above it.
 pub const SET_APART: Place = Place::Automations;
 
-/// Where the rail's row `row` starts, in logical pixels below the band: a
-/// share of a row is somewhere between two, as the selection slides. **Always
-/// further down as `row` grows**, across the line too, which the selection
-/// passes over.
-pub fn rail_top(row: f32) -> f32 {
-    let apart = Place::SHOWN
+/// Which of `shown` is [`SET_APART`]: past the last when none is.
+fn apart(shown: &[Place]) -> f32 {
+    shown
         .iter()
         .position(|place| *place == SET_APART)
-        .unwrap_or(SECTIONS) as f32;
+        .unwrap_or(shown.len()) as f32
+}
+
+/// Where the rail's row `row` starts, in logical pixels below the band, with
+/// `shown` on the rail: a share of a row is somewhere between two, as the
+/// selection slides. **Always further down as `row` grows**, across the line
+/// too, which the selection passes over.
+pub fn rail_top(row: f32, shown: &[Place]) -> f32 {
+    let apart = apart(shown);
     frame::RAIL_GAP
         + row * (frame::RAIL_BUTTON + frame::RAIL_GAP)
         + frame::RAIL_APART * (row - (apart - 1.0)).clamp(0.0, 1.0)
 }
 
-/// Where the line above [`SET_APART`] is: in the middle of the gap above
-/// its row, one pixel tall.
-pub fn rail_line_top() -> f32 {
-    let apart = Place::SHOWN
-        .iter()
-        .position(|place| *place == SET_APART)
-        .unwrap_or(SECTIONS) as f32;
-    let above = rail_top(apart - 1.0) + frame::RAIL_BUTTON;
-    above + (rail_top(apart) - above - 1.0) / 2.0
+/// Where the line above [`SET_APART`] is, with `shown` on the rail: in the
+/// middle of the gap above its row, one pixel tall.
+pub fn rail_line_top(shown: &[Place]) -> f32 {
+    let apart = apart(shown);
+    let above = rail_top(apart - 1.0, shown) + frame::RAIL_BUTTON;
+    above + (rail_top(apart, shown) - above - 1.0) / 2.0
 }
 
 /// Which edges of an area that scrolls fade into the frame.
@@ -363,8 +366,11 @@ mod tests {
         }
         assert_eq!(morph.openness(motion::FRAME_OPEN), 1.0);
         assert_eq!(morph.openness(MS(10_000)), 1.0);
-        assert!(morph.moving(MS(500)));
-        assert!(!morph.moving(MS(2_000)), "and then asks for nothing");
+        assert!(morph.moving(MS(500), SECTIONS));
+        assert!(
+            !morph.moving(MS(2_000), SECTIONS),
+            "and then asks for nothing"
+        );
     }
 
     #[test]
@@ -429,7 +435,7 @@ mod tests {
         let icon = opening.icon(2, motion::FADE / 2);
         assert!((icon.presence - 0.5).abs() < 1e-3);
         assert_eq!((icon.shift, icon.scale), (0.0, 1.0));
-        assert!(!opening.moving(motion::FADE));
+        assert!(!opening.moving(motion::FADE, SECTIONS));
 
         let closing = Morph::still(Shape::Open).toward(Shape::Closed, Duration::ZERO, true);
         assert_eq!(closing.openness(Duration::ZERO), 0.0);
@@ -440,7 +446,7 @@ mod tests {
     fn a_frame_at_rest_asks_for_nothing() {
         for shape in [Shape::Closed, Shape::Open] {
             let still = Morph::still(shape);
-            assert!(!still.moving(Duration::ZERO));
+            assert!(!still.moving(Duration::ZERO, SECTIONS));
             assert_eq!(still.openness(Duration::ZERO), shape.openness());
             assert_eq!(
                 still.toward(shape, Duration::ZERO, false).lasts,
@@ -469,27 +475,32 @@ mod tests {
 
     #[test]
     fn a_line_sets_automations_apart_and_the_selection_still_moves_one_way() {
-        let tops: Vec<f32> = (0..SECTIONS).map(|at| rail_top(at as f32)).collect();
-        assert_eq!(tops[0], frame::RAIL_GAP);
         let step = frame::RAIL_BUTTON + frame::RAIL_GAP;
-        assert_eq!(tops[1] - tops[0], step, "home and reels sit together");
-        assert_eq!(
-            tops[2] - tops[1],
-            step + frame::RAIL_APART,
-            "automations is set apart"
-        );
-        let line = rail_line_top();
-        assert!(line > tops[1] + frame::RAIL_BUTTON && line + 1.0 < tops[2]);
-        let above = line - (tops[1] + frame::RAIL_BUTTON);
-        let below = tops[2] - (line + 1.0);
-        assert!((above - below).abs() < 1e-3, "{above} above, {below} below");
-        let mut before = rail_top(0.0);
-        for step in 1..=300 {
-            let now = rail_top(step as f32 / 100.0);
-            assert!(now > before, "never back: {now} after {before}");
-            before = now;
+        let without_search = [Place::Home, Place::Reels, Place::Automations];
+        for shown in [&without_search[..], &Place::ALL[..]] {
+            let tops: Vec<f32> = (0..shown.len())
+                .map(|at| rail_top(at as f32, shown))
+                .collect();
+            let apart = shown.len() - 1;
+            assert_eq!(shown[apart], SET_APART);
+            assert_eq!(tops[0], frame::RAIL_GAP);
+            for at in 1..shown.len() {
+                let set = if at == apart { frame::RAIL_APART } else { 0.0 };
+                assert_eq!(tops[at] - tops[at - 1], step + set, "{shown:?} at {at}");
+            }
+            let line = rail_line_top(shown);
+            let before = tops[apart - 1] + frame::RAIL_BUTTON;
+            assert!(line > before && line + 1.0 < tops[apart]);
+            let above = line - before;
+            let below = tops[apart] - (line + 1.0);
+            assert!((above - below).abs() < 1e-3, "{above} above, {below} below");
+            let mut before = rail_top(0.0, shown);
+            for step in 1..=100 * shown.len() {
+                let now = rail_top(step as f32 / 100.0, shown);
+                assert!(now > before, "never back: {now} after {before}");
+                before = now;
+            }
         }
-        assert_eq!(Place::SHOWN[SECTIONS - 1], SET_APART);
     }
 
     #[test]

@@ -23,7 +23,7 @@ whether or not it is enabled.
 - **Signing in** through snob's own browser window or with a pasted session ID; several
   accounts; signing out; a command palette.
 - **Once somebody is signed in, the frame opens on a rail of sections** (home, reels,
-  automations; Search is hidden, below). The band holds a way back over every step taken (`state::flow`'s
+  automations; Search only where its flag is on, below). The band holds a way back over every step taken (`state::flow`'s
   trail, at most `MOST_STEPS_BACK`; also Alt+Left and the pointer's back button), out of
   the editor and an automation's page first.
 - **After a failure worth it, or at the next start after a crash or a failure nobody
@@ -77,11 +77,16 @@ whether or not it is enabled.
   once, since the harness takes its pictures as soon as the controls hold still and a
   fade moves none. **At rest all of it is drawn exactly as without it**, and asks for
   no frame.
-- **Search is hidden**: `state::flow::SEARCH_SHOWN` is off, so the rail, the palette and
-  `Place::SHOWN` leave it out and `Go` to it does nothing. Its screen stays in the code,
-  a title until what it shows comes next, and so do its approved pictures. Turning it
-  back on takes the flag and the harness's `search` entry in `SCREENS`
-  (`examples/harness/suites.rs`), with its step.
+- **Search follows its development flag** (`search`, shipped off; engine, "Flags"): the
+  sections offered are `Place::shown(flags)`, so with it off the rail, the palette and
+  `Go` leave it out, and with it on all three offer it. The backend's load carries the
+  engine's flags (`Loaded::flags`, read again from `Engine::read_flags_again`), at the
+  start and whenever the window is looked at again; `Flow::follow_flags` takes them, and
+  a section turned off while it is shown gives way to home and leaves the way back. The
+  app has no page or control for the flags. Its screen stays in the code, a title until
+  what it shows comes next, and so do its approved pictures; the harness starts the app
+  without `SNOB_FLAGS`. Offering it for good takes shipping the flag on and the
+  harness's `search` entry in `SCREENS` (`examples/harness/suites.rs`), with its step.
 
 ### Home
 

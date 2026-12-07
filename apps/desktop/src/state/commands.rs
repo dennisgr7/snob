@@ -25,16 +25,17 @@ pub enum Command {
 }
 
 /// What can be done from `screen`, in the order it is listed; `others` are
-/// the accounts signed in beside the one in use. Nothing on the way to
-/// signing in: those screens have one thing to do, and a way back.
-pub fn offered(screen: &Screen, others: &[Pk]) -> Vec<Command> {
+/// the accounts signed in beside the one in use, and `sections` the sections
+/// offered (`Flow::offered`). Nothing on the way to signing in: those
+/// screens have one thing to do, and a way back.
+pub fn offered(screen: &Screen, others: &[Pk], sections: &[Place]) -> Vec<Command> {
     if matches!(screen, Screen::Start { .. }) {
         return vec![Command::SignInBrowser, Command::SignInPaste];
     }
     if !screen.signed_in() {
         return Vec::new();
     }
-    let mut commands: Vec<Command> = Place::SHOWN
+    let mut commands: Vec<Command> = sections
         .iter()
         .copied()
         .filter(|place| place.screen() != *screen)
@@ -62,7 +63,9 @@ pub fn matches(label: &str, typed: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::state::flow::SEARCH_SHOWN;
+
+    /// The sections offered while Search is off, as it ships.
+    const SHIPPED: &[Place] = &[Place::Home, Place::Reels, Place::Automations];
 
     #[test]
     fn every_word_typed_is_looked_for_whatever_its_case_and_order() {
@@ -83,12 +86,13 @@ mod tests {
                     expired: None,
                     back: false
                 },
-                &[other]
+                &[other],
+                SHIPPED
             ),
             [Command::SignInBrowser, Command::SignInPaste]
         );
         assert_eq!(
-            offered(&Screen::Home, &[other]),
+            offered(&Screen::Home, &[other], SHIPPED),
             [
                 Command::Go(Place::Reels),
                 Command::Go(Place::Automations),
@@ -102,24 +106,40 @@ mod tests {
             ]
         );
         assert_eq!(
-            offered(&Screen::Settings, &[])[..3],
+            offered(&Screen::Settings, &[], SHIPPED)[..3],
             [
                 Command::Go(Place::Home),
                 Command::Go(Place::Reels),
                 Command::Go(Place::Automations)
             ]
         );
-        assert!(!offered(&Screen::Settings, &[]).contains(&Command::Settings));
-        assert_eq!(offered(&Screen::Search, &[])[0], Command::Go(Place::Home));
+        assert!(!offered(&Screen::Settings, &[], SHIPPED).contains(&Command::Settings));
+        for on_the_way in [Screen::Splash, Screen::Browser, Screen::Paste] {
+            assert!(offered(&on_the_way, &[other], &Place::ALL).is_empty());
+        }
+    }
+
+    #[test]
+    fn search_is_offered_only_among_the_sections_offered() {
         for screen in [Screen::Home, Screen::Reels, Screen::Settings] {
-            assert_eq!(
-                offered(&screen, &[]).contains(&Command::Go(Place::Search)),
-                SEARCH_SHOWN,
+            let go = Command::Go(Place::Search);
+            assert!(!offered(&screen, &[], SHIPPED).contains(&go), "{screen:?}");
+            assert!(
+                offered(&screen, &[], &Place::ALL).contains(&go),
                 "{screen:?}"
             );
         }
-        for on_the_way in [Screen::Splash, Screen::Browser, Screen::Paste] {
-            assert!(offered(&on_the_way, &[other]).is_empty());
-        }
+        assert_eq!(
+            offered(&Screen::Home, &[], &Place::ALL)[..3],
+            [
+                Command::Go(Place::Search),
+                Command::Go(Place::Reels),
+                Command::Go(Place::Automations)
+            ]
+        );
+        assert_eq!(
+            offered(&Screen::Search, &[], &Place::ALL)[0],
+            Command::Go(Place::Home)
+        );
     }
 }

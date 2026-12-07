@@ -7,6 +7,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
+use snob_core::flags::{Build, Flags};
 use snob_core::{Epoch, Pk};
 use snob_engine::api::CancelToken;
 use snob_engine::platform::system::sync;
@@ -161,6 +162,8 @@ struct State {
     filters_open: bool,
     /// Whether the Reels section starts muted.
     reels_muted: bool,
+    /// The engine's flags, which a load answers.
+    flags: Flags,
     /// Whether the app starts with the system.
     starts_with_system: bool,
     /// Whether closing the window leaves the app in the notification area.
@@ -330,6 +333,7 @@ impl Scripted {
             introduced: Vec::new(),
             filters_open: false,
             reels_muted: true,
+            flags: Flags::shipped(Build::Development),
             starts_with_system: false,
             keeps_in_tray: true,
             offered_start_with_system: false,

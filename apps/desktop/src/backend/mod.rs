@@ -18,6 +18,7 @@
 
 use std::path::PathBuf;
 
+use snob_core::flags::Flags;
 use snob_core::secret::Secret;
 use snob_core::{Epoch, Pk};
 use snob_engine::accounts::login::Failure;
@@ -83,6 +84,9 @@ pub struct Loaded {
     pub filters_open: bool,
     /// Whether the Reels section starts muted (`state::prefs`).
     pub reels_muted: bool,
+    /// The engine's development flags, read again: which sections are
+    /// offered (`Flow::follow_flags`).
+    pub flags: Flags,
 }
 
 /// The browsers a pasted session can be said to come from.

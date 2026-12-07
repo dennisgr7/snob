@@ -2,6 +2,7 @@
 
 use std::sync::Arc;
 
+use snob_core::flags::Flags;
 use snob_core::secret::Secret;
 use snob_core::{Epoch, Pk};
 use snob_engine::api::CancelToken;
@@ -93,6 +94,12 @@ impl Script<'_> {
         self.0.resume = Some(method);
         self
     }
+
+    /// The engine's flags from the next load on.
+    pub fn flags(&mut self, flags: Flags) -> &mut Self {
+        self.0.flags = flags;
+        self
+    }
 }
 
 impl AuthBackend for Scripted {
@@ -109,6 +116,7 @@ impl AuthBackend for Scripted {
             introduced: state.introduced.clone(),
             filters_open: state.filters_open,
             reels_muted: state.reels_muted,
+            flags: state.flags,
         })
     }
 
