@@ -26,6 +26,10 @@ env:
   CARGO_TERM_COLOR: always
   # A failed build should not be followed by a slow one.
   CARGO_INCREMENTAL: 0
+  # CI only needs pass/fail, and `panicked at file:line` does not depend on
+  # debug info; local builds keep `line-tables-only` in Cargo.toml. Cuts ~19%
+  # off dependency target caches (measured on snob-engine) and speeds linking.
+  CARGO_PROFILE_DEV_DEBUG: 0
   # Only the base branches save the Rust cache. A run restores what its own ref
   # saved, its pull request's base branch and main, nothing else, so a pull
   # request's own save is read by no other run and evicts the ones everyone

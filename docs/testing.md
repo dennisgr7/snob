@@ -150,8 +150,10 @@ SNOB_TEST_REQUIRE_FFMPEG=1 dbus-run-session -- bash -c '
   harness's `snob-cli` build stays warm); Linux `test` and `desktop.yml` jobs set
   `cache-targets: false` (Cargo registry only) so every active branch fits inside the
   repository's 10 GB limit. `gh workflow run CI --ref <branch>` or `Desktop --ref
-  <branch>` refreshes a branch on demand. The `build` job has none; `release.yml` never
-  has one (a cache is an input to what ships).
+  <branch>` refreshes a branch on demand. Both `ci.yml` and `desktop.yml` set
+  `CARGO_PROFILE_DEV_DEBUG=0` (never in `Cargo.toml` or `release.yml`) so CI caches stay
+  smaller and linking is faster while local builds keep `line-tables-only`. The `build`
+  job has none; `release.yml` never has one (a cache is an input to what ships).
 - **Locally**, `cargo xtask ci` runs the lines of this system; on Windows they skip
   `cfg(unix)` code. `bash tools/ci/run.sh` runs the Linux job in Docker, and
   `tools/ci/ci.sh` stays in step with `ci.yml`.

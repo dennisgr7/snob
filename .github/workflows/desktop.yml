@@ -43,6 +43,9 @@ concurrency:
 env:
   CARGO_TERM_COLOR: always
   CARGO_INCREMENTAL: 0
+  # Same as ci.yml: drop debug info in CI test builds to shrink target caches
+  # (~19%) and link faster while local builds keep `line-tables-only`.
+  CARGO_PROFILE_DEV_DEBUG: 0
   # Only the integration branches pull requests target save the app's Rust
   # cache (`dev`, and `feat/desktop-app` until merged). Saving on `main` as
   # well would hold two copies of GPUI's dependencies after a release and push
