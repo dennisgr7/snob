@@ -64,15 +64,14 @@ whether or not it is enabled.
   Mica Alt (`Look::backdrop`, `Settings::material`, `system/windows.rs`). The frame's
   root is `Palette::backdrop`, a veil of its color (`#e6e6e6` at 90% light, the frame's
   `#1a1e24` at 92% dark) through which the material shows; the panel stays opaque. The
-  band has no color of its own there: it is the material the sides are, and only what
-  scrolls under it takes its veil, as on an opaque frame. The panel's top corners are
-  painted opaque in what the veil looks like over the material's own color (WinUI's
-  fallback, `MATERIAL_LIGHT`, `MATERIAL_DARK`), since nothing can paint the material
-  itself, and the shadow inside the panel's sides is cut at the panel. **The light veil
+  band has no color of its own there: it is the material the sides are. **Nothing is
+  painted in place of the material**, since nothing can paint it: no corner over the
+  panel, which would read as a patch beside the real one. So the panel holds still
+  below the band, truly rounded, and the screen scrolls inside it rather than under the
+  band; the shadow inside its sides takes the panel's rounded shape. **The light veil
   is not the frame's `#eeeeee`**: over a white desktop no alpha of it sets the panel
   apart. The tokens' tests hold every text color on the frame, the focus ring and the
-  panel's edge over a black desktop and over a white one, and the corners within 1.05:1
-  of the veil over any tint of the material 24 levels either way. The window is told in
+  panel's edge over a black desktop and over a white one. The window is told in
   the frame's render, from the same look it is drawn with, so the material and the frame
   never disagree, and every change of the look (the system's settings, a theme chosen)
   reaches it. On the material GPUI draws text in grayscale, not ClearType. **Opaque**

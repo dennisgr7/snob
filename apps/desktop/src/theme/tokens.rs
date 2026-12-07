@@ -126,13 +126,6 @@ impl Veiled {
     }
 }
 
-/// What Windows 11's Mica Alt settles to with no wallpaper to take a tint
-/// from: WinUI's fallback colors for it. DWM does not document its own, so
-/// a color painted as the veil over these is the material's within a few
-/// levels, not exactly.
-pub const MATERIAL_LIGHT: Rgb = Rgb::hex(0xe8e8e8);
-pub const MATERIAL_DARK: Rgb = Rgb::hex(0x202020);
-
 impl Palette {
     pub const fn of(scheme: Scheme, high_contrast: bool) -> Self {
         match (scheme, high_contrast) {
@@ -647,10 +640,10 @@ mod tests {
     }
 
     /// The usual looks, the only ones the material shows under.
-    fn usual() -> [(&'static str, Palette, Rgb); 2] {
+    fn usual() -> [(&'static str, Palette); 2] {
         [
-            ("light", Palette::of(Scheme::Light, false), MATERIAL_LIGHT),
-            ("dark", Palette::of(Scheme::Dark, false), MATERIAL_DARK),
+            ("light", Palette::of(Scheme::Light, false)),
+            ("dark", Palette::of(Scheme::Dark, false)),
         ]
     }
 
@@ -659,7 +652,7 @@ mod tests {
     /// own color, never near a text's, so no desktop between is worse.
     #[test]
     fn the_frame_over_the_material_reads_on_any_desktop() {
-        for (name, p, _) in usual() {
+        for (name, p) in usual() {
             for (desktop, under) in [("black", BLACK), ("white", WHITE)] {
                 let ground = p.backdrop.over(under);
                 for (what, text) in [
@@ -701,31 +694,8 @@ mod tests {
                 "{scheme:?}"
             );
         }
-        for (name, p, _) in usual() {
+        for (name, p) in usual() {
             assert!(p.backdrop.percent < 100, "{name}: the material shows");
-        }
-    }
-
-    /// The panel's corners are painted opaque, in what the veil looks like
-    /// over the material's own color: a wallpaper may tint the material by
-    /// 24 levels either way, and the corner still does not read as a patch
-    /// on the veil round it.
-    #[test]
-    fn the_corners_match_the_veil_over_any_tint_of_the_material() {
-        let shifted = |Rgb(r, g, b): Rgb, by: i16| {
-            let channel = |c: u8| (i16::from(c) + by).clamp(0, 255) as u8;
-            Rgb(channel(r), channel(g), channel(b))
-        };
-        for (name, p, material) in usual() {
-            let corner = p.backdrop.over(material);
-            for by in [-24, 24] {
-                let around = p.backdrop.over(shifted(material, by));
-                let ratio = contrast(corner, around);
-                assert!(
-                    ratio <= 1.05,
-                    "{name}: the corner is {ratio:.3}:1 from the veil over a tint of {by}"
-                );
-            }
         }
     }
 
