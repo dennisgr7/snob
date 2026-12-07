@@ -50,9 +50,12 @@ a 16-thread Windows 11 x86-64 machine; where two are given, the
 longer had other agents' builds and browsers running beside. A cold build
 adds about 5 minutes in the workspace and 6 for the app.
 
-  test <part>... [--browser] [--open-browser-window]         16 s to 19 min
+  test <part>... [--fast] [--browser]                        16 s to 19 min
       While working on a part: its tests, the browser-driven ones only
-      with --browser. Parts: guards (the source-reading tests, 30 s),
+      with --browser (and --open-browser-window). With --fast, runs the
+      guards and unit tests (--lib --bins) only, skipping integration and
+      binary-level tests while iterating; does not replace `affected`
+      before a commit. Parts: guards (the source-reading tests, 30 s),
       core (16 s), ig (and its doc tests), engine (45 s, 3 min), mcp
       (the server and the command line's tests that start it, 100 s,
       3.5 min), cli, desktop (the app's in-process tests, no window,
@@ -60,7 +63,7 @@ adds about 5 minutes in the workspace and 6 for the app.
       screen, 3.5 min, 19 min), all (every part, 5 min; 7 to 12 min with
       --browser).
 
-  affected [--base <rev>] [--lint] [--browser]                30 s to 5 min
+  affected [--base <rev>] [--fast] [--lint] [--browser]       30 s to 5 min
       Before each commit: checks `cargo fmt` first (and in apps/desktop
       when the app is reached), with --lint runs clippy on the reached
       crates with CI's flags, then runs the tests the files changed since
@@ -69,9 +72,12 @@ adds about 5 minutes in the workspace and 6 for the app.
       tests) and the source-reading guards, snob-ig's doc tests when
       snob-ig or snob-core changed, then, in the app's own cargo, the
       app's tests when the app, a crate it links or what builds both
-      changed. Takes --open-browser-window like `test`. A change to the
-      app alone runs fmt, the guards and the app (30 s and 96 s).
-      Everything changed is `test all`.
+      changed. With --fast, runs fmt, guards and unit tests (--lib
+      --bins) only, skipping integration and binary-level tests while
+      iterating; does not replace full `affected` before a commit. Takes
+      --open-browser-window like `test`. A change to the app alone runs
+      fmt, the guards and the app (30 s and 96 s). Everything changed is
+      `test all`.
 
   verify [cli|mcp|browser|app]...                             2.5 to 40 min
       Before handing over a change a person would see: the real binary
@@ -137,15 +143,23 @@ fn main() -> ExitCode {
             print!("{HELP}");
             return ExitCode::SUCCESS;
         }
-        "test" => args::parse(rest, &[Flag::Browser, Flag::BrowserWindow]).and_then(|asked| {
-            Ok((
-                parts::test_steps(root, &asked, Screen::this())?,
-                asked.print,
-            ))
-        }),
+        "test" => {
+            args::parse(rest, &[Flag::Fast, Flag::Browser, Flag::BrowserWindow]).and_then(|asked| {
+                Ok((
+                    parts::test_steps(root, &asked, Screen::this())?,
+                    asked.print,
+                ))
+            })
+        }
         "affected" => args::parse(
             rest,
-            &[Flag::Base, Flag::Lint, Flag::Browser, Flag::BrowserWindow],
+            &[
+                Flag::Base,
+                Flag::Fast,
+                Flag::Lint,
+                Flag::Browser,
+                Flag::BrowserWindow,
+            ],
         )
         .and_then(|asked| Ok((affected::steps(root, &asked, Screen::this())?, asked.print))),
         "verify" => args::parse(rest, &[]).and_then(|asked| {

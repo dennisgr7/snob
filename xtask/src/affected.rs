@@ -117,7 +117,23 @@ fn steps_for_reach(reach: &Reach, args: &Args, screen: Screen) -> Result<Vec<Ste
     if args.lint {
         steps.extend(lint_steps(&reach.lint, reach.app));
     }
-    if let Some(filter) = &reach.filter {
+    if args.fast {
+        let guards_alone = reach.filter.as_deref() == Some(GUARDS_FILTER) && !reach.app;
+        let guards_extra: &[String] = if guards_alone { &args.extra } else { &[] };
+        steps.push(parts::guards_step(guards_extra, screen)?);
+        if let Some(filter) = &reach.filter
+            && filter != GUARDS_FILTER
+        {
+            let mut selection = selection_of(filter.clone());
+            selection.lib_and_bins_only = true;
+            steps.push(parts::nextest(
+                &selection,
+                Browsers::asked(args),
+                &args.extra,
+                screen,
+            )?);
+        }
+    } else if let Some(filter) = &reach.filter {
         let selection = selection_of(filter.clone());
         steps.push(parts::nextest(
             &selection,
@@ -130,7 +146,11 @@ fn steps_for_reach(reach: &Reach, args: &Args, screen: Screen) -> Result<Vec<Ste
         steps.push(parts::ig_doc_tests());
     }
     if reach.app {
-        steps.push(parts::desktop_tests(&[]));
+        steps.push(if args.fast {
+            parts::desktop_tests_fast(&[])
+        } else {
+            parts::desktop_tests(&[])
+        });
     }
     Ok(steps)
 }
@@ -234,7 +254,7 @@ fn selection_of(filter: String) -> Selection {
         return Selection {
             packages: vec!["snob-core"],
             filter: Some(filter),
-            whole_workspace: false,
+            ..Selection::default()
         };
     }
     Selection {
@@ -965,6 +985,45 @@ mod tests {
                 "(cd apps/desktop && cargo clippy --all-targets --locked -- -D warnings)",
             ]
         );
+    }
+
+    #[test]
+    fn affected_fast_keeps_guards_and_runs_only_lib_and_bins_without_slow_binaries() {
+        let ws = sample_workspace();
+        let shown = |steps: Vec<Step>| steps.iter().map(Step::shown).collect::<Vec<_>>();
+        let fast = Args {
+            fast: true,
+            ..Args::default()
+        };
+
+        // Engine change: fmt (root + desktop), guards, --lib --bins without slow binaries, desktop --lib.
+        let engine = reach_of(&["crates/snob-engine/src/lib.rs"], &ws);
+        let steps = shown(steps_for_reach(&engine, &fast, Screen::Other).unwrap());
+        assert_eq!(steps.len(), 5, "{steps:?}");
+        assert_eq!(steps[0], "cargo fmt --all --check");
+        assert_eq!(steps[1], "(cd apps/desktop && cargo fmt --check)");
+        assert_eq!(
+            steps[2],
+            "cargo nextest run -p snob-core --all-features --locked --profile agent \
+             -E 'package(snob-core) & kind(test)'"
+        );
+        assert!(steps[3].contains("--lib --bins"), "{steps:?}");
+        assert!(
+            steps[3].contains(&parts::slow_binaries_filter()),
+            "{steps:?}"
+        );
+        assert_eq!(
+            steps[4],
+            "(cd apps/desktop && cargo test --features testing --lib --no-fail-fast --locked \
+             -- --format terse)"
+        );
+
+        // Docs-only: fmt + guards once (no empty --lib --bins step).
+        let docs = reach_of(&["docs/testing.md"], &ws);
+        let docs_steps = shown(steps_for_reach(&docs, &fast, Screen::Other).unwrap());
+        assert_eq!(docs_steps.len(), 2, "{docs_steps:?}");
+        assert_eq!(docs_steps[0], "cargo fmt --all --check");
+        assert_eq!(docs_steps[1], steps[2]);
     }
 
     #[test]
