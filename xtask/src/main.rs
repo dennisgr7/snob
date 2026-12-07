@@ -137,7 +137,7 @@ cold):
     Any crate (+ clippy)        | affected --lint | 2.6 min | 3.5 min
     Cargo.toml, xtask/          | affected        | 1.2 min | 3.2 min
     apps/desktop/ (logic)       | test desktop    | 1.6 min | 6 min
-    Before a pull request       | ci              | 7.5 min | 13 min
+    Before a pull request       | ci --no-desktop | 7.5 min | 13 min
 ";
 
 fn main() -> ExitCode {
