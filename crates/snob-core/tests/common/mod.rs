@@ -178,8 +178,12 @@ fn normalize_path(path: &Path) -> String {
 /// so a guard would fail on them **and print them into the assertion
 /// message**. That is the "permanent noise and someone switches it off"
 /// outcome the language rule warns about, arriving with someone else's
-/// personal data attached.
-pub const SKIP_DIRS: [&str; 6] = ["target", ".git", ".claude", ".vscode", ".idea", "exports"];
+/// personal data attached. `research` holds untracked local investigation notes
+/// (for instance written in another language); anything tracked in git under it
+/// is still read through `git ls-files --cached`.
+pub const SKIP_DIRS: [&str; 7] = [
+    "target", ".git", ".claude", ".vscode", ".idea", "exports", "research",
+];
 
 /// Every file of the repository at `root` whose extension is one of
 /// `extensions`.
@@ -491,6 +495,7 @@ fn the_walk_reads_what_git_would_commit() {
         ("tracked.rs", ""),
         ("src/new.rs", ""),
         (".vscode/settings.rs", ""),
+        ("research/notes.rs", ""),
     ] {
         let path = root.join(name);
         std::fs::create_dir_all(path.parent().expect("a parent")).expect("a directory");
