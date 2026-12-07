@@ -124,6 +124,20 @@ flow's own (`-- -E 'test(scan)'`, `-- --no-capture`); in the container they
 run its last test line alone, without the lints. With `test desktop` alone
 they reach the app's test binaries, and with `verify app` alone or `docker
 desktop` the harness (`-- behavior`).
+
+If you touch (root workspace medians measured 2026-12-07; app adds ~6 min
+cold):
+    Zone                        | Flow            | Warm    | Cold
+    docs/, web/, .github/       | affected        | 12 s    | 37 s
+    AGENTS.md                   | affected        | 13 s    | 3.2 min
+    crates/snob-cli (iterating) | affected --fast | 25 s    | 3.2 min
+    crates/snob-cli (commit)    | affected        | 56 s    | 3.2 min
+    crates/snob-engine (iter.)  | affected --fast | 60 s    | 3.2 min
+    crates/snob-engine (commit) | affected        | 2.4 min | 3.2 min
+    Any crate (+ clippy)        | affected --lint | 2.6 min | 3.5 min
+    Cargo.toml, xtask/          | affected        | 1.2 min | 3.2 min
+    apps/desktop/ (logic)       | test desktop    | 1.6 min | 6 min
+    Before a pull request       | ci              | 7.5 min | 13 min
 ";
 
 fn main() -> ExitCode {
@@ -384,6 +398,72 @@ mod tests {
         }
         for target in parts::TARGETS {
             assert!(HELP.contains(target), "{target}");
+        }
+    }
+
+    #[test]
+    fn every_flow_cited_in_the_touch_table_exists() {
+        let table = HELP
+            .split("If you touch ")
+            .nth(1)
+            .expect("the touch table in HELP");
+        let rows: Vec<&str> = table
+            .lines()
+            .filter(|line| line.starts_with("    ") && line.contains('|'))
+            .skip(1) // header row
+            .collect();
+        assert!(!rows.is_empty(), "touch table has no rows");
+        for row in rows {
+            let flow_col = row.split('|').nth(1).expect("a Flow column").trim();
+            let words: Vec<String> = flow_col.split_whitespace().map(String::from).collect();
+            let (flow, rest) = words.split_first().expect("a flow name");
+            match flow.as_str() {
+                "test" => {
+                    let parsed =
+                        args::parse(rest, &[Flag::Fast, Flag::Browser, Flag::BrowserWindow])
+                            .unwrap_or_else(|e| panic!("bad row `{row}`: {e}"));
+                    assert!(
+                        !parsed.words.is_empty()
+                            && parsed
+                                .words
+                                .iter()
+                                .all(|w| parts::PARTS.contains(&w.as_str())),
+                        "unknown part in `{row}`"
+                    );
+                }
+                "affected" => {
+                    let parsed = args::parse(
+                        rest,
+                        &[
+                            Flag::Base,
+                            Flag::Fast,
+                            Flag::Lint,
+                            Flag::Browser,
+                            Flag::BrowserWindow,
+                        ],
+                    )
+                    .unwrap_or_else(|e| panic!("bad row `{row}`: {e}"));
+                    assert!(parsed.words.is_empty(), "unexpected words in `{row}`");
+                }
+                "verify" => {
+                    let parsed =
+                        args::parse(rest, &[]).unwrap_or_else(|e| panic!("bad row `{row}`: {e}"));
+                    assert!(
+                        parsed
+                            .words
+                            .iter()
+                            .all(|w| parts::TARGETS.contains(&w.as_str())),
+                        "unknown target in `{row}`"
+                    );
+                }
+                "ci" | "quick-ci" => {
+                    let parsed = args::parse(rest, &[Flag::NoDesktop, Flag::BrowserWindow])
+                        .unwrap_or_else(|e| panic!("bad row `{row}`: {e}"));
+                    assert!(parsed.words.is_empty(), "unexpected words in `{row}`");
+                }
+                "docker" | "telemetry" => {}
+                other => panic!("unknown flow `{other}` in touch table row `{row}`"),
+            }
         }
     }
 

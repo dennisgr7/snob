@@ -19,6 +19,10 @@ commands it runs and stops at the first that fails; `--print` runs nothing.
 | For a change Linux may take differently | `cargo xtask docker [cli\|desktop]` | The Linux job in a container |
 | Reading exports people handed over (not a test) | `cargo xtask telemetry <export>...` | snob-engine's example `telemetry-summary` on them (docs/engine.md, "Reading what people handed over") |
 
+For which flow to pick by area touched, with measured warm and cold times, run
+`cargo xtask` and read the `If you touch` table at the bottom of its help
+(`xtask/src/main.rs`).
+
 - **Arguments after `--` reach nextest**; a filterset given there narrows the flow's own
   (`(<flow>) & (<yours>)`), never widens it.
 - **On a branch far ahead of `dev`, name the base.** The merge base then makes
