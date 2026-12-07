@@ -449,14 +449,16 @@ mod simulated {
                         while !stop.load(Ordering::SeqCst) {
                             let now = Instant::now();
                             // A device plays at its rate however late its
-                            // thread wakes, so every chunk owed is played
-                            // now; the player's clock counts what was
-                            // played. Only a second behind does it start
-                            // over, as a device that was stopped would.
+                            // thread wakes, so every chunk owed is handed
+                            // over now and heard at its own time; the
+                            // player's clock counts what was heard. Only a
+                            // second behind does it start over, as a device
+                            // that was stopped would.
                             if now.saturating_duration_since(next_tick) > Duration::from_secs(1) {
                                 next_tick = now;
                             }
                             while next_tick <= now {
+                                let due = next_tick;
                                 next_tick += step;
                                 if paused.load(Ordering::SeqCst) {
                                     continue;
@@ -464,7 +466,7 @@ mod simulated {
                                 buf.fill(0.0);
                                 let moment = Moment {
                                     at: now,
-                                    plays_at: now + latency,
+                                    plays_at: due + latency,
                                 };
                                 {
                                     let mut f = lock(&fill);
