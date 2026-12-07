@@ -16,7 +16,7 @@
 //!
 //! **No window and no clock**: a moment is handed in as how long something
 //! has run, and every move ends in a fixed state but the grid's drift, which
-//! is decoration and stops whenever the window is not looked at.
+//! is decoration and eases to a stop whenever the window is not looked at.
 
 use std::f64::consts::TAU;
 use std::time::Duration;
@@ -721,35 +721,120 @@ const DRIFT: (f64, f64) = (10.0, 5.0);
 const WAVE_EVERY: f64 = 7.0;
 const WAVE_LENGTH: f64 = 420.0;
 
-/// How long the grid has drifted: it runs while it is shown and looked at,
-/// and holds still otherwise, **taking up where it stopped** rather than
-/// jumping by the time it was not looked at.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+/// How long the drift takes to get up to speed, and to stop: eased at both
+/// ends, so it neither jumps off nor halts.
+pub const RAMP: Duration = Duration::from_millis(600);
+
+/// The drift's speed breathes: within a fifth of `DRIFT`, once every 17 s
+/// (prime against `WAVE_EVERY`, so the two never fall into step). Below
+/// 0.8 it nears the 7 by 3.5 reported as too slow to notice.
+const BREATH: (f64, f64) = (0.2, 17.0);
+
+/// How far the grid has drifted: it runs while it is shown and looked at,
+/// and eases to a stop otherwise, **taking up where it stopped** rather
+/// than jumping by the time it was not looked at. Its place is a function
+/// of the clock alone, never of how many frames were drawn.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct Drift {
-    /// What it ran before it last stopped.
-    carried: Duration,
-    /// When it last started, on the clock handed in.
-    since: Option<Duration>,
+    /// Travel, in seconds at full speed, up to `turned`.
+    travel: f64,
+    /// When it last turned toward running or toward stopping, in seconds
+    /// on the clock handed in, and its speed then, from 0 to 1.
+    turned: f64,
+    from: f64,
+    running: bool,
+}
+
+/// Where the drift is: how far it has gone, in time at full speed,
+/// and how fast it goes now, from 0 to 1.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Drifted {
+    pub travel: Duration,
+    pub speed: f32,
+    running: bool,
+}
+
+impl Drifted {
+    /// Whether a later frame would draw it elsewhere.
+    pub fn moving(&self) -> bool {
+        self.running || self.speed > 0.0
+    }
 }
 
 impl Drift {
-    /// How long it has run at `now`, a reading of any clock that only goes
-    /// forward, `running` or not from now on.
-    pub fn at(&mut self, now: Duration, running: bool) -> Duration {
-        let ran = self.carried
-            + self
-                .since
-                .map_or(Duration::ZERO, |since| now.saturating_sub(since));
-        match (running, self.since) {
-            (true, None) => self.since = Some(now),
-            (false, Some(_)) => {
-                self.carried = ran;
-                self.since = None;
-            }
-            _ => {}
+    /// At `now`, a reading of any clock that only goes forward, `running`
+    /// or not from now on: eases toward full speed or toward a stop over
+    /// [`RAMP`].
+    pub fn at(&mut self, now: Duration, running: bool) -> Drifted {
+        let now = now.as_secs_f64().max(self.turned);
+        if running != self.running {
+            let (travel, speed) = self.reading(now);
+            *self = Self {
+                travel,
+                turned: now,
+                from: speed,
+                running,
+            };
         }
-        ran
+        self.drifted(now)
     }
+
+    /// At `now`, stopped at once: under "reduce motion", nothing eases.
+    pub fn halt(&mut self, now: Duration) -> Drifted {
+        let now = now.as_secs_f64().max(self.turned);
+        let (travel, _) = self.reading(now);
+        *self = Self {
+            travel,
+            turned: now,
+            from: 0.0,
+            running: false,
+        };
+        self.drifted(now)
+    }
+
+    fn drifted(&self, now: f64) -> Drifted {
+        let (travel, speed) = self.reading(now);
+        Drifted {
+            travel: Duration::from_secs_f64(travel.max(0.0)),
+            speed: speed as f32,
+            running: self.running,
+        }
+    }
+
+    /// The travel and the speed at `now`, from the last turn: the speed
+    /// eased by Hermite's step, the travel its integral in closed form.
+    fn reading(&self, now: f64) -> (f64, f64) {
+        let ramp = RAMP.as_secs_f64();
+        let goal = if self.running { 1.0 } else { 0.0 };
+        let gone = (now - self.turned).max(0.0);
+        let u = gone / ramp;
+        let (eased, integral) = if u < 1.0 {
+            (u * u * (3.0 - 2.0 * u), u.powi(3) - u.powi(4) / 2.0)
+        } else {
+            (1.0, 0.5 + (u - 1.0))
+        };
+        let speed = self.from + (goal - self.from) * eased;
+        let travel = self.travel + self.from * gone + (goal - self.from) * ramp * integral;
+        (travel, speed)
+    }
+}
+
+/// How far the lines have moved after `travel` seconds at full speed, in
+/// seconds of `DRIFT`: travel, quickened and slowed by the breath.
+fn distance(travel: f64) -> f64 {
+    let (depth, every) = BREATH;
+    travel + depth * every / TAU * (1.0 - (TAU * travel / every).cos())
+}
+
+/// `at` on the nearest whole device pixel, at `scale` device pixels a
+/// logical one.
+pub fn snap(at: f32, scale: f32) -> f32 {
+    (at * scale).round() / scale
+}
+
+/// A hairline: one device pixel, or a whole number of them above 1x.
+pub fn hairline(scale: f32) -> f32 {
+    scale.round().max(1.0) / scale
 }
 
 /// One stroke of the grid: a thin rectangle, in logical pixels from the
@@ -763,95 +848,333 @@ pub struct Stroke {
     pub ink: f32,
 }
 
-/// A crossing of the grid lit by a passing wave: where, and how much.
+/// A crossing of the grid lit by a passing wave: where its middle is, how
+/// much it is lit, and how far into its fading it is, from 0 to 1.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Spark {
     pub x: f32,
     pub y: f32,
     pub ink: f32,
+    pub tail: f32,
 }
 
-/// The grid behind the introduction on a view `size` big, `ran` into its
-/// drift: one stroke a side of each cell, **fainter toward the view's edges
-/// and under the words** around `middle`, and brighter where a slow wave of
-/// light passes; and the crossings the crest of the wave lights.
-pub fn drifting_grid(
-    size: (f32, f32),
-    middle: (f32, f32),
-    ran: Duration,
-) -> (Vec<Stroke>, Vec<Spark>) {
-    let (width, height) = size;
-    if !(width > 0.0 && height > 0.0 && width.is_finite() && height.is_finite()) {
-        return (Vec::new(), Vec::new());
-    }
-    // In seconds as an `f64`, each phase taken round its period: an `f32`
-    // of a day's seconds would step visibly from frame to frame.
-    let seconds = ran.as_secs_f64();
-    let cell = f64::from(CELL);
-    let shift = (
-        ((seconds * DRIFT.0) % cell) as f32,
-        ((seconds * DRIFT.1) % cell) as f32,
-    );
-    let wave = ((seconds % WAVE_EVERY) / WAVE_EVERY * TAU) as f32;
-    let light = |x: f32, y: f32| {
-        let along = (f64::from(x) * 0.8 + f64::from(y) * 0.6) / WAVE_LENGTH * TAU;
-        0.5 + 0.5 * ((along as f32) - wave).cos()
-    };
-    let reach = (width.max(1.0) * 0.62, height.max(1.0) * 0.62);
-    let seen = |x: f32, y: f32| {
-        let from = (((x - middle.0) / reach.0).powi(2) + ((y - middle.1) / reach.1).powi(2)).sqrt();
-        let edge = 1.0 - smoothstep(0.45, 1.0, from);
-        let words = 0.45 + 0.55 * smoothstep(0.05, 0.4, from);
-        edge * words
-    };
+/// Where the grid is drawn: a view `size` big whose top left is at
+/// `origin` in the window, its words' middle at `middle` in the view, at
+/// `scale` device pixels a logical one.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Placement {
+    pub size: (f32, f32),
+    pub middle: (f32, f32),
+    pub origin: (f32, f32),
+    pub scale: f32,
+}
 
-    let columns = (width / CELL).ceil() as usize + 2;
-    let rows = (height / CELL).ceil() as usize + 2;
-    let line_x = |at: usize| shift.0 - CELL + at as f32 * CELL;
-    let line_y = |at: usize| shift.1 - CELL + at as f32 * CELL;
-    let mut strokes = Vec::with_capacity(columns * rows * 2);
-    let mut sparks = Vec::new();
-    for column in 0..columns {
-        for row in 0..rows {
-            let (x, y) = (line_x(column), line_y(row));
-            // The cell's left side and its top, each lit at its middle.
-            for (stroke, (mid_x, mid_y)) in [
-                (
-                    Stroke {
-                        x: x - 0.5,
-                        y,
-                        width: 1.0,
-                        height: CELL,
-                        ink: 0.0,
-                    },
-                    (x, y + CELL / 2.0),
-                ),
-                (
-                    Stroke {
-                        x,
-                        y: y - 0.5,
-                        width: CELL,
-                        height: 1.0,
-                        ink: 0.0,
-                    },
-                    (x + CELL / 2.0, y),
-                ),
-            ] {
-                let ink = seen(mid_x, mid_y) * (0.35 + 0.65 * light(mid_x, mid_y));
-                if ink > 0.01 {
-                    strokes.push(Stroke { ink, ..stroke });
+/// One frame of the grid, as [`DriftingGrid::draw`] lays it: the strokes, the
+/// sparks, and the trails behind the sparks, whose ink is a share of the
+/// grid's accent as a spark's is.
+#[derive(Debug, Clone, Copy)]
+pub struct Drawn<'a> {
+    pub strokes: &'a [Stroke],
+    pub sparks: &'a [Spark],
+    pub trails: &'a [Stroke],
+}
+
+/// Of the crossings, the share that ever sparks.
+const SPARKING: f32 = 0.55;
+
+/// How far a spark's moment strays from the crest's, in radians of the
+/// wave each side: 0.6 is about two thirds of a second.
+const STRAY: f32 = 0.6;
+
+/// How long a spark takes to light and to fade, in radians of the wave:
+/// about 0.4 s and 1.2 s.
+const RISES: f32 = 0.35;
+const FADES: f32 = 1.1;
+
+/// The trail behind a spark: segments this long, each this share of its
+/// ink, going back the way the wave came along each of its two lines.
+const TRAIL_STEP: f32 = 3.0;
+const TRAIL: [f32; 3] = [0.5, 0.28, 0.12];
+
+/// What varies along one axis of the grid, for one line of it.
+#[derive(Debug, Clone, Copy, Default)]
+struct Line {
+    /// Where the line is in the view, before snapping.
+    at: f32,
+    /// Its index on the grid as it drifts, the same from frame to frame.
+    world: i64,
+    /// Its share of the wave's phase.
+    phase: f32,
+    /// The cosine and sine of that share, at the line and half a cell on.
+    turn: (f32, f32),
+    turn_half: (f32, f32),
+    /// Its square distance from the words' middle, as a share of the
+    /// grid's reach, at the line and half a cell on.
+    far: f32,
+    far_half: f32,
+}
+
+/// The grid behind the introduction, rebuilt in place each frame: its
+/// buffers kept, and everything that varies along one axis worked out once
+/// for that axis, so a frame costs some ninety sines and allocates nothing.
+#[derive(Debug, Default)]
+pub struct DriftingGrid {
+    columns: Vec<Line>,
+    rows: Vec<Line>,
+    strokes: Vec<Stroke>,
+    sparks: Vec<Spark>,
+    trails: Vec<Stroke>,
+}
+
+impl DriftingGrid {
+    /// The grid at `placed`, `travel` into its drift: one stroke a side of
+    /// each cell, **fainter toward the view's edges and under the words**,
+    /// and brighter where a slow wave of light passes; and some of the
+    /// crossings near its crest, each lit at its own moment with a short
+    /// trail. Every stroke sits on whole device pixels.
+    pub fn draw(&mut self, placed: Placement, travel: Duration) -> Drawn<'_> {
+        self.strokes.clear();
+        self.sparks.clear();
+        self.trails.clear();
+        self.columns.clear();
+        self.rows.clear();
+        let (width, height) = placed.size;
+        if width > 0.0 && height > 0.0 && width.is_finite() && height.is_finite() {
+            self.lay(placed, travel);
+        }
+        Drawn {
+            strokes: &self.strokes,
+            sparks: &self.sparks,
+            trails: &self.trails,
+        }
+    }
+
+    fn lay(&mut self, placed: Placement, travel: Duration) {
+        let scale = if placed.scale.is_finite() && placed.scale > 0.0 {
+            placed.scale
+        } else {
+            1.0
+        };
+        let (width, height) = placed.size;
+        // In seconds as an `f64`, each phase taken round its period: an
+        // `f32` of a day's seconds would step visibly from frame to frame.
+        let seconds = travel.as_secs_f64();
+        let moved = distance(seconds);
+        let wave = (seconds % WAVE_EVERY) / WAVE_EVERY * TAU;
+        let reach = (width.max(1.0) * 0.62, height.max(1.0) * 0.62);
+        let columns = (width / CELL).ceil() as usize + 2;
+        let rows = (height / CELL).ceil() as usize + 2;
+        lines(
+            &mut self.columns,
+            columns,
+            moved * DRIFT.0,
+            0.8,
+            wave,
+            (placed.middle.0, reach.0),
+        );
+        lines(
+            &mut self.rows,
+            rows,
+            moved * DRIFT.1,
+            0.6,
+            0.0,
+            (placed.middle.1, reach.1),
+        );
+
+        let hair = hairline(scale);
+        let on = |at: f32, origin: f32| snap(origin + at, scale) - origin;
+        let (ox, oy) = placed.origin;
+        for column in &self.columns {
+            let left = on(column.at - hair / 2.0, ox);
+            let (x0, x1) = (on(column.at, ox), on(column.at + CELL, ox));
+            for row in &self.rows {
+                let top = on(row.at - hair / 2.0, oy);
+                let (y0, y1) = (on(row.at, oy), on(row.at + CELL, oy));
+                let (down, across) = inks(column, row);
+                // The cell's left side and its top.
+                if down > 0.01 {
+                    self.strokes.push(Stroke {
+                        x: left,
+                        y: y0,
+                        width: hair,
+                        height: y1 - y0,
+                        ink: down,
+                    });
                 }
-            }
-            let crest = (light(x, y) - 0.86) / 0.14;
-            if crest > 0.0 {
-                let ink = crest * crest * seen(x, y);
-                if ink > 0.02 {
-                    sparks.push(Spark { x, y, ink });
+                if across > 0.01 {
+                    self.strokes.push(Stroke {
+                        x: x0,
+                        y: top,
+                        width: x1 - x0,
+                        height: hair,
+                        ink: across,
+                    });
+                }
+                if let Some(spark) = spark(column, row) {
+                    let spark = Spark {
+                        x: on(column.at, ox),
+                        y: on(row.at, oy),
+                        ..spark
+                    };
+                    self.sparks.push(spark);
+                    trail(
+                        &mut self.trails,
+                        spark,
+                        (left, top),
+                        hair,
+                        &on,
+                        placed.origin,
+                    );
                 }
             }
         }
     }
-    (strokes, sparks)
+}
+
+/// `count` lines `CELL` apart along an axis drifted `moved` pixels, each
+/// with its share of the wave's phase (`slant` of it, less `wave`) and its
+/// distance from the words' `middle` as a share of `reach`.
+fn lines(
+    into: &mut Vec<Line>,
+    count: usize,
+    moved: f64,
+    slant: f64,
+    wave: f64,
+    (middle, reach): (f32, f32),
+) {
+    let cell = f64::from(CELL);
+    let shift = (moved % cell) as f32;
+    let first = (moved / cell).floor() as i64;
+    let phase = |at: f32| ((f64::from(at) * slant / WAVE_LENGTH * TAU - wave) % TAU) as f32;
+    let far = |at: f32| ((at - middle) / reach).powi(2);
+    into.extend((0..count).map(|index| {
+        let at = shift - CELL + index as f32 * CELL;
+        let (phase, phase_half) = (phase(at), phase(at + CELL / 2.0));
+        Line {
+            at,
+            world: index as i64 - 1 - first,
+            phase,
+            turn: (phase.cos(), phase.sin()),
+            turn_half: (phase_half.cos(), phase_half.sin()),
+            far: far(at),
+            far_half: far(at + CELL / 2.0),
+        }
+    }));
+}
+
+/// How lit the wave leaves a point whose phases along each axis turn as
+/// `x` and `y` do: a half and a half of the cosine of their sum.
+fn light((cos_x, sin_x): (f32, f32), (cos_y, sin_y): (f32, f32)) -> f32 {
+    0.5 + 0.5 * (cos_x * cos_y - sin_x * sin_y)
+}
+
+/// How much of the grid shows at a square distance `far` from the words'
+/// middle: fading toward the edges, and dimmed under the words.
+fn seen(far: f32) -> f32 {
+    let from = far.sqrt();
+    let edge = 1.0 - smoothstep(0.45, 1.0, from);
+    let words = 0.45 + 0.55 * smoothstep(0.05, 0.4, from);
+    edge * words
+}
+
+/// The ink of the cell's left side, lit at its middle, and of its top.
+fn inks(column: &Line, row: &Line) -> (f32, f32) {
+    let down = seen(column.far + row.far_half) * (0.35 + 0.65 * light(column.turn, row.turn_half));
+    let across =
+        seen(column.far_half + row.far) * (0.35 + 0.65 * light(column.turn_half, row.turn));
+    (down, across)
+}
+
+/// The spark at a crossing, at its own moment of the wave, when lit.
+fn spark(column: &Line, row: &Line) -> Option<Spark> {
+    let (sparks, stray) = scatter(column.world, row.world);
+    if sparks >= SPARKING {
+        return None;
+    }
+    // Ahead of the crest above 0, behind it below.
+    let phase = wrapped(column.phase + row.phase + (stray - 0.5) * 2.0 * STRAY);
+    let lit = if (0.0..=RISES).contains(&phase) {
+        smoothstep(RISES, 0.0, phase)
+    } else if (-FADES..0.0).contains(&phase) {
+        (1.0 + phase / FADES).powi(2)
+    } else {
+        0.0
+    };
+    let ink = lit * seen(column.far + row.far);
+    (ink > 0.02).then(|| Spark {
+        x: column.at,
+        y: row.at,
+        ink,
+        tail: (-phase / FADES).clamp(0.0, 1.0),
+    })
+}
+
+/// Pushes the trail behind `spark` onto `into`: left along its row's line
+/// and up along its column's, the way the wave came, shorter as the spark
+/// fades. `cross` is where its lines start across them, and `on` snaps a
+/// place along an axis whose view starts at the window's `origin`.
+fn trail(
+    into: &mut Vec<Stroke>,
+    spark: Spark,
+    cross: (f32, f32),
+    hair: f32,
+    on: &impl Fn(f32, f32) -> f32,
+    origin: (f32, f32),
+) {
+    let step = TRAIL_STEP * (1.0 - spark.tail) * spark.ink;
+    if step < 0.25 {
+        return;
+    }
+    for (index, share) in TRAIL.iter().enumerate() {
+        let near = 1.5 + index as f32 * step;
+        let (from_x, to_x) = (
+            on(spark.x - near - step, origin.0),
+            on(spark.x - near, origin.0),
+        );
+        let (from_y, to_y) = (
+            on(spark.y - near - step, origin.1),
+            on(spark.y - near, origin.1),
+        );
+        let ink = share * spark.ink;
+        if to_x > from_x {
+            into.push(Stroke {
+                x: from_x,
+                y: cross.1,
+                width: to_x - from_x,
+                height: hair,
+                ink,
+            });
+        }
+        if to_y > from_y {
+            into.push(Stroke {
+                x: cross.0,
+                y: from_y,
+                width: hair,
+                height: to_y - from_y,
+                ink,
+            });
+        }
+    }
+}
+
+/// `phase` taken round to within half a turn of 0.
+fn wrapped(phase: f32) -> f32 {
+    use std::f32::consts::TAU;
+    phase - TAU * (phase / TAU).round()
+}
+
+/// Two numbers from 0 to 1 that a crossing keeps as the grid drifts, mixed
+/// from its place on the grid with SplitMix64's constants.
+fn scatter(column: i64, row: i64) -> (f32, f32) {
+    let mut mixed = (column as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15)
+        ^ (row as u64).wrapping_mul(0xC2B2_AE3D_27D4_EB4F);
+    mixed ^= mixed >> 30;
+    mixed = mixed.wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    mixed ^= mixed >> 27;
+    mixed = mixed.wrapping_mul(0x94D0_49BB_1331_11EB);
+    mixed ^= mixed >> 31;
+    let share = |bits: u64| (bits & 0xFF_FFFF) as f32 / (1 << 24) as f32;
+    (share(mixed >> 40), share(mixed >> 8))
 }
 
 /// Hermite's step from 0 at `from` to 1 at `to`.
@@ -1157,34 +1480,253 @@ mod tests {
         assert!(!Glide::still(to).moving(Duration::ZERO, false));
     }
 
+    fn secs(drifted: Drifted) -> f64 {
+        drifted.travel.as_secs_f64()
+    }
+
+    fn close(one: f64, other: f64) -> bool {
+        (one - other).abs() < 1e-6
+    }
+
     #[test]
     fn the_drift_holds_still_while_not_looked_at_and_takes_up_where_it_stopped() {
         let mut drift = Drift::default();
-        assert_eq!(drift.at(SECS(100), true), Duration::ZERO);
-        assert_eq!(drift.at(SECS(103), true), SECS(3));
+        assert_eq!(drift.at(SECS(100), true).travel, Duration::ZERO);
+        // Three seconds on, less the half of the ramp spent getting going.
+        assert!(close(secs(drift.at(SECS(103), true)), 2.7));
         // Looked away from at 105, back at 160.
-        assert_eq!(drift.at(SECS(105), false), SECS(5));
-        assert_eq!(
-            drift.at(SECS(140), false),
-            SECS(5),
-            "nothing moves meanwhile"
-        );
-        assert_eq!(drift.at(SECS(160), true), SECS(5), "no jump");
-        assert_eq!(drift.at(SECS(162), true), SECS(7));
+        assert!(close(secs(drift.at(SECS(105), false)), 4.7));
+        let stopped = drift.at(SECS(140), false);
+        assert!(close(secs(stopped), 5.0), "it eased to a stop: {stopped:?}");
+        assert!(!stopped.moving(), "nothing moves meanwhile");
+        assert!(close(secs(drift.at(SECS(160), true)), 5.0), "no jump");
+        assert!(close(secs(drift.at(SECS(162), true)), 6.7));
         // A clock read out of order costs nothing.
-        assert_eq!(drift.at(SECS(150), true), SECS(5));
+        assert!(close(secs(drift.at(SECS(150), true)), 5.0));
+    }
+
+    #[test]
+    fn the_drift_eases_up_to_speed_and_down_to_a_stop() {
+        let ms = Duration::from_millis;
+        let mut drift = Drift::default();
+        let start = drift.at(Duration::ZERO, true);
+        assert_eq!(start.speed, 0.0);
+        assert!(start.moving(), "about to move");
+        assert!((drift.at(ms(300), true).speed - 0.5).abs() < 1e-6);
+        let up = drift.at(ms(600), true);
+        assert_eq!(up.speed, 1.0);
+        assert!(close(secs(up), 0.3));
+        assert_eq!(drift.at(ms(5000), true).speed, 1.0);
+        let before = secs(drift.at(ms(5000), false));
+        let down = drift.at(ms(5600), false);
+        assert!(close(secs(down) - before, 0.3), "half the ramp to stop");
+        assert_eq!(down.speed, 0.0);
+        assert!(!down.moving());
+        assert!(
+            close(secs(drift.at(ms(9000), false)), secs(down)),
+            "and holds"
+        );
+    }
+
+    #[test]
+    fn a_turn_mid_ramp_keeps_the_speed_with_no_jump() {
+        let ms = Duration::from_millis;
+        let mut drift = Drift::default();
+        drift.at(Duration::ZERO, true);
+        let before = drift.at(ms(199), true);
+        let turned = drift.at(ms(200), false);
+        let after = drift.at(ms(201), false);
+        assert!((before.speed - turned.speed).abs() < 0.01);
+        assert!((turned.speed - after.speed).abs() < 0.01);
+        let mut last = 0.0;
+        for at in (0..2000).step_by(10) {
+            let now = secs(drift.at(ms(at), at < 900));
+            assert!(now >= last, "{now} after {last}");
+            last = now;
+        }
+    }
+
+    #[test]
+    fn reduce_motion_halts_the_drift_at_once() {
+        let mut drift = Drift::default();
+        drift.at(Duration::ZERO, true);
+        let going = secs(drift.at(SECS(3), true));
+        let halted = drift.halt(SECS(3));
+        assert!(close(secs(halted), going));
+        assert_eq!(halted.speed, 0.0);
+        assert!(!halted.moving());
+        assert!(close(secs(drift.halt(SECS(9))), going));
+    }
+
+    #[test]
+    fn the_breath_keeps_the_speed_within_a_fifth() {
+        assert_eq!(distance(0.0), 0.0);
+        let step = 0.01;
+        let mut last = distance(0.0);
+        for at in 1..6000 {
+            let now = distance(f64::from(at) * step);
+            let speed = (now - last) / step;
+            assert!((0.799..=1.201).contains(&speed), "{speed} at {at}");
+            last = now;
+        }
+    }
+
+    fn placed(size: (f32, f32), scale: f32) -> Placement {
+        Placement {
+            size,
+            middle: (size.0 / 2.0, size.1 / 2.0),
+            origin: (0.0, 0.0),
+            scale,
+        }
+    }
+
+    #[test]
+    fn the_light_worked_out_per_axis_is_the_direct_one() {
+        for (size, at) in [
+            ((1000.0, 700.0), 0.0),
+            ((640.0, 480.0), 3.3),
+            ((1600.0, 1000.0), 86_400.7),
+        ] {
+            let travel = Duration::from_secs_f64(at);
+            let mut grid = DriftingGrid::default();
+            grid.draw(placed(size, 1.0), travel);
+            let wave = ((at % WAVE_EVERY) / WAVE_EVERY * TAU) as f32;
+            let reach = (size.0 * 0.62, size.1 * 0.62);
+            let middle = (size.0 / 2.0, size.1 / 2.0);
+            let direct = |x: f32, y: f32| {
+                let along = (f64::from(x) * 0.8 + f64::from(y) * 0.6) / WAVE_LENGTH * TAU;
+                let light = 0.5 + 0.5 * ((along as f32) - wave).cos();
+                let far = ((x - middle.0) / reach.0).powi(2) + ((y - middle.1) / reach.1).powi(2);
+                seen(far) * (0.35 + 0.65 * light)
+            };
+            for column in &grid.columns {
+                for row in &grid.rows {
+                    let (down, across) = inks(column, row);
+                    let (x, y) = (column.at, row.at);
+                    assert!((down - direct(x, y + CELL / 2.0)).abs() < 1e-4);
+                    assert!((across - direct(x + CELL / 2.0, y)).abs() < 1e-4);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn sparks_light_one_by_one_not_as_a_band() {
+        let size = (1400.0, 900.0);
+        let mut grid = DriftingGrid::default();
+        let mut lit_at: std::collections::HashMap<(i64, i64), Vec<f64>> = Default::default();
+        for frame in 0..70 {
+            let at = 20.0 + f64::from(frame) * 0.1;
+            grid.draw(placed(size, 1.0), Duration::from_secs_f64(at));
+            let (mut band, mut lit) = (0, 0);
+            for column in &grid.columns {
+                for row in &grid.rows {
+                    if wrapped(column.phase + row.phase).abs() < 0.3 {
+                        band += 1;
+                        if spark(column, row).is_some() {
+                            lit += 1;
+                        }
+                    }
+                    if let Some(spark) = spark(column, row)
+                        && spark.tail == 0.0
+                        && spark.ink > 0.0
+                    {
+                        lit_at
+                            .entry((column.world, row.world))
+                            .or_default()
+                            .push(at);
+                    }
+                }
+            }
+            assert!(lit * 100 <= band * 55, "{lit} of {band} lit at {at}");
+        }
+        assert!(!lit_at.is_empty());
+        // A crossing keeps its own moment as the grid drifts.
+        assert_eq!(scatter(3, -7), scatter(3, -7));
+        assert_ne!(scatter(3, -7), scatter(4, -7));
+    }
+
+    #[test]
+    fn a_crossing_keeps_its_place_on_the_grid_as_it_drifts() {
+        let size = (1000.0, 700.0);
+        let mut grid = DriftingGrid::default();
+        grid.draw(placed(size, 1.0), SECS(10));
+        let before: Vec<(i64, f32)> = grid.columns.iter().map(|c| (c.world, c.at)).collect();
+        grid.draw(placed(size, 1.0), SECS(13));
+        let moved = distance(13.0) - distance(10.0);
+        for (world, at) in before {
+            if let Some(now) = grid.columns.iter().find(|c| c.world == world) {
+                let shift = f64::from(now.at - at);
+                assert!((shift - moved * DRIFT.0).abs() < 1e-2, "{shift}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_spark_rises_quickly_and_fades_slowly() {
+        const { assert!(RISES < FADES) };
+        let crossing = |phase: f32| {
+            // Where the grid shows whole.
+            let line = |phase: f32, world: i64| Line {
+                phase,
+                world,
+                far: 0.09,
+                ..Line::default()
+            };
+            // A crossing that sparks, its stray taken out.
+            let (column, row) = (0..)
+                .map(|world| (line(0.0, world), line(0.0, 0)))
+                .find(|(column, row)| scatter(column.world, row.world).0 < SPARKING)
+                .unwrap();
+            let stray = (scatter(column.world, row.world).1 - 0.5) * 2.0 * STRAY;
+            spark(&line(phase - stray, column.world), &row)
+        };
+        assert_eq!(crossing(RISES + 0.01), None, "not yet");
+        assert!(crossing(0.0).unwrap().ink > 0.9);
+        assert_eq!(crossing(0.0).unwrap().tail, 0.0);
+        assert_eq!(crossing(0.1).unwrap().tail, 0.0, "rising, no tail");
+        let fading = crossing(-FADES / 2.0).unwrap();
+        assert!((fading.tail - 0.5).abs() < 1e-3);
+        assert!(fading.ink < crossing(0.0).unwrap().ink);
+        assert_eq!(crossing(-FADES - 0.01), None, "gone");
+    }
+
+    #[test]
+    fn strokes_sit_on_whole_device_pixels() {
+        let whole = |at: f32, scale: f32| ((at * scale) - (at * scale).round()).abs() < 1e-3;
+        for scale in [1.0, 1.25, 1.5, 2.0] {
+            assert!(hairline(scale) * scale >= 1.0 - 1e-6);
+            for origin in [(0.0, 0.0), (72.4, 33.6)] {
+                let mut grid = DriftingGrid::default();
+                let placed = Placement {
+                    origin,
+                    ..placed((1000.0, 700.0), scale)
+                };
+                let drawn = grid.draw(placed, Duration::from_secs_f64(12.345));
+                assert!(!drawn.sparks.is_empty() && !drawn.trails.is_empty());
+                for stroke in drawn.strokes.iter().chain(drawn.trails) {
+                    let (x, y) = (origin.0 + stroke.x, origin.1 + stroke.y);
+                    assert!(whole(x, scale) && whole(y, scale), "{stroke:?} at {scale}");
+                    assert!(whole(stroke.width, scale) && whole(stroke.height, scale));
+                }
+                for spark in drawn.sparks {
+                    assert!(whole(origin.0 + spark.x, scale) && whole(origin.1 + spark.y, scale));
+                }
+            }
+        }
     }
 
     #[test]
     fn the_grid_drifts_slowly_and_fades_toward_the_edges() {
         let size = (1000.0, 700.0);
-        let middle = (500.0, 350.0);
-        let (still, sparks) = drifting_grid(size, middle, Duration::ZERO);
+        let mut grid = DriftingGrid::default();
+        let drawn = grid.draw(placed(size, 1.0), Duration::ZERO);
+        let still = drawn.strokes.to_vec();
         assert!(!still.is_empty());
         for stroke in &still {
             assert!((0.0..=1.0).contains(&stroke.ink), "{stroke:?}");
         }
-        for spark in &sparks {
+        for spark in drawn.sparks {
             assert!((0.0..=1.0).contains(&spark.ink), "{spark:?}");
         }
         // Faint at the corners, more there half way out.
@@ -1198,22 +1740,40 @@ mod tests {
         assert!(ink_near(&still, 5.0, 5.0) < 0.05);
         assert!(ink_near(&still, 230.0, 350.0) > ink_near(&still, 5.0, 5.0));
 
-        // A second later every line has moved less than a quarter of a
-        // cell, and the same again after a day.
+        // A second later every line has moved by about the drift, a fifth
+        // more at most and a pixel for snapping, and the same after a day.
         for at in [0, 86_400] {
-            let one = drifting_grid(size, middle, SECS(at));
-            let next = drifting_grid(size, middle, SECS(at) + SECS(1));
             let x = |strokes: &[Stroke]| {
                 strokes
                     .iter()
-                    .find(|stroke| stroke.width == 1.0)
+                    .find(|stroke| stroke.width == hairline(1.0))
                     .map(|stroke| stroke.x.rem_euclid(CELL))
                     .unwrap()
             };
-            let moved = (x(&next.0) - x(&one.0)).rem_euclid(CELL);
-            assert!(moved > 0.0 && moved < CELL / 4.0, "{moved} after {at} s");
+            let one = x(grid.draw(placed(size, 1.0), SECS(at)).strokes);
+            let next = x(grid.draw(placed(size, 1.0), SECS(at) + SECS(1)).strokes);
+            let moved = (next - one).rem_euclid(CELL);
+            assert!(
+                moved > 0.0 && f64::from(moved) <= DRIFT.0 * 1.2 + 1.0,
+                "{moved} after {at} s"
+            );
         }
-        assert!(drifting_grid((0.0, 0.0), middle, SECS(1)).0.is_empty());
+        assert!(
+            grid.draw(placed((0.0, 0.0), 1.0), SECS(1))
+                .strokes
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn the_grid_reuses_its_buffers() {
+        let size = (1000.0, 700.0);
+        let mut grid = DriftingGrid::default();
+        grid.draw(placed(size, 1.0), SECS(5));
+        let (capacity, at) = (grid.strokes.capacity(), grid.strokes.as_ptr());
+        grid.draw(placed(size, 1.0), SECS(6));
+        assert_eq!(grid.strokes.capacity(), capacity);
+        assert_eq!(grid.strokes.as_ptr(), at);
     }
 
     fn a_flow() -> Automation {

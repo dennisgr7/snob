@@ -24,7 +24,7 @@ use crate::state::frame as frame_shape;
 use crate::theme::tokens::{frame, shape};
 
 /// The drawing of a section.
-fn drawing(place: Place) -> &'static str {
+pub(crate) fn drawing(place: Place) -> &'static str {
     match place {
         Place::Home => assets::HOME,
         Place::Search => assets::SEARCH,

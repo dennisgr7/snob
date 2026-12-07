@@ -84,7 +84,7 @@ The toolchain is pinned in `rust-toolchain.toml` (`1.100.0`); bump it together w
 `tools/ci/Dockerfile`. `rust-version = "1.95"` is the floor for `cargo install --git`.
 Everything that resolves dependencies takes `--locked`.
 
-`.github/workflows/ci.yml` (pushes to `main` and `dev`, every pull request):
+`.github/workflows/ci.yml` (pushes to `main`, `dev` and `feat/desktop-app`, every pull request):
 
 ```bash
 # lint (ubuntu-latest)
@@ -94,7 +94,8 @@ cargo clippy -p snob-cli --all-targets --no-default-features --locked -- -D warn
 cargo test --doc -p snob-ig --locked   # its compile-fail tests; nextest runs no doc test
 bash packaging/render.sh <version> SHA256SUMS   # then git diff --exit-code on Formula, bucket, packaging/winget
 
-# test: ubuntu-latest, ubuntu-24.04-arm, windows-latest, windows-11-arm, macos-latest
+# test: ubuntu-latest, windows-latest, macos-latest; and, off a pull request,
+# ubuntu-24.04-arm and windows-11-arm
 # Windows and macOS (Linux never compiles their cfg code):
 cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
 SNOB_TEST_REQUIRE_BROWSER=1 cargo nextest run --profile ci --workspace --locked
@@ -114,6 +115,12 @@ SNOB_TEST_REQUIRE_FFMPEG=1 dbus-run-session -- bash -c '
   the code cites one and a test reads the other.
 - **The render check is skipped while the version is unreleased**; never hand-edit
   `Formula/`, `bucket/` or `packaging/winget/`.
+- **The two ARM runners (`windows-11-arm`, `ubuntu-24.04-arm`) run on pushes, the
+  schedule and `workflow_dispatch`, never on a pull request**, in `ci.yml`'s `test` and
+  in `desktop.yml`: they are the slowest, and with them a pull request asked for more
+  than the account's 20 simultaneous jobs, so all of it queued. What only ARM breaks
+  shows on the push to `dev`; `gh workflow run CI --ref <branch>` (or `Desktop`) runs
+  all five on a branch beforehand.
 - **Of each pair of nextest lines**, the first runs snob as it ships and the second adds
   the `testing` seam and the binary-level tests. They need `cargo-nextest` (`cargo
   install --locked cargo-nextest@0.9.150`, the version CI pins).
@@ -121,8 +128,17 @@ SNOB_TEST_REQUIRE_FFMPEG=1 dbus-run-session -- bash -c '
   snob-cli` for the five targets, `--version`, a static check of the musl binaries, and
   the `.deb` with `cargo-deb@3.8.0`.
 - **`supply-chain.yml`** (pushes, pull requests, Mondays): `cargo deny check advisories
-  sources licenses`, never a bare `cargo deny check` (`bans` is off on purpose). Every
-  `ignore` in `deny.toml` says why and when it goes.
+  sources licenses`, never a bare `cargo deny check` (`bans` is off on purpose), on the
+  root workspace (`deny.toml`) and, in a job of its own, on the app's
+  (`--manifest-path apps/desktop/Cargo.toml`, `apps/desktop/deny.toml`: the same policy,
+  the app's targets). Every `ignore` in either says why and when it goes. `fuzz/` is
+  covered by Dependabot alone. A third job runs `zizmor` over `.github/workflows/`
+  (the action and its version pinned, no code scanning): a finding fails it, and what is
+  accepted is in `.github/zizmor.yml`, each with its reason. Locally,
+  `zizmor .github/workflows/`; its prebuilt binary is on the project's releases page.
+- **Every workflow checkout sets `persist-credentials: false`** (zizmor's `artipacked`),
+  but the one job that pushes (`packaging` in `release.yml`); what an event, a matrix
+  or a job's output gives a script reaches it through `env:`, never inside it.
 - **`weekly.yml`** (Mondays, manual): `feature-powerset` (`cargo hack check --workspace
   --feature-powerset --no-dev-deps` on Linux and Windows, without `--locked`, which
   refuses the lockfile `--no-dev-deps` prunes); `fuzz` (`cargo-fuzz` in `fuzz/`, a
@@ -131,7 +147,28 @@ SNOB_TEST_REQUIRE_FFMPEG=1 dbus-run-session -- bash -c '
   `mutants` (`cargo mutants --test-tool=nextest -p snob-core -p snob-ig`, report-only, so
   surviving equivalents do not fail CI); and `coverage` (`cargo llvm-cov nextest
   --workspace --all-features --locked` on Windows, which exports LCOV).
-- **`desktop.yml`** runs the app's lines (docs/app.md, "Its tests").
+- **`desktop.yml`** runs the app's lines (docs/app.md, "Its tests"). On pushes, pull
+  requests and default `workflow_dispatch` (`quick`), `harness` splits the five quick
+  suites across three parallel jobs per system (`visual`, `behavior accessibility`, and
+  `logic privacy` with fmt and clippy) and uploads each group as
+  `harness-<os>-<group>`. Nightly schedules (`performance endurance`, plus `--window
+  shown` on Windows, with `performance-history.jsonl` in `harness-<os>`) and custom
+  `workflow_dispatch` suite runs use `harness-single` (one job per OS). Job `desktop`
+  (`Desktop`) summarizes both as one stable check name.
+- **The Rust cache** (`Swatinem/rust-cache`) is saved by pushes to `main`, `dev` and
+  `feat/desktop-app` in `ci.yml`, and to `dev` and `feat/desktop-app` in `desktop.yml`
+  (the `SAVE_RUST_CACHE` of each): a run restores what its own ref, its pull request's
+  base and `main` saved, so a pull request never saves a copy nobody else reads.
+  Windows, macOS, `desktop.yml` on Linux and `ci.yml`'s `lint` (shared with `changes`,
+  which never saves) keep compiled dependency targets (`desktop.yml` caches both `.` and
+  `apps/desktop` so the harness's `snob-cli` build stays warm); Linux `test` jobs set
+  `cache-targets: false` (Cargo registry only) and the ARM runners save nothing, since
+  no pull request restores it, so every active branch fits inside the repository's 10 GB
+  limit. `gh workflow run CI --ref <branch>` or `Desktop --ref
+  <branch>` refreshes a branch on demand. Both `ci.yml` and `desktop.yml` set
+  `CARGO_PROFILE_DEV_DEBUG=0` (never in `Cargo.toml` or `release.yml`) so CI caches stay
+  smaller and linking is faster while local builds keep `line-tables-only`. The `build`
+  job has none; `release.yml` never has one (a cache is an input to what ships).
 - **Locally**, `cargo xtask ci` runs the lines of this system; on Windows they skip
   `cfg(unix)` code. `bash tools/ci/run.sh` runs the Linux job in Docker, and
   `tools/ci/ci.sh` stays in step with `ci.yml`.

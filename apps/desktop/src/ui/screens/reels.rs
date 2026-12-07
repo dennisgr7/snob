@@ -1097,7 +1097,7 @@ fn share_menu(
             .text_size(sp(14.))
             .text_color(color(ink))
             .when(enabled, |btn| {
-                btn.cursor_pointer().child(Lively::on_panel(&palette))
+                btn.cursor_pointer().child(parts::glass::lively(look))
             })
             .focus_visible(parts::focus_ring(&palette))
             .child(icon(drawing, 16.).flex_none().text_color(color(ink)))
@@ -1185,12 +1185,8 @@ fn share_menu(
         .occlude()
         .w(sp(220.))
         .max_w(px(avail))
-        .p(sp(6.))
-        .bg(color(palette.panel))
-        .border_1()
-        .border_color(color(palette.control_line))
-        .rounded(px(shape::CARD_RADIUS))
-        .shadow_lg()
+        .p(sp(6.));
+    let menu = parts::glass::surface(menu, look)
         .relative()
         .top(px(moved.travels * (1.0 - came)))
         .opacity(came)

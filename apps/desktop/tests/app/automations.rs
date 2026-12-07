@@ -17,6 +17,7 @@ use gpui_kit::{
 use snob_core::automation::{Account, Automation, Read, Step, WATCH_TOML};
 use snob_desktop::backend::Next;
 use snob_desktop::backend::scripted::{Asked, Scripted, account};
+use snob_desktop::state::automations::RAMP;
 use snob_desktop::state::flow::Screen;
 use snob_desktop::state::rest::QUIET_FOR;
 use snob_desktop::system::Settings;
@@ -536,6 +537,96 @@ async fn the_grid_drifts_only_while_looked_at_and_lets_the_app_rest(cx: &mut Tes
     assert!(!app.system.is_resting());
 }
 
+/// How many paced frames the window has been sent.
+fn paced(app: &App, cx: &mut TestAppContext) -> u64 {
+    app.in_window(cx, |window, _| snob_desktop::ui::frames::paced(window))
+}
+
+/// A display's refresh: 60 Hz.
+const REFRESH: Duration = Duration::from_nanos(16_666_667);
+
+/// Lets `r#for` go by a refresh at a time, each delivered as a display
+/// would, which a test window has none to do.
+fn run_for(app: &App, cx: &mut TestAppContext, r#for: Duration) {
+    let mut gone = Duration::ZERO;
+    while gone < r#for {
+        cx.executor().advance_clock(REFRESH);
+        cx.update_window(app.window, |_, window, cx| window.simulate_next_frame(cx))
+            .expect("the window is open");
+        cx.run_until_parked();
+        gone += REFRESH;
+    }
+}
+
+#[gpui_kit::test]
+async fn the_grid_draws_thirty_frames_a_second_not_one_a_refresh(cx: &mut TestAppContext) {
+    let app = in_automations(
+        cx,
+        Scripted::with(vec![account(42, "me", true)]),
+        Settings::default(),
+    )
+    .await;
+    assert!(shown(&app, cx, "automations-begin"));
+    run_for(&app, cx, Duration::from_secs(1));
+    let before = paced(&app, cx);
+    run_for(&app, cx, Duration::from_secs(1));
+    let drawn = paced(&app, cx) - before;
+    assert_eq!(drawn, 30, "every second refresh at 60 Hz");
+}
+
+#[gpui_kit::test]
+async fn the_grid_stops_under_the_battery_saver_and_drifts_again_after_it(cx: &mut TestAppContext) {
+    let app = in_automations(
+        cx,
+        Scripted::with(vec![account(42, "me", true)]),
+        Settings::default(),
+    )
+    .await;
+    run_for(&app, cx, Duration::from_millis(500));
+    app.system.change(|settings| settings.saving_battery = true);
+    run_for(&app, cx, Duration::from_secs(1));
+    let stopped = paced(&app, cx);
+    run_for(&app, cx, Duration::from_millis(500));
+    assert_eq!(paced(&app, cx), stopped, "no frame for it while saving");
+
+    app.system
+        .change(|settings| settings.saving_battery = false);
+    cx.run_until_parked();
+    app.in_window(cx, |_, _| ());
+    run_for(&app, cx, Duration::from_millis(500));
+    assert!(paced(&app, cx) > stopped + 10, "it drifts again");
+}
+
+#[gpui_kit::test]
+async fn the_grid_eases_to_a_stop_when_the_window_is_left(cx: &mut TestAppContext) {
+    let app = in_automations(
+        cx,
+        Scripted::with(vec![account(42, "me", true)]),
+        Settings::default(),
+    )
+    .await;
+    run_for(&app, cx, Duration::from_millis(500));
+    VisualTestContext::from_window(app.window, cx).deactivate_window();
+    let left = paced(&app, cx);
+    run_for(&app, cx, RAMP + Duration::from_millis(100));
+    let easing = paced(&app, cx) - left;
+    assert!(easing >= 12, "{easing} frames as it eased to a stop");
+    let stopped = paced(&app, cx);
+    run_for(&app, cx, Duration::from_millis(500));
+    assert_eq!(paced(&app, cx), stopped, "then none");
+    cx.executor().advance_clock(QUIET_FOR * 2);
+    cx.run_until_parked();
+    assert!(app.system.is_resting());
+}
+
+#[gpui_kit::test]
+async fn reduce_motion_asks_no_frame_for_the_grid(cx: &mut TestAppContext) {
+    let app = in_automations(cx, Scripted::with(vec![account(42, "me", true)]), still()).await;
+    assert!(shown(&app, cx, "automations-begin"));
+    run_for(&app, cx, Duration::from_millis(500));
+    assert_eq!(paced(&app, cx), 0);
+}
+
 #[gpui_kit::test]
 async fn home_has_its_title_where_the_settings_have_theirs(cx: &mut TestAppContext) {
     let app = open_with(cx, Scripted::with(vec![account(42, "me", true)]), still());
@@ -552,7 +643,7 @@ async fn home_has_its_title_where_the_settings_have_theirs(cx: &mut TestAppConte
         })
     };
     let home = at(&app, cx);
-    app.press(cx, snob_desktop::ui::SETTINGS_KEYS);
+    app.press(cx, snob_desktop::ui::keys::SETTINGS.binding);
     app.until_screen(cx, |screen| *screen == Screen::Settings)
         .await;
     settle(&app, cx);

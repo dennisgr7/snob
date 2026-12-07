@@ -11,7 +11,8 @@ Releases: `x86_64-pc-windows-msvc` (`x86-64-v2`, Windows 11 only),
 `release.yml`, `deny.toml` and `packaging/render.sh`: a new target touches all four. The
 desktop edition adds `x86_64-unknown-linux-gnu` and `aarch64-unknown-linux-gnu` for the
 app alone (`release.yml`'s job `desktop`, `platform::update::edition::APP_TARGET`,
-`install.sh`), and is a bundle on `aarch64-apple-darwin` ("The macOS bundle").
+`install.sh`, and the app's own `apps/desktop/deny.toml`, which lists them with macOS),
+and is a bundle on `aarch64-apple-darwin` ("The macOS bundle").
 
 Platform code compiles only on that OS's CI job. The engine's is under
 `platform/system/`, but for what a browser alone needs (`browser/`) and the relay
@@ -41,7 +42,8 @@ Static CRT and `/Brepro` on Windows come from `.cargo/config.toml`.
 ## Release and packaging
 
 1. Changes land on `dev` by pull request; Dependabot targets `dev` weekly (cargo updates
-   lockfile-only).
+   lockfile-only, the root, `apps/desktop` and `fuzz/` each with its own lockfile, the
+   app's in one grouped pull request).
 2. A release commit sets the version (subject `Snob CLI X.Y.Z`); `dev` goes to `main` by
    pull request. **The release after 0.9.0's commit also moves `packaging/render.sh`'s
    description to the three writes**, in the `.deb`'s words: CI renders the released

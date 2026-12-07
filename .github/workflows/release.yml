@@ -172,11 +172,15 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: dtolnay/rust-toolchain@4360b52568e2003a75bf9bc1d59f33a8e3fc893c # stable
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
+        with:
+          toolchain: stable
       # `rustup`, not the action's `targets:` input: ci.yml's build job says
       # why at the same step.
       - name: The target, on the toolchain this repository pins
-        run: rustup target add ${{ matrix.target }}
+        env:
+          TARGET: ${{ matrix.target }}
+        run: rustup target add "$TARGET"
       # **No build cache here, deliberately**, though CI has one. An Actions
       # cache has no authenticated separation between refs and every run holds
       # a token that can write to it, so a cache is an input to the shipped
@@ -232,7 +236,10 @@ jobs:
         if: contains(matrix.target, 'musl')
         run: sudo apt-get update && sudo apt-get install -y musl-tools
 
-      - run: cargo build --release --locked --target ${{ matrix.target }} -p snob-cli
+      - name: Build
+        env:
+          TARGET: ${{ matrix.target }}
+        run: cargo build --release --locked --target "$TARGET" -p snob-cli
 
       # Their own archive, `snob-v<version>-<target>.symbols`, which no
       # install and no update reads. On Linux the binary is stripped here as
@@ -351,9 +358,13 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: dtolnay/rust-toolchain@4360b52568e2003a75bf9bc1d59f33a8e3fc893c # stable
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
+        with:
+          toolchain: stable
       - name: The target, on the toolchain this repository pins
-        run: rustup target add ${{ matrix.target }}
+        env:
+          TARGET: ${{ matrix.target }}
+        run: rustup target add "$TARGET"
       # The same as in `build`, which says why: no cache, and the paths
       # remapped through a second config file, never `RUSTFLAGS`.
       - name: Make the build independent of where it ran
@@ -396,7 +407,9 @@ jobs:
           } >> "$CARGO_HOME/config.toml"
       - name: Build the app
         working-directory: apps/desktop
-        run: cargo build --release --locked --target ${{ matrix.target }}
+        env:
+          TARGET: ${{ matrix.target }}
+        run: cargo build --release --locked --target "$TARGET"
       # On Linux the app keeps its symbol table and loses its debug sections,
       # as cargo's default for its manifest's profile (`strip = "debuginfo"`
       # without debug information) would have left it. On macOS `dsymutil`
@@ -692,7 +705,8 @@ jobs:
       contents: write
     steps:
       # main, not the tag: a tag is a detached head and there would be no
-      # branch to push the result to.
+      # branch to push the result to. The only checkout here that keeps its
+      # credentials, because the `Commit` step pushes with them.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: main
@@ -700,9 +714,10 @@ jobs:
       - name: Render
         env:
           VERSION: ${{ needs.check.outputs.version }}
+          REPOSITORY: ${{ github.repository }}
         run: |
           curl -fsSL -o /tmp/SHA256SUMS \
-            "https://github.com/${{ github.repository }}/releases/download/$GITHUB_REF_NAME/SHA256SUMS"
+            "https://github.com/$REPOSITORY/releases/download/$GITHUB_REF_NAME/SHA256SUMS"
           # Invoked through bash rather than run directly. The executable bit
           # is set in the index, but git on Windows does not track file modes
           # by default, so an edit from there can quietly drop it again -- and

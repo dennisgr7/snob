@@ -479,5 +479,6 @@ closed! {
         OpenMcpConnect = "open_mcp_connect",
         NewMcpKey = "new_mcp_key",
         RevokeMcpKey = "revoke_mcp_key",
+        GoToSettingsSection = "go_to_settings_section",
     }
 }

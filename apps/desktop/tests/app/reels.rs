@@ -209,7 +209,7 @@ async fn a_focused_button_takes_space_and_palette_takes_shortcuts(cx: &mut TestA
     });
 
     // Open command palette and type "j", "m" — must NOT affect the reel.
-    app.press(cx, snob_desktop::ui::PALETTE_KEYS);
+    app.press(cx, snob_desktop::ui::keys::PALETTE.binding);
     app.in_window(cx, |window, cx| {
         assert!(window.try_find("palette").is_some());
         window.input("jm", cx);

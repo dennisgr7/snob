@@ -114,10 +114,13 @@ fn simulated(args: &[String]) -> anyhow::Result<Option<(Settings, bool)>> {
             more_contrast: has("--more-contrast"),
             reduce_motion: has("--reduce-motion"),
             reduce_transparency: has("--reduce-transparency"),
+            saving_battery: has("--saving-battery"),
             text_scale: value_of(args, "--text-scale")
                 .and_then(|scale| scale.parse().ok())
                 .unwrap_or(1.0),
             locale: value_of(args, "--locale").unwrap_or("en").to_string(),
+            // No picture can see it, so a simulated system never offers it.
+            material: false,
         };
         (settings, hidden)
     }))
@@ -378,8 +381,10 @@ fn main() -> anyhow::Result<()> {
             more_contrast = settings.more_contrast,
             reduce_motion = settings.reduce_motion,
             reduce_transparency = settings.reduce_transparency,
+            saving_battery = settings.saving_battery,
             text_scale = settings.text_scale,
             locale = settings.locale,
+            material = settings.material,
             "the system's settings"
         );
         let backend = EngineBackend::new(

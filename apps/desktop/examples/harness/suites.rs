@@ -386,10 +386,11 @@ const STDERR_LINES: usize = 40;
 
 /// The screens a picture is taken of and an audit made of, and how each is
 /// reached from the screen before it.
-const SCREENS: [&str; 67] = [
+const SCREENS: [&str; 68] = [
     "start",
     "paste",
     "failed",
+    "notice",
     "home",
     "menu",
     "menu-accounts",
@@ -472,6 +473,9 @@ const SETTINGS_KEYS: &str = if cfg!(target_os = "macos") {
 async fn reach(stage: &mut Stage<'_>, screen: &str) -> anyhow::Result<()> {
     match screen {
         "start" => {
+            // A first start: the notice is due, so the way in is three steps
+            // and its last is pictured (`notice`).
+            std::fs::remove_file(stage.root.join("config").join("telemetry.json"))?;
             stage.open().await?.until_screen("start").await?;
         }
         "paste" => {
@@ -488,10 +492,26 @@ async fn reach(stage: &mut Stage<'_>, screen: &str) -> anyhow::Result<()> {
             app.click("paste-submit").await?;
             app.until_screen("failed").await?;
         }
-        "home" => {
+        "notice" => {
+            // Back from the failure and signed in: Home, with the notice and
+            // the way in's last step over it.
             stage.app()?.click("back").await?;
             stage.sign_in(world::ME, "screens").await?;
+            stage
+                .app()?
+                .until("the notice on Home", |seen| {
+                    node(seen, "notice-title").is_ok()
+                })
+                .await?;
+            pictures_settled(stage).await;
+        }
+        "home" => {
             let app = stage.app()?;
+            app.click("notice-ok").await?;
+            app.until("the notice put away", |seen| {
+                node(seen, "notice-title").is_err()
+            })
+            .await?;
             app.click("account").await?;
             app.click("menu-add").await?;
             stage.sign_in(world::SOMEONE, "screens").await?;
@@ -1050,8 +1070,13 @@ async fn reach(stage: &mut Stage<'_>, screen: &str) -> anyhow::Result<()> {
             // its cost read and nothing sent.
             let app = stage.app()?;
             app.click("profile-following").await?;
-            app.until("the scan's following", scenarios::results_shown)
-                .await?;
+            // Its own title, not only a scan's rows: those of the set opened
+            // before may still be shown for a moment.
+            app.until("the scan's following", |seen| {
+                scenarios::results_shown(seen)
+                    && label(seen, "title").is_ok_and(|title| title.starts_with("Accounts "))
+            })
+            .await?;
             app.click("person#0").await?;
             app.until_screen("profile").await?;
             app.until("their profile read", scenarios::profile_read)

@@ -1,9 +1,10 @@
 //! The automations section while it is shown: what its stages hold between
 //! two frames (the list's search, an automation's page, the editor's canvas
 //! and what is open over it, where the grid behind the introduction has
-//! drifted to), and what the person does there. What is shown is decided in
-//! `state::automations`, the editor's copy and its undo in `state::editing`;
-//! this keeps them and acts on them, and `screens::automations` draws it.
+//! drifted to and its buffers), and what the person does there. What is
+//! shown is decided in `state::automations`, the editor's copy and its undo
+//! in `state::editing`; this keeps them and acts on them, and
+//! `screens::automations` draws it.
 //!
 //! **The editor saves instantly**: every change asks the backend to keep
 //! the copy (`Shell::keep_the_copy`), **one request at a time**
@@ -12,7 +13,7 @@
 //! runs an automation but "Run now"**, which starts `snob watch once` as
 //! the engine does.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -290,10 +291,11 @@ pub(crate) struct AutomationsPage {
     pub shown: Option<Stage>,
     pub left: Option<Stage>,
     pub since: Instant,
-    /// The grid behind the introduction: how long it has drifted, on a
-    /// clock that starts with the page.
+    /// The grid behind the introduction: how far it has drifted, on a
+    /// clock that starts with the page, and its strokes kept between frames.
     pub drift: Drift,
     pub born: Instant,
+    pub grid: Rc<RefCell<crate::state::automations::DriftingGrid>>,
     pub editor: Editor,
     /// What scrolls the list of automations.
     pub list_scroll: gpui_kit::ScrollHandle,
@@ -489,6 +491,7 @@ impl AutomationsPage {
             since: now,
             drift: Drift::default(),
             born: now,
+            grid: Rc::default(),
             editor: Editor::new(true, cx),
             list_scroll: gpui_kit::ScrollHandle::new(),
             card_menu: None,

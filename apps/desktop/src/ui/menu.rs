@@ -11,8 +11,8 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, Context, Div, FontWeight, MouseButton, Role, Window, div, px};
 
 use super::assets;
-use super::lively::Lively;
 use super::look::{Look, color, sp};
+use super::parts::dialog::{Dialog, paragraph};
 use super::parts::{self, Kind, icon};
 use super::screens::handle;
 use super::shell::Shell;
@@ -56,7 +56,7 @@ fn item(id: &'static str, label: String, look: &Look) -> Button {
         .text_color(color(palette.text))
         .focus_visible(parts::focus_ring(&palette))
         .cursor_pointer()
-        .child(Lively::on_panel(&palette))
+        .child(parts::glass::lively(look))
 }
 
 /// Who the menu is about: the picture a little larger, centered beside the
@@ -236,7 +236,7 @@ pub fn render(
                     .text_color(color(palette.text))
                     .focus_visible(parts::focus_ring(&palette))
                     .cursor_pointer()
-                    .child(Lively::on_panel(&palette))
+                    .child(parts::glass::lively(look))
                     .child(
                         div()
                             .relative()
@@ -286,7 +286,7 @@ pub fn render(
     });
 
     let opening = super::arrive::menu("account-menu-opening", look, window, cx);
-    let shortcut = super::SETTINGS_SHORTCUT;
+    let keys = super::keys::SETTINGS;
     let separator = || parts::menu_separator(look);
 
     let menu = div()
@@ -319,12 +319,8 @@ pub fn render(
             - frame::SIDE))
         .flex()
         .flex_col()
-        .p(sp(6.))
-        .bg(color(palette.panel))
-        .border_1()
-        .border_color(color(palette.control_line))
-        .rounded(px(shape::CARD_RADIUS))
-        .shadow_lg();
+        .p(sp(6.));
+    let menu = parts::glass::surface(menu, look);
     // Room round its items for their focus rings, which the scrolling clips.
     // **Its items keep their height** where the window is too low for them,
     // in a box of their own that scrolls rather than shrinks.
@@ -345,16 +341,11 @@ pub fn render(
         .child(separator())
         .child(
             item("menu-settings", look.tr("account-settings"), look)
-                .aria_keyshortcuts(shortcut)
+                .aria_keyshortcuts(keys.aria)
                 .child(icon(assets::SETTINGS, 18.).text_color(color(palette.text)))
                 .child(look.tr("account-settings"))
                 .child(div().flex_1())
-                .child(
-                    div()
-                        .text_size(sp(12.))
-                        .text_color(color(palette.secondary))
-                        .child(shortcut),
-                )
+                .child(parts::kbd::caps(keys.caps, look))
                 .on_click(cx.listener(|shell, _, window, cx| shell.open_settings(window, cx))),
         )
         .child(
@@ -426,105 +417,57 @@ pub fn sign_out_question(
         .as_deref()
         .map(|code| look.tr_with("sign-out-failed", &[("code", code)]));
 
-    let dialog = div()
-        .id("sign-out")
-        .test_support()
-        .role(Role::AlertDialog)
-        .aria_label(question.clone())
-        .aria_description(body.clone())
-        .occlude()
-        .w(sp(440.))
-        .max_w_full()
-        .p(sp(24.))
-        .bg(color(palette.panel))
-        .border_1()
-        .border_color(color(palette.control_line))
-        .rounded(px(shape::CARD_RADIUS))
-        .shadow_lg();
-    let asked = div()
-        .flex()
-        .flex_col()
-        .gap(sp(14.))
-        .child(
-            div()
-                .id("sign-out-title")
-                .test_support()
-                .role(Role::Heading)
-                .aria_level(2)
-                .aria_label(question.clone())
-                .font_weight(FontWeight::BOLD)
-                .text_size(sp(18.))
-                .line_height(sp(26.))
-                .text_color(color(palette.text))
-                .child(question),
+    let answers = [
+        parts::button(
+            "sign-out-cancel",
+            look.tr("cancel"),
+            Kind::Primary,
+            true,
+            look,
         )
-        .child(
-            div()
-                .text_size(sp(14.))
-                .line_height(sp(21.))
-                .text_color(color(palette.secondary))
-                .child(parts::said("sign-out-body", body)),
-        )
-        .children(failed.map(|failed| {
-            div()
-                .id("sign-out-failed")
-                .test_support()
-                .role(Role::Alert)
-                .aria_label(failed.clone())
-                .text_size(sp(14.))
-                .line_height(sp(21.))
-                .text_color(color(palette.error))
-                .child(failed)
+        .track_focus(&asking.cancel)
+        .on_click(cx.listener(|shell, _, window, cx| {
+            shell.keep_signed_in(window, cx);
         }))
-        .child(
-            div()
-                .flex()
-                .flex_wrap()
-                .justify_end()
-                .gap(sp(10.))
-                .pt(sp(6.))
-                .child(
-                    parts::button(
-                        "sign-out-cancel",
-                        look.tr("cancel"),
-                        Kind::Primary,
-                        true,
-                        look,
-                    )
-                    .track_focus(&asking.cancel)
-                    .on_click(cx.listener(|shell, _, window, cx| {
-                        shell.keep_signed_in(window, cx);
-                    })),
-                )
-                .child(
-                    parts::button(
-                        "sign-out-confirm",
-                        look.tr("sign-out-confirm"),
-                        Kind::Danger,
-                        true,
-                        look,
-                    )
-                    .on_click(cx.listener(|shell, _, window, cx| {
-                        shell.sign_out(window, cx);
-                    })),
-                ),
+        .into_any_element(),
+        parts::button(
+            "sign-out-confirm",
+            look.tr("sign-out-confirm"),
+            Kind::Danger,
+            true,
+            look,
         )
-        .focus_trap("sign-out-answers", &trap);
-    let dialog = dialog.child(asked);
-
-    let arrival = super::arrive::dialog("sign-out", look, window);
-    Some(
+        .on_click(cx.listener(|shell, _, window, cx| {
+            shell.sign_out(window, cx);
+        }))
+        .into_any_element(),
+    ];
+    let failed = failed.map(|failed| {
         div()
-            .id("sign-out-backdrop")
-            .absolute()
-            .inset_0()
-            .occlude()
-            .flex()
-            .items_center()
-            .justify_center()
-            .p(px(frame::SIDE * 2.))
-            .bg(arrival.veil("sign-out", &palette, window))
-            .child(arrival.lands(dialog))
-            .into_any_element(),
+            .id("sign-out-failed")
+            .test_support()
+            .role(Role::Alert)
+            .aria_label(failed.clone())
+            .text_size(sp(14.))
+            .line_height(sp(21.))
+            .text_color(color(palette.error))
+            .child(failed)
+            .into_any_element()
+    });
+    Some(
+        Dialog::new("sign-out", question, &trap)
+            .alert(body.clone())
+            .drawing(assets::SIGN_OUT)
+            .width(440.)
+            .body(
+                std::iter::once(paragraph("sign-out-body", body, look).into_any_element())
+                    .chain(failed),
+            )
+            .answers(answers)
+            .close(
+                None,
+                cx.listener(|shell, _, window, cx| shell.keep_signed_in(window, cx)),
+            )
+            .render(look, window),
     )
 }

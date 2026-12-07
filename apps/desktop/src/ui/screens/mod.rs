@@ -1,7 +1,8 @@
 //! The screens: one function each, from what the shell knows to what is
 //! drawn in the panel. **Every screen has one title**, a heading of the
 //! first level that focus goes to when the screen comes in, and says every
-//! state in words as well as in shape.
+//! state in words as well as in shape. **A first way in shows how far it
+//! has come** above whichever of its screens is shown (`progress`).
 
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, Context, Div, Window, div, px};
@@ -23,6 +24,7 @@ mod home;
 mod paste;
 pub mod people;
 pub mod profile;
+mod progress;
 mod reels;
 mod reels_comments;
 pub mod scanning;
@@ -104,6 +106,48 @@ pub fn automation_dialogs(
 
 /// The screen the shell shows.
 pub fn render(
+    shell: &mut Shell,
+    phase: Phase,
+    window: &mut Window,
+    cx: &mut Context<Shell>,
+) -> AnyElement {
+    let way_in = matches!(
+        shell.shown(),
+        Screen::Start { .. }
+            | Screen::Updating { .. }
+            | Screen::Browser
+            | Screen::Paste
+            | Screen::Failed { .. }
+            | Screen::Welcome(_)
+    );
+    let progress = shell.onboarding().filter(|_| way_in);
+    let screen = shown(shell, phase, window, cx);
+    match progress {
+        // Over the screen, not in its column: it stays still while the way
+        // in's screens come and go under it.
+        Some(progress) => {
+            let look = Look::now(cx);
+            div()
+                .flex_1()
+                .flex()
+                .flex_col()
+                .child(
+                    div()
+                        .flex_none()
+                        .flex()
+                        .justify_center()
+                        .px(sp(32.))
+                        .pt(sp(24.))
+                        .child(progress::bar(progress, look)),
+                )
+                .child(screen)
+                .into_any_element()
+        }
+        None => screen,
+    }
+}
+
+fn shown(
     shell: &mut Shell,
     phase: Phase,
     window: &mut Window,

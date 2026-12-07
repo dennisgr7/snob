@@ -77,14 +77,16 @@ zbus = { version = "5", default-features = false, features = ["async-io", "block
 # text size and transparency (`System_Registry`), the battery saver
 # (`System_Power`), the network (`NetworkManagement_IpHelper`, whose hint is
 # a `Networking_WinSock` type) and the session ending (`System_Shutdown`),
-# heard in a window of its own (`System_LibraryLoader`). A test build's
+# heard in a window of its own (`System_LibraryLoader`), and the build,
+# which says whether the window's material is offered
+# (`Wdk_System_SystemServices`, `System_SystemInformation`). A test build's
 # hidden window is drawn at one scale whatever the display (`UI_HiDpi`,
 # `system/hidden.rs`), at the size it is asked whatever the display
 # (`UI_Shell`, the window's subclass), and the Reels player paces frames on a
 # high-resolution waitable timer (`System_Threading`, `player/pace.rs`).
 # The version the engine already links.
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_NetworkManagement_IpHelper", "Win32_Networking_WinSock", "Win32_System_LibraryLoader", "Win32_System_Power", "Win32_System_Registry", "Win32_System_Shutdown", "Win32_System_Threading", "Win32_UI_Accessibility", "Win32_UI_HiDpi", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+windows-sys = { version = "0.61", features = ["Wdk_System_SystemServices", "Win32_Foundation", "Win32_NetworkManagement_IpHelper", "Win32_Networking_WinSock", "Win32_System_LibraryLoader", "Win32_System_Power", "Win32_System_Registry", "Win32_System_Shutdown", "Win32_System_SystemInformation", "Win32_System_Threading", "Win32_UI_Accessibility", "Win32_UI_HiDpi", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 # The test build's window that is never shown (`system/hidden.rs`) is
 # placed and drawn by its handle, which GPUI hands out only through this
 # trait and does not re-export: the version it already locks, no features.
