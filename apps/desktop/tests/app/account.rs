@@ -1639,7 +1639,7 @@ async fn the_palette_lists_what_the_screen_can_do_and_finds_it_by_typing(cx: &mu
     let app = at_home(cx, two_accounts()).await;
     assert!(!shown(&app, cx, "palette"));
 
-    app.press(cx, snob_desktop::ui::PALETTE_KEYS);
+    app.press(cx, snob_desktop::ui::keys::PALETTE.binding);
     app.in_window(cx, |window, _| {
         let palette = window.find("palette");
         assert_eq!(palette.role(), Some(Role::Dialog));
@@ -1722,7 +1722,7 @@ async fn the_palette_lists_what_the_screen_can_do_and_finds_it_by_typing(cx: &mu
     assert!(!shown(&app, cx, "palette"), "doing a command closes it");
     assert_eq!(app.system.opened().len(), 1, "the logs folder was opened");
 
-    app.press(cx, snob_desktop::ui::PALETTE_KEYS);
+    app.press(cx, snob_desktop::ui::keys::PALETTE.binding);
     app.in_window(cx, |window, cx| window.input("nothing like this", cx));
     assert_eq!(listed(&app, cx), (Vec::new(), None));
     assert!(shown(&app, cx, "palette-empty"));
@@ -1741,7 +1741,7 @@ async fn the_palette_shows_six_rows_and_a_half_where_the_window_has_room_and_sta
         };
         let app = open_with(cx, two_accounts(), settings);
         app.until_screen(cx, |screen| *screen == Screen::Home).await;
-        app.press(cx, snob_desktop::ui::PALETTE_KEYS);
+        app.press(cx, snob_desktop::ui::keys::PALETTE.binding);
         app.in_window(cx, |window, _| {
             let list = window.find("palette-commands").bounds();
             let palette = window.find("palette").bounds();
@@ -1801,7 +1801,7 @@ async fn the_palette_keeps_the_chosen_row_in_sight(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 async fn the_arrows_choose_in_the_palette_and_escape_hands_focus_back(cx: &mut TestAppContext) {
     let app = at_home(cx, Scripted::with(vec![account(42, "me", true)])).await;
-    app.press(cx, snob_desktop::ui::PALETTE_KEYS);
+    app.press(cx, snob_desktop::ui::keys::PALETTE.binding);
     let (names, chosen) = listed(&app, cx);
     assert_eq!(chosen, Some(0));
 
@@ -1818,7 +1818,7 @@ async fn the_arrows_choose_in_the_palette_and_escape_hands_focus_back(cx: &mut T
     assert!(focused(&app, cx, "title"), "back where it was");
 
     // The second row is the one Enter does.
-    app.press(cx, snob_desktop::ui::PALETTE_KEYS);
+    app.press(cx, snob_desktop::ui::keys::PALETTE.binding);
     app.press(cx, "down");
     app.press(cx, "enter");
     app.until_screen(cx, |screen| *screen == Screen::Automations)
@@ -1831,7 +1831,7 @@ async fn the_palette_offers_the_two_ways_in_and_nothing_on_the_way(cx: &mut Test
     let backend = Scripted::with(Vec::new());
     backend.hold();
     let app = open(cx, backend.clone());
-    app.press(cx, snob_desktop::ui::PALETTE_KEYS);
+    app.press(cx, snob_desktop::ui::keys::PALETTE.binding);
     assert!(
         !shown(&app, cx, "palette"),
         "nothing to do under the splash"
@@ -1840,7 +1840,7 @@ async fn the_palette_offers_the_two_ways_in_and_nothing_on_the_way(cx: &mut Test
     app.until_screen(cx, |screen| matches!(screen, Screen::Start { .. }))
         .await;
 
-    app.press(cx, snob_desktop::ui::PALETTE_KEYS);
+    app.press(cx, snob_desktop::ui::keys::PALETTE.binding);
     assert_eq!(
         listed(&app, cx).0,
         ["Sign in to Instagram", "Use your session ID (advanced)"]
@@ -1849,7 +1849,7 @@ async fn the_palette_offers_the_two_ways_in_and_nothing_on_the_way(cx: &mut Test
     app.press(cx, "enter");
     app.until_screen(cx, |screen| *screen == Screen::Paste)
         .await;
-    app.press(cx, snob_desktop::ui::PALETTE_KEYS);
+    app.press(cx, snob_desktop::ui::keys::PALETTE.binding);
     assert!(!shown(&app, cx, "palette"));
 }
 
