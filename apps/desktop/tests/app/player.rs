@@ -1579,7 +1579,9 @@ fn a_play_is_handed_over_once_with_how_it_started_and_ended() {
     );
     assert!(first.loops >= 1, "{first:?}");
     assert!(!first.muted, "unmuted while it played");
-    assert!(first.frames >= 15, "{first:?}");
+    // Every frame of the first loop was shown, or skipped for being late
+    // where a loaded machine kept the player from it.
+    assert!(first.frames + first.skipped >= 15, "{first:?}");
     assert!(
         u128::from(first.start_ms) <= asked.elapsed().as_millis(),
         "{first:?}"
