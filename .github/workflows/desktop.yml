@@ -80,10 +80,15 @@ jobs:
         with:
           toolchain: stable
           components: rustfmt, clippy
+      # Both workspaces: `examples/harness/suites.rs` builds `snob-cli
+      # --all-features` at the root to put beside the app, which compiled 274
+      # third-party crates cold (~3 min on Windows) on every run without `.`.
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           shared-key: desktop
-          workspaces: apps/desktop
+          workspaces: |
+            .
+            apps/desktop
           cache-targets: ${{ runner.os != 'Linux' }}
           save-if: ${{ env.SAVE_RUST_CACHE }}
       # What GPUI and cpal link on Linux, and a display and a GPU that exist

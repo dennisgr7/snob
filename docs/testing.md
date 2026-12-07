@@ -146,7 +146,8 @@ SNOB_TEST_REQUIRE_FFMPEG=1 dbus-run-session -- bash -c '
   (the `SAVE_RUST_CACHE` of each): a run restores what its own ref, its pull request's
   base and `main` saved, so a pull request never saves a copy nobody else reads.
   Windows, macOS and `ci.yml`'s `lint` (shared with `changes`, which never saves) keep
-  compiled dependency targets; Linux `test` and `desktop.yml` jobs set
+  compiled dependency targets (`desktop.yml` caches both `.` and `apps/desktop` so the
+  harness's `snob-cli` build stays warm); Linux `test` and `desktop.yml` jobs set
   `cache-targets: false` (Cargo registry only) so every active branch fits inside the
   repository's 10 GB limit. `gh workflow run CI --ref <branch>` or `Desktop --ref
   <branch>` refreshes a branch on demand. The `build` job has none; `release.yml` never
