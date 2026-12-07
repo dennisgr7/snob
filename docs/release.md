@@ -116,8 +116,8 @@ administrator).
 - **Architectures**: the x64 installer refuses Windows on ARM (`x64os`), which has its
   own; that one is Inno Setup's x64 program, run emulated, installing ARM64 binaries.
 - **It updates as `install.ps1`'s copy does**, with `snob update` (docs/engine.md,
-  "Updates"). The entry's version stays the installed one until the next installer
-  runs.
+  "Updates", the method `installer`). The entry's version stays the installed one until
+  the next installer runs.
 - **Unsigned**, as the archives are: SmartScreen warns about a download few have run.
 - `release.yml` installs it, upgrades it over a running copy and uninstalls it on its
   runner (`packaging/windows/check-installer.ps1`, which runs on GitHub Actions alone)
@@ -141,8 +141,9 @@ and times) around the same bundle.
   build. No Developer ID and no notarization, so Gatekeeper refuses a download's first
   open until the person allows it (System Settings, Privacy & Security, Open Anyway).
   **Apple silicon runs no code whose signature does not match its bytes**: a file of
-  the bundle changed in place stops it from opening, so nothing writes into it
-  (docs/engine.md, "Updates").
+  the bundle changed in place stops it from opening, so nothing writes into it: a new
+  version is a new Snob.app, downloaded by the person (docs/engine.md, "Updates", the
+  method `bundle`).
 - **Opened from the `.dmg` or from Downloads**, macOS runs it from a random read-only
   copy (App Translocation), and "Start with the system" turned on then names that
   copy: it belongs in Applications first.

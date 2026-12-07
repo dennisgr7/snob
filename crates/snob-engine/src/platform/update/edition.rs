@@ -40,7 +40,8 @@ pub const FFMPEG: &str = if cfg!(windows) {
 
 /// The release target of the desktop edition here. glibc on Linux, which
 /// the app's toolkit needs; the `snob` inside is the static one all the
-/// same. None on macOS, where the app waits for a bundle.
+/// same. None on macOS, where the app is Snob.app, which no update writes
+/// into (`how::Method::Bundle`).
 pub(crate) const APP_TARGET: Option<&str> = if cfg!(all(windows, target_arch = "x86_64")) {
     Some("x86_64-pc-windows-msvc")
 } else if cfg!(all(windows, target_arch = "aarch64")) {

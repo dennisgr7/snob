@@ -71,6 +71,16 @@ pub async fn run(args: UpdateArgs, paths: &AppPaths, sandboxed: bool) -> Result<
         }
         return finish(&args, paths, sandboxed, None);
     };
+    if method == Method::Bundle {
+        if !args.json {
+            crate::ui::info(&format!(
+                "snob {newer} is out; this is {current}, inside Snob.app, which snob never \
+                 writes into. Download the new app and put it in Applications: {}",
+                method.by_hand(None).unwrap_or_default()
+            ));
+        }
+        return finish(&args, paths, sandboxed, None);
+    }
     if args.check {
         if !args.json {
             crate::ui::info(&format!(
@@ -231,6 +241,8 @@ fn prose(report: &serde_json::Value) -> String {
             "cargo" => "Cargo",
             "deb" => "the .deb",
             "script" => "the install script",
+            "installer" => "the Windows installer",
+            "bundle" => "Snob.app",
             "dev" => "Cargo from source (a build, never updated)",
             _ => "something snob does not recognize",
         }

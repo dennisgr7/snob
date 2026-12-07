@@ -28,6 +28,12 @@ pub enum Method {
     /// A copy in a directory this user writes, as `install.sh` and
     /// `install.ps1` leave it: snob replaces itself.
     Script,
+    /// The Windows installer's copy, its uninstaller beside it: replaced as
+    /// a script's is.
+    Installer,
+    /// Inside Snob.app, which is never written into: a file changed in a
+    /// signed bundle stops it from opening. The person downloads the app.
+    Bundle,
     /// A build in a Cargo `target` directory: a developer's, never updated
     /// and never checked for.
     Dev,
@@ -77,6 +83,10 @@ impl Step {
 const FORMULA: &str = "dennisgr7/snob/snob";
 /// WinGet's identifier for snob.
 const WINGET_ID: &str = "dennisgr7.snob";
+/// Snob.app's `CFBundleIdentifier` (`packaging/macos/Info.plist`).
+const BUNDLE_ID: &str = "dev.dennisgr7.snob";
+/// The uninstaller Inno Setup leaves beside what it installed.
+const UNINSTALLER: &str = "unins000.exe";
 
 impl Method {
     pub(crate) fn as_str(&self) -> &'static str {
@@ -87,6 +97,8 @@ impl Method {
             Method::Cargo { .. } => "cargo",
             Method::Deb => "deb",
             Method::Script => "script",
+            Method::Installer => "installer",
+            Method::Bundle => "bundle",
             Method::Dev => "dev",
             Method::Unknown => "unknown",
         }
@@ -94,12 +106,12 @@ impl Method {
 
     pub fn applies(&self) -> Applies {
         match self {
-            Method::Script => Applies::Itself,
+            Method::Script | Method::Installer => Applies::Itself,
             Method::Homebrew { .. }
             | Method::Scoop { .. }
             | Method::Winget
             | Method::Cargo { .. } => Applies::Manager,
-            Method::Deb => Applies::ByHand,
+            Method::Deb | Method::Bundle => Applies::ByHand,
             Method::Dev | Method::Unknown => Applies::Never,
         }
     }
@@ -155,7 +167,12 @@ impl Method {
                     ],
                 )]
             }
-            Method::Deb | Method::Script | Method::Dev | Method::Unknown => Vec::new(),
+            Method::Deb
+            | Method::Script
+            | Method::Installer
+            | Method::Bundle
+            | Method::Dev
+            | Method::Unknown => Vec::new(),
         }
     }
 
@@ -173,7 +190,8 @@ impl Method {
                 Some(deb) => format!("sudo apt install {}", deb.display()),
                 None => "snob update".to_string(),
             },
-            Method::Script => "snob update".to_string(),
+            Method::Script | Method::Installer => "snob update".to_string(),
+            Method::Bundle => format!("open https://github.com/{REPO}/releases/latest"),
             Method::Dev | Method::Unknown => return None,
         })
     }
@@ -250,6 +268,20 @@ pub(crate) fn detect(real: &Path, look: &dyn Look) -> Method {
         return Method::Dev;
     }
 
+    // `<name>.app/Contents/MacOS/snob`, the bundle's `Info.plist` naming
+    // snob's identifier.
+    if n >= 4
+        && name(n - 4).is_some_and(|app| app.ends_with(".app"))
+        && name(n - 3) == Some("Contents")
+        && name(n - 2) == Some("MacOS")
+        && let Some(contents) = ancestor(real, 2)
+        && look
+            .read(&contents.join("Info.plist"))
+            .is_some_and(|plist| plist.contains(&format!("<string>{BUNDLE_ID}</string>")))
+    {
+        return Method::Bundle;
+    }
+
     // `<prefix>/Cellar/snob/<version>/bin/snob`.
     if n >= 5
         && name(n - 5) == Some("Cellar")
@@ -312,10 +344,12 @@ pub(crate) fn detect(real: &Path, look: &dyn Look) -> Method {
         return Method::Deb;
     }
 
-    if look.writable(dir) {
-        Method::Script
-    } else {
+    if !look.writable(dir) {
         Method::Unknown
+    } else if look.exists(&dir.join(UNINSTALLER)) {
+        Method::Installer
+    } else {
+        Method::Script
     }
 }
 
@@ -548,6 +582,58 @@ mod tests {
         assert_eq!(found, Method::Unknown);
         assert_eq!(found.applies(), Applies::Never);
         assert_eq!(found.by_hand(None), None);
+    }
+
+    /// The installer puts snob where `install.ps1` does, and its copy is
+    /// replaced the same way; only its name in the report differs.
+    #[test]
+    fn the_installers_copy_replaces_itself() {
+        let mut machine = Machine::default();
+        let dir = Path::new("/c/Users/me/AppData/Local/Programs/snob");
+        machine.writable.insert(dir.into());
+        // `install.ps1`'s copy, in the same directory, is still a script's.
+        let found = detect(&dir.join("snob.exe"), &machine);
+        assert_eq!(found, Method::Script);
+        assert_eq!(found.as_str(), "script");
+
+        machine.files.insert(dir.join(UNINSTALLER), String::new());
+        let found = detect(&dir.join("snob.exe"), &machine);
+        assert_eq!(found, Method::Installer);
+        assert_eq!(found.as_str(), "installer");
+        assert_eq!(found.applies(), Applies::Itself);
+        assert_eq!(found.by_hand(None).as_deref(), Some("snob update"));
+    }
+
+    /// Snob.app is never written into, though `/Applications` is writable
+    /// for an administrator: the person is told where the new app is.
+    #[test]
+    fn snob_inside_its_bundle_is_never_written_over() {
+        let mut machine = Machine::default();
+        let contents = Path::new("/Applications/Snob.app/Contents");
+        machine.writable.insert(contents.join("MacOS"));
+        machine.files.insert(
+            contents.join("Info.plist"),
+            include_str!("../../../../../packaging/macos/Info.plist").into(),
+        );
+        let found = detect(&contents.join("MacOS").join("snob"), &machine);
+        assert_eq!(found, Method::Bundle);
+        assert_eq!(found.as_str(), "bundle");
+        assert_eq!(found.applies(), Applies::ByHand);
+        assert!(found.apply("0.10.0").is_empty());
+        assert_eq!(
+            found.by_hand(None).as_deref(),
+            Some("open https://github.com/dennisgr7/snob/releases/latest")
+        );
+
+        // Another app's bundle is not snob's.
+        let other = Path::new("/Applications/Other.app/Contents");
+        machine.writable.insert(other.join("MacOS"));
+        machine.files.insert(
+            other.join("Info.plist"),
+            "<string>com.example.other</string>".into(),
+        );
+        let found = detect(&other.join("MacOS").join("snob"), &machine);
+        assert_eq!(found, Method::Script);
     }
 
     #[test]
