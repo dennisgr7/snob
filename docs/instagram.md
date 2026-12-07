@@ -239,7 +239,11 @@ dated warning.
 | Push-backs on two different accounts less than an hour apart | every account, until the later cooldown ends (`budget::common_brake`, `shared.db`) |
 
 The durations are pinned by `the_cooldowns_are_the_documented_ones`. The app's
-own calls in the tab are listened to for push-back too (`headless/listen.rs`).
+own calls in the tab are listened to for push-back too (`headless/listen.rs`),
+each answer heard before the browser's next message is read; once one is
+heard, the tab's guard fails every request the browser pauses, snob's own
+included (`guard::judge_heard`): a fetch begun before the push-back can be
+paused after it.
 A cooldown a client starts is told to its pacer's observer (`Observer::cooled`),
 which records it and changes nothing.
 **A push-back on any call of the Reels section** (a page of the feed, its

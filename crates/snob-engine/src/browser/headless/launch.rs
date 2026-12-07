@@ -23,7 +23,7 @@ use super::live::{Live, ReelsTab};
 use super::profile::{self, ProfileMark};
 use super::{Account, COMMAND_TIMEOUT, guard, listen};
 use crate::browser::Browser;
-use crate::browser::cdp::{Cdp, OnAttach};
+use crate::browser::cdp::{Cdp, OnAttach, PauseRule};
 use crate::platform::system::sync::lock;
 
 /// How much of the app's answers the browser keeps for the listener to read:
@@ -104,13 +104,9 @@ pub(super) async fn for_requests(
     // and which write of snob's to let through. The rule is set before any
     // target is told to pause what it sends (`dressed`).
     let listened = Arc::new(listen::Shared::default());
-    let judged = Arc::clone(&listened);
     let armed = Arc::new(guard::Armed::default());
-    let expected = Arc::clone(&armed);
-    cdp.connection().set_pause_rule(Arc::new(move |params| {
-        let documents = lock(&judged.documents);
-        guard::judge(params, documents.rediscovered(), &expected)
-    }));
+    cdp.connection()
+        .set_pause_rule(pause_rule(Arc::clone(&listened), Arc::clone(&armed)));
     let (
         Tab {
             session: tab,
@@ -159,14 +155,14 @@ pub(super) async fn for_requests(
         }
     });
     let account_paths = paths.account(pk);
-    tokio::spawn(listen::listen(
-        cdp.connection().clone(),
+    listen::listen(
+        cdp.connection(),
         snob_ig::client::page::Tab::Account,
         tab.clone(),
         tab_target,
         Arc::clone(&listened),
         account_paths.clone(),
-    ));
+    );
 
     Ok(Live {
         cdp,
@@ -180,6 +176,17 @@ pub(super) async fn for_requests(
         mode: None,
         dress,
         reels: None,
+    })
+}
+
+/// What each request the browser pauses is judged by: the guard, with what
+/// the listener heard (`listened`) and the write of snob's it expects
+/// (`armed`).
+pub(super) fn pause_rule(listened: Arc<listen::Shared>, armed: Arc<guard::Armed>) -> PauseRule {
+    Arc::new(move |params| {
+        let pushed_back = listened.latch.get().is_some();
+        let documents = lock(&listened.documents);
+        guard::judge_heard(pushed_back, params, documents.rediscovered(), &armed)
     })
 }
 
@@ -265,14 +272,14 @@ pub(super) async fn open_reels_tab(live: &mut Live) -> Result<()> {
         )
         .await?;
     attentive(&live.cdp, &session).await?;
-    tokio::spawn(listen::listen(
-        live.cdp.connection().clone(),
+    listen::listen(
+        live.cdp.connection(),
         snob_ig::client::page::Tab::Reels,
         session.clone(),
         target,
         Arc::clone(&live.listened),
         live.account_paths.clone(),
-    ));
+    );
     live.reels = Some(ReelsTab::new(session));
     Ok(())
 }
