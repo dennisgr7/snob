@@ -12,8 +12,8 @@ mod scan;
 mod step;
 
 use std::env;
-use std::path::Path;
-use std::process::ExitCode;
+use std::path::{Path, PathBuf};
+use std::process::{Command, ExitCode};
 
 use args::Flag;
 use parts::Screen;
@@ -132,17 +132,25 @@ fn main() -> ExitCode {
         print!("{HELP}");
         return ExitCode::SUCCESS;
     };
+    if matches!(flow.as_str(), "-h" | "--help" | "help") {
+        print!("{HELP}");
+        return ExitCode::SUCCESS;
+    }
     // Anchored on the workspace, not the working directory, so a flow runs
-    // the same from any directory of the repository.
+    // the same from any directory of the repository. Refuse to act if this
+    // binary was compiled for another worktree (for instance via a shared
+    // target directory).
     let root = Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
         .expect("xtask sits in the workspace");
+    let runtime_manifest = env::var_os("CARGO_MANIFEST_DIR").map(PathBuf::from);
+    let here = env::current_dir().ok();
+    if let Err(why) = verify_tree(root, runtime_manifest.as_deref(), here.as_deref()) {
+        eprintln!("xtask: {why}");
+        return ExitCode::from(2);
+    }
 
     let planned = match flow.as_str() {
-        "-h" | "--help" | "help" => {
-            print!("{HELP}");
-            return ExitCode::SUCCESS;
-        }
         "test" => {
             args::parse(rest, &[Flag::Fast, Flag::Browser, Flag::BrowserWindow]).and_then(|asked| {
                 Ok((
@@ -201,6 +209,96 @@ fn main() -> ExitCode {
             eprintln!("xtask: {why}");
             ExitCode::from(2)
         }
+    }
+}
+
+/// Ensures `compiled_root` matches the checkout that invoked `xtask`.
+///
+/// With a shared `target` directory across worktrees, Cargo can reuse an
+/// `xtask` binary whose compiled `CARGO_MANIFEST_DIR` still points at the
+/// other worktree. Checking both the runtime `CARGO_MANIFEST_DIR` Cargo sets
+/// and the caller's working directory (via git, falling back to a workspace
+/// root walk when git is unavailable or refuses a container mount) catches
+/// that mismatch instead of silently checking the wrong tree.
+fn verify_tree(
+    compiled_root: &Path,
+    runtime_manifest: Option<&Path>,
+    cwd: Option<&Path>,
+) -> Result<(), String> {
+    if let Some(manifest) = runtime_manifest
+        && let Some(runtime_root) = manifest.parent()
+        && !same_path(compiled_root, runtime_root)
+    {
+        return Err(mismatch_message(compiled_root, runtime_root));
+    }
+    if let Some(dir) = cwd
+        && let Some(caller_root) = caller_repo_root(dir)
+        && !same_path(compiled_root, &caller_root)
+    {
+        return Err(mismatch_message(compiled_root, &caller_root));
+    }
+    Ok(())
+}
+
+fn mismatch_message(compiled_root: &Path, caller_root: &Path) -> String {
+    format!(
+        "this xtask binary was built for {}, not {}: rebuild it in this tree \
+         (`cargo build -p xtask --locked`) and do not share `target` across worktrees",
+        compiled_root.display(),
+        caller_root.display()
+    )
+}
+
+/// Finds the repository root containing `dir`: walks up to an ancestor holding
+/// both `Cargo.lock` and `xtask/Cargo.toml` (stopping at `target/` so a
+/// packaged build or scratch directory under `target/` does not climb into the
+/// enclosing checkout, and skipping `apps/desktop/Cargo.lock`), then falls
+/// back to `git rev-parse --show-toplevel` when outside a snob checkout.
+fn caller_repo_root(dir: &Path) -> Option<PathBuf> {
+    for ancestor in dir.ancestors() {
+        if ancestor.join("Cargo.lock").is_file()
+            && ancestor.join("xtask").join("Cargo.toml").is_file()
+        {
+            return Some(ancestor.to_path_buf());
+        }
+        if ancestor.file_name().is_some_and(|name| name == "target") {
+            return None;
+        }
+    }
+    git_toplevel(dir)
+}
+
+fn git_toplevel(dir: &Path) -> Option<PathBuf> {
+    let out = Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args(["rev-parse", "--show-toplevel"])
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let text = String::from_utf8(out.stdout).ok()?;
+    let trimmed = text.trim();
+    (!trimmed.is_empty()).then(|| PathBuf::from(trimmed))
+}
+
+fn same_path(a: &Path, b: &Path) -> bool {
+    normalize_path(a) == normalize_path(b)
+}
+
+fn normalize_path(path: &Path) -> String {
+    let resolved = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let text = resolved.to_string_lossy();
+    let stripped = text
+        .strip_prefix(r"\\?\")
+        .unwrap_or(&text)
+        .replace('\\', "/");
+    let trimmed = stripped.trim_end_matches('/');
+    if cfg!(windows) {
+        trimmed.to_ascii_lowercase()
+    } else {
+        trimmed.to_string()
     }
 }
 
@@ -309,5 +407,36 @@ mod tests {
         );
         let none = args::parse(&[], &[]).unwrap();
         assert!(telemetry_steps(&none, Path::new("/")).is_err());
+    }
+
+    #[test]
+    fn verify_tree_accepts_this_checkout_and_its_desktop_subdirectory() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+        let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
+        assert!(verify_tree(root, Some(manifest), Some(root)).is_ok());
+        assert!(verify_tree(root, Some(manifest), Some(&root.join("apps/desktop"))).is_ok());
+        assert!(verify_tree(root, None, Some(&root.join("crates/snob-core"))).is_ok());
+    }
+
+    #[test]
+    fn verify_tree_refuses_another_worktree_via_env_or_working_directory() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+        let other = env::temp_dir().join(format!("snob-xtask-other-tree-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&other);
+        std::fs::create_dir_all(other.join("xtask")).unwrap();
+        std::fs::write(other.join("Cargo.lock"), "").unwrap();
+        std::fs::write(
+            other.join("xtask/Cargo.toml"),
+            "[package]\nname = \"xtask\"\n",
+        )
+        .unwrap();
+
+        let from_env = verify_tree(root, Some(&other.join("xtask")), None).unwrap_err();
+        assert!(from_env.contains("cargo build -p xtask"), "{from_env}");
+
+        let from_cwd = verify_tree(root, None, Some(&other)).unwrap_err();
+        assert!(from_cwd.contains("cargo build -p xtask"), "{from_cwd}");
+
+        let _ = std::fs::remove_dir_all(&other);
     }
 }
