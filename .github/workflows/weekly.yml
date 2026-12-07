@@ -33,7 +33,13 @@ jobs:
       - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
         with:
           toolchain: stable
+      # Restored if one is there, never saved: GitHub drops a cache nobody read
+      # for seven days, which is this workflow's own period, and until then it
+      # would count against the repository's 10 GB with the caches every pull
+      # request starts from.
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          save-if: false
       - uses: taiki-e/install-action@1919c4a95903d2c33e4a221102edca87309fc14b # v2.89.0
         with:
           # Released 2026-11-01.
@@ -61,6 +67,8 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           workspaces: fuzz
+          # As in `feature-powerset`.
+          save-if: false
       - uses: taiki-e/install-action@1919c4a95903d2c33e4a221102edca87309fc14b # v2.89.0
         with:
           # Released 2026-06-09.
@@ -97,6 +105,9 @@ jobs:
         with:
           toolchain: stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          # As in `feature-powerset`.
+          save-if: false
       - uses: taiki-e/install-action@1919c4a95903d2c33e4a221102edca87309fc14b # v2.89.0
         with:
           # Released 2026-10-26 and 2026-06-02.
@@ -137,6 +148,9 @@ jobs:
       - name: Add LLVM coverage tools
         run: rustup component add llvm-tools-preview
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          # As in `feature-powerset`.
+          save-if: false
       - uses: taiki-e/install-action@1919c4a95903d2c33e4a221102edca87309fc14b # v2.89.0
         with:
           # Released 2026-10-26 and 2026-09-06.

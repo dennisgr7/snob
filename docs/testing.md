@@ -172,7 +172,9 @@ SNOB_TEST_REQUIRE_FFMPEG=1 dbus-run-session -- bash -c '
   <branch>` refreshes a branch on demand. Both `ci.yml` and `desktop.yml` set
   `CARGO_PROFILE_DEV_DEBUG=0` (never in `Cargo.toml` or `release.yml`) so CI caches stay
   smaller and linking is faster while local builds keep `line-tables-only`. The `build`
-  job has none; `release.yml` never has one (a cache is an input to what ships).
+  job has none; `release.yml` never has one (a cache is an input to what ships);
+  `weekly.yml` restores one and never saves it (GitHub drops a cache unread for seven
+  days, the workflow's own period).
 - **Locally**, `cargo xtask ci` runs the lines of this system; on Windows they skip
   `cfg(unix)` code. `bash tools/ci/run.sh` runs the Linux job in Docker, and
   `tools/ci/ci.sh` stays in step with `ci.yml`.
@@ -238,7 +240,9 @@ document for the same action).
 - **Browser tests** skip when no browser starts, fail under
   `SNOB_TEST_REQUIRE_BROWSER=1`, and never run as root. Under nextest each test is a
   process of its own, so they run in parallel (measured on 16 and 4 cores) and the `ci`
-  profile retries them; `.config/nextest.toml` serializes the `keyring` group. Under
+  profile retries them, but for those that assert snob sent nothing more after a push-back
+  or a stop, which are never retried; CI names each test that passed only on a retry
+  (`tools/ci/flaky.sh`). `.config/nextest.toml` serializes the `keyring` group. Under
   `cargo test`, give them `--test-threads=1`.
 - **Real-ffmpeg tests** (`crates/snob-engine/tests/ffmpeg_play.rs`, a reel played from
   clips made at test time) skip when no ffmpeg is found and fail under

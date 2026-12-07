@@ -16,6 +16,10 @@ name: Desktop
 # A pull request runs the three x86_64 and Apple runners; the two ARM ones
 # (windows-11-arm, ubuntu-24.04-arm) join on a push, the schedule and a
 # dispatch, as in ci.yml's `test`, which has why.
+#
+# The paths are what builds the app: itself, the crates it links, and from the
+# root the dependency table, the compiler and the build settings
+# (`BUILDS_THE_APP_TOO` in xtask/src/affected.rs), with what this workflow runs.
 on:
   push:
     branches: [main, dev, feat/desktop-app]
@@ -23,14 +27,22 @@ on:
       - apps/desktop/**
       - crates/**
       - testing/**
+      - Cargo.toml
+      - rust-toolchain.toml
+      - .cargo/**
       - tools/ci/desktop*
+      - tools/ci/with-a-window-manager.sh
       - .github/workflows/desktop.yml
   pull_request:
     paths:
       - apps/desktop/**
       - crates/**
       - testing/**
+      - Cargo.toml
+      - rust-toolchain.toml
+      - .cargo/**
       - tools/ci/desktop*
+      - tools/ci/with-a-window-manager.sh
       - .github/workflows/desktop.yml
   schedule:
     - cron: "41 3 * * *"
