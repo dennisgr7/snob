@@ -25,7 +25,7 @@ use snob_engine::accounts::login::Failure;
 use snob_engine::api::CancelToken;
 use tokio::sync::watch;
 
-use super::look::Look;
+use super::look::{Backdrop, Look};
 use super::{frame, screens};
 use crate::backend::{Account, Backend, Loaded, SignIn};
 use crate::state::automations::Introduced;
@@ -220,6 +220,8 @@ pub struct Shell {
     /// Where focus goes when a screen comes in: its title.
     pub(crate) title: FocusHandle,
     pub(crate) scroll: ScrollHandle,
+    /// What the window was last asked to be laid on: GPUI does not say.
+    pub(crate) backdrop: Backdrop,
     /// The light the band takes from the pictures a screen says may go
     /// under it (`ui::glow`).
     pub glow: super::glow::Glow,
@@ -482,6 +484,8 @@ impl Shell {
             leaving: None,
             title,
             scroll: ScrollHandle::new(),
+            // What the window was opened on (`window::open`).
+            backdrop: Look::now(cx).backdrop(),
             glow: super::glow::Glow::default(),
             browser: None,
             attempt: 0,
@@ -843,6 +847,11 @@ impl Shell {
     /// Whether the app rests now.
     pub fn is_resting(&self) -> bool {
         self.rest.is_resting()
+    }
+
+    /// What the window is laid on, as it was last asked.
+    pub fn backdrop(&self) -> Backdrop {
+        self.backdrop
     }
 
     /// The screen drawn.
@@ -2344,6 +2353,7 @@ impl Shell {
                     reduce_motion = settings.reduce_motion,
                     reduce_transparency = settings.reduce_transparency,
                     text_scale = settings.text_scale,
+                    material = settings.material,
                     "the system's settings changed"
                 );
                 // **What was chosen over the system holds**: a theme chosen

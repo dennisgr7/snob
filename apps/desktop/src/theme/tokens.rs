@@ -1,8 +1,9 @@
 //! The colors, as data: the website's, with a pure white or black panel and
 //! one pink in both themes. **Every pair that carries text or marks a control
 //! is checked against WCAG 2.2 AA in this file's tests**, in both themes and
-//! in their high-contrast variants, and on the glass of what floats over the
-//! screen ([`Glass`]) over pure black and pure white; a color changed here
+//! in their high-contrast variants, on the glass of what floats over the
+//! screen ([`Glass`]) and on the frame's veil over the system's material
+//! ([`Veiled`]), each over pure black and pure white; a color changed here
 //! that no longer passes fails the build's tests, not a review.
 
 /// An opaque color.
@@ -100,7 +101,37 @@ pub struct Palette {
     /// The outline of a verified account's badge, Instagram's own blue.
     /// **Never the only sign**: the badge says it in words.
     pub verified: Rgb,
+    /// The frame where the system's material shows through it
+    /// (`Look::backdrop`): held to what text on the frame needs over a
+    /// black desktop and over a white one. The frame itself where the
+    /// system asks for more contrast, which the material never shows under.
+    pub backdrop: Veiled,
 }
+
+/// A color laid over what is under it at `percent`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Veiled {
+    pub color: Rgb,
+    pub percent: u8,
+}
+
+impl Veiled {
+    pub fn alpha(self) -> f32 {
+        f32::from(self.percent) / 100.0
+    }
+
+    /// What it looks like over `under`.
+    pub fn over(self, under: Rgb) -> Rgb {
+        over(self.color, self.alpha(), under)
+    }
+}
+
+/// What Windows 11's Mica Alt settles to with no wallpaper to take a tint
+/// from: WinUI's fallback colors for it. DWM does not document its own, so
+/// a color painted as the veil over these is the material's within a few
+/// levels, not exactly.
+pub const MATERIAL_LIGHT: Rgb = Rgb::hex(0xe8e8e8);
+pub const MATERIAL_DARK: Rgb = Rgb::hex(0x202020);
 
 impl Palette {
     pub const fn of(scheme: Scheme, high_contrast: bool) -> Self {
@@ -121,6 +152,12 @@ impl Palette {
                 disabled_text: Rgb::hex(0x52525b),
                 error: Rgb::hex(0xb42318),
                 verified: VERIFIED,
+                // Not the frame's #eeeeee: over a white desktop no alpha of
+                // it sets the panel apart.
+                backdrop: Veiled {
+                    color: Rgb::hex(0xe6e6e6),
+                    percent: 90,
+                },
             },
             (Scheme::Dark, false) => Self {
                 panel: Rgb::hex(0x000000),
@@ -138,6 +175,12 @@ impl Palette {
                 disabled_text: Rgb::hex(0x9aa1ab),
                 error: Rgb::hex(0xff8a80),
                 verified: VERIFIED,
+                // At 88 the secondary text and the pink fall under 4.5:1
+                // over a white desktop.
+                backdrop: Veiled {
+                    color: Rgb::hex(0x1a1e24),
+                    percent: 92,
+                },
             },
             // The system asked for more contrast: the frame and the lines
             // stay, drawn in the text's color, and the pink moves to a shade
@@ -158,6 +201,10 @@ impl Palette {
                 disabled_text: Rgb::hex(0x52525b),
                 error: Rgb::hex(0x8f1409),
                 verified: Rgb::hex(0x00569c),
+                backdrop: Veiled {
+                    color: Rgb::hex(0xffffff),
+                    percent: 100,
+                },
             },
             (Scheme::Dark, true) => Self {
                 panel: Rgb::hex(0x000000),
@@ -175,6 +222,10 @@ impl Palette {
                 disabled_text: Rgb::hex(0x9aa1ab),
                 error: Rgb::hex(0xffb4ab),
                 verified: Rgb::hex(0x7cc4ff),
+                backdrop: Veiled {
+                    color: Rgb::hex(0x000000),
+                    percent: 100,
+                },
             },
         }
     }
@@ -588,6 +639,94 @@ mod tests {
         assert!((127..=128).contains(&half.0) && half.0 == half.1 && half.1 == half.2);
         assert_eq!(over(PINK, 1.0, BLACK), PINK);
         assert_eq!(over(PINK, 0.0, WHITE), WHITE);
+        let half = Veiled {
+            color: WHITE,
+            percent: 50,
+        };
+        assert_eq!(half.over(BLACK), Rgb::hex(0x808080));
+    }
+
+    /// The usual looks, the only ones the material shows under.
+    fn usual() -> [(&'static str, Palette, Rgb); 2] {
+        [
+            ("light", Palette::of(Scheme::Light, false), MATERIAL_LIGHT),
+            ("dark", Palette::of(Scheme::Dark, false), MATERIAL_DARK),
+        ]
+    }
+
+    /// The worst a desktop can be under the material: pure black or pure
+    /// white. The veil keeps what shows through within a few levels of its
+    /// own color, never near a text's, so no desktop between is worse.
+    #[test]
+    fn the_frame_over_the_material_reads_on_any_desktop() {
+        for (name, p, _) in usual() {
+            for (desktop, under) in [("black", BLACK), ("white", WHITE)] {
+                let ground = p.backdrop.over(under);
+                for (what, text) in [
+                    ("text", p.text),
+                    ("secondary text", p.secondary),
+                    ("emphasis", p.emphasis),
+                    ("disabled text", p.disabled_text),
+                ] {
+                    let ratio = contrast(text, ground);
+                    assert!(
+                        ratio >= TEXT,
+                        "{name} over a {desktop} desktop: {what} is {ratio:.2}:1"
+                    );
+                }
+                let ring = contrast(best_of(p.accent, p.focus_inner, ground), ground);
+                assert!(
+                    ring >= MARK,
+                    "{name} over a {desktop} desktop: the focus ring is {ring:.2}:1"
+                );
+                let apart = contrast(p.panel, ground);
+                assert!(
+                    apart >= PANEL_FROM_FRAME,
+                    "{name} over a {desktop} desktop: the panel is {apart:.3}:1 from the frame"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_backdrop_that_asks_for_contrast_is_the_frame_itself() {
+        for scheme in [Scheme::Light, Scheme::Dark] {
+            let p = Palette::of(scheme, true);
+            assert_eq!(
+                p.backdrop,
+                Veiled {
+                    color: p.frame,
+                    percent: 100
+                },
+                "{scheme:?}"
+            );
+        }
+        for (name, p, _) in usual() {
+            assert!(p.backdrop.percent < 100, "{name}: the material shows");
+        }
+    }
+
+    /// The panel's corners are painted opaque, in what the veil looks like
+    /// over the material's own color: a wallpaper may tint the material by
+    /// 24 levels either way, and the corner still does not read as a patch
+    /// on the veil round it.
+    #[test]
+    fn the_corners_match_the_veil_over_any_tint_of_the_material() {
+        let shifted = |Rgb(r, g, b): Rgb, by: i16| {
+            let channel = |c: u8| (i16::from(c) + by).clamp(0, 255) as u8;
+            Rgb(channel(r), channel(g), channel(b))
+        };
+        for (name, p, material) in usual() {
+            let corner = p.backdrop.over(material);
+            for by in [-24, 24] {
+                let around = p.backdrop.over(shifted(material, by));
+                let ratio = contrast(corner, around);
+                assert!(
+                    ratio <= 1.05,
+                    "{name}: the corner is {ratio:.3}:1 from the veil over a tint of {by}"
+                );
+            }
+        }
     }
 
     /// Whichever of two colors stands out more from `on`.

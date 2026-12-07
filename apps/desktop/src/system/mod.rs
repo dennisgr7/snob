@@ -46,6 +46,11 @@ pub struct Settings {
     pub text_scale: f32,
     /// The language the interface is in: a BCP 47 tag.
     pub locale: String,
+    /// The window can be laid on the system's material, and what is
+    /// translucent in it shows the material: Windows 11 from 22H2 (build
+    /// 22621) with GPUI drawing through DirectComposition. Never in a test
+    /// build.
+    pub material: bool,
 }
 
 impl Default for Settings {
@@ -57,6 +62,7 @@ impl Default for Settings {
             reduce_transparency: false,
             text_scale: 1.0,
             locale: "en".to_string(),
+            material: false,
         }
     }
 }

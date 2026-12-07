@@ -51,10 +51,32 @@ whether or not it is enabled.
   `frame::VEIL`, and a screen's heading stays over its list in the panel's color at the
   same (`ui::scroll::Stays`: Settings, a list of people, Automations and an
   automation's page, a profile's tools in the split layout, a reel's comments), the
-  list fading into it. **GPUI has no blur of what is behind**, so this is a veil of
+  list fading into it. **GPUI blurs nothing inside the window**, so this is a veil of
   plain color, and it is opaque where the system asks for more contrast or less
   transparency. A heading that stays is drawn after its list, so a screen reader meets
   it after the list; Tab still reaches it first (the list is a tab group).
+- **On Windows 11 from 22H2 (build 22621) the frame is laid on the system's material**,
+  Mica Alt (`Look::backdrop`, `Settings::material`, `system/windows.rs`). The frame's
+  root is `Palette::backdrop`, a veil of its color (`#e6e6e6` at 90% light, the frame's
+  `#1a1e24` at 92% dark) through which the material shows; the panel stays opaque. The
+  band has no color of its own there: it is the material the sides are, and only what
+  scrolls under it takes its veil, as on an opaque frame. The panel's top corners are
+  painted opaque in what the veil looks like over the material's own color (WinUI's
+  fallback, `MATERIAL_LIGHT`, `MATERIAL_DARK`), since nothing can paint the material
+  itself, and the shadow inside the panel's sides is cut at the panel. **The light veil
+  is not the frame's `#eeeeee`**: over a white desktop no alpha of it sets the panel
+  apart. The tokens' tests hold every text color on the frame, the focus ring and the
+  panel's edge over a black desktop and over a white one, and the corners within 1.05:1
+  of the veil over any tint of the material 24 levels either way. The window is told in
+  the frame's render, from the same look it is drawn with, so the material and the frame
+  never disagree, and every change of the look (the system's settings, a theme chosen)
+  reaches it. On the material GPUI draws text in grayscale, not ClearType. **Opaque**
+  under more contrast, less transparency or the battery saver, below build 22621, with
+  `GPUI_DISABLE_DIRECT_COMPOSITION` (what is translucent would land on black), where the
+  theme chosen is not the system's (the system's tints the material), and in every test
+  build. **Opaque on macOS and Linux**: macOS's vibrancy follows the system's appearance,
+  not the theme chosen, and names no material the app can pick; a Linux desktop blurs
+  behind a window only on some compositors.
 - **What floats over the screen is on glass** (`tokens::Glass`, `ui::parts::glass`): a
   dialog, a menu, the palette, a list of choices and a tip. A neutral fill, white at
   0.86 in the light theme and near black at 0.88 in the dark, the least at which every
@@ -622,6 +644,9 @@ steps as pictures, one of the window when it failed, and the app's log.
   setting's file into its root), so the card is on no picture of Home but the one
   scenario that reads it; `Said::ChosenFolder` answers the next choice of a folder, and
   the harness starts the app without `SNOB_TELEMETRY` and `DO_NOT_TRACK`.
+- **A test build's window is never laid on the material**: `Settings::material` is false
+  in a simulated system and in any test build, so no picture depends on the desktop. The
+  frame's drawing on it runs in process (`tests/app/ui.rs`, a system told it offers it).
 - **On Windows the harness hides the app's windows**, whatever the suite: `--window
   shown` (or `SNOB_HARNESS_WINDOW=shown`) shows them, `demo` is always shown, elsewhere
   the choice changes nothing, and the report says which ran. A test build started with
@@ -636,7 +661,8 @@ steps as pictures, one of the window when it failed, and the app's log.
   (`examples/harness/watch.rs`). A hidden window is never minimized or maximized however
   its buttons are pressed (`System::minimize`, `zoom`), and in either mode a resize
   neither activates the window nor raises it. **What a hidden run cannot see**: a window
-  that never shows, the cost of presenting one (`performance` keeps a baseline per mode),
+  that never shows, the window's material (Mica Alt), the cost of presenting one
+  (`performance` keeps a baseline per mode),
   the system's own activation, minimizing and maximizing, Snap Layouts, and the login
   window of `start-browser`, which no scenario opens. The nightly job runs `quick` shown
   once on Windows.
@@ -660,6 +686,7 @@ steps as pictures, one of the window when it failed, and the app's log.
 | Linux x86-64 (glibc) in Docker under Xvfb with openbox, on Mesa's CPU Vulkan | lints, and the suites of a change but for the pictures: GPUI does not draw the window to a picture there, and the visual suite says so |
 | Windows ARM64, Linux ARM64, Wayland, macOS, GitHub's runners | **not yet**: `desktop.yml` has never run |
 | What Windows is set to (contrast theme, animations, transparency, battery saver, text size, network, session end) | read and followed; a change is tested by sending the window its message, not by changing the machine |
+| Mica Alt behind the frame on Windows 11 | the rule, the build check and the colors' contrast over a black and a white desktop are tested, and the frame on it is drawn in process; the material itself is seen only on a shown window, never pictured |
 | The same on macOS and Linux | **not asked yet**: the app follows only the theme there |
 | Staying in the Dock on macOS, and opening the window again from it | **written, never run** |
 | A screen reader's own reading (Narrator, VoiceOver, Orca), a live region heard | not verified: the tree is checked by role and name, not a reader's speech |

@@ -24,6 +24,15 @@
 //! rectangles only, so a picture or a background at a screen's top would
 //! square it too.
 //!
+//! **On Windows 11 the frame lets the system's material through** (Mica
+//! Alt, `Look::backdrop`): the root is the frame's veil
+//! (`Palette::backdrop`), the panel stays opaque, and the band is clear but
+//! for its veil over what scrolls under it, so at rest it is the same
+//! material as the sides. The corners are painted in what the veil looks
+//! like over the material, since nothing here can paint the material
+//! itself. The window is told in this render, from the same look the frame
+//! is drawn with, so the two never disagree.
+//!
 //! **The brand never leaves the middle**: the status and what is right of
 //! the brand each get half of what the brand leaves. The status sits at the
 //! band's left edge, and is cut short with an ellipsis before it pushes
@@ -34,21 +43,22 @@ use std::rc::Rc;
 use gpui_kit::base::{Button, ObservedElement, TestSupportExt as _};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, BoxShadow, Canvas, Context, CursorStyle, Decorations, Div, Edges, FontWeight,
-    MouseButton, NavigationDirection, PathBuilder, ResizeEdge, Role, Stateful, Window,
-    WindowControlArea, accesskit, canvas, div, point, px,
+    AnyElement, Bounds, BoxShadow, Canvas, Context, CursorStyle, Decorations, Div, Edges,
+    FontWeight, Hsla, MouseButton, NavigationDirection, PathBuilder, ResizeEdge, Role,
+    ScrollHandle, Stateful, Window, WindowControlArea, accesskit, canvas, div, fill, point, px,
+    size,
 };
 
 use super::assets;
 use super::lively::Lively;
-use super::look::{Look, color, color_at, sp};
+use super::look::{Backdrop, Look, color, color_at, sp};
 use super::parts::{self, icon};
 use super::shell::Shell;
 use crate::state::frame as frame_shape;
 use crate::state::status::Status;
 use crate::system::System;
 use crate::theme::fonts::{MONO, SANS};
-use crate::theme::tokens::{Rgb, frame, shape};
+use crate::theme::tokens::{MATERIAL_DARK, MATERIAL_LIGHT, Rgb, Scheme, frame, shape};
 use snob_core::telemetry::How;
 
 /// How wide each of the window's buttons is where the app draws them:
@@ -144,6 +154,12 @@ pub fn render(
     cx: &mut Context<Shell>,
 ) -> impl IntoElement {
     let look = Look::now(cx).clone();
+    let backdrop = look.backdrop();
+    if shell.backdrop != backdrop {
+        tracing::info!(?backdrop, "the window is laid on another backdrop");
+        window.set_background_appearance(backdrop.appearance());
+        shell.backdrop = backdrop;
+    }
     let palette = look.palette;
     let language = look.texts.language();
     let announced = shell.announced.clone();
@@ -152,7 +168,7 @@ pub fn render(
     let [top_left, top_right, bottom_right, bottom_left] = geometry.radii;
     let open = now.openness >= 1.0;
     let itself = shell.scrolls_itself();
-    let band = band(shell, &look, window, cx);
+    let band = band(shell, &geometry, itself, &look, window, cx);
     // Built before the veils that lift are asked for, which are those no
     // dialog of this frame drew, and drawn over them.
     let mut over = super::menu::render(shell, &look, window, cx);
@@ -203,7 +219,7 @@ pub fn render(
         )
         .relative()
         .size_full()
-        .bg(color(palette.frame))
+        .bg(ground(&look))
         .font_family(SANS)
         .text_size(sp(15.))
         .text_color(color(palette.text))
@@ -299,32 +315,65 @@ pub fn render(
         .children(resize_edges(window))
 }
 
+/// What the frame is painted in: its color, or its veil over the material.
+fn ground(look: &Look) -> Hsla {
+    match look.backdrop() {
+        Backdrop::Opaque => color(look.palette.frame),
+        Backdrop::Mica => color_at(look.palette.backdrop.color, look.palette.backdrop.alpha()),
+    }
+}
+
+/// The color of what is outside the panel's round top corners: the frame's,
+/// or, on the material, what its veil looks like over the material's own
+/// color, which no tint of a wallpaper moves far from the veil round it
+/// (the tokens' tests).
+fn corner_color(look: &Look) -> Rgb {
+    match look.backdrop() {
+        Backdrop::Opaque => look.palette.frame,
+        Backdrop::Mica => look.palette.backdrop.over(match look.scheme {
+            Scheme::Light => MATERIAL_LIGHT,
+            Scheme::Dark => MATERIAL_DARK,
+        }),
+    }
+}
+
 /// The shadow inside the panel's left and right sides, over what it shows,
 /// so content dissolves toward the frame. Its box reaches past the panel's
 /// top and bottom, where the band covers it, the window ends or it lies on
-/// the frame's own color, so the shadow is the sides' alone. No room, no press, no accessibility node.
+/// the frame's own color, so the shadow is the sides' alone. On the
+/// material, where the band and the frame let it through, it is cut at the
+/// panel's top and bottom instead. No room, no press, no accessibility node.
 fn sides(geometry: &frame_shape::Geometry, look: &Look) -> Option<Div> {
     if !look.translucent() {
         return None;
     }
     let past = 3.0 * frame::SIDE_SHADOW_BLUR;
-    Some(
-        div()
-            .absolute()
+    let shade = div()
+        .absolute()
+        .left(px(geometry.left))
+        .right(px(geometry.right))
+        .shadow(vec![
+            BoxShadow::new(
+                px(0.),
+                px(0.),
+                color_at(look.palette.frame, frame::SIDE_SHADOW_ALPHA),
+            )
+            .blur_radius(px(frame::SIDE_SHADOW_BLUR))
+            .inset(),
+        ]);
+    Some(match look.backdrop() {
+        Backdrop::Opaque => shade
             .top(px(frame::BAND - past))
-            .bottom(px(geometry.bottom - past))
-            .left(px(geometry.left))
-            .right(px(geometry.right))
-            .shadow(vec![
-                BoxShadow::new(
-                    px(0.),
-                    px(0.),
-                    color_at(look.palette.frame, frame::SIDE_SHADOW_ALPHA),
-                )
-                .blur_radius(px(frame::SIDE_SHADOW_BLUR))
-                .inset(),
-            ]),
-    )
+            .bottom(px(geometry.bottom - past)),
+        Backdrop::Mica => div()
+            .absolute()
+            .top(px(frame::BAND))
+            .bottom(px(geometry.bottom))
+            .left_0()
+            .right_0()
+            .overflow_hidden()
+            .child(shade.top(px(-past)).bottom(px(-past))),
+    })
 }
 
 /// What is outside the panel's round top corners, in the frame's color, over
@@ -332,7 +381,7 @@ fn sides(geometry: &frame_shape::Geometry, look: &Look) -> Option<Div> {
 /// corners go with its scroll and are cut square by what it shows. Takes no
 /// room and no press.
 fn corners(geometry: &frame_shape::Geometry, look: &Look) -> Canvas<()> {
-    let color = look.palette.frame;
+    let color = corner_color(look);
     let (left, right) = (geometry.left, geometry.right);
     let [top_left, top_right, ..] = geometry.radii;
     canvas(
@@ -368,13 +417,53 @@ fn corners(geometry: &frame_shape::Geometry, look: &Look) -> Canvas<()> {
     .inset_0()
 }
 
+/// On the material, the band's veil over what of the panel has scrolled
+/// under it, and nothing over the rest: at rest the band is the material
+/// the sides are, and what goes under it is veiled as it is on an opaque
+/// frame. Read from the scroll as it is painted. No room, no press, no
+/// accessibility node.
+fn veil_under_the_band(
+    scroll: &ScrollHandle,
+    geometry: &frame_shape::Geometry,
+    look: &Look,
+) -> Canvas<()> {
+    let scroll = scroll.clone();
+    let (left, right) = (geometry.left, geometry.right);
+    let veil = color_at(look.palette.frame, frame::VEIL);
+    canvas(
+        |_, _, _| {},
+        move |bounds, (), window, _| {
+            let under = (-scroll.offset().y).clamp(px(0.), px(frame::BAND));
+            let width = bounds.size.width - px(left + right);
+            if under <= px(0.) || width <= px(0.) {
+                return;
+            }
+            window.paint_quad(fill(
+                Bounds::new(
+                    point(
+                        bounds.origin.x + px(left),
+                        bounds.origin.y + px(frame::BAND) - under,
+                    ),
+                    size(width, under),
+                ),
+                veil,
+            ));
+        },
+    )
+    .absolute()
+    .inset_0()
+}
+
 fn band(
     shell: &mut Shell,
+    geometry: &frame_shape::Geometry,
+    itself: bool,
     look: &Look,
     window: &mut Window,
     cx: &mut Context<Shell>,
 ) -> ObservedElement<Stateful<Div>> {
     let palette = look.palette;
+    let on_the_material = look.backdrop() == Backdrop::Mica;
 
     let said_at = super::now::of(cx);
     let status = shell
@@ -482,15 +571,21 @@ fn band(
         .left_0()
         .right_0()
         .h(px(frame::BAND))
-        .bg(color_at(
-            palette.frame,
-            if look.translucent() { frame::VEIL } else { 1.0 },
-        ))
+        .when(!on_the_material, |band| {
+            band.bg(color_at(
+                palette.frame,
+                if look.translucent() { frame::VEIL } else { 1.0 },
+            ))
+        })
         .when(look.settings.more_contrast, |band| {
             band.border_b_1().border_color(color(palette.line))
         })
         .flex()
         .items_center()
+        // A screen that scrolls on its own holds the panel under the band.
+        .when(on_the_material && !itself, |band| {
+            band.child(veil_under_the_band(&shell.scroll, geometry, look))
+        })
         // The light of what goes under the band, under everything in it.
         .children(shell.glow.band())
         // What the window is dragged by: under everything else in the band

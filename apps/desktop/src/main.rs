@@ -118,6 +118,8 @@ fn simulated(args: &[String]) -> anyhow::Result<Option<(Settings, bool)>> {
                 .and_then(|scale| scale.parse().ok())
                 .unwrap_or(1.0),
             locale: value_of(args, "--locale").unwrap_or("en").to_string(),
+            // No picture can see it, so a simulated system never offers it.
+            material: false,
         };
         (settings, hidden)
     }))
@@ -376,6 +378,7 @@ fn main() -> anyhow::Result<()> {
             reduce_transparency = settings.reduce_transparency,
             text_scale = settings.text_scale,
             locale = settings.locale,
+            material = settings.material,
             "the system's settings"
         );
         let backend = EngineBackend::new(

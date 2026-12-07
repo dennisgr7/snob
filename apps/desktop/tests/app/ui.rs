@@ -882,3 +882,82 @@ async fn the_keys_shown_are_the_keys_bound(cx: &mut TestAppContext) {
         bound_as_shown(window, keys::BACK, GoBack);
     });
 }
+
+/// A system that offers its material: the frame is drawn on it, and turns
+/// opaque the moment the system asks for more contrast or less
+/// transparency, and back. No picture can see the material, so this is
+/// where the frame's own drawing on it runs.
+#[gpui_kit::test]
+async fn a_frame_on_the_material_is_drawn_and_turns_opaque_with_contrast(cx: &mut TestAppContext) {
+    use snob_desktop::theme::tokens::frame::BAND;
+    use snob_desktop::ui::look::Backdrop;
+
+    let offered = Settings {
+        material: true,
+        text_scale: 2.0,
+        ..Settings::default()
+    };
+    let app = open_with(
+        cx,
+        Scripted::with(vec![account(42, "me", true)]),
+        offered.clone(),
+    );
+    app.until_screen(cx, |screen| *screen == Screen::Home).await;
+    // Short enough for Home to scroll at twice the text.
+    cx.simulate_window_resize(app.window, size(px(800.), px(240.)));
+    let laid = |app: &App, cx: &mut TestAppContext| {
+        let shell = app.shell.clone();
+        app.in_window(cx, move |window, cx| {
+            for id in ["band", "panel", "title"] {
+                assert!(window.try_find(id).is_some(), "{id} is drawn");
+            }
+            let asked = shell.read(cx).backdrop();
+            assert_eq!(asked, Look::now(cx).backdrop(), "the window is told");
+            asked
+        })
+    };
+    assert_eq!(laid(&app, cx), Backdrop::Mica);
+
+    // What scrolls under the band takes its veil there.
+    app.in_window(cx, |window, cx| {
+        window.scroll(
+            "title",
+            gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(0.), px(-200.))),
+            cx,
+        );
+    });
+    app.in_window(cx, |window, _| {
+        let title = window.find("title").bounds();
+        assert!(title.top() < px(BAND), "the title went under the band");
+    });
+    assert_eq!(laid(&app, cx), Backdrop::Mica);
+
+    for (asks, change) in [
+        (
+            "more contrast",
+            (|settings: &mut Settings| settings.more_contrast = true) as fn(&mut Settings),
+        ),
+        ("less transparency", |settings| {
+            settings.reduce_transparency = true;
+        }),
+    ] {
+        app.system.change(change);
+        cx.run_until_parked();
+        assert_eq!(laid(&app, cx), Backdrop::Opaque, "{asks}");
+        app.system.say(Event::Settings(offered.clone()));
+        cx.run_until_parked();
+        assert_eq!(laid(&app, cx), Backdrop::Mica, "after {asks}");
+    }
+}
+
+/// The same look over a system that does not offer it is the opaque one.
+#[gpui_kit::test]
+async fn a_system_without_the_material_keeps_the_window_opaque(cx: &mut TestAppContext) {
+    use snob_desktop::ui::look::Backdrop;
+
+    let app = open(cx, Scripted::with(Vec::new()));
+    app.until_screen(cx, start()).await;
+    let shell = app.shell.clone();
+    let asked = app.in_window(cx, move |_, cx| shell.read(cx).backdrop());
+    assert_eq!(asked, Backdrop::Opaque);
+}

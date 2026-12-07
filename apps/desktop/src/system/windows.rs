@@ -1,6 +1,7 @@
 //! What Windows says and GPUI does not: a contrast theme, animations turned
 //! off, transparency turned off or the battery saver on, the text size,
-//! whether there is a network, and the session ending.
+//! whether it offers its material for the window, whether there is a
+//! network, and the session ending.
 //!
 //! **A window of its own, never shown, on a thread of its own**: a change
 //! of settings and the end of a session are broadcasts, which a window
@@ -12,6 +13,7 @@ use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::time::Duration;
 
 use snob_engine::platform::system::sync::lock;
+use windows_sys::Wdk::System::SystemServices::RtlGetVersion;
 use windows_sys::Win32::Foundation::{HANDLE, HWND, LPARAM, LRESULT, WPARAM};
 use windows_sys::Win32::NetworkManagement::IpHelper::{
     GetNetworkConnectivityHint, NotifyNetworkConnectivityHintChange,
@@ -25,6 +27,7 @@ use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::System::Power::{GetSystemPowerStatus, SYSTEM_POWER_STATUS};
 use windows_sys::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RegGetValueW};
 use windows_sys::Win32::System::Shutdown::{ShutdownBlockReasonCreate, ShutdownBlockReasonDestroy};
+use windows_sys::Win32::System::SystemInformation::OSVERSIONINFOW;
 use windows_sys::Win32::UI::Accessibility::{HCF_HIGHCONTRASTON, HIGHCONTRASTW};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DispatchMessageW, GWLP_USERDATA, GetMessageW,
@@ -112,9 +115,43 @@ fn saving_battery() -> bool {
     read != 0 && power.SystemStatusFlag == 1
 }
 
+/// The first build that has `DWMWA_SYSTEMBACKDROP_TYPE` (Windows 11 22H2):
+/// below it GPUI asks for the material, and nothing happens and nothing
+/// says so (gpui-pre-windows, `dwm_set_window_composition_attribute`).
+const MATERIAL_BUILD: u32 = 22_621;
+
+/// Whether a window can show the material on `build`: only where GPUI draws
+/// through DirectComposition, without which what is translucent lands on
+/// black.
+fn material_on(build: u32, composition_off: bool) -> bool {
+    build >= MATERIAL_BUILD && !composition_off
+}
+
+/// Whether Windows offers its material for the window. Never to a test
+/// build, whose pictures cannot see it.
+fn material() -> bool {
+    if cfg!(feature = "testing") {
+        return false;
+    }
+    static OFFERED: OnceLock<bool> = OnceLock::new();
+    *OFFERED.get_or_init(|| {
+        let mut version = OSVERSIONINFOW {
+            dwOSVersionInfoSize: size_of::<OSVERSIONINFOW>() as u32,
+            ..OSVERSIONINFOW::default()
+        };
+        // SAFETY: the structure says its own size and is the call's to fill.
+        let status = unsafe { RtlGetVersion(&raw mut version) };
+        // What GPUI reads to turn DirectComposition off (its platform.rs).
+        let composition_off = std::env::var("GPUI_DISABLE_DIRECT_COMPOSITION")
+            .is_ok_and(|value| value == "true" || value == "1");
+        status == 0 && material_on(version.dwBuildNumber, composition_off)
+    })
+}
+
 /// What Windows is set to, laid over `settings`: the theme and the language
 /// are GPUI's and the system's own to say.
 fn read_into(settings: &mut Settings) {
+    settings.material = material();
     settings.more_contrast = more_contrast();
     settings.reduce_motion = reduce_motion();
     settings.reduce_transparency = saving_battery()
@@ -472,6 +509,15 @@ mod tests {
             "{}",
             settings.text_scale
         );
+    }
+
+    #[test]
+    fn the_material_is_offered_from_22h2_with_composition_on() {
+        assert!(!material_on(22_000, false), "Windows 11 21H2");
+        assert!(!material_on(19_045, false), "Windows 10");
+        assert!(material_on(22_621, false));
+        assert!(material_on(26_100, false));
+        assert!(!material_on(26_100, true), "DirectComposition off");
     }
 
     #[test]
