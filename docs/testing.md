@@ -140,7 +140,15 @@ SNOB_TEST_REQUIRE_FFMPEG=1 dbus-run-session -- bash -c '
   `mutants` (`cargo mutants --test-tool=nextest -p snob-core -p snob-ig`, report-only, so
   surviving equivalents do not fail CI); and `coverage` (`cargo llvm-cov nextest
   --workspace --all-features --locked` on Windows, which exports LCOV).
-- **`desktop.yml`** runs the app's lines (docs/app.md, "Its tests").
+- **`desktop.yml`** runs the app's lines (docs/app.md, "Its tests"). On pushes, pull
+  requests and default `workflow_dispatch` (`quick`), `harness` splits the five quick
+  suites across parallel jobs (`visual`, `behavior accessibility`, and `logic privacy`
+  with fmt and clippy on Windows and macOS; `visual logic` with fmt and clippy, and
+  `behavior accessibility privacy` on Linux) and uploads each group as
+  `harness-<os>-<group>`. Nightly schedules (`performance endurance`, plus `--window
+  shown` on Windows, with `performance-history.jsonl` in `harness-<os>`) and custom
+  `workflow_dispatch` suite runs use `harness-single` (one job per OS). Job `desktop`
+  (`Desktop`) summarizes both as one stable check name.
 - **The Rust cache** (`Swatinem/rust-cache`) is saved by pushes to `main`, `dev` and
   `feat/desktop-app` in `ci.yml`, and to `dev` and `feat/desktop-app` in `desktop.yml`
   (the `SAVE_RUST_CACHE` of each): a run restores what its own ref, its pull request's

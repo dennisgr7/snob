@@ -6,9 +6,12 @@ name: Desktop
 #
 # Actions are pinned to a commit, as in ci.yml.
 #
-# One job, so the nightly timer starts nothing it should not: a push or a
-# pull request runs the suites a change is judged by (`quick`), the timer the
-# two that take long and compare with a baseline.
+# Pushes, pull requests and the default `workflow_dispatch` (`quick`) split
+# the five quick suites across parallel jobs (`harness`): in one job they are
+# the longest wait of a pull request, 42 minutes on Windows (measured). The
+# nightly schedule (`performance endurance`, plus `--window shown` on Windows)
+# and a `workflow_dispatch` that names its suites run in `harness-single`, one
+# job per system. `desktop` is one stable check name over both.
 on:
   push:
     branches: [main, dev, feat/desktop-app]
@@ -60,17 +63,73 @@ permissions:
 
 jobs:
   harness:
-    name: Harness on ${{ matrix.os }}
+    name: Harness on ${{ matrix.os }} (${{ matrix.group }})
+    if: github.event_name == 'push' || github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && (inputs.suites == '' || inputs.suites == 'quick'))
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
-        os:
-          - ubuntu-latest
-          - ubuntu-24.04-arm
-          - windows-latest
-          - windows-11-arm
-          - macos-latest
+        include:
+          # Critical-path OSes first so GitHub schedules the longest jobs
+          # before the concurrency cap. Three groups per OS: `visual` alone
+          # (785 s on Windows), `behavior accessibility` (686 s), and
+          # `logic privacy` (290 s, which also carries fmt, clippy and the one
+          # cache save per OS).
+          - os: windows-latest
+            group: visual
+            suites: visual
+            lints: false
+          - os: windows-latest
+            group: behavior-accessibility
+            suites: behavior accessibility
+            lints: false
+          - os: windows-latest
+            group: logic-privacy
+            suites: logic privacy
+            lints: true
+          - os: windows-11-arm
+            group: visual
+            suites: visual
+            lints: false
+          - os: windows-11-arm
+            group: behavior-accessibility
+            suites: behavior accessibility
+            lints: false
+          - os: windows-11-arm
+            group: logic-privacy
+            suites: logic privacy
+            lints: true
+          - os: macos-latest
+            group: visual
+            suites: visual
+            lints: false
+          - os: macos-latest
+            group: behavior-accessibility
+            suites: behavior accessibility
+            lints: false
+          - os: macos-latest
+            group: logic-privacy
+            suites: logic privacy
+            lints: true
+          # Linux is off the critical path; two balanced groups (716 s vs 716 s
+          # on ubuntu-latest) keep total PR concurrency closer to GitHub Free's
+          # 20-job cap without pushing Linux onto the critical path.
+          - os: ubuntu-latest
+            group: visual-logic
+            suites: visual logic
+            lints: true
+          - os: ubuntu-latest
+            group: behavior-accessibility-privacy
+            suites: behavior accessibility privacy
+            lints: false
+          - os: ubuntu-24.04-arm
+            group: visual-logic
+            suites: visual logic
+            lints: true
+          - os: ubuntu-24.04-arm
+            group: behavior-accessibility-privacy
+            suites: behavior accessibility privacy
+            lints: false
     defaults:
       run:
         working-directory: apps/desktop
@@ -86,6 +145,8 @@ jobs:
       # Both workspaces: `examples/harness/suites.rs` builds `snob-cli
       # --all-features` at the root to put beside the app, which compiled 274
       # third-party crates cold (~3 min on Windows) on every run without `.`.
+      # Only the `lints` job per OS saves so parallel groups do not race on
+      # the same key; it builds clippy, tests, the app and `snob-cli`.
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           shared-key: desktop
@@ -93,7 +154,7 @@ jobs:
             .
             apps/desktop
           cache-targets: ${{ runner.os != 'Linux' }}
-          save-if: ${{ env.SAVE_RUST_CACHE }}
+          save-if: ${{ env.SAVE_RUST_CACHE == 'true' && matrix.lints }}
       # What GPUI and cpal link on Linux, and a display and a GPU that exist
       # nowhere: the packages of tools/ci/desktop.Dockerfile.
       - name: What GPUI and cpal need on Linux
@@ -114,14 +175,103 @@ jobs:
             if command -v "$browser" >/dev/null; then exit 0; fi
           done
           sudo apt-get install -y chromium-browser
-      - run: cargo fmt --check
-      - run: cargo clippy --all-targets --features testing --locked -- -D warnings
-      - run: cargo clippy --all-targets --locked -- -D warnings
+      - name: Format check
+        if: matrix.lints
+        run: cargo fmt --check
+      - name: Clippy with testing feature
+        if: matrix.lints
+        run: cargo clippy --all-targets --features testing --locked -- -D warnings
+      - name: Clippy as it ships
+        if: matrix.lints
+        run: cargo clippy --all-targets --locked -- -D warnings
       - name: The harness
         env:
-          SUITES: ${{ github.event_name == 'schedule' && 'performance endurance' || inputs.suites || 'quick' }}
+          SUITES: ${{ matrix.suites }}
         run: |
-          run=(cargo run --quiet --locked --features testing --example harness -- $SUITES)
+          read -ra suites <<<"$SUITES"
+          run=(cargo run --quiet --locked --features testing --example harness -- "${suites[@]}")
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            # A window manager focuses each window as it opens: the app plays
+            # a reel only while its window is looked at.
+            xvfb-run -a bash ../../tools/ci/with-a-window-manager.sh "${run[@]}"
+          else
+            "${run[@]}"
+          fi
+      # The report, its pictures and the log of whatever failed. Every picture
+      # for a system lives in its `visual` (or `visual-logic`) artifact, so
+      # approving shots still takes one archive per OS.
+      - name: Keep the report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: harness-${{ matrix.os }}-${{ matrix.group }}
+          path: |
+            apps/desktop/target/harness/report.html
+            apps/desktop/target/harness/shots
+            apps/desktop/target/harness/failures
+          if-no-files-found: ignore
+
+  harness-single:
+    name: Harness on ${{ matrix.os }}
+    if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.suites != '' && inputs.suites != 'quick')
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os:
+          - windows-latest
+          - windows-11-arm
+          - macos-latest
+          - ubuntu-latest
+          - ubuntu-24.04-arm
+    defaults:
+      run:
+        working-directory: apps/desktop
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
+        with:
+          toolchain: stable
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          shared-key: desktop
+          workspaces: |
+            .
+            apps/desktop
+          cache-targets: ${{ runner.os != 'Linux' }}
+          save-if: false
+      - name: What GPUI and cpal need on Linux
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev \
+            libxcb1-dev libx11-xcb-dev libfontconfig1-dev libfreetype6-dev \
+            libasound2-dev libvulkan1 mesa-vulkan-drivers xvfb xauth \
+            openbox x11-utils
+      - name: A browser, where the image has none
+        if: runner.os == 'Linux'
+        run: |
+          for browser in google-chrome chromium chromium-browser; do
+            if command -v "$browser" >/dev/null; then exit 0; fi
+          done
+          sudo apt-get install -y chromium-browser
+      - name: Format check
+        run: cargo fmt --check
+      - name: Clippy with testing feature
+        run: cargo clippy --all-targets --features testing --locked -- -D warnings
+      - name: Clippy as it ships
+        run: cargo clippy --all-targets --locked -- -D warnings
+      - name: The harness
+        env:
+          SUITES: ${{ github.event_name == 'schedule' && 'performance endurance' || inputs.suites }}
+        run: |
+          read -ra suites <<<"$SUITES"
+          run=(cargo run --quiet --locked --features testing --example harness -- "${suites[@]}")
           if [[ "$RUNNER_OS" == Linux ]]; then
             # A window manager focuses each window as it opens: the app plays
             # a reel only while its window is looked at.
@@ -134,8 +284,8 @@ jobs:
       - name: The harness with the window shown
         if: (success() || failure()) && runner.os == 'Windows' && github.event_name == 'schedule'
         run: cargo run --quiet --locked --features testing --example harness -- quick --window shown --out target/harness-shown
-      # The report, its pictures and the log of whatever failed. The pictures
-      # of this system are approved from here: nobody has a machine of each.
+      # The report, its pictures, the nightly performance history and the log of
+      # whatever failed.
       - name: Keep the report
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -143,8 +293,36 @@ jobs:
           name: harness-${{ matrix.os }}
           path: |
             apps/desktop/target/harness/report.html
+            apps/desktop/target/harness/performance-history.jsonl
             apps/desktop/target/harness/shots
             apps/desktop/target/harness/failures
             apps/desktop/target/harness-shown/report.html
             apps/desktop/target/harness-shown/failures
           if-no-files-found: ignore
+
+  # One stable check name over both matrix jobs so branch protection can name
+  # `Desktop` regardless of how the suites are split across runners.
+  desktop:
+    name: Desktop
+    needs: [harness, harness-single]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check harness results
+        env:
+          HARNESS_RESULT: ${{ needs.harness.result }}
+          SINGLE_RESULT: ${{ needs.harness-single.result }}
+        run: |
+          if [ "$HARNESS_RESULT" = "skipped" ] && [ "$SINGLE_RESULT" = "skipped" ]; then
+            echo "no harness job ran" >&2
+            exit 1
+          fi
+          for result in "$HARNESS_RESULT" "$SINGLE_RESULT"; do
+            case "$result" in
+              success|skipped) ;;
+              *)
+                echo "desktop harness did not pass (harness=$HARNESS_RESULT, single=$SINGLE_RESULT)" >&2
+                exit 1
+                ;;
+            esac
+          done
