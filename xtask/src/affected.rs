@@ -28,6 +28,11 @@ pub const GUARDS_FILTER: &str = "package(snob-core) & kind(test)";
 /// cases against `api::entries()`.
 const AGENTS_MD_TEST: &str = "package(snob-engine) & test(agents_md_lists_every_use_case_there_is)";
 
+/// The one test that reads `README.md`: the monitor's payload it publishes
+/// against the body that goes out.
+const README_TEST: &str =
+    "package(snob-engine) & test(the_readme_publishes_the_body_that_goes_out)";
+
 /// snob-core's tests, the guards among them: what a change to its
 /// integration tests alone reaches.
 const CORE_FILTER: &str = "package(snob-core)";
@@ -549,12 +554,10 @@ fn plan_for(paths: &[&str], workspace: &Workspace) -> Plan {
         {
             return Plan::all();
         }
-        // A test in snob-cli reads the README (the monitor's payload it
+        // One test in snob-engine reads the README (the monitor's payload it
         // publishes).
-        if path == "README.md"
-            && let Some(cli) = packages.get("crates/snob-cli")
-        {
-            affected.insert(cli.as_str());
+        if path == "README.md" {
+            alone.push((README_TEST, "snob-engine"));
             continue;
         }
         // AGENTS.md lists the use cases, held to `api::entries()` by one test.
@@ -951,7 +954,10 @@ mod tests {
         let ws = sample_workspace();
         assert_eq!(
             filter_for(&["README.md"], &ws).as_deref(),
-            Some("rdeps(snob-cli) | (package(snob-core) & kind(test))")
+            Some(
+                "(package(snob-engine) & test(the_readme_publishes_the_body_that_goes_out)) \
+                 | (package(snob-core) & kind(test))"
+            )
         );
     }
 
