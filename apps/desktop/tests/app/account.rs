@@ -1703,14 +1703,14 @@ async fn the_palette_lists_what_the_screen_can_do_and_finds_it_by_typing(cx: &mu
     );
     // And a description is found by the start of its words.
     app.press(cx, "escape");
-    app.press(cx, "ctrl-k");
+    app.press(cx, snob_desktop::ui::keys::PALETTE.binding);
     app.in_window(cx, |window, cx| window.input("file manager", cx));
     assert_eq!(
         listed(&app, cx),
         (vec!["Open the logs folder".to_string()], Some(0))
     );
     app.press(cx, "escape");
-    app.press(cx, "ctrl-k");
+    app.press(cx, snob_desktop::ui::keys::PALETTE.binding);
 
     // What is typed goes to its field without a click, and narrows the list.
     app.in_window(cx, |window, cx| window.input("LOGS open", cx));
@@ -1777,7 +1777,7 @@ async fn the_palette_keeps_the_chosen_row_in_sight(cx: &mut TestAppContext) {
     let app = at_home(cx, two_accounts()).await;
     cx.simulate_window_resize(app.window, size(px(800.), px(600.)));
     cx.run_until_parked();
-    app.press(cx, "ctrl-k");
+    app.press(cx, snob_desktop::ui::keys::PALETTE.binding);
     let in_sight = |app: &App, cx: &mut TestAppContext, row: usize| {
         app.in_window(cx, |window, _| {
             let list = window.find("palette-commands").bounds();
