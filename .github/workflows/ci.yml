@@ -177,7 +177,7 @@ jobs:
           git diff --exit-code -- Formula bucket packaging/winget
 
   test:
-    name: Test on ${{ matrix.os }}
+    name: Test on ${{ matrix.os }} (${{ matrix.pass }})
     needs: changes
     if: needs.changes.outputs.rust == 'true'
     runs-on: ${{ matrix.os }}
@@ -195,12 +195,22 @@ jobs:
         # schannel rather than rustls, and `--strict-roots` refused rather
         # than honored (crates/snob-ig/Cargo.toml has why). The build job
         # below only runs its `--version`, which tests nothing on that path.
+        #
+        # Critical-path OSes and the longer `seam` pass first so GitHub
+        # schedules them ahead of shorter Linux jobs.
         os:
-          - ubuntu-latest
-          - ubuntu-24.04-arm
           - windows-latest
           - windows-11-arm
           - macos-latest
+          - ubuntu-latest
+          - ubuntu-24.04-arm
+        # The two passes in parallel rather than serially: `ship` (default
+        # features, no `testing` seam, plus platform clippy on Windows and
+        # macOS) and `seam` (`--all-features`, which adds the binary-level
+        # tests and saves the shared cache per OS).
+        pass:
+          - seam
+          - ship
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -212,7 +222,7 @@ jobs:
         with:
           shared-key: ci-test
           cache-targets: ${{ runner.os != 'Linux' }}
-          save-if: ${{ env.SAVE_RUST_CACHE }}
+          save-if: ${{ env.SAVE_RUST_CACHE == 'true' && matrix.pass == 'seam' }}
       - uses: taiki-e/install-action@1919c4a95903d2c33e4a221102edca87309fc14b # v2.89.0
         with:
           tool: cargo-nextest@0.9.150
@@ -243,9 +253,10 @@ jobs:
       # The lint job runs on Linux, which never compiles the `cfg(windows)`
       # code -- the owner's pipe and who may reach it, the browser's handles
       # and its job -- nor what only macOS builds. The tests do, but a warning
-      # there fails nothing.
+      # there fails nothing. Run once per OS on the shorter `ship` pass so it
+      # stays off the `seam` critical path.
       - name: Lints on this platform
-        if: runner.os != 'Linux'
+        if: runner.os != 'Linux' && matrix.pass == 'ship'
         run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
       # The tests that drive a real browser skip where none will start, which
       # on Linux is every runner. Here one must: a runner image that loses
@@ -256,12 +267,12 @@ jobs:
       # `--all-features`, which builds the seam in and adds the binary-level
       # tests. A test can pass only because the seam is there.
       - name: Test as it ships
-        if: runner.os != 'Linux'
+        if: runner.os != 'Linux' && matrix.pass == 'ship'
         env:
           SNOB_TEST_REQUIRE_BROWSER: 1
         run: cargo nextest run --profile ci --workspace --locked
       - name: Test with the testing seam
-        if: runner.os != 'Linux'
+        if: runner.os != 'Linux' && matrix.pass == 'seam'
         env:
           SNOB_TEST_REQUIRE_BROWSER: 1
         run: cargo nextest run --profile ci --workspace --all-features --locked
@@ -278,6 +289,7 @@ jobs:
         if: runner.os == 'Linux'
         env:
           SNOB_TEST_REQUIRE_FFMPEG: 1
+          PASS: ${{ matrix.pass }}
         run: |
           sudo apt-get install -y musl-tools
           target="$(uname -m)-unknown-linux-musl"
@@ -285,9 +297,14 @@ jobs:
           dbus-run-session -- bash -c '
             set -euo pipefail
             echo "" | gnome-keyring-daemon --unlock --components=secrets
-            cargo nextest run --profile ci --workspace --locked --target '"$target"'
-            cargo nextest run --profile ci --workspace --all-features --locked --target '"$target"'
-          '
+            target="$1"
+            pass="$2"
+            if [ "$pass" = "seam" ]; then
+              cargo nextest run --profile ci --workspace --all-features --locked --target "$target"
+            else
+              cargo nextest run --profile ci --workspace --locked --target "$target"
+            fi
+          ' _ "$target" "$PASS"
 
   build:
     name: Build ${{ matrix.target }}

@@ -114,9 +114,11 @@ SNOB_TEST_REQUIRE_FFMPEG=1 dbus-run-session -- bash -c '
   the code cites one and a test reads the other.
 - **The render check is skipped while the version is unreleased**; never hand-edit
   `Formula/`, `bucket/` or `packaging/winget/`.
-- **Of each pair of nextest lines**, the first runs snob as it ships and the second adds
-  the `testing` seam and the binary-level tests. They need `cargo-nextest` (`cargo
-  install --locked cargo-nextest@0.9.150`, the version CI pins).
+- **Of each pair of nextest lines**, the first (`ship`) runs snob as it ships (and on
+  Windows and macOS also runs that platform's `clippy`), and the second (`seam`) adds
+  the `testing` seam and the binary-level tests; `ci.yml` runs the two in parallel jobs
+  per OS. They need `cargo-nextest` (`cargo install --locked cargo-nextest@0.9.150`, the
+  version CI pins).
 - **Job `build`** (pushes only): `cargo build --release --locked --target <triple> -p
   snob-cli` for the five targets, `--version`, a static check of the musl binaries, and
   the `.deb` with `cargo-deb@3.8.0`.
