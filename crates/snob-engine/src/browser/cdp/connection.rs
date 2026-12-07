@@ -12,6 +12,14 @@
 //! - A crashed tab fails the calls waiting on it at once.
 //! - A message past the ceiling fails the one call it answered.
 //!
+//! **An observer hears each event before the next message is read**
+//! ([`Connection::observe`]), where a subscriber hears it whenever its task
+//! runs: what the guard's verdict on a paused request depends on, a push-back
+//! the listener has heard, is then decided in the order the browser said
+//! each. Measured on Chrome 158 on Windows, December 2026: snob's own
+//! request was paused a tenth of a millisecond after the app's 429 was read,
+//! and went on before the listener's task had heard it.
+//!
 //! **The dispatcher never waits for a reply of its own** — it would be waiting
 //! on itself — so what it sends in answer is written and not awaited, and a
 //! failure among those is logged when its reply comes.
@@ -118,6 +126,9 @@ impl Paused {
 /// event's `params`.
 pub type PauseRule = Arc<dyn Fn(&Value) -> Paused + Send + Sync>;
 
+/// Hears an event on the dispatcher, before the next message is read.
+pub type Observer = Arc<dyn Fn(&Event) + Send + Sync>;
+
 /// An open connection to a browser.
 #[derive(Clone)]
 pub struct Connection {
@@ -138,6 +149,7 @@ struct State {
     /// Sessions the browser has said are gone.
     gone: HashSet<String>,
     subscribers: Vec<Subscriber>,
+    observers: Vec<Observing>,
     on_attach: Option<OnAttach>,
     /// What a paused request is judged by; with none, every one is failed.
     pause_rule: Option<PauseRule>,
@@ -225,6 +237,13 @@ struct Subscriber {
     sender: mpsc::Sender<Event>,
 }
 
+/// An observer of one session's events and of the browser's own, for as long
+/// as the session lasts.
+struct Observing {
+    session: String,
+    observer: Observer,
+}
+
 /// What the dispatcher reads out of a message.
 #[derive(serde::Deserialize)]
 struct Incoming {
@@ -301,6 +320,19 @@ impl Connection {
             });
         }
         receiver
+    }
+
+    /// Every event on `session`, and every one of the browser's own, handed to
+    /// `observer` as the dispatcher reads it, before it reads the next
+    /// message; until `session` goes.
+    pub fn observe(&self, session: &str, observer: Observer) {
+        let mut state = self.shared.lock();
+        if state.closed.is_none() && !state.gone.contains(session) {
+            state.observers.push(Observing {
+                session: session.to_string(),
+                observer,
+            });
+        }
     }
 
     /// A connection to no browser at all, whose every call fails at once:
@@ -452,16 +484,21 @@ impl Shared {
         let Some(method) = message.method else {
             return;
         };
-        match method.as_str() {
-            "Target.attachedToTarget" => self.attached(&message.params),
+        let event = Event {
+            session: message.session,
+            method,
+            params: message.params,
+        };
+        match event.method.as_str() {
+            "Target.attachedToTarget" => self.attached(&event.params),
             "Target.detachedFromTarget" => {
-                if let Some(gone) = message.params.get("sessionId").and_then(Value::as_str) {
+                if let Some(gone) = event.params.get("sessionId").and_then(Value::as_str) {
                     self.detached(gone);
                     self.gone(gone);
                 }
             }
             "Inspector.targetCrashed" => {
-                if let Some(crashed) = &message.session {
+                if let Some(crashed) = &event.session {
                     tracing::debug!("a tab crashed");
                     crate::telemetry::record(snob_core::telemetry::Event::Browser {
                         what: snob_core::telemetry::BrowserEvent::TabLost,
@@ -472,12 +509,11 @@ impl Shared {
                     self.gone(crashed);
                 }
             }
-            "Fetch.requestPaused" => {
-                self.answer_paused(message.session.as_deref(), &message.params)
-            }
+            "Fetch.requestPaused" => self.answer_paused(event.session.as_deref(), &event.params),
             _ => {}
         }
-        self.offer(message.session, method, message.params);
+        self.observed(&event);
+        self.offer(event);
     }
 
     fn answered(&self, id: u64, result: Option<Value>, error: Option<Value>) {
@@ -523,6 +559,7 @@ impl Shared {
             state
                 .subscribers
                 .retain(|s| s.session.as_deref() != Some(session));
+            state.observers.retain(|o| o.session != session);
             let ids: Vec<u64> = state
                 .pending
                 .iter()
@@ -705,17 +742,27 @@ impl Shared {
         );
     }
 
+    /// Hands an event to every observer of its session, the lock let go of
+    /// first: an observer may send a command.
+    fn observed(&self, event: &Event) {
+        let observers: Vec<Observer> = self
+            .lock()
+            .observers
+            .iter()
+            .filter(|o| event.session.as_deref().is_none_or(|s| s == o.session))
+            .map(|o| Arc::clone(&o.observer))
+            .collect();
+        for observer in observers {
+            observer(event);
+        }
+    }
+
     /// Hands an event to whoever subscribed to its session, without waiting.
-    fn offer(&self, session: Option<String>, method: String, params: Value) {
+    fn offer(&self, event: Event) {
         let mut state = self.lock();
-        if !state.subscribers.iter().any(|s| s.session == session) {
+        if !state.subscribers.iter().any(|s| s.session == event.session) {
             return;
         }
-        let event = Event {
-            session,
-            method,
-            params,
-        };
         state.subscribers.retain(|s| {
             if s.session != event.session {
                 return true;
@@ -738,6 +785,7 @@ impl Shared {
             let mut state = self.lock();
             state.closed.get_or_insert_with(|| reason.to_string());
             state.subscribers.clear();
+            state.observers.clear();
             state.pending.drain().map(|(_, pending)| pending).collect()
         };
         for pending in failed {
@@ -1246,6 +1294,83 @@ mod tests {
         assert_eq!(refused["params"]["requestId"], "interception-9");
         assert_eq!(refused["params"]["errorReason"], "BlockedByClient");
         assert!(browser.quiet().await, "one answer per pause");
+    }
+
+    /// An observer hears an event before the next message is read: a
+    /// request paused right after an answer the observer heard is judged
+    /// knowing of it, however soon the two came.
+    #[tokio::test]
+    async fn a_pause_after_an_event_is_judged_once_the_observer_heard_it() {
+        let (connection, mut browser) = connected();
+        let refused = Arc::new(Mutex::new(false));
+        let heard = Arc::clone(&refused);
+        connection.observe(
+            "T",
+            Arc::new(move |event: &Event| {
+                if event.params["response"]["status"] == 429 {
+                    *heard.lock().unwrap() = true;
+                }
+            }),
+        );
+        let judged = Arc::clone(&refused);
+        connection.set_pause_rule(Arc::new(move |_: &Value| {
+            if *judged.lock().unwrap() {
+                Paused::Fail("after a 429".to_string())
+            } else {
+                Paused::Continue
+            }
+        }));
+        browser
+            .say(json!({
+                "method": "Network.responseReceived",
+                "sessionId": "T",
+                "params": { "requestId": "1", "response": { "status": 429 } },
+            }))
+            .await;
+        browser
+            .say(json!({
+                "method": "Fetch.requestPaused",
+                "sessionId": "T",
+                "params": { "requestId": "interception-10", "request": { "method": "GET" } },
+            }))
+            .await;
+        assert_eq!(browser.sent().await["method"], "Fetch.failRequest");
+    }
+
+    /// An observer hears its session's events and the browser's own, not
+    /// another session's, and nothing once its session has gone.
+    #[tokio::test]
+    async fn an_observer_hears_its_session_and_the_browser_until_the_session_goes() {
+        let (connection, mut browser) = connected();
+        let heard = Arc::new(Mutex::new(Vec::new()));
+        let told = Arc::clone(&heard);
+        connection.observe(
+            "T",
+            Arc::new(move |event: &Event| {
+                told.lock().unwrap().push(event.params["n"].as_u64());
+            }),
+        );
+        for (n, session) in [(1, Some("T")), (2, None), (3, Some("U"))] {
+            let mut message = json!({ "method": "Network.dataReceived", "params": { "n": n } });
+            if let Some(session) = session {
+                message["sessionId"] = json!(session);
+            }
+            browser.say(message).await;
+        }
+        browser
+            .say(json!({ "method": "Target.detachedFromTarget", "params": { "sessionId": "T" } }))
+            .await;
+        browser
+            .say(
+                json!({ "method": "Network.dataReceived", "sessionId": "T", "params": { "n": 4 } }),
+            )
+            .await;
+        // The dispatcher has read everything said before this answer.
+        let call = spawn_call(&connection, None, "Browser.getVersion");
+        let id = browser.sent().await["id"].clone();
+        browser.say(json!({ "id": id, "result": {} })).await;
+        call.await.unwrap().unwrap();
+        assert_eq!(*heard.lock().unwrap(), [Some(1), Some(2)]);
     }
 
     /// Events reach the subscribers of their own session, and a subscriber

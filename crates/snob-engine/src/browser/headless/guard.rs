@@ -8,6 +8,9 @@
 //!   carries a call only snob's armed POST may send (`held_in_a_get`); a
 //!   POST only when the allowlist lets it (`refused_app`); a request whose
 //!   address cannot be read fails whatever its method.
+//! - **Nothing goes on once the browser has heard a push-back**
+//!   ([`judge_heard`]), snob's own request included: a fetch it began before
+//!   the push-back was heard is paused by the browser after it.
 //! - **snob's own write goes on only as the request it armed** ([`Armed`]):
 //!   the first paused POST matching its address and form exactly, sent from
 //!   the frame it was armed on, spends it, and any other write fails. The
@@ -294,6 +297,23 @@ fn same_address(asked: &str, paused: &str) -> bool {
         (Ok(asked), Ok(paused)) => asked == paused,
         _ => asked == paused,
     }
+}
+
+/// Why every request is refused once the browser has heard a push-back.
+const AFTER_A_PUSH_BACK: &str = "a request after Instagram pushed back";
+
+/// [`judge`], unless the browser has heard a push-back (`pushed_back`): then
+/// nothing goes on.
+pub(super) fn judge_heard(
+    pushed_back: bool,
+    params: &Value,
+    found: &Rediscovered,
+    armed: &Armed,
+) -> Paused {
+    if pushed_back {
+        return Paused::Fail(AFTER_A_PUSH_BACK.to_string());
+    }
+    judge(params, found, armed)
 }
 
 /// What becomes of one paused request, from the `Fetch.requestPaused`

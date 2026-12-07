@@ -511,11 +511,12 @@ with what the app shows instead:
 - **"Start with the system"** (`system::autostart`): the `Run` value of the person's
   own hive on Windows, read with its `StartupApproved` mark (an entry the person turned
   off in Task Manager reads as off, and is never turned back on behind them), a launch
-  agent in `~/Library/LaunchAgents` on macOS (`SMAppService` needs a bundle the app does
-  not have yet), an XDG autostart entry on Linux. Each starts the app with
+  agent in `~/Library/LaunchAgents` on macOS (`SMAppService` needs a bundle: Snob.app is
+  one, and the app does not use it yet), an XDG autostart entry on Linux. Each starts the app with
   `--background`: the icon, no window. Whether it is on is read from the system every
   time; an entry naming another copy of the app is written again at the start. A test
-  build writes none (`Autostart::simulated`).
+  build writes none (`Autostart::simulated`). The Windows installer's uninstaller
+  removes the entry when it names that install's app (docs/release.md).
 - **The icon is a white "s." on a `#be185d` squircle** (`assets/app/`, drawn by
   `generate.py` from the Plex outlines; docs/icons.md says what each system does
   with it). The same path as before: `build.rs` embeds `snob.ico` in the Windows
@@ -709,9 +710,11 @@ steps as pictures, one of the window when it failed, and the app's log.
 | Windows 11 Snap Layouts over the caption buttons the app draws | yes, when the drag area is a sibling of the buttons |
 | The list of several browsers under the field | drawn and audited from a test build told to list three; never seen with several installed |
 | The app's own update | the command line replaces it with itself (the desktop edition, docs/engine.md, "Updates"), tested in `crates/snob-cli/tests/sandbox.rs` on Unix only; the app's own update screens still ask a backend that answers none, tested on the scripted backend |
-| System notifications | shown through GPUI; on macOS only from inside a bundle |
+| System notifications | shown through GPUI; on macOS only from inside a bundle, which Snob.app is, never tried |
+| Snob.app | built, signed ad hoc and checked by `codesign` in `release.yml`; never opened on a Mac, so neither Gatekeeper's first open nor the app inside it has been seen |
+| The Windows installer | built, installed, upgraded over a running copy and uninstalled by `release.yml` on both Windows runners; never run on a person's machine |
 | `cargo deny` for this workspace | `supply-chain.yml`, with `apps/desktop/deny.toml` (docs/testing.md) |
-| Packaging, signing, an installer | none |
+| Signing with a certificate | none |
 
 ## At rest
 
