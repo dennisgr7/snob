@@ -67,6 +67,54 @@ fn a_query_of_the_registrys_goes_on() {
     );
 }
 
+/// Once the browser has heard a push-back nothing goes on: not a read of
+/// snob's, not a GET, not the write armed; until then each goes on.
+#[test]
+fn nothing_goes_on_once_a_push_back_was_heard() {
+    let hover = Operation::HoverCard;
+    let follow = Operation::Follow;
+    let url = format!("{SITE}{}", follow.path());
+    let form = relay_form(
+        follow.friendly_name(),
+        follow.doc_id(),
+        r#"{"id":"2345678901"}"#,
+    );
+    let write = paused(
+        "POST",
+        &url,
+        json!({
+            "headers": { "X-FB-Friendly-Name": follow.friendly_name() },
+            "hasPostData": true,
+            "postData": form,
+        }),
+    );
+    let request = PageRequest {
+        method: Method::Post,
+        url,
+        headers: Vec::new(),
+        referrer: String::new(),
+        body: Some(form),
+        navigate: false,
+        cap: 0,
+        timeout_ms: 0,
+    };
+    let found = Rediscovered::default();
+    let armed = Arc::new(Armed::default());
+    let read = relay(hover.friendly_name(), hover.doc_id());
+    let get = paused("GET", &format!("{SITE}/api/graphql"), json!({}));
+    for (pushed_back, verdict) in [(false, true), (true, false)] {
+        let _expecting = armed.expect(&request);
+        for sent in [&read, &get, &write] {
+            let judged = super::judge_heard(pushed_back, sent, &found, &armed);
+            assert_eq!(
+                judged == Paused::Continue,
+                verdict,
+                "pushed back: {pushed_back}, {judged:?}"
+            );
+        }
+    }
+}
+
 #[test]
 fn the_route_definitions_go_on() {
     let form = "route_urls[0]=%2Fsomeone%2F&routing_namespace=igx_www&__a=1";

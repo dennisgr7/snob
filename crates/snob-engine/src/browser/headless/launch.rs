@@ -108,8 +108,9 @@ pub(super) async fn for_requests(
     let armed = Arc::new(guard::Armed::default());
     let expected = Arc::clone(&armed);
     cdp.connection().set_pause_rule(Arc::new(move |params| {
+        let pushed_back = judged.latch.get().is_some();
         let documents = lock(&judged.documents);
-        guard::judge(params, documents.rediscovered(), &expected)
+        guard::judge_heard(pushed_back, params, documents.rediscovered(), &expected)
     }));
     let (
         Tab {
@@ -159,14 +160,14 @@ pub(super) async fn for_requests(
         }
     });
     let account_paths = paths.account(pk);
-    tokio::spawn(listen::listen(
-        cdp.connection().clone(),
+    listen::listen(
+        cdp.connection(),
         snob_ig::client::page::Tab::Account,
         tab.clone(),
         tab_target,
         Arc::clone(&listened),
         account_paths.clone(),
-    ));
+    );
 
     Ok(Live {
         cdp,
@@ -265,14 +266,14 @@ pub(super) async fn open_reels_tab(live: &mut Live) -> Result<()> {
         )
         .await?;
     attentive(&live.cdp, &session).await?;
-    tokio::spawn(listen::listen(
-        live.cdp.connection().clone(),
+    listen::listen(
+        live.cdp.connection(),
         snob_ig::client::page::Tab::Reels,
         session.clone(),
         target,
         Arc::clone(&live.listened),
         live.account_paths.clone(),
-    ));
+    );
     live.reels = Some(ReelsTab::new(session));
     Ok(())
 }
