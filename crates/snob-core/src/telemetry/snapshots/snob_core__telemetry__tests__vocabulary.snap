@@ -423,6 +423,7 @@ AppAction
   open_mcp_connect
   new_mcp_key
   revoke_mcp_key
+  go_to_settings_section
 EventKind
   started
   ended

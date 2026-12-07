@@ -173,6 +173,11 @@ fn a_data_directory_that_is_gone_is_not_made_again() {
     recorder.flush(Duration::from_secs(5));
     assert!(paths.telemetry_dir().exists());
 
+    // Windows removes no file a process holds open, so there the directory
+    // goes only once the writer has let go of the file, as forgetting does.
+    if cfg!(windows) {
+        recorder.forget().unwrap();
+    }
     std::fs::remove_dir_all(paths.data_dir()).unwrap();
     recorder.record(failure());
     recorder.flush(Duration::from_secs(5));

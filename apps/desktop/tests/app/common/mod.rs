@@ -19,6 +19,14 @@ use snob_desktop::ui::shell::Shell;
 /// clock: longer than every wait the app makes by itself.
 pub const SOON: Duration = Duration::from_secs(20);
 
+/// The keys that select all of a field: on macOS Ctrl+A goes to the start of
+/// the line, as it does in every text field there.
+pub const SELECT_ALL: &str = if cfg!(target_os = "macos") {
+    "cmd-a"
+} else {
+    "ctrl-a"
+};
+
 pub struct App {
     pub window: AnyWindowHandle,
     pub shell: Entity<Shell>,
@@ -116,4 +124,20 @@ pub fn disabled(app: &App, cx: &mut TestAppContext, id: &'static str) -> bool {
 /// Whether focus is on `id`.
 pub fn focused(app: &App, cx: &mut TestAppContext, id: &'static str) -> bool {
     app.in_window(cx, |window, _| window.find(id).focused() == Some(true))
+}
+
+/// Whether the frame just drawn asked for the next one.
+pub fn asks_a_frame(app: &App, cx: &mut TestAppContext) -> bool {
+    app.in_window(cx, |window, _| snob_desktop::ui::frames::asked(window))
+}
+
+/// Waits until a frame asks for no other, then holds that for a few more:
+/// what comes in on the wall clock, as pictures do, may take a while, but
+/// what keeps moving never rests.
+pub async fn rests(app: &App, cx: &mut TestAppContext) {
+    app.until(cx, |window, _| !snob_desktop::ui::frames::asked(window))
+        .await;
+    for _ in 0..3 {
+        assert!(!asks_a_frame(app, cx), "nothing moves, nothing is asked");
+    }
 }

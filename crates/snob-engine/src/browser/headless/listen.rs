@@ -3,6 +3,10 @@
 //! **A push-back is recorded exactly once, by the process holding the
 //! browser** ([`Latch`]).
 //!
+//! **Each event is heard on the connection's dispatcher, before it reads the
+//! next** ([`listen`]): a push-back the browser told of before it paused a
+//! request is on the latch when the guard judges that request.
+//!
 //! snob's own requests are told from the app's by the script they run in,
 //! [`OWN_SCRIPT`], which the browser reports as their initiator: measured on
 //! Chromium 141, where the app's own `eval`'d code has an empty name, so an
@@ -541,58 +545,48 @@ fn web_session_of(params: &Value, posted: Option<&str>) -> Option<String> {
     snob_ig::page_values::web_session_id(&value).map(str::to_string)
 }
 
-/// Listens to the tab until the browser goes, and records the first
-/// push-back it hears.
-pub(super) async fn listen(
-    connection: Connection,
+/// Listens to the tab until it goes, and records the first push-back it
+/// hears: each event as the connection reads it, before the next.
+pub(super) fn listen(
+    connection: &Connection,
     which: Tab,
     tab: String,
     tab_target: String,
     shared: Arc<Shared>,
     paths: AccountPaths,
 ) {
-    // Room for a page's worth of events: a subscriber that falls behind loses
-    // them rather than holding up the replies the dispatcher also carries.
-    let mut on_tab = connection.subscribe(Some(&tab), 4096);
-    let mut on_browser = connection.subscribe(None, 256);
-    let mut traffic = Traffic::new(Arc::clone(&shared), which, tab_target);
-    loop {
-        let event = tokio::select! {
-            event = on_tab.recv() => match event {
-                Some(event) => event,
-                // The tab is gone, and the browser with it.
-                None => return,
-            },
-            Some(event) = on_browser.recv() => event,
-        };
-        match traffic.feed(&event) {
-            Heard::Nothing => {}
-            Heard::PushBack(error) => {
-                heard(&connection, &tab, &shared, &paths, &error);
+    let traffic = Mutex::new(Traffic::new(Arc::clone(&shared), which, tab_target));
+    let on = connection.clone();
+    let session = tab.clone();
+    connection.observe(
+        &session,
+        Arc::new(move |event: &Event| {
+            let what = lock(&traffic).feed(event);
+            match what {
+                Heard::Nothing => {}
+                Heard::PushBack(error) => {
+                    heard(&on, &tab, &shared, &paths, &error);
+                }
+                Heard::ReadBody {
+                    request,
+                    status,
+                    path,
+                } => {
+                    let (connection, tab, shared, paths) =
+                        (on.clone(), tab.clone(), Arc::clone(&shared), paths.clone());
+                    tokio::spawn(async move {
+                        let Some(body) = body_of(&connection, &tab, &request).await else {
+                            return;
+                        };
+                        if let Some(error) = push_back(status, &body) {
+                            noted(&path, status, &body);
+                            heard(&connection, &tab, &shared, &paths, &error);
+                        }
+                    });
+                }
             }
-            Heard::ReadBody {
-                request,
-                status,
-                path,
-            } => {
-                let (connection, tab, shared, paths) = (
-                    connection.clone(),
-                    tab.clone(),
-                    Arc::clone(&shared),
-                    paths.clone(),
-                );
-                tokio::spawn(async move {
-                    let Some(body) = body_of(&connection, &tab, &request).await else {
-                        return;
-                    };
-                    if let Some(error) = push_back(status, &body) {
-                        noted(&path, status, &body);
-                        heard(&connection, &tab, &shared, &paths, &error);
-                    }
-                });
-            }
-        }
-    }
+        }),
+    );
 }
 
 /// The body of an answer the browser still holds, or nothing: a body it has
@@ -748,6 +742,69 @@ mod tests {
             Heard::ReadBody { request: r, status: s, path: p }
                 if r == request && *s == status && p == path
         )
+    }
+
+    /// The listener and the guard as a browser is started with them: a
+    /// request the browser pauses right after it told of a 429 on the app's
+    /// call is failed, however soon after it came.
+    #[tokio::test]
+    async fn a_request_paused_after_the_apps_429_was_told_is_failed() {
+        use crate::platform::system::pipe::Frame;
+
+        let (connection, (mut written, browser)) = Connection::unanswered();
+        let shared = Arc::new(Shared::default());
+        connection.set_pause_rule(super::super::launch::pause_rule(
+            Arc::clone(&shared),
+            Arc::new(super::super::guard::Armed::default()),
+        ));
+        let tmp = tempfile::tempdir().unwrap();
+        let paths =
+            crate::store::paths::AppPaths::rooted_at(tmp.path()).account(snob_core::Pk::new(42));
+        listen(
+            &connection,
+            Tab::Account,
+            "tab".to_string(),
+            "the-tab".to_string(),
+            Arc::clone(&shared),
+            paths,
+        );
+        let snobs = event(
+            "Fetch.requestPaused",
+            json!({
+                "requestId": "interception-1",
+                "resourceType": "Fetch",
+                "request": { "url": "https://www.instagram.com/api/graphql", "method": "GET" },
+            }),
+        );
+        for said in [
+            sent(
+                "1",
+                "https://www.instagram.com/api/v1/app-call/",
+                "XHR",
+                "https://static.cdninstagram.com/a.js",
+            ),
+            answered("1", 429, "application/json"),
+            snobs,
+        ] {
+            let message =
+                json!({ "method": said.method, "sessionId": "tab", "params": said.params });
+            browser
+                .send(Frame::Message(message.to_string().into_bytes()))
+                .await
+                .unwrap();
+        }
+        let verdict = loop {
+            let message = tokio::time::timeout(Duration::from_secs(5), written.recv())
+                .await
+                .expect("a verdict within five seconds")
+                .expect("the connection is open");
+            let message: Value = serde_json::from_slice(&message).unwrap();
+            if message["params"]["requestId"] == "interception-1" {
+                break message;
+            }
+        };
+        assert_eq!(verdict["method"], "Fetch.failRequest");
+        assert_eq!(shared.latch.get(), Some(PushedBack::RateLimited));
     }
 
     #[test]

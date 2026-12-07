@@ -4,6 +4,10 @@
 //! all in the app's language and handed in, so a search in Spanish finds
 //! what the Spanish screen shows. Words are matched as the palette matches
 //! commands (`commands::matches`), with accents folded away.
+//!
+//! Beside the list, its sections as categories ([`categories`]): named
+//! where the window has room for them and the list ([`named_categories`]),
+//! and the one read as the list scrolls marked ([`read`]).
 
 use snob_core::Pk;
 use snob_engine::local::storage::Kind;
@@ -122,6 +126,49 @@ pub fn shown(
             (!rows.is_empty()).then_some((section, rows))
         })
         .collect()
+}
+
+/// How wide the categories are when named, in points of the text.
+pub const CATEGORIES: f32 = 196.0;
+
+/// How wide the list stays at least beside named categories, in points of
+/// the text: narrower, a setting's control and what it says under it start
+/// to wrap.
+pub const LIST_LEAST: f32 = 560.0;
+
+/// The room on each side of the list, in points of the text.
+pub const GUTTER: f32 = 32.0;
+
+/// The categories listed beside the list: the sections `shown` holds, in
+/// its order, so a search narrows them with the list.
+pub fn categories(shown: &[(Section, Vec<Row>)]) -> Vec<Section> {
+    shown.iter().map(|(section, _)| *section).collect()
+}
+
+/// Whether the categories show their names, or their drawings alone: names
+/// when `room`, the panel's width in logical pixels, holds them and a list
+/// [`LIST_LEAST`] wide with its gutters, at the text's `scale`.
+pub fn named_categories(room: f32, scale: f32) -> bool {
+    room >= (CATEGORIES + LIST_LEAST + 2.0 * GUTTER) * scale
+}
+
+/// Which section is read: the last whose top has scrolled to the list's
+/// top, or the last once the list is scrolled to its end, where a short
+/// last section never reaches the top. `tops` are each section's top in
+/// the list, `offset` how far it is scrolled and `end` how far it can be.
+/// None with no section.
+pub fn read(tops: &[f32], offset: f32, end: f32) -> Option<usize> {
+    if tops.is_empty() {
+        return None;
+    }
+    // Half a line of slack, so the heading just reached already counts.
+    let at_the_end = end > 0.0 && offset >= end - 1.0;
+    let read = if at_the_end {
+        Some(tops.len() - 1)
+    } else {
+        tops.iter().rposition(|top| *top <= offset + 12.0)
+    };
+    read.or(Some(0))
 }
 
 /// `text` in lower case and without its accents, so "lenguaje" finds
@@ -261,5 +308,49 @@ mod tests {
             [(Section::App, vec![Row::Language])]
         );
         assert_eq!(fold("Caf\u{e9} \u{c9}XITO"), "cafe exito");
+    }
+
+    #[test]
+    fn the_categories_are_the_sections_shown_in_their_order() {
+        assert_eq!(
+            categories(&shown(all(), "", words, named)),
+            [
+                Section::App,
+                Section::Mcp,
+                Section::Diagnostics,
+                Section::Storage
+            ]
+        );
+        assert_eq!(
+            categories(&shown(all(), "cach", words, named)),
+            [Section::Storage]
+        );
+        assert!(categories(&shown(all(), "printer", words, named)).is_empty());
+    }
+
+    #[test]
+    fn names_show_where_the_categories_and_the_list_fit() {
+        // A window 1100 wide less the rail and the side: names.
+        assert!(named_categories(1022.0, 1.0));
+        // 800 wide: drawings alone.
+        assert!(!named_categories(722.0, 1.0));
+        // Twice the text in the wide window: drawings alone.
+        assert!(!named_categories(1022.0, 2.0));
+    }
+
+    #[test]
+    fn the_section_read_is_the_last_scrolled_to_or_the_last_at_the_end() {
+        let tops = [0.0, 600.0, 1400.0];
+        assert_eq!(read(&tops, 0.0, 2000.0), Some(0));
+        assert_eq!(read(&tops, 600.0, 2000.0), Some(1), "scrolled to it");
+        assert_eq!(read(&tops, 590.0, 2000.0), Some(1), "nearly there counts");
+        assert_eq!(read(&tops, 700.0, 2000.0), Some(1), "still in it");
+        assert_eq!(read(&tops, 1000.0, 1000.0), Some(2), "at the end, the last");
+        assert_eq!(
+            read(&tops, 0.0, 0.0),
+            Some(0),
+            "a list that does not scroll reads its first"
+        );
+        assert_eq!(read(&[], 0.0, 100.0), None);
     }
 }

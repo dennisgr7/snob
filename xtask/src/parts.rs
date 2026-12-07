@@ -28,6 +28,33 @@ pub const OPENS_A_WINDOW: &str = "binary(browser_pipe)";
 /// The packages that hold a browser-driven test.
 const BROWSER_PACKAGES: [&str; 2] = ["snob-engine", "snob-cli"];
 
+/// Binary-level and process-spawning integration test binaries skipped by
+/// `--fast` (alongside all other integration tests, since `--fast` compiles
+/// `--lib --bins` only). Held to `.config/nextest.toml` and `crates/` by a
+/// test so renamed or newly added slow binaries cannot drift silently.
+pub const SLOW_BINARIES: [&str; 11] = [
+    "browser_pipe",
+    "crash",
+    "ffmpeg_play",
+    "headless",
+    "layout",
+    "login",
+    "parity",
+    "purge",
+    "sandbox",
+    "watch_tick",
+    "web",
+];
+
+/// Nextest filter excluding every binary in [`SLOW_BINARIES`].
+pub fn slow_binaries_filter() -> String {
+    let terms: Vec<String> = SLOW_BINARIES
+        .iter()
+        .map(|name| format!("binary({name})"))
+        .collect();
+    format!("not ({})", terms.join(" | "))
+}
+
 pub const PARTS: [&str; 9] = [
     "guards", "core", "ig", "engine", "mcp", "cli", "desktop", "browser", "all",
 ];
@@ -36,17 +63,19 @@ pub const PARTS: [&str; 9] = [
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Selection {
     /// Empty means the whole workspace.
-    pub packages: Vec<&'static str>,
+    pub packages: Vec<String>,
     /// `None` runs every test of the packages built.
     pub filter: Option<String>,
     pub whole_workspace: bool,
+    /// Build and run only `--lib --bins`, skipping integration test binaries.
+    pub lib_and_bins_only: bool,
 }
 
 impl Selection {
-    fn add(&mut self, packages: &[&'static str]) {
+    fn add(&mut self, packages: &[&str]) {
         for package in packages {
-            if !self.packages.contains(package) {
-                self.packages.push(package);
+            if !self.packages.iter().any(|existing| existing == package) {
+                self.packages.push((*package).to_string());
             }
         }
     }
@@ -122,6 +151,9 @@ pub fn nextest(
             args.push(package.to_string());
         }
     }
+    if selection.lib_and_bins_only {
+        args.extend(["--lib", "--bins"].map(String::from));
+    }
     args.extend(["--all-features", "--locked"].map(String::from));
     let profile_chosen = chooses_a_profile(&extra);
     if !profile_chosen {
@@ -138,6 +170,9 @@ pub fn nextest(
     let the_profile_leaves_it_out =
         browsers == Browsers::Skipped && !profile_chosen && !ignores_the_default_filter(&extra);
     let mut filtersets: Vec<String> = selection.filter.iter().cloned().collect();
+    if selection.lib_and_bins_only {
+        filtersets.push(slow_binaries_filter());
+    }
     if browsers != Browsers::WithWindow
         && !screen.hides_the_login_window()
         && !the_profile_leaves_it_out
@@ -157,6 +192,17 @@ pub fn nextest(
             step.with_env("SNOB_TEST_REQUIRE_BROWSER", "1")
         }
     })
+}
+
+/// The source-reading guards in `snob-core`: always run even under `--fast`.
+pub fn guards_step(extra: &[String], screen: Screen) -> Result<Step, String> {
+    let selection = Selection {
+        packages: vec!["snob-core".to_string()],
+        filter: Some(GUARDS_FILTER.to_string()),
+        whole_workspace: false,
+        lib_and_bins_only: false,
+    };
+    nextest(&selection, Browsers::Skipped, extra, screen)
 }
 
 /// snob-ig's compile-fail doc tests, which nextest does not run.
@@ -179,6 +225,24 @@ pub fn desktop_tests(extra: &[String]) -> Step {
             "--tests",
             "--example",
             "harness",
+            "--no-fail-fast",
+            "--locked",
+        ],
+    );
+    step.with_args(&["--", "--format", "terse"])
+        .with_args(extra)
+}
+
+/// The app's library unit tests alone (`--fast`): skips `tests/` and the
+/// harness example while iterating.
+pub fn desktop_tests_fast(extra: &[String]) -> Step {
+    let step = Step::cargo(
+        Dir::Desktop,
+        &[
+            "test",
+            "--features",
+            "testing",
+            "--lib",
             "--no-fail-fast",
             "--locked",
         ],
@@ -213,13 +277,19 @@ pub fn test_steps(root: &Path, args: &Args, screen: Screen) -> Result<Vec<Step>,
         browsers => browsers,
     };
 
-    let mut selection = Selection::default();
+    let mut selection = Selection {
+        lib_and_bins_only: args.fast,
+        ..Selection::default()
+    };
     let mut filters: Vec<String> = Vec::new();
     let mut narrowed = false;
     if all {
         selection.whole_workspace = true;
     } else {
         for word in &args.words {
+            if args.fast && word == "guards" {
+                continue;
+            }
             let (packages, expression, narrows): (&[&'static str], String, bool) =
                 match word.as_str() {
                     "guards" => (&["snob-core"], GUARDS_FILTER.to_string(), true),
@@ -244,7 +314,12 @@ pub fn test_steps(root: &Path, args: &Args, screen: Screen) -> Result<Vec<Step>,
     }
 
     let desktop_alone = args.words.iter().all(|word| word == "desktop");
+    let guards_alone = args.words.iter().all(|word| word == "guards");
     let mut steps = Vec::new();
+    if args.fast {
+        let guards_extra: &[String] = if guards_alone { &args.extra } else { &[] };
+        steps.push(guards_step(guards_extra, screen)?);
+    }
     if all || !selection.packages.is_empty() {
         let extra: &[String] = if desktop_alone { &[] } else { &args.extra };
         steps.push(nextest(&selection, browsers, extra, screen)?);
@@ -253,7 +328,12 @@ pub fn test_steps(root: &Path, args: &Args, screen: Screen) -> Result<Vec<Step>,
         steps.push(ig_doc_tests());
     }
     if all || asked("desktop") {
-        steps.push(desktop_tests(if desktop_alone { &args.extra } else { &[] }));
+        let desktop_extra: &[String] = if desktop_alone { &args.extra } else { &[] };
+        steps.push(if args.fast {
+            desktop_tests_fast(desktop_extra)
+        } else {
+            desktop_tests(desktop_extra)
+        });
     }
     Ok(steps)
 }
@@ -293,17 +373,17 @@ pub fn verify_steps(root: &Path, args: &Args, screen: Screen) -> Result<Vec<Step
     };
     if let Some(filter) = filter {
         let selection = Selection {
-            packages: vec!["snob-cli"],
+            packages: vec!["snob-cli".to_string()],
             filter: Some(filter),
-            whole_workspace: false,
+            ..Selection::default()
         };
         steps.push(nextest(&selection, Browsers::Skipped, extra, screen)?);
     }
     if asked("browser") {
         let selection = Selection {
-            packages: vec!["snob-cli"],
+            packages: vec!["snob-cli".to_string()],
             filter: Some("package(snob-cli) & binary(headless)".to_string()),
-            whole_workspace: false,
+            ..Selection::default()
         };
         steps.push(nextest(&selection, Browsers::Required, extra, screen)?);
     }
@@ -440,7 +520,7 @@ mod tests {
 
     fn asked(words: &[&str]) -> Args {
         let words: Vec<String> = words.iter().map(|word| word.to_string()).collect();
-        parse(&words, &[Flag::Browser, Flag::BrowserWindow]).unwrap()
+        parse(&words, &[Flag::Browser, Flag::BrowserWindow, Flag::Fast]).unwrap()
     }
 
     fn strings(words: &[&str]) -> Vec<String> {
@@ -807,6 +887,95 @@ mod tests {
         assert_eq!(
             squeezed(quoted),
             squeezed(&format!("not ({BROWSER_FILTER})"))
+        );
+    }
+
+    #[test]
+    fn fast_runs_the_guards_and_only_lib_and_bins_without_slow_binaries() {
+        let steps = shown(&nothing_hides(&asked(&["engine", "--fast"])).unwrap());
+        assert_eq!(steps.len(), 2, "{steps:?}");
+        assert_eq!(
+            steps[0],
+            "cargo nextest run -p snob-core --all-features --locked --profile agent \
+             -E 'package(snob-core) & kind(test)'"
+        );
+        assert!(
+            steps[1].contains("-p snob-engine --lib --bins"),
+            "{steps:?}"
+        );
+        assert!(steps[1].contains(&slow_binaries_filter()), "{steps:?}");
+
+        // `guards --fast` runs guards alone once.
+        let guards = shown(&nothing_hides(&asked(&["guards", "--fast"])).unwrap());
+        assert_eq!(guards.len(), 1, "{guards:?}");
+        assert_eq!(guards[0], steps[0]);
+
+        // `desktop --fast` runs guards plus the app's `--lib` unit tests alone.
+        let desktop = shown(&nothing_hides(&asked(&["desktop", "--fast"])).unwrap());
+        assert_eq!(desktop.len(), 2, "{desktop:?}");
+        assert_eq!(desktop[0], steps[0]);
+        assert_eq!(
+            desktop[1],
+            "(cd apps/desktop && cargo test --features testing --lib --no-fail-fast --locked \
+             -- --format terse)"
+        );
+    }
+
+    #[test]
+    fn slow_binaries_matches_real_integration_binaries_and_nextest_config() {
+        use std::collections::BTreeSet;
+
+        let mut on_disk = BTreeSet::new();
+        for prefix in ["crates", "testing"] {
+            for entry in std::fs::read_dir(root().join(prefix)).unwrap() {
+                let crate_dir = entry.unwrap().path();
+                if crate_dir.file_name().and_then(|n| n.to_str()) == Some("snob-core") {
+                    continue;
+                }
+                let tests_dir = crate_dir.join("tests");
+                if !tests_dir.is_dir() {
+                    continue;
+                }
+                for item in std::fs::read_dir(&tests_dir).unwrap() {
+                    let path = item.unwrap().path();
+                    if path.is_file() && path.extension().is_some_and(|e| e == "rs") {
+                        if let Some(stem) = path.file_stem().and_then(|s| s.to_str()) {
+                            on_disk.insert(stem.to_string());
+                        }
+                    } else if path.is_dir()
+                        && path.join("main.rs").is_file()
+                        && let Some(name) = path.file_name().and_then(|s| s.to_str())
+                    {
+                        on_disk.insert(name.to_string());
+                    }
+                }
+            }
+        }
+        let listed: BTreeSet<String> = SLOW_BINARIES.iter().map(|s| (*s).to_string()).collect();
+        let stale: Vec<&String> = listed.difference(&on_disk).collect();
+        assert!(stale.is_empty(), "stale in SLOW_BINARIES: {stale:?}");
+
+        // Every integration binary singled out in `.config/nextest.toml`
+        // (keyring writers, browser-driven or retried binary-level tests)
+        // must appear in SLOW_BINARIES so new ones are never missed.
+        let config = std::fs::read_to_string(root().join(".config/nextest.toml")).unwrap();
+        let mut in_nextest = BTreeSet::new();
+        for line in config.lines() {
+            let code = line.split('#').next().unwrap_or("");
+            let mut rest = code;
+            while let Some(at) = rest.find("binary(") {
+                let tail = &rest[at + "binary(".len()..];
+                let Some(end) = tail.find(')') else {
+                    break;
+                };
+                in_nextest.insert(tail[..end].trim().to_string());
+                rest = &tail[end + 1..];
+            }
+        }
+        let missing: Vec<&String> = in_nextest.difference(&listed).collect();
+        assert!(
+            missing.is_empty(),
+            "binary named in .config/nextest.toml missing from SLOW_BINARIES: {missing:?}"
         );
     }
 }

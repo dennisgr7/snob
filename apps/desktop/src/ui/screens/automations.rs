@@ -10,10 +10,14 @@
 //! automation's own page between the list and the editor
 //! (`automation_page`).
 //!
-//! **The grid drifts only while the window is looked at**, and never under
-//! "reduce motion": it is decoration, and a frame drawn for it where nobody
-//! looks would keep the app from resting (`state::rest`).
+//! **The grid drifts only while the window is looked at**, never under
+//! "reduce motion" nor the battery saver, at a paced 30 frames a second
+//! (`ui::frames::pace`), easing in and out over `state::automations::RAMP`:
+//! it is decoration, and a frame drawn for it where nobody looks would keep
+//! the app from resting (`state::rest`).
 
+use std::cell::RefCell;
+use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use gpui_kit::base::ElementExt as _;
@@ -22,7 +26,7 @@ use gpui_kit::component::input::Input;
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, Bounds, ContentMask, Context, Corners, Div, FocusHandle, FontWeight, KeyDownEvent,
-    MouseButton, MouseDownEvent, Role, Window, canvas, div, fill, point, px, size,
+    MouseButton, MouseDownEvent, PowerMode, Role, Window, canvas, div, fill, point, px, size,
 };
 
 use crate::state::automations::{self as state, Stage};
@@ -126,25 +130,27 @@ fn render_page(
     // that takes its place.
     let fading = page.left == Some(Stage::Intro) && came.presence < 1.0;
     let grid = (stage == Stage::Intro || fading).then(|| {
-        let running = stage == Stage::Intro
-            && !look.settings.reduce_motion
-            && window.is_window_active()
-            && !resting;
-        let ran = page
-            .drift
-            .at(now.saturating_duration_since(page.born), running);
-        // A frame on each of the display's refreshes, as the ring has: its
-        // place is worked out from the time, so it moves evenly whatever the
-        // rate, and a frame drawn late is never one step behind.
-        if running {
-            crate::ui::frames::ask(window);
+        let clock = now.saturating_duration_since(page.born);
+        // GPUI draws nothing when the power mode changes: a paced frame
+        // still coming picks it up, and stops.
+        let saving = look.settings.saving_battery || cx.power_mode() == PowerMode::LowPower;
+        let looked = stage == Stage::Intro && window.is_window_active() && !resting && !saving;
+        let drifted = if look.settings.reduce_motion {
+            page.drift.halt(clock)
+        } else {
+            page.drift.at(clock, looked)
+        };
+        // Its place is worked out from the clock, so a frame drawn late is
+        // never a step behind; 30 a second are plenty for 10 px a second.
+        if drifted.moving() {
+            crate::ui::frames::pace(window, cx);
         }
         let shown = if stage == Stage::Intro {
             phase.presence
         } else {
             phase.presence * (1.0 - came.presence)
         };
-        drifting_grid(off_center, ran, shown, look)
+        drifting_grid(page.grid.clone(), off_center, drifted.travel, shown, look)
     });
 
     let phase = within(phase, came);
@@ -164,9 +170,15 @@ fn render_page(
         .into_any_element()
 }
 
-/// The grid behind the introduction, drawn `ran` into its drift with
+/// The grid behind the introduction, drawn `travel` into its drift with
 /// `shown` of its ink, its words' middle `off_center` left of the panel's.
-fn drifting_grid(off_center: f32, ran: Duration, shown: f32, look: &Look) -> AnyElement {
+fn drifting_grid(
+    grid: Rc<RefCell<state::DriftingGrid>>,
+    off_center: f32,
+    travel: Duration,
+    shown: f32,
+    look: &Look,
+) -> AnyElement {
     let palette = look.palette;
     // Faint enough to read words over, in each look.
     let ink = match (look.scheme, look.settings.more_contrast) {
@@ -177,27 +189,39 @@ fn drifting_grid(off_center: f32, ran: Duration, shown: f32, look: &Look) -> Any
     canvas(
         |_, _, _| {},
         move |bounds, (), window, _| {
-            let size_of = (f32::from(bounds.size.width), f32::from(bounds.size.height));
-            let middle = (size_of.0 / 2.0 - off_center, size_of.1 / 2.0);
-            let (strokes, sparks) = state::drifting_grid(size_of, middle, ran);
+            let placed = state::Placement {
+                size: (f32::from(bounds.size.width), f32::from(bounds.size.height)),
+                middle: (
+                    f32::from(bounds.size.width) / 2.0 - off_center,
+                    f32::from(bounds.size.height) / 2.0,
+                ),
+                origin: (f32::from(bounds.origin.x), f32::from(bounds.origin.y)),
+                scale: window.scale_factor(),
+            };
+            let mut grid = grid.borrow_mut();
+            let drawn = grid.draw(placed, travel);
+            let quad = |x: f32, y: f32, width: f32, height: f32| {
+                Bounds::new(
+                    point(bounds.origin.x + px(x), bounds.origin.y + px(y)),
+                    size(px(width), px(height)),
+                )
+            };
             window.with_content_mask(Some(ContentMask { bounds }), |window| {
-                for stroke in strokes {
-                    let at = point(
-                        bounds.origin.x + px(stroke.x),
-                        bounds.origin.y + px(stroke.y),
-                    );
+                for stroke in drawn.strokes {
                     window.paint_quad(fill(
-                        Bounds::new(at, size(px(stroke.width), px(stroke.height))),
+                        quad(stroke.x, stroke.y, stroke.width, stroke.height),
                         color_at(palette.text, ink * stroke.ink),
                     ));
                 }
-                for spark in sparks {
-                    let at = point(
-                        bounds.origin.x + px(spark.x - 1.5),
-                        bounds.origin.y + px(spark.y - 1.5),
-                    );
+                for trail in drawn.trails {
+                    window.paint_quad(fill(
+                        quad(trail.x, trail.y, trail.width, trail.height),
+                        color_at(palette.accent, 0.9 * shown * trail.ink),
+                    ));
+                }
+                for spark in drawn.sparks {
                     let mut dot = fill(
-                        Bounds::new(at, size(px(3.), px(3.))),
+                        quad(spark.x - 1.5, spark.y - 1.5, 3.0, 3.0),
                         color_at(palette.accent, 0.9 * shown * spark.ink),
                     );
                     dot.corner_radii = Corners::all(px(1.5));

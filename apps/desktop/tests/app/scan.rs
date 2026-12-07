@@ -7,7 +7,7 @@
 
 #![cfg(feature = "testing")]
 
-use crate::common::{App, disabled, focused, open, open_with};
+use crate::common::{App, asks_a_frame, disabled, focused, open, open_with, rests};
 use gpui_kit::TestAppContext;
 use gpui_kit::test::TestWindowExt as _;
 use snob_core::{Epoch, Pk};
@@ -685,11 +685,6 @@ async fn signing_out_while_scanning_lets_go_of_the_scan_and_its_band(cx: &mut Te
     assert_eq!(after, reads, "nothing of it is read any more");
 }
 
-/// Whether the frame just drawn asked for the next one.
-fn asks_a_frame(app: &App, cx: &mut TestAppContext) -> bool {
-    app.in_window(cx, |window, _| snob_desktop::ui::frames::asked(window))
-}
-
 /// Lets anything that moves on the page come to rest.
 fn settle(app: &App, cx: &mut TestAppContext) {
     for _ in 0..40 {
@@ -728,17 +723,14 @@ async fn a_scan_resting_or_waiting_for_the_day_is_drawn_still_and_asks_for_no_fr
         said.starts_with("Resting as a person would")
     })
     .await;
-    settle(&app, cx);
-    assert!(!asks_a_frame(&app, cx), "a rest asks for no frame");
-    assert!(!asks_a_frame(&app, cx));
+    rests(&app, cx).await;
 
     backend.release();
     until_said(&app, cx, |said| {
         said.starts_with("Waiting for the day's accounts")
     })
     .await;
-    settle(&app, cx);
-    assert!(!asks_a_frame(&app, cx), "the day's wait asks for no frame");
+    rests(&app, cx).await;
     app.in_window(cx, |window, _| {
         assert!(
             window.try_find("profile-scan-stop").is_some(),

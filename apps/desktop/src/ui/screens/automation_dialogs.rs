@@ -15,8 +15,8 @@ use gpui_kit::base::{Button, FocusTrapElement as _, POPUP_PRIORITY, TestSupportE
 use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    Anchor, AnyElement, Context, Entity, FocusHandle, FontWeight, MouseButton, Role, ScrollHandle,
-    Window, anchored, deferred, div, px,
+    Anchor, AnyElement, App, ClickEvent, Context, Entity, FocusHandle, FontWeight, MouseButton,
+    Role, ScrollHandle, Window, anchored, deferred, div, px,
 };
 use snob_core::Pk;
 use snob_core::automation::{Node, Only, Step, VideoQuality, WATCH_TOML, WebhookFormat, can_join};
@@ -31,11 +31,10 @@ use crate::state::schedule::{
     By, DayMode, EVERY_MONTHS, Field, Frequency, Refused, ScheduleForm, Unit, toggle,
 };
 use crate::state::steps::{Suggestion, problems_of};
-use crate::theme::tokens::{frame, shape};
+use crate::theme::tokens::shape;
 use crate::ui::assets;
 use crate::ui::automations::{AutomationsPage, Item};
 use crate::ui::automations_editor::{Dialog, Fields, ScheduleFields, Suggesting};
-use crate::ui::lively::Lively;
 use crate::ui::look::{Look, color, color_at, sp};
 use crate::ui::parts::{self, Kind, icon};
 use crate::ui::shell::Shell;
@@ -82,7 +81,7 @@ pub(super) fn item(
         .text_color(color(palette.text))
         .focus_visible(parts::focus_ring(&palette))
         .cursor_pointer()
-        .child(Lively::on_panel(&palette))
+        .child(parts::glass::lively(look))
         .child(
             icon(drawing, 16.)
                 .flex_none()
@@ -269,44 +268,42 @@ fn menu(
         .min(below.max(px(MENU_LEAST)));
     // The padding and the outline round the items' box.
     let round = sp(12.).to_pixels(window.rem_size()) + px(2.);
-    let shown = div()
-        .id("node-menu")
-        .test_support()
-        .role(Role::Menu)
-        .aria_label(look.tr("node-menu"))
-        .occlude()
-        .w(sp(300.))
-        .p(sp(6.))
-        .bg(color(palette.panel))
-        .border_1()
-        .border_color(color(palette.control_line))
-        .rounded(px(shape::CARD_RADIUS))
-        .shadow_lg()
-        .child(
-            div()
-                .relative()
+    let shown = parts::glass::surface(
+        div()
+            .id("node-menu")
+            .test_support()
+            .role(Role::Menu)
+            .aria_label(look.tr("node-menu"))
+            .occlude()
+            .w(sp(300.))
+            .p(sp(6.)),
+        look,
+    )
+    .child(
+        div()
+            .relative()
+            .flex()
+            .flex_col()
+            .child(
+                parts::room_for_focus(
+                    div()
+                        .id("node-menu-scroll")
+                        .max_h(tallest - round)
+                        .overflow_y_scroll()
+                        .track_scroll(&menu.scroll),
+                )
                 .flex()
                 .flex_col()
-                .child(
-                    parts::room_for_focus(
-                        div()
-                            .id("node-menu-scroll")
-                            .max_h(tallest - round)
-                            .overflow_y_scroll()
-                            .track_scroll(&menu.scroll),
-                    )
-                    .flex()
-                    .flex_col()
-                    .child(div().flex_none().flex().flex_col().children(items))
-                    .focus_trap("node-menu-items", &menu.focus),
-                )
-                .child(parts::scrollbar_round_room(
-                    "node-menu-scrollbar",
-                    &menu.scroll,
-                    sp(4.),
-                    look,
-                )),
-        );
+                .child(div().flex_none().flex().flex_col().children(items))
+                .focus_trap("node-menu-items", &menu.focus),
+            )
+            .child(parts::scrollbar_round_room(
+                "node-menu-scrollbar",
+                &menu.scroll,
+                sp(4.),
+                look,
+            )),
+    );
     let placed = deferred(
         anchored()
             .position(at)
@@ -319,17 +316,14 @@ fn menu(
     vec![backdrop, placed]
 }
 
-/// The room inside a dialog's card, round what it holds.
-const DIALOG_PADDING: f32 = 24.0;
-
-/// A dialog over the whole window: a backdrop that holds the pointer, and
-/// the card, its focus kept inside. **Every dialog of the editor is this
-/// one shape**: its title on top, beside the step's `drawing` when it is
-/// about a step, the body under it with room for every focus ring, and the
-/// buttons at the foot, the one that does it last.
+/// A dialog over the whole window (`parts::dialog`), its focus kept inside.
+/// **Every dialog of the editor is this one shape**: its title on top,
+/// beside the step's `drawing` when it is about a step, the body under it
+/// with room for every focus ring, and the buttons at the foot, the one
+/// that does it last; its X does what `cancel` does.
 #[expect(
     clippy::too_many_arguments,
-    reason = "a dialog's title, drawing, width, body, buttons and focus"
+    reason = "a dialog's title, drawing, width, body, buttons, focus and Cancel"
 )]
 pub(super) fn modal(
     id: &'static str,
@@ -340,122 +334,23 @@ pub(super) fn modal(
     actions: Vec<AnyElement>,
     trap: &FocusHandle,
     scroll: &ScrollHandle,
+    cancel: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     look: &Look,
     window: &Window,
 ) -> AnyElement {
-    let palette = look.palette;
-    let heading = div()
-        .id((id, 1usize))
-        .test_support()
-        .role(Role::Heading)
-        .aria_level(2)
-        .aria_label(title.clone())
-        .flex_1()
-        .min_w_0()
-        .font_weight(FontWeight::BOLD)
-        .text_size(sp(18.))
-        .line_height(sp(26.))
-        .text_color(color(palette.text))
-        .child(title.clone());
-    let inner = div()
-        .flex()
-        .flex_col()
-        .gap(sp(16.))
-        .min_h_0()
-        .max_h_full()
-        .child(
-            div()
-                .flex_none()
-                .flex()
-                .items_center()
-                .gap(sp(12.))
-                .children(drawing.map(|drawing| {
-                    div()
-                        .flex_none()
-                        .size(sp(26.))
-                        .rounded(px(shape::CONTROL_RADIUS))
-                        .bg(color_at(palette.accent, 0.12))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .child(icon(drawing, 16.).text_color(color(palette.accent)))
-                }))
-                .child(heading),
-        )
-        .child(
-            div()
-                .relative()
-                .flex_1()
-                .min_h_0()
-                .flex()
-                .flex_col()
-                .child(parts::room_for_focus(
-                    div()
-                        .id((id, 2usize))
-                        .test_support()
-                        .flex_1()
-                        .min_h_0()
-                        .overflow_y_scroll()
-                        .track_scroll(scroll)
-                        .flex()
-                        .flex_col()
-                        .gap(sp(14.))
-                        .children(body),
-                ))
-                .child(parts::scrollbar_round_room(
-                    "dialog-scrollbar",
-                    scroll,
-                    sp(DIALOG_PADDING - 4.),
-                    look,
-                )),
-        )
-        .child(
-            div()
-                .flex_none()
-                .flex()
-                .flex_wrap()
-                .justify_end()
-                .gap(sp(10.))
-                .pt(sp(12.))
-                .border_t_1()
-                .border_color(color(palette.line))
-                .children(actions),
-        )
-        .focus_trap((id, 3usize), trap);
-    let card = div()
-        .id(id)
-        .test_support()
-        .role(Role::Dialog)
-        .aria_label(title)
-        .occlude()
-        .w(sp(if wide { 540. } else { 460. }))
-        .min_w(sp(320.))
-        .max_w_full()
-        .max_h_full()
-        .flex()
-        .flex_col()
-        .p(sp(DIALOG_PADDING))
-        .bg(color(palette.panel))
-        .border_1()
-        .border_color(color(palette.control_line))
-        .rounded(px(shape::CARD_RADIUS))
-        .shadow_lg()
-        .child(inner);
-    let arrival = crate::ui::arrive::dialog(id, look, window);
-    div()
-        .id((id, 4usize))
-        .absolute()
-        .inset_0()
-        .occlude()
-        .flex()
-        .items_center()
-        .justify_center()
-        .p(px(frame::SIDE * 2.))
-        // Below the band, which holds the window's own buttons.
-        .pt(px(frame::BAND + frame::SIDE))
-        .bg(arrival.veil(id, &palette, window))
-        .child(arrival.lands(card))
-        .into_any_element()
+    parts::dialog::Dialog::new(id, title, trap)
+        .when_some(drawing, |dialog, drawing| dialog.drawing(drawing))
+        .width(if wide { 540. } else { 460. })
+        .least_width(320.)
+        .body(body)
+        .scrolls(scroll, "dialog-scrollbar")
+        .answers(actions)
+        .close(None, cancel)
+        .title_id((id, 1usize))
+        .body_id((id, 2usize))
+        .trap_id((id, 3usize))
+        .backdrop_id((id, 4usize))
+        .render(look, window)
 }
 
 /// The question asked on leaving what cannot run, with what is wrong.
@@ -546,6 +441,7 @@ fn question(
         actions,
         &leave.focus,
         &leave.scroll,
+        cx.listener(|page, _, window, cx| page.keep_editing(window, cx)),
         look,
         window,
     )]
@@ -729,6 +625,7 @@ fn configuration(
         actions,
         &dialog.focus,
         &dialog.scroll,
+        cx.listener(|page, _, window, cx| page.close_the_configuration(window, cx)),
         look,
         window,
     )]

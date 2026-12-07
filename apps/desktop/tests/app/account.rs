@@ -220,6 +220,13 @@ async fn signing_out_asks_first_and_no_is_the_answer_focus_starts_on(cx: &mut Te
     assert!(!backend.asked().contains(&Asked::SignOut(42.into())));
     assert_eq!(app.title(cx).0, greeted);
 
+    // Its X keeps the account signed in, as Cancel does.
+    app.click(cx, "account");
+    app.click(cx, "menu-sign-out");
+    app.click(cx, "sign-out-dismiss");
+    assert!(!shown(&app, cx, "sign-out"));
+    assert!(!backend.asked().contains(&Asked::SignOut(42.into())));
+
     // Asked again, and answered yes: nobody is left, so on to the start.
     app.click(cx, "account");
     app.click(cx, "menu-sign-out");
@@ -295,7 +302,7 @@ async fn the_settings_hold_the_log_s_switch_its_folder_and_the_report(cx: &mut T
     let app = at_home(cx, backend.clone()).await;
 
     // By its shortcut, which the menu shows.
-    app.press(cx, snob_desktop::ui::SETTINGS_KEYS);
+    app.press(cx, snob_desktop::ui::keys::SETTINGS.binding);
     app.until_screen(cx, |screen| *screen == Screen::Settings)
         .await;
     assert_eq!(app.title(cx), ("Settings".to_string(), true));
@@ -948,7 +955,7 @@ async fn claude_code_with_no_command_is_told_to_add_the_configuration(cx: &mut T
 async fn again_at_the_settings(app: &App, cx: &mut TestAppContext) {
     app.click(cx, "rail-home");
     app.until_screen(cx, |screen| *screen == Screen::Home).await;
-    app.press(cx, snob_desktop::ui::SETTINGS_KEYS);
+    app.press(cx, snob_desktop::ui::keys::SETTINGS.binding);
     app.until_screen(cx, |screen| *screen == Screen::Settings)
         .await;
 }
@@ -972,7 +979,7 @@ fn search(app: &App, cx: &mut TestAppContext, typed: &str) {
 
 async fn at_the_settings(cx: &mut TestAppContext, backend: Scripted) -> App {
     let app = at_home(cx, backend).await;
-    app.press(cx, snob_desktop::ui::SETTINGS_KEYS);
+    app.press(cx, snob_desktop::ui::keys::SETTINGS.binding);
     app.until_screen(cx, |screen| *screen == Screen::Settings)
         .await;
     app
@@ -1213,7 +1220,7 @@ async fn a_clearing_left_behind_runs_on_and_is_said_when_the_settings_are_back(
 
     app.click(cx, "rail-home");
     app.until_screen(cx, |screen| *screen == Screen::Home).await;
-    app.press(cx, snob_desktop::ui::SETTINGS_KEYS);
+    app.press(cx, snob_desktop::ui::keys::SETTINGS.binding);
     app.until_screen(cx, |screen| *screen == Screen::Settings)
         .await;
     cx.run_until_parked();
@@ -1633,11 +1640,16 @@ async fn the_palette_lists_what_the_screen_can_do_and_finds_it_by_typing(cx: &mu
     let app = at_home(cx, two_accounts()).await;
     assert!(!shown(&app, cx, "palette"));
 
-    app.press(cx, "ctrl-k");
+    app.press(cx, snob_desktop::ui::keys::PALETTE.binding);
     app.in_window(cx, |window, _| {
         let palette = window.find("palette");
         assert_eq!(palette.role(), Some(Role::Dialog));
         assert_eq!(palette.label(), Some("Command palette"));
+        assert!(
+            palette
+                .description()
+                .is_some_and(|keys| keys.contains("Enter"))
+        );
         assert_eq!(window.find("palette-commands").role(), Some(Role::ListBox));
     });
     assert_eq!(
@@ -1649,16 +1661,57 @@ async fn the_palette_lists_what_the_screen_can_do_and_finds_it_by_typing(cx: &mu
                 "Settings",
                 "Add account",
                 "Switch to @someone",
+                "Your profile",
                 "Sign out",
                 "Open the logs folder",
                 "Copy the diagnostic report",
-                "Your profile",
             ]
             .map(str::to_string)
             .to_vec(),
             Some(0)
         )
     );
+    app.in_window(cx, |window, _| {
+        // Each row says what it does, and is told under its group.
+        for row in 0..9usize {
+            let described = window
+                .find(("palette-command", row))
+                .description()
+                .map(str::to_string);
+            assert!(described.is_some_and(|said| !said.is_empty()), "row {row}");
+        }
+        let groups: Vec<_> = (0..4usize)
+            .filter_map(|group| window.try_find(("palette-group", group)))
+            .map(|group| {
+                assert_eq!(group.role(), Some(Role::Group));
+                group.label().unwrap_or_default().to_string()
+            })
+            .collect();
+        assert_eq!(groups, ["Go to", "Account", "Diagnostics"]);
+    });
+
+    // What is typed ranks what answers it, a name that starts with it first.
+    app.in_window(cx, |window, cx| window.input("aut", cx));
+    assert_eq!(
+        listed(&app, cx).0.first().map(String::as_str),
+        Some("Automations")
+    );
+    assert!(
+        app.in_window(cx, |window, _| window
+            .try_find(("palette-group", 1usize))
+            .is_none()),
+        "no headings over a ranked list"
+    );
+    // And a description is found by the start of its words.
+    app.press(cx, "escape");
+    app.press(cx, snob_desktop::ui::keys::PALETTE.binding);
+    app.in_window(cx, |window, cx| window.input("file manager", cx));
+    assert_eq!(
+        listed(&app, cx),
+        (vec!["Open the logs folder".to_string()], Some(0))
+    );
+    app.press(cx, "escape");
+    app.press(cx, snob_desktop::ui::keys::PALETTE.binding);
 
     // What is typed goes to its field without a click, and narrows the list.
     app.in_window(cx, |window, cx| window.input("LOGS open", cx));
@@ -1670,7 +1723,7 @@ async fn the_palette_lists_what_the_screen_can_do_and_finds_it_by_typing(cx: &mu
     assert!(!shown(&app, cx, "palette"), "doing a command closes it");
     assert_eq!(app.system.opened().len(), 1, "the logs folder was opened");
 
-    app.press(cx, "ctrl-k");
+    app.press(cx, snob_desktop::ui::keys::PALETTE.binding);
     app.in_window(cx, |window, cx| window.input("nothing like this", cx));
     assert_eq!(listed(&app, cx), (Vec::new(), None));
     assert!(shown(&app, cx, "palette-empty"));
@@ -1689,13 +1742,13 @@ async fn the_palette_shows_six_rows_and_a_half_where_the_window_has_room_and_sta
         };
         let app = open_with(cx, two_accounts(), settings);
         app.until_screen(cx, |screen| *screen == Screen::Home).await;
-        app.press(cx, "ctrl-k");
+        app.press(cx, snob_desktop::ui::keys::PALETTE.binding);
         app.in_window(cx, |window, _| {
             let list = window.find("palette-commands").bounds();
             let palette = window.find("palette").bounds();
             let first = window.find(("palette-command", 0usize)).bounds();
             let room = px(FOCUS_ROOM);
-            let rows = px(44. * 6.5 * text_scale);
+            let rows = px(48. * 6.5 * text_scale);
             let bottom = window.viewport_size().height;
             if palette.bottom() < bottom - px(40.) {
                 assert_eq!(list.size.height - room * 2., rows, "at {text_scale}");
@@ -1713,15 +1766,43 @@ async fn the_palette_shows_six_rows_and_a_half_where_the_window_has_room_and_sta
             assert_eq!(first.size.height * 6.5, rows, "at {text_scale}");
             assert_eq!(first.left() - list.left(), room, "at {text_scale}");
             assert_eq!(list.right() - first.right(), room, "at {text_scale}");
-            assert_eq!(first.top() - list.top(), room, "at {text_scale}");
+            // Under the heading of its group, while nothing is typed.
+            let heading = px(28. * text_scale);
+            assert_eq!(first.top() - list.top(), room + heading, "at {text_scale}");
         });
     }
 }
 
 #[gpui_kit::test]
+async fn the_palette_keeps_the_chosen_row_in_sight(cx: &mut TestAppContext) {
+    let app = at_home(cx, two_accounts()).await;
+    cx.simulate_window_resize(app.window, size(px(800.), px(600.)));
+    cx.run_until_parked();
+    app.press(cx, snob_desktop::ui::keys::PALETTE.binding);
+    let in_sight = |app: &App, cx: &mut TestAppContext, row: usize| {
+        app.in_window(cx, |window, _| {
+            let list = window.find("palette-commands").bounds();
+            let chosen = window.find(("palette-command", row)).bounds();
+            chosen.top() >= list.top() && chosen.bottom() <= list.bottom()
+        })
+    };
+    assert!(!in_sight(&app, cx, 8), "the last row starts out of sight");
+    for row in 1..=8 {
+        app.press(cx, "down");
+        assert_eq!(listed(&app, cx).1, Some(row));
+        assert!(in_sight(&app, cx, row), "row {row}");
+    }
+    app.press(cx, "down");
+    assert_eq!(listed(&app, cx).1, Some(0));
+    assert!(in_sight(&app, cx, 0), "around the end, back to the top");
+    app.press(cx, "up");
+    assert!(in_sight(&app, cx, 8), "and around again");
+}
+
+#[gpui_kit::test]
 async fn the_arrows_choose_in_the_palette_and_escape_hands_focus_back(cx: &mut TestAppContext) {
     let app = at_home(cx, Scripted::with(vec![account(42, "me", true)])).await;
-    app.press(cx, "ctrl-k");
+    app.press(cx, snob_desktop::ui::keys::PALETTE.binding);
     let (names, chosen) = listed(&app, cx);
     assert_eq!(chosen, Some(0));
 
@@ -1738,7 +1819,7 @@ async fn the_arrows_choose_in_the_palette_and_escape_hands_focus_back(cx: &mut T
     assert!(focused(&app, cx, "title"), "back where it was");
 
     // The second row is the one Enter does.
-    app.press(cx, "ctrl-k");
+    app.press(cx, snob_desktop::ui::keys::PALETTE.binding);
     app.press(cx, "down");
     app.press(cx, "enter");
     app.until_screen(cx, |screen| *screen == Screen::Automations)
@@ -1751,7 +1832,7 @@ async fn the_palette_offers_the_two_ways_in_and_nothing_on_the_way(cx: &mut Test
     let backend = Scripted::with(Vec::new());
     backend.hold();
     let app = open(cx, backend.clone());
-    app.press(cx, "ctrl-k");
+    app.press(cx, snob_desktop::ui::keys::PALETTE.binding);
     assert!(
         !shown(&app, cx, "palette"),
         "nothing to do under the splash"
@@ -1760,7 +1841,7 @@ async fn the_palette_offers_the_two_ways_in_and_nothing_on_the_way(cx: &mut Test
     app.until_screen(cx, |screen| matches!(screen, Screen::Start { .. }))
         .await;
 
-    app.press(cx, "ctrl-k");
+    app.press(cx, snob_desktop::ui::keys::PALETTE.binding);
     assert_eq!(
         listed(&app, cx).0,
         ["Sign in to Instagram", "Use your session ID (advanced)"]
@@ -1769,7 +1850,7 @@ async fn the_palette_offers_the_two_ways_in_and_nothing_on_the_way(cx: &mut Test
     app.press(cx, "enter");
     app.until_screen(cx, |screen| *screen == Screen::Paste)
         .await;
-    app.press(cx, "ctrl-k");
+    app.press(cx, snob_desktop::ui::keys::PALETTE.binding);
     assert!(!shown(&app, cx, "palette"));
 }
 
@@ -1842,7 +1923,7 @@ async fn the_rail_goes_to_each_section_and_says_which_one_the_app_is_in(cx: &mut
         .await;
 
     // The settings are none of them.
-    app.press(cx, snob_desktop::ui::SETTINGS_KEYS);
+    app.press(cx, snob_desktop::ui::keys::SETTINGS.binding);
     app.until_screen(cx, |screen| *screen == Screen::Settings)
         .await;
     assert!(chosen(&app, cx).is_empty());
@@ -2010,19 +2091,105 @@ fn pointer(app: &App, cx: &mut TestAppContext, event: impl FnOnce(Point<Pixels>)
     });
 }
 
-#[gpui_kit::test]
-async fn the_outline_of_the_sections_shows_while_the_scrollbar_s_thumb_is_held(
-    cx: &mut TestAppContext,
-) {
+/// The settings with every kind of what is kept measured, so the list is
+/// longer than the window.
+async fn at_long_settings(cx: &mut TestAppContext) -> App {
     let backend = Scripted::with(vec![account(42, "me", true)]);
     backend.script(|script| {
         let kinds: Vec<(Kind, u64)> = Kind::ALL.iter().map(|kind| (*kind, 4096)).collect();
         script.storage(&kinds, 8192);
     });
-    let app = at_the_settings(cx, backend).await;
+    at_the_settings(cx, backend).await
+}
+
+const CATEGORIES: [&str; 4] = [
+    "settings-category-app",
+    "settings-category-mcp",
+    "settings-category-diagnostics",
+    "settings-category-storage",
+];
+
+/// The category marked as read, by its id.
+fn marked(app: &App, cx: &mut TestAppContext) -> Vec<&'static str> {
+    app.in_window(cx, |window, _| {
+        CATEGORIES
+            .into_iter()
+            .filter(|id| window.try_find(*id).and_then(|found| found.selected()) == Some(true))
+            .collect()
+    })
+}
+
+#[gpui_kit::test]
+async fn the_categories_mark_the_section_read_and_bring_one_to_the_top(cx: &mut TestAppContext) {
+    let app = at_long_settings(cx).await;
+    cx.simulate_window_resize(app.window, size(px(1100.), px(760.)));
+    app.in_window(cx, |window, _| {
+        let column = window.find("settings-categories");
+        assert_eq!(column.role(), Some(Role::Navigation));
+        assert_eq!(column.label(), Some("Settings sections"));
+        let names: Vec<_> = CATEGORIES
+            .into_iter()
+            .map(|id| {
+                let found = window.find(id);
+                assert_eq!(found.role(), Some(Role::Button), "{id}");
+                assert!(found.bounds().size.height >= px(24.), "{id}");
+                found.label().unwrap_or_default().to_string()
+            })
+            .collect();
+        assert_eq!(names, ["App", "Agents (MCP)", "Diagnostic data", "Storage"]);
+    });
+    assert_eq!(marked(&app, cx), ["settings-category-app"]);
+
+    app.click(cx, "settings-category-diagnostics");
+    app.until(cx, |window, _| {
+        let heading = window.find("settings-diagnostics").bounds();
+        let search = window.find("settings-search").bounds();
+        let under = search.origin.y + search.size.height;
+        heading.origin.y >= under && heading.origin.y <= under + px(48.)
+    })
+    .await;
+    assert_eq!(marked(&app, cx), ["settings-category-diagnostics"]);
+
+    // The last section, which the end of the list may keep from the top,
+    // is still the one marked once pressed.
+    app.click(cx, "settings-category-storage");
+    app.until(cx, |window, _| {
+        window
+            .find("settings-category-storage")
+            .selected()
+            .unwrap_or_default()
+    })
+    .await;
+    // Drawn again, once where bringing it left the list is known.
+    cx.run_until_parked();
+    app.in_window(cx, |_, _| ());
+    assert_eq!(marked(&app, cx), ["settings-category-storage"]);
+
+    // The wheel back to the top marks the first again.
+    for _ in 0..40 {
+        pointer(&app, cx, |position| {
+            PlatformInput::Scroll(ScrollEvent {
+                position,
+                delta: ScrollDelta::Pixels(point(px(0.), px(200.))),
+                ..ScrollEvent::default()
+            })
+        });
+    }
+    app.until(cx, |window, _| {
+        window
+            .find("settings-category-app")
+            .selected()
+            .unwrap_or_default()
+    })
+    .await;
+    assert_eq!(marked(&app, cx), ["settings-category-app"]);
+}
+
+#[gpui_kit::test]
+async fn the_marked_category_follows_the_scrollbar_s_thumb(cx: &mut TestAppContext) {
+    let app = at_long_settings(cx).await;
     cx.simulate_window_resize(app.window, size(px(900.), px(560.)));
-    // Turned, so the bar shows, and held as soon as it does. The bar sees
-    // the list scrolled from the second turn on.
+    // Turned, so the bar shows and its thumb is near the top of the track.
     for _ in 0..2 {
         pointer(&app, cx, |position| {
             PlatformInput::Scroll(ScrollEvent {
@@ -2032,10 +2199,7 @@ async fn the_outline_of_the_sections_shows_while_the_scrollbar_s_thumb_is_held(
             })
         });
     }
-    assert!(
-        !shown(&app, cx, "settings-outline"),
-        "a wheel shows no outline"
-    );
+    assert_eq!(marked(&app, cx), ["settings-category-app"]);
     pointer(&app, cx, |position| {
         PlatformInput::MouseMove(MouseMoveEvent {
             position,
@@ -2052,29 +2216,76 @@ async fn the_outline_of_the_sections_shows_while_the_scrollbar_s_thumb_is_held(
             first_mouse: false,
         })
     });
-    app.until(cx, |window, _| {
-        window
-            .try_find("settings-outline")
-            .is_some_and(|outline| outline.role() == Some(Role::Group))
-    })
-    .await;
-    assert_eq!(
-        app.label_of(cx, "settings-outline"),
-        "The sections of the settings"
-    );
-
+    // Dragged to the bottom of the window: the end of the list.
+    let bottom = app.in_window(cx, |window, _| f32::from(window.viewport_size().height));
+    pointer(&app, cx, |position| {
+        PlatformInput::MouseMove(MouseMoveEvent {
+            position: point(position.x, px(bottom - 2.)),
+            pressed_button: Some(MouseButton::Left),
+            modifiers: Modifiers::default(),
+        })
+    });
     pointer(&app, cx, |position| {
         PlatformInput::MouseUp(MouseUpEvent {
             button: MouseButton::Left,
-            position,
+            position: point(position.x, px(bottom - 2.)),
             modifiers: Modifiers::default(),
             click_count: 1,
         })
     });
     app.until(cx, |window, _| {
-        window.try_find("settings-outline").is_none()
+        window
+            .find("settings-category-storage")
+            .selected()
+            .unwrap_or_default()
     })
     .await;
+    assert_eq!(marked(&app, cx), ["settings-category-storage"]);
+}
+
+#[gpui_kit::test]
+async fn a_search_narrows_the_categories_with_the_list(cx: &mut TestAppContext) {
+    let app = at_long_settings(cx).await;
+    app.click(cx, "settings-search");
+    app.in_window(cx, |window, cx| window.input("cach", cx));
+    // Once what is kept is measured.
+    app.until(cx, |window, _| {
+        window.try_find("settings-category-storage").is_some()
+    })
+    .await;
+    app.in_window(cx, |window, _| {
+        let left: Vec<_> = CATEGORIES
+            .into_iter()
+            .filter(|id| window.try_find(*id).is_some())
+            .collect();
+        assert_eq!(left, ["settings-category-storage"]);
+    });
+    assert_eq!(marked(&app, cx), ["settings-category-storage"]);
+
+    app.in_window(cx, |window, cx| window.input(" printer", cx));
+    app.in_window(cx, |window, _| {
+        assert!(CATEGORIES.iter().all(|id| window.try_find(*id).is_none()));
+        assert_eq!(window.find("settings-categories").role(), None);
+    });
+}
+
+#[gpui_kit::test]
+async fn the_categories_fold_to_their_drawings_where_the_window_is_narrow(cx: &mut TestAppContext) {
+    let app = at_long_settings(cx).await;
+    cx.simulate_window_resize(app.window, size(px(1100.), px(760.)));
+    let wide = app.in_window(cx, |window, _| {
+        window.find("settings-category-app").bounds().size.width
+    });
+    assert!(wide > px(100.), "named, the category is {wide:?} wide");
+
+    cx.simulate_window_resize(app.window, size(px(800.), px(600.)));
+    app.in_window(cx, |window, _| {
+        let button = window.find("settings-category-app").bounds();
+        assert_eq!(button.size, size(px(40.), px(40.)));
+        let column = window.find("settings-categories").bounds();
+        assert_eq!(column.size.width, px(56.));
+    });
+    assert_eq!(app.label_of(cx, "settings-category-app"), "App");
 }
 
 #[gpui_kit::test]

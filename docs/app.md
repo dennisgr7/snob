@@ -21,7 +21,21 @@ whether or not it is enabled.
 ### The frame
 
 - **Signing in** through snob's own browser window or with a pasted session ID; several
-  accounts; signing out; a command palette.
+  accounts; signing out; a command palette. **A first way in shows how far it has come**
+  (`state::flow::onboarding`, `screens::progress`): choose how to sign in, sign in, and
+  read the notice while it is due, as round marks over the name of the step, at the top
+  of the panel on the way in's screens and above the notice on Home; one progress bar to
+  a screen reader, its value the same words, with no heading and nothing to press. Not
+  when an account is added beside another, nor when a session stopped working.
+- **The command palette** (Ctrl+K, Cmd+K on macOS, `ui::palette`) lists what the screen
+  can do, each command with its drawing, what it does in a line and its keys, under its
+  group's heading (Go to, Account, Diagnostics) while nothing is typed. **What is typed
+  ranks them** (`state::commands::rank`), whatever the case and the accents: a name that
+  starts with it, then one with a word that does, then one that holds it, then one whose
+  letters are in it in order from the start of a word; a command found only by what it
+  does (by the start of its words) after every name. The arrows keep the row chosen in
+  sight, and a legend at the card's foot shows the list's keys, which the card also says
+  to a screen reader in a sentence.
 - **Once somebody is signed in, the frame opens on a rail of sections** (home, reels,
   automations; Search only where its flag is on, below). The band holds a way back over every step taken (`state::flow`'s
   trail, at most `MOST_STEPS_BACK`; also Alt+Left and the pointer's back button), out of
@@ -42,10 +56,54 @@ whether or not it is enabled.
   `frame::VEIL`, and a screen's heading stays over its list in the panel's color at the
   same (`ui::scroll::Stays`: Settings, a list of people, Automations and an
   automation's page, a profile's tools in the split layout, a reel's comments), the
-  list fading into it. **GPUI has no blur of what is behind**, so this is a veil of
+  list fading into it. **GPUI blurs nothing inside the window**, so this is a veil of
   plain color, and it is opaque where the system asks for more contrast or less
   transparency. A heading that stays is drawn after its list, so a screen reader meets
   it after the list; Tab still reaches it first (the list is a tab group).
+- **On Windows 11 from 22H2 (build 22621) the frame is laid on the system's material**,
+  Mica Alt (`Look::backdrop`, `Settings::material`, `system/windows.rs`). The frame's
+  root is `Palette::backdrop`, a veil of its color (`#e6e6e6` at 90% light, the frame's
+  `#1a1e24` at 92% dark) through which the material shows; the panel stays opaque. The
+  band has no color of its own there: it is the material the sides are. **Nothing is
+  painted in place of the material**, since nothing can paint it: no corner over the
+  panel, which would read as a patch beside the real one. So the panel holds still
+  below the band, truly rounded, and the screen scrolls inside it rather than under the
+  band; the shadow inside its sides takes the panel's rounded shape. **The light veil
+  is not the frame's `#eeeeee`**: over a white desktop no alpha of it sets the panel
+  apart. The tokens' tests hold every text color on the frame, the focus ring and the
+  panel's edge over a black desktop and over a white one. The window is told in
+  the frame's render, from the same look it is drawn with, so the material and the frame
+  never disagree, and every change of the look (the system's settings, a theme chosen)
+  reaches it. On the material GPUI draws text in grayscale, not ClearType. **Opaque**
+  under more contrast, less transparency or the battery saver, below build 22621, with
+  `GPUI_DISABLE_DIRECT_COMPOSITION` (what is translucent would land on black), where the
+  theme chosen is not the system's (the system's tints the material), and in every test
+  build. **Opaque on macOS and Linux**: macOS's vibrancy follows the system's appearance,
+  not the theme chosen, and names no material the app can pick; a Linux desktop blurs
+  behind a window only on some compositors.
+- **What floats over the screen is on glass** (`tokens::Glass`, `ui::parts::glass`): a
+  dialog, a menu, the palette, a list of choices and a tip. A neutral fill, white at
+  0.86 in the light theme and near black at 0.88 in the dark, the least at which every
+  text color holds AA over pure black and pure white (the tokens' tests); what has no
+  veil under it, a menu, a list or a tip, at 0.96, so the words under it do not read
+  through its own. It has a soft edge, a hairline of light inside its top, and a large
+  soft shadow; **no color of its own, never the pink**. A row under the pointer or
+  chosen on it lays the text's color over it. It is opaque, the panel with the control line round it and the shadow a card
+  had, under more contrast, less transparency and the battery saver. What is part of the
+  screen is not glass: the filters' sheet, a reel's comments, the editor's panels, and
+  the picture viewer's dark backdrop (its menu is glass).
+- **Every dialog has one shape** (`ui::parts::dialog`): a header with the dialog's
+  drawing in a tile, its title and an X, what it holds (scrolling where the window is
+  short), and its answers at the right of a foot set off by the glass's edge, the one
+  that does it last. **The X does what Cancel does**, recorded the same, and is named
+  "Close" and the title, apart from the window's own Close; where a dialog's one answer
+  was to close ("About this account", what snob recorded, how to connect a client) the X
+  is that answer and focus starts on it. The two offers have no X: each is answered
+  before anything else, and an X would be a "Not now" that does not say so.
+- **Keys are shown as caps, from one table** (`ui::keys`, `ui::parts::kbd`): the account
+  menu's Settings and the palette's rows show theirs, the band's way back says them in
+  its tip, and each control tells a screen reader the same keys (`aria-keyshortcuts`),
+  bound from the same row, so a shortcut shown is the one bound.
 - **A picture under the band lights it** (`ui::glow`, `state::glow`), as frosted glass
   would: a profile's posts and its highlights' covers as they scroll under it, and in
   Reels the still of the reel left above, which goes on under it. Each picture is
@@ -70,13 +128,15 @@ whether or not it is enabled.
   its end once), a box's tick grows into it, and the fill of a segment, a chip or a
   switch's track fades from the state it left. Under less motion each is there at once.
 - **What opens over the screen comes in, and its veil lifts after it** (`ui::arrive`):
-  a dialog and the palette fade in while they rise onto their place on the spring, the
-  veil behind darkening with them; the account's menu and a list of choices drop from
-  what opened them. A dialog gone is gone at once, and its veil lifts over
-  `motion::VEIL_LIFTS`. Under less motion each is there at once and a veil lifts at
-  once, since the harness takes its pictures as soon as the controls hold still and a
-  fade moves none. **At rest all of it is drawn exactly as without it**, and asks for
-  no frame.
+  a dialog and the palette fade in while they rise onto their place on the spring, their
+  glass growing into its place from 8 px inside it on the same spring (no transform, so
+  nothing they hold is laid out again), the veil behind darkening with them; the
+  account's menu and a list of choices drop from what opened them. A dialog gone leaves
+  its glass, with nothing on it, fading and sinking over `motion::MODAL_EXIT` while its
+  veil lifts over `motion::VEIL_LIFTS`; a menu closes at once. Under less motion each is
+  there at once and gone at once, since the harness takes its pictures as soon as the
+  controls hold still and a fade moves none. **At rest all of it is drawn exactly as
+  without it**, and asks for no frame.
 - **Search follows its development flag** (`search`, shipped off; engine, "Flags"): the
   sections offered are `Place::shown(flags)`, so with it off the rail, the palette and
   `Go` leave it out, and with it on all three offer it. The backend's load carries the
@@ -104,7 +164,8 @@ newest first, each row opening its profile. A scan going is said on its row with
 it is and a Stop; with none, Home says how to make the first. Until it is read here, a
 card says what snob records of its use (`telemetry::notice::TEXT`, the words the
 command line says once), with "Got it" and "Settings", which opens the usage record's
-section; either marks it read for the app (`notice::shown`, `Front::App`).
+section; either marks it read for the app (`notice::shown`, `Front::App`). At the end of
+a first way in, its last step is shown above the card.
 
 ### Reels
 
@@ -166,6 +227,15 @@ The Reels section plays the feed in a fitted 9:16 video column (`state::reels`,
   Shift+F10) offers "Run now" first, then "Rename", "Open editor" and "Delete"
   (`ui::automations_menu`); `watch.toml`'s automation is neither renamed nor deleted from
   the app.
+- **The introduction's grid**: 44 px cells drifting down and to the right at about 10 px
+  a second, which breathes within a fifth of that once every 17 s, with a wave of light
+  across it every 7 s whose crest lights about half the crossings in pink, each at its
+  own moment, rising in about 0.4 s and fading over 1.2 s with a short trail back the
+  way the wave came. Its lines sit on whole device pixels. It eases in and out over
+  600 ms, drifts only while the window is looked at, and stops under less motion (at
+  once) and under the battery saver or macOS's Low Power Mode
+  (`state::automations::{Drift, DriftingGrid}`). A frame of it reuses its buffers and
+  works out its light once a line, not once a stroke.
 - **Deleting is asked first**, from the menu or the trash beside an automation's pencil:
   focus starts on "Cancel", Escape is "Cancel", and a yes removes it with its history, its
   library and its webhooks' secrets (`Backend::remove_automation`), then shows the list.
@@ -309,6 +379,17 @@ deletes ends the page, what snob keeps on the computer: the disk it is on, and e
 clear and its history to delete after a question. A clearing or a deletion is the
 shell's and runs on in the engine whatever screen is shown.
 
+Beside the list, a column of its sections (App, Agents (MCP), Diagnostic data, Storage),
+marked as the rail marks a place: the one read has a wash, the accent's bar and its words
+in the text's color, and `aria_selected`. **The mark follows the list** as the wheel or
+the scrollbar's thumb moves it (the last section whose top has reached the list's, or
+the last once the list is at its end); a section pressed is brought to the top, and stays
+the one marked while the list stays where that left it, even where the end of the list
+keeps it from the top. A search narrows the column with the list. Where the window has
+no room for the names beside a list 560 points wide, at 800 × 600 or with larger text, it
+shows the drawings alone, at the rail's measures, each named by its tip and to a screen
+reader. Tab reaches the column after the search and before the list.
+
 ### What it does not offer
 
 Each is a use case's `Offer::No` (docs/engine.md, "One engine, every front"), said here
@@ -353,11 +434,11 @@ with what the app shows instead:
   and `PeopleList` (`ui/shell/pages.rs`).
 - **What is shown is decided apart from how it is drawn** (`state/`): the screen and why
   (`flow.rs`), the frame's shape and its way between them (`frame.rs`), what the band
-  says (`status.rs`), what a pasted ID is (`paste.rs`), what the palette offers
-  (`commands.rs`), what the settings hold and what their search shows (`settings.rs`,
-  `storage.rs`), what is remembered between runs (`prefs.rs`), when the app rests
-  (`rest.rs`), the automations section (`automations.rs`), the automation being edited
-  with its undo and its saves (`editing.rs`), its panel of steps (`shelf.rs`), what its
+  says (`status.rs`), what a pasted ID is (`paste.rs`), what the palette offers and how
+  what is typed ranks it (`commands.rs`), what the settings hold, what their search
+  shows and which section is read (`settings.rs`, `storage.rs`), what is remembered
+  between runs (`prefs.rs`), when the app rests (`rest.rs`), the automations section
+  (`automations.rs`), the automation being edited with its undo and its saves (`editing.rs`), its panel of steps (`shelf.rs`), what its
   dialogs turn what is typed into (`steps.rs`), a schedule as its dialog chooses it
   (`schedule.rs`), how a profile is laid out, zoomed, when its tabs read on and when its
   lists ask first (`profile.rs`), which pictures a list asks for and what it copies
@@ -365,10 +446,10 @@ with what the app shows instead:
   its results (`filters.rs`) and its row on Home (`home.rs`), the Reels viewer
   (`reels.rs`, with its wheel accumulator and key table), how wide a panel at a view's
   right is and when a list's is a sheet (`panel.rs`), how often the window is drawn
-  while something moves (`frames.rs`), what a picture under the band lights it with
-  (`glow.rs`), and what the recorder is told of the screens,
-  the flow, the displays, the GPU, how a reel played, the frames and the scrolling
-  (`telemetry.rs`). No window, clock or network there.
+  while something moves (`frames.rs`), how slow decoration is paced (`pace.rs`), what
+  a picture under the band lights it with (`glow.rs`), and what the recorder is told of
+  the screens, the flow, the displays, the GPU, how a reel played, the frames and the
+  scrolling (`telemetry.rs`). No window, clock or network there.
 - **What the app records of its use** (docs/engine.md, "Telemetry") is begun in
   `main.rs` as `app`/`app`, ended as the app quits, and pushed straight onto the
   process's recorder (`TelemetryBackend::record`): each screen entered (`Shell::enter`)
@@ -435,11 +516,12 @@ with what the app shows instead:
 - **"Start with the system"** (`system::autostart`): the `Run` value of the person's
   own hive on Windows, read with its `StartupApproved` mark (an entry the person turned
   off in Task Manager reads as off, and is never turned back on behind them), a launch
-  agent in `~/Library/LaunchAgents` on macOS (`SMAppService` needs a bundle the app does
-  not have yet), an XDG autostart entry on Linux. Each starts the app with
+  agent in `~/Library/LaunchAgents` on macOS (`SMAppService` needs a bundle: Snob.app is
+  one, and the app does not use it yet), an XDG autostart entry on Linux. Each starts the app with
   `--background`: the icon, no window. Whether it is on is read from the system every
   time; an entry naming another copy of the app is written again at the start. A test
-  build writes none (`Autostart::simulated`).
+  build writes none (`Autostart::simulated`). The Windows installer's uninstaller
+  removes the entry when it names that install's app (docs/release.md).
 - **The icon is a white "s." on a `#be185d` squircle** (`assets/app/`, drawn by
   `generate.py` from the Plex outlines; docs/icons.md says what each system does
   with it). The same path as before: `build.rs` embeds `snob.ico` in the Windows
@@ -532,7 +614,7 @@ steps as pictures, one of the window when it failed, and the app's log.
 |---|---|
 | `logic` | `cargo test --features testing`: the state, the backend on the engine against the fake Instagram, the views in process |
 | `behavior` | the real binary, driven through its control channel, from a first start to signing out with the keyboard alone |
-| `visual` | a picture of every screen in six looks (light, dark, both with more contrast, twice the text, 800 by 600), against `tests/approved/<os>/` |
+| `visual` | a picture of every screen in seven looks (light, dark, both with more contrast, twice the text, 800 by 600, 1600 by 1000), against `tests/approved/<os>/`; a test window is the size asked whatever the display (`system/hidden.rs` on Windows) |
 | `accessibility` | a name, a role and 24 by 24 on every control; one title a screen; every control reached with Tab |
 | `privacy` | no secret in the log, the report or the files; nothing recorded holds the secret or a name or number of the fake world; no test mode in a build without the feature |
 | `performance` (nightly) | start, memory and processor at rest, size, against this machine's `tests/baseline/<os>.json`, or `<os>.hidden.json` for a hidden window; fails on 10% worse. And 200 reels moved through, recording and with `SNOB_TELEMETRY=0`: the usage record's file is written at most once every 2 s, and 95 of 100 of the video's frames are drawn within 10% and 2 ms of the run that records nothing |
@@ -579,9 +661,14 @@ steps as pictures, one of the window when it failed, and the app's log.
   the control channel's `Said::Front` and `Said::Visible` drive the window's activation
   and visibility.
 - **Every scenario starts with the notice read** (`suites::read_the_notice` writes the
-  setting's file into its root), so the card is on no picture of Home but the one
-  scenario that reads it; `Said::ChosenFolder` answers the next choice of a folder, and
+  setting's file into its root), so the card is on no picture of Home but `notice`.
+  The one scenario that reads it removes the file, and so do the visual and
+  accessibility stages at `start`, as a first start finds it, so the way in is pictured
+  with its three steps and `notice` pictures the card under the last; `Said::ChosenFolder` answers the next choice of a folder, and
   the harness starts the app without `SNOB_TELEMETRY` and `DO_NOT_TRACK`.
+- **A test build's window is never laid on the material**: `Settings::material` is false
+  in a simulated system and in any test build, so no picture depends on the desktop. The
+  frame's drawing on it runs in process (`tests/app/ui.rs`, a system told it offers it).
 - **On Windows the harness hides the app's windows**, whatever the suite: `--window
   shown` (or `SNOB_HARNESS_WINDOW=shown`) shows them, `demo` is always shown, elsewhere
   the choice changes nothing, and the report says which ran. A test build started with
@@ -596,7 +683,8 @@ steps as pictures, one of the window when it failed, and the app's log.
   (`examples/harness/watch.rs`). A hidden window is never minimized or maximized however
   its buttons are pressed (`System::minimize`, `zoom`), and in either mode a resize
   neither activates the window nor raises it. **What a hidden run cannot see**: a window
-  that never shows, the cost of presenting one (`performance` keeps a baseline per mode),
+  that never shows, the window's material (Mica Alt), the cost of presenting one
+  (`performance` keeps a baseline per mode),
   the system's own activation, minimizing and maximizing, Snap Layouts, and the login
   window of `start-browser`, which no scenario opens. The nightly job runs `quick` shown
   once on Windows.
@@ -619,15 +707,19 @@ steps as pictures, one of the window when it failed, and the app's log.
 | A display scaled past 100% | **not tested**: every run of the harness draws at 100% |
 | Linux x86-64 (glibc) in Docker under Xvfb with openbox, on Mesa's CPU Vulkan | lints, and the suites of a change but for the pictures: GPUI does not draw the window to a picture there, and the visual suite says so |
 | Windows ARM64, Linux ARM64, Wayland, macOS, GitHub's runners | **not yet**: `desktop.yml` has never run |
-| What Windows is set to (contrast theme, animations, transparency, battery saver, text size, network, session end) | read and followed; a change is tested by sending the window its message, not by changing the machine |
+| What Windows is set to (contrast theme, animations, transparency, battery saver, text size, network, session end) | read and followed (the battery saver stops the automations' grid); a change is tested by sending the window its message, not by changing the machine |
+| Mica Alt behind the frame on Windows 11 | the rule, the build check and the colors' contrast over a black and a white desktop are tested, and the frame on it is drawn in process; the material itself is seen only on a shown window, never pictured |
 | The same on macOS and Linux | **not asked yet**: the app follows only the theme there |
 | Staying in the Dock on macOS, and opening the window again from it | **written, never run** |
 | A screen reader's own reading (Narrator, VoiceOver, Orca), a live region heard | not verified: the tree is checked by role and name, not a reader's speech |
 | Windows 11 Snap Layouts over the caption buttons the app draws | yes, when the drag area is a sibling of the buttons |
 | The list of several browsers under the field | drawn and audited from a test build told to list three; never seen with several installed |
 | The app's own update | the command line replaces it with itself (the desktop edition, docs/engine.md, "Updates"), tested in `crates/snob-cli/tests/sandbox.rs` on Unix only; the app's own update screens still ask a backend that answers none, tested on the scripted backend |
-| System notifications | shown through GPUI; on macOS only from inside a bundle |
-| `cargo deny` for this workspace, packaging, signing, an installer | none |
+| System notifications | shown through GPUI; on macOS only from inside a bundle, which Snob.app is, never tried |
+| Snob.app | built, signed ad hoc and checked by `codesign` in `release.yml`; never opened on a Mac, so neither Gatekeeper's first open nor the app inside it has been seen |
+| The Windows installer | built, installed, upgraded over a running copy and uninstalled by `release.yml` on both Windows runners; never run on a person's machine |
+| `cargo deny` for this workspace | `supply-chain.yml`, with `apps/desktop/deny.toml` (docs/testing.md) |
+| Signing with a certificate | none |
 
 ## At rest
 
@@ -639,6 +731,19 @@ steps as pictures, one of the window when it failed, and the app's log.
   reel plays), `frames`, `mean_ms`, `p95_ms`, `worst_ms`, `hz`, `ended_ms_ago`, the
   `display`, whether the window was `active` and the `power` mode at its last frame, and
   the `thermal` state.
+- **Decoration that moves slowly asks for a paced frame** (`ui::frames::pace`,
+  `state::pace`): one pending frame a window, due half a refresh short of 33 ms after the
+  last frame drawn, and drawn at the first refresh that finds it due, so the
+  automations' grid draws every second refresh at 60 Hz and every fifth at 164 Hz, not
+  each one. A frame drawn meanwhile pushes it back. Each refresh looks at it with a
+  next-frame callback that notifies nothing until it is due; a thread pool timer was
+  tried first, and Windows' 15.6 ms tick, firing one early now and then, made it 16 frames
+  a second. The grid's place comes from the clock, so a late frame is never a step behind.
+  Its geometry costs 22 µs a frame in a release build at 1600 by 1000, against 57 µs
+  before (measured 2026-12-07). A hidden window's refreshes come at about 64 Hz, so a
+  hidden run drew 32 frames a second both ways; the cut from one a refresh is the app
+  test `the_grid_draws_thirty_frames_a_second_not_one_a_refresh`. The loading ring and
+  what answers a pointer keep `ui::frames::ask`.
 - **The band's glow asks for a frame only while a color comes in or goes out.** Lit and
   still, or following a scroll that draws the window anyway, it asks for none and keeps
   no timer; a picture that glows was already decoded to be drawn, and is reduced to its

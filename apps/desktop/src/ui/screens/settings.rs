@@ -1,5 +1,9 @@
 //! The settings: a header that stays, with the title and a search, over a
-//! list that scrolls on its own, in sections (`state::settings`). The
+//! column of the sections and a list that scrolls on its own, in sections
+//! (`state::settings`). **The column marks the section read**, as the rail
+//! marks a place, follows the list as it scrolls and brings a section to
+//! the top when pressed; where the window has no room for its names, it
+//! shows their drawings alone, each named by its tip. The
 //! app's theme, language and log; the agents' section; the usage record,
 //! with the view of what it holds over the page; what snob keeps on this
 //! computer, the disk it is on, and what can be cleared or deleted here:
@@ -12,8 +16,8 @@
 //! paces an account (`snob_engine::storage::forget_history`).
 
 use gpui_kit::base::{
-    Align, Button, ElementExt as _, FocusTrapElement as _, ObservedElement, POPUP_PRIORITY,
-    Placement, Positioner, Scrollbar, ScrollbarMode, TestSupportExt as _,
+    Align, Button, ElementExt as _, ObservedElement, POPUP_PRIORITY, Placement, Positioner,
+    Scrollbar, ScrollbarMode, TestSupportExt as _,
 };
 use gpui_kit::component::input::Input;
 use gpui_kit::prelude::*;
@@ -30,11 +34,12 @@ use crate::backend::{AccountStorage, ChatYes, McpChange, McpClient, McpSettings,
 use crate::state::prefs::ThemeChoice;
 use crate::state::settings::{self as listed, Row, Section};
 use crate::state::storage;
-use crate::theme::motion;
 use crate::theme::tokens::{frame, shape};
 use crate::ui::assets;
 use crate::ui::frame::clock;
+use crate::ui::lively::Lively;
 use crate::ui::look::{Look, color, color_at, sp};
+use crate::ui::parts::dialog::{Dialog, paragraph};
 use crate::ui::parts::{self, Kind as ButtonKind, icon};
 use crate::ui::scroll;
 use crate::ui::shell::{Done, KeyAsk, McpSaid, Phase, SettingsPage, Shell, TelemetrySaid};
@@ -45,6 +50,11 @@ use snob_core::telemetry::Depth;
 
 /// How wide the sections are at most.
 const WIDTH: f32 = 680.0;
+
+/// How wide the categories are when they show their drawings alone, in
+/// logical pixels: the rail's width less its gap, so twice the text does
+/// not widen it.
+const COMPACT: f32 = 56.0;
 
 /// The languages offered: the system's, then each the app speaks, named in
 /// itself.
@@ -87,6 +97,146 @@ fn heading(section: Section, look: &Look) -> String {
         Section::Mcp => look.tr("settings-mcp"),
         Section::Diagnostics => look.tr("settings-diagnostics"),
     }
+}
+
+/// A section's drawing among the categories.
+fn drawing(section: Section) -> &'static str {
+    match section {
+        Section::App => assets::SETTINGS,
+        Section::Mcp => assets::AGENTS,
+        Section::Diagnostics => assets::LIST,
+        Section::Storage => assets::FOLDER,
+    }
+}
+
+/// A section's category, as its id.
+fn category_id(section: Section) -> &'static str {
+    match section {
+        Section::App => "settings-category-app",
+        Section::Storage => "settings-category-storage",
+        Section::Mcp => "settings-category-mcp",
+        Section::Diagnostics => "settings-category-diagnostics",
+    }
+}
+
+/// The categories beside the list: the sections `shown`, the one `read`
+/// marked as the rail marks its place, each bringing its section to the
+/// top when pressed. Named, or drawings alone with their names in a tip.
+/// Starts `top` down, under the heading that stays over the page.
+fn categories(
+    page: &Entity<SettingsPage>,
+    shown: &[Section],
+    read: Option<Section>,
+    named: bool,
+    top: gpui_kit::Pixels,
+    look: &Look,
+) -> impl IntoElement {
+    let palette = look.palette;
+    // The rail's own measures when only the drawings show.
+    let inset = (COMPACT - frame::RAIL_BUTTON) / 2.0;
+    let buttons = shown.iter().map(|section| {
+        let section = *section;
+        let here = read == Some(section);
+        let name = heading(section, look);
+        let ink = color(if here {
+            palette.text
+        } else {
+            palette.secondary
+        });
+        let page = page.clone();
+        Button::new(category_id(section))
+            .accessibility_label(name.clone())
+            .aria_selected(here)
+            .relative()
+            .flex_none()
+            .flex()
+            .items_center()
+            .rounded(px(shape::CONTROL_RADIUS))
+            .map(|button| {
+                if named {
+                    button
+                        .w_full()
+                        .h(sp(36.))
+                        .px(sp(12.))
+                        .gap(sp(10.))
+                        .justify_start()
+                        .child(icon(drawing(section), 16.).text_color(ink))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .truncate()
+                                .text_size(sp(14.))
+                                .text_color(ink)
+                                .when(here, |name| name.font_weight(FontWeight::BOLD))
+                                .child(name.clone()),
+                        )
+                } else {
+                    button
+                        .size(px(frame::RAIL_BUTTON))
+                        .justify_center()
+                        .tooltip(parts::tip(name.clone()))
+                        .child(
+                            gpui_kit::svg()
+                                .path(drawing(section))
+                                .size(px(20.))
+                                .text_color(ink),
+                        )
+                }
+            })
+            .map(|button| {
+                if here {
+                    button
+                        .bg(color_at(palette.text, 0.08))
+                        .when(look.settings.more_contrast, |button| {
+                            button.border_1().border_color(color(palette.line))
+                        })
+                        .child(
+                            div()
+                                .absolute()
+                                .left(px(if named { 0. } else { -inset }))
+                                .top(px(10.))
+                                .bottom(px(10.))
+                                .w(px(3.))
+                                .rounded_r(px(2.))
+                                .bg(color(palette.accent)),
+                        )
+                } else {
+                    button.child(Lively::tint(&palette, 0.05))
+                }
+            })
+            .focus_visible(parts::focus_ring(&palette))
+            .cursor_pointer()
+            .on_click(move |_, _, cx| {
+                page.update(cx, |page, cx| page.go_to_section(section, cx));
+            })
+    });
+    div()
+        .id("settings-categories")
+        .test_support()
+        .when(!shown.is_empty(), |column| {
+            column
+                .role(Role::Navigation)
+                .aria_label(look.tr("settings-categories"))
+        })
+        .flex_none()
+        .h_full()
+        .flex()
+        .flex_col()
+        .pt(top)
+        .map(|column| {
+            if named {
+                // The names start under the title's first letter.
+                column
+                    .w(sp(listed::CATEGORIES))
+                    .pl(sp(20.))
+                    .pr(sp(4.))
+                    .gap(sp(2.))
+            } else {
+                column.w(px(COMPACT)).px(px(inset)).gap(px(frame::RAIL_GAP))
+            }
+        })
+        .children(buttons)
 }
 
 /// A section's heading, as its id.
@@ -1039,57 +1189,57 @@ fn languages(
                 .margin(px(8.))
                 .occlude()
                 .child(
-                    div()
-                        .id("settings-languages")
-                        .test_support()
-                        .role(Role::ListBox)
-                        .aria_label(field.clone())
-                        .occlude()
-                        .w(under.size.width)
-                        .p(sp(4.))
-                        .flex()
-                        .flex_col()
-                        .gap(px(2.))
-                        .rounded(px(shape::CONTROL_RADIUS + 2.))
-                        .border_1()
-                        .border_color(color(palette.control_line))
-                        .bg(color(palette.panel))
-                        .shadow_lg()
-                        .on_mouse_down_out(outside)
-                        .children(LANGUAGES.iter().enumerate().map(|(at_, (tag, id))| {
-                            let on = at_ == at;
-                            let tag = tag.map(str::to_string);
-                            let name = look.tr(id);
-                            let page = page_entity.clone();
-                            option(("settings-language-option", at_).into(), on)
-                                .track_focus(&options[at_])
-                                .role(Role::ListBoxOption)
-                                .accessibility_label(name.clone())
-                                .aria_selected(on)
-                                // The one chosen stands out by itself: a
-                                // wash, a bar and a heavier name.
-                                .when(on, |row| {
-                                    row.relative()
-                                        .bg(color_at(palette.text, 0.06))
-                                        .font_weight(FontWeight::MEDIUM)
-                                        .child(
-                                            div()
-                                                .absolute()
-                                                .left_0()
-                                                .top(sp(8.))
-                                                .bottom(sp(8.))
-                                                .w(px(3.))
-                                                .rounded_r(px(2.))
-                                                .bg(color(palette.text)),
-                                        )
-                                })
-                                .child(name)
-                                .on_click(move |_, window, cx| {
-                                    page.update(cx, |page, cx| {
-                                        page.choose_language(tag.clone(), window, cx);
-                                    });
-                                })
-                        })),
+                    // It hangs from a field, not a card: a field's corners.
+                    parts::glass::surface(
+                        div()
+                            .id("settings-languages")
+                            .test_support()
+                            .role(Role::ListBox)
+                            .aria_label(field.clone())
+                            .occlude()
+                            .w(under.size.width)
+                            .p(sp(4.))
+                            .flex()
+                            .flex_col()
+                            .gap(px(2.)),
+                        look,
+                    )
+                    .rounded(px(shape::CONTROL_RADIUS + 2.))
+                    .on_mouse_down_out(outside)
+                    .children(LANGUAGES.iter().enumerate().map(|(at_, (tag, id))| {
+                        let on = at_ == at;
+                        let tag = tag.map(str::to_string);
+                        let name = look.tr(id);
+                        let page = page_entity.clone();
+                        option(("settings-language-option", at_).into(), on)
+                            .track_focus(&options[at_])
+                            .role(Role::ListBoxOption)
+                            .accessibility_label(name.clone())
+                            .aria_selected(on)
+                            // The one chosen stands out by itself: a
+                            // wash, a bar and a heavier name.
+                            .when(on, |row| {
+                                row.relative()
+                                    .bg(color_at(palette.text, 0.06))
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .child(
+                                        div()
+                                            .absolute()
+                                            .left_0()
+                                            .top(sp(8.))
+                                            .bottom(sp(8.))
+                                            .w(px(3.))
+                                            .rounded_r(px(2.))
+                                            .bg(color(palette.text)),
+                                    )
+                            })
+                            .child(name)
+                            .on_click(move |_, window, cx| {
+                                page.update(cx, |page, cx| {
+                                    page.choose_language(tag.clone(), window, cx);
+                                });
+                            })
+                    })),
                 ),
         )
         .with_priority(POPUP_PRIORITY)
@@ -2301,7 +2451,6 @@ pub fn forget_question(
     window: &Window,
     cx: &App,
 ) -> Option<AnyElement> {
-    let palette = look.palette;
     let page_entity = shell.settings.as_ref()?;
     let page = page_entity.read(cx);
     let asking = page.forgetting.as_ref()?;
@@ -2315,97 +2464,42 @@ pub fn forget_question(
     let (trap, cancel): (FocusHandle, FocusHandle) = (asking.focus.clone(), asking.cancel.clone());
     let page_cancel = page_entity.clone();
     let page_confirm = page_entity.clone();
-    let dialog = div()
-        .id("forget")
-        .test_support()
-        .role(Role::AlertDialog)
-        .aria_label(question.clone())
-        .aria_description(body.clone())
-        .occlude()
-        .w(sp(460.))
-        .max_w_full()
-        .p(sp(24.))
-        .bg(color(palette.panel))
-        .border_1()
-        .border_color(color(palette.control_line))
-        .rounded(px(shape::CARD_RADIUS))
-        .shadow_lg()
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .gap(sp(14.))
-                .child(
-                    div()
-                        .id("forget-title")
-                        .test_support()
-                        .role(Role::Heading)
-                        .aria_level(2)
-                        .aria_label(question.clone())
-                        .font_weight(FontWeight::BOLD)
-                        .text_size(sp(18.))
-                        .line_height(sp(26.))
-                        .text_color(color(palette.text))
-                        .child(question),
-                )
-                .child(
-                    div()
-                        .text_size(sp(14.))
-                        .line_height(sp(21.))
-                        .text_color(color(palette.secondary))
-                        .child(said("forget-body".into(), body)),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .flex_wrap()
-                        .justify_end()
-                        .gap(sp(10.))
-                        .pt(sp(6.))
-                        .child(
-                            parts::button(
-                                "forget-cancel",
-                                look.tr("cancel"),
-                                ButtonKind::Primary,
-                                true,
-                                look,
-                            )
-                            .track_focus(&cancel)
-                            .on_click(move |_, window, cx| {
-                                page_cancel
-                                    .update(cx, |page, cx| page.keep_the_history(window, cx));
-                            }),
-                        )
-                        .child(
-                            parts::button(
-                                "forget-confirm",
-                                look.tr("forget-confirm"),
-                                ButtonKind::Danger,
-                                true,
-                                look,
-                            )
-                            .on_click(move |_, window, cx| {
-                                page_confirm
-                                    .update(cx, |page, cx| page.forget_the_history(window, cx));
-                            }),
-                        ),
-                )
-                .focus_trap("forget-answers", &trap),
-        );
-    let arrival = crate::ui::arrive::dialog("forget", look, window);
+    let page_close = page_entity.clone();
+    let answers = [
+        parts::button(
+            "forget-cancel",
+            look.tr("cancel"),
+            ButtonKind::Primary,
+            true,
+            look,
+        )
+        .track_focus(&cancel)
+        .on_click(move |_, window, cx| {
+            page_cancel.update(cx, |page, cx| page.keep_the_history(window, cx));
+        })
+        .into_any_element(),
+        parts::button(
+            "forget-confirm",
+            look.tr("forget-confirm"),
+            ButtonKind::Danger,
+            true,
+            look,
+        )
+        .on_click(move |_, window, cx| {
+            page_confirm.update(cx, |page, cx| page.forget_the_history(window, cx));
+        })
+        .into_any_element(),
+    ];
     Some(
-        div()
-            .id("forget-backdrop")
-            .absolute()
-            .inset_0()
-            .occlude()
-            .flex()
-            .items_center()
-            .justify_center()
-            .p(px(frame::SIDE * 2.))
-            .bg(arrival.veil("forget", &palette, window))
-            .child(arrival.lands(dialog))
-            .into_any_element(),
+        Dialog::new("forget", question, &trap)
+            .alert(body.clone())
+            .drawing(assets::TRASH)
+            .body([paragraph("forget-body", body, look).into_any_element()])
+            .answers(answers)
+            .close(None, move |_, window, cx| {
+                page_close.update(cx, |page, cx| page.keep_the_history(window, cx));
+            })
+            .render(look, window),
     )
 }
 
@@ -2433,138 +2527,47 @@ pub fn recorded_view(shell: &Shell, look: &Look, window: &Window, cx: &App) -> O
     };
     let (trap, close): (FocusHandle, FocusHandle) = (view.focus.clone(), view.close.clone());
     let page_close = page_entity.clone();
-    let dialog = div()
-        .id("recorded")
-        .test_support()
-        .role(Role::Dialog)
-        .aria_label(title.clone())
-        .aria_description(note.clone())
-        .occlude()
-        .w(sp(720.))
-        .max_w_full()
-        .max_h(relative(0.85))
-        .flex()
-        .flex_col()
-        .gap(sp(14.))
-        .p(sp(24.))
-        .bg(color(palette.panel))
-        .border_1()
-        .border_color(color(palette.control_line))
-        .rounded(px(shape::CARD_RADIUS))
-        .shadow_lg()
-        .child(
-            div()
-                .id("recorded-title")
-                .test_support()
-                .role(Role::Heading)
-                .aria_level(2)
-                .aria_label(title.clone())
-                .font_weight(FontWeight::BOLD)
-                .text_size(sp(18.))
-                .line_height(sp(26.))
-                .text_color(color(palette.text))
-                .child(title),
-        )
-        .child(
-            div()
-                .text_size(sp(14.))
-                .line_height(sp(21.))
-                .text_color(color(palette.secondary))
-                .child(said("recorded-note".into(), note)),
-        )
-        .when(!lines.is_empty(), |dialog| {
-            dialog.child(
-                div()
-                    .id("recorded-lines")
-                    .test_support()
-                    .role(Role::List)
-                    .flex_1()
-                    .min_h_0()
-                    .w_full()
-                    .overflow_y_scroll()
-                    .font_family(crate::theme::fonts::MONO)
-                    .text_size(sp(12.))
-                    .line_height(sp(18.))
-                    .text_color(color(palette.text))
-                    .children(lines.into_iter().enumerate().map(|(at, line)| {
-                        div()
-                            .id(("recorded-line", at))
-                            .test_support()
-                            .role(Role::ListItem)
-                            .aria_label(line.clone())
-                            .py(px(2.))
-                            .child(line)
-                    })),
-            )
-        })
-        .child(
-            div().flex().justify_end().pt(sp(6.)).child(
-                parts::button(
-                    "recorded-close",
-                    look.tr("recorded-close"),
-                    ButtonKind::Secondary,
-                    true,
-                    look,
-                )
-                .track_focus(&close)
-                .on_click(move |_, window, cx| {
-                    page_close.update(cx, |page, cx| page.close_recorded(window, cx));
-                }),
-            ),
-        )
-        .focus_trap("recorded-answers", &trap);
-    let arrival = crate::ui::arrive::dialog("recorded", look, window);
-    Some(
+    let lines = (!lines.is_empty()).then(|| {
         div()
-            .id("recorded-backdrop")
-            .absolute()
-            .inset_0()
-            .occlude()
-            .flex()
-            .items_center()
-            .justify_center()
-            .p(px(frame::SIDE * 2.))
-            .bg(arrival.veil("recorded", &palette, window))
-            .child(arrival.lands(dialog))
-            .into_any_element(),
+            .id("recorded-lines")
+            .test_support()
+            .role(Role::List)
+            .flex_1()
+            .min_h_0()
+            .w_full()
+            .overflow_y_scroll()
+            .font_family(crate::theme::fonts::MONO)
+            .text_size(sp(12.))
+            .line_height(sp(18.))
+            .text_color(color(palette.text))
+            .children(lines.into_iter().enumerate().map(|(at, line)| {
+                div()
+                    .id(("recorded-line", at))
+                    .test_support()
+                    .role(Role::ListItem)
+                    .aria_label(line.clone())
+                    .py(px(2.))
+                    .child(line)
+            }))
+            .into_any_element()
+    });
+    // Its one answer is to close: its X, where focus starts.
+    Some(
+        Dialog::new("recorded", title, &trap)
+            .described(note.clone())
+            .drawing(assets::LIST)
+            .width(720.)
+            .max_height(0.85)
+            .body(
+                std::iter::once(paragraph("recorded-note", note, look).into_any_element())
+                    .chain(lines),
+            )
+            .close(None, move |_, window, cx| {
+                page_close.update(cx, |page, cx| page.close_recorded(window, cx));
+            })
+            .close_as("recorded-close", &close)
+            .render(look, window),
     )
-}
-
-/// A dialog's heading.
-fn dialog_title(id: &'static str, title: String, look: &Look) -> impl IntoElement {
-    div()
-        .id(id)
-        .test_support()
-        .role(Role::Heading)
-        .aria_level(2)
-        .aria_label(title.clone())
-        .font_weight(FontWeight::BOLD)
-        .text_size(sp(18.))
-        .line_height(sp(26.))
-        .text_color(color(look.palette.text))
-        .child(title)
-}
-
-/// `dialog` over the window, behind a veil, arriving as the others do.
-fn over_the_window(
-    id: &'static str,
-    dialog: impl IntoElement + gpui_kit::Styled,
-    look: &Look,
-    window: &Window,
-) -> AnyElement {
-    let arrival = crate::ui::arrive::dialog(id, look, window);
-    div()
-        .id(SharedString::from(format!("{id}-backdrop")))
-        .absolute()
-        .inset_0()
-        .occlude()
-        .flex()
-        .items_center()
-        .justify_center()
-        .p(px(frame::SIDE * 2.))
-        .bg(arrival.veil(id, &look.palette, window))
-        .child(arrival.lands(dialog))
-        .into_any_element()
 }
 
 /// How to connect the client of a tile pressed, over the settings: for
@@ -2656,103 +2659,48 @@ pub fn connect_view(shell: &Shell, look: &Look, window: &Window, cx: &App) -> Op
             .text_color(color(palette.text))
             .child(text)
     });
-    let dialog = div()
-        .id("settings-mcp-connect")
-        .test_support()
-        .role(Role::Dialog)
-        .aria_label(title.clone())
-        .aria_description(format!("{client_name}. {note}"))
-        .occlude()
-        .w(sp(560.))
-        .max_w_full()
-        .max_h(relative(0.85))
-        .flex()
-        .flex_col()
-        .gap(sp(14.))
-        .p(sp(24.))
-        .bg(color(palette.panel))
-        .border_1()
-        .border_color(color(palette.control_line))
-        .rounded(px(shape::CARD_RADIUS))
-        .shadow_lg()
-        .child(
-            div()
-                .flex_1()
-                .min_h_0()
-                .flex()
-                .flex_col()
-                .gap(sp(14.))
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(sp(12.))
-                        .child(icon(logo, 24.).text_color(color(palette.text)))
-                        .child(dialog_title("settings-mcp-connect-title", title, look)),
-                )
-                .children(which)
-                .child(
-                    div()
-                        .text_size(sp(14.))
-                        .line_height(sp(21.))
-                        .text_color(color(palette.secondary))
-                        .child(said("settings-mcp-connect-steps".into(), note)),
-                )
-                .children(code)
-                .child(
-                    div()
-                        .flex()
-                        .flex_wrap()
-                        .justify_end()
-                        .gap(sp(10.))
-                        .pt(sp(6.))
-                        .child(
-                            parts::button(
-                                "settings-mcp-connect-close",
-                                look.tr("settings-mcp-connect-close"),
-                                ButtonKind::Secondary,
-                                true,
-                                look,
-                            )
-                            // Named apart from the window's own Close, the
-                            // dialog's title in the name.
-                            .accessibility_label(close_name)
-                            .track_focus(&close)
-                            .on_click(move |_, window, cx| {
-                                page_close.update(cx, |page, cx| page.close_connect(window, cx));
-                            }),
-                        )
-                        .child(
-                            parts::button(
-                                "settings-mcp-connect-copy",
-                                look.tr(if copied {
-                                    "settings-mcp-connect-copied"
-                                } else {
-                                    "settings-mcp-connect-copy"
-                                }),
-                                ButtonKind::Primary,
-                                text.is_some(),
-                                look,
-                            )
-                            .on_click(move |_, _, cx| {
-                                page_copy.update(cx, |page, cx| page.copy_the_config(cx));
-                            }),
-                        ),
-                )
-                .focus_trap("settings-mcp-connect-answers", &trap),
-        );
-    Some(over_the_window(
-        "settings-mcp-connect",
-        dialog,
+    let steps = paragraph("settings-mcp-connect-steps", note.clone(), look).into_any_element();
+    let copy = parts::button(
+        "settings-mcp-connect-copy",
+        look.tr(if copied {
+            "settings-mcp-connect-copied"
+        } else {
+            "settings-mcp-connect-copy"
+        }),
+        ButtonKind::Primary,
+        text.is_some(),
         look,
-        window,
-    ))
+    )
+    .on_click(move |_, _, cx| {
+        page_copy.update(cx, |page, cx| page.copy_the_config(cx));
+    })
+    .into_any_element();
+    // Its X is how it closes, named apart from the window's own Close.
+    Some(
+        Dialog::new("settings-mcp-connect", title, &trap)
+            .described(format!("{client_name}. {note}"))
+            .drawing(logo)
+            .width(560.)
+            .max_height(0.85)
+            .body(
+                which
+                    .map(IntoElement::into_any_element)
+                    .into_iter()
+                    .chain([steps])
+                    .chain(code.map(IntoElement::into_any_element)),
+            )
+            .answers([copy])
+            .close(Some(close_name), move |_, window, cx| {
+                page_close.update(cx, |page, cx| page.close_connect(window, cx));
+            })
+            .close_as("settings-mcp-connect-close", &close)
+            .render(look, window),
+    )
 }
 
 /// The question changing or revoking the key asks first: focus kept inside
 /// it, starting on the answer that changes nothing.
 pub fn key_question(shell: &Shell, look: &Look, window: &Window, cx: &App) -> Option<AnyElement> {
-    let palette = look.palette;
     let page_entity = shell.settings.as_ref()?;
     let asked = page_entity.read(cx).key_question.as_ref()?;
     let (title, body, confirm) = match asked.ask {
@@ -2770,197 +2718,70 @@ pub fn key_question(shell: &Shell, look: &Look, window: &Window, cx: &App) -> Op
     let (title, body) = (look.tr(title), look.tr(body));
     let (trap, cancel): (FocusHandle, FocusHandle) = (asked.focus.clone(), asked.cancel.clone());
     let (page_cancel, page_confirm) = (page_entity.clone(), page_entity.clone());
-    let dialog = div()
-        .id("mcp-key-question")
-        .test_support()
-        .role(Role::AlertDialog)
-        .aria_label(title.clone())
-        .aria_description(body.clone())
-        .occlude()
-        .w(sp(460.))
-        .max_w_full()
-        .flex()
-        .flex_col()
-        .gap(sp(14.))
-        .p(sp(24.))
-        .bg(color(palette.panel))
-        .border_1()
-        .border_color(color(palette.control_line))
-        .rounded(px(shape::CARD_RADIUS))
-        .shadow_lg()
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .gap(sp(14.))
-                .child(dialog_title("mcp-key-question-title", title, look))
-                .child(
-                    div()
-                        .text_size(sp(14.))
-                        .line_height(sp(21.))
-                        .text_color(color(palette.secondary))
-                        .child(said("mcp-key-question-body".into(), body)),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .flex_wrap()
-                        .justify_end()
-                        .gap(sp(10.))
-                        .pt(sp(6.))
-                        .child(
-                            parts::button(
-                                "mcp-key-cancel",
-                                look.tr("cancel"),
-                                ButtonKind::Secondary,
-                                true,
-                                look,
-                            )
-                            .track_focus(&cancel)
-                            .on_click(move |_, window, cx| {
-                                page_cancel.update(cx, |page, cx| page.keep_the_key(window, cx));
-                            }),
-                        )
-                        .child(
-                            parts::button(
-                                "mcp-key-confirm",
-                                look.tr(confirm),
-                                ButtonKind::Primary,
-                                true,
-                                look,
-                            )
-                            .on_click(move |_, window, cx| {
-                                page_confirm.update(cx, |page, cx| page.change_the_key(window, cx));
-                            }),
-                        ),
-                )
-                .focus_trap("mcp-key-answers", &trap),
-        );
-    Some(over_the_window("mcp-key-question", dialog, look, window))
+    let page_close = page_entity.clone();
+    let answers = [
+        parts::button(
+            "mcp-key-cancel",
+            look.tr("cancel"),
+            ButtonKind::Secondary,
+            true,
+            look,
+        )
+        .track_focus(&cancel)
+        .on_click(move |_, window, cx| {
+            page_cancel.update(cx, |page, cx| page.keep_the_key(window, cx));
+        })
+        .into_any_element(),
+        parts::button(
+            "mcp-key-confirm",
+            look.tr(confirm),
+            ButtonKind::Primary,
+            true,
+            look,
+        )
+        .on_click(move |_, window, cx| {
+            page_confirm.update(cx, |page, cx| page.change_the_key(window, cx));
+        })
+        .into_any_element(),
+    ];
+    Some(
+        Dialog::new("mcp-key-question", title, &trap)
+            .alert(body.clone())
+            .drawing(match asked.ask {
+                KeyAsk::Change => assets::EDIT,
+                KeyAsk::Revoke => assets::TRASH,
+            })
+            .body([paragraph("mcp-key-question-body", body, look).into_any_element()])
+            .answers(answers)
+            .close(None, move |_, window, cx| {
+                page_close.update(cx, |page, cx| page.keep_the_key(window, cx));
+            })
+            .render(look, window),
+    )
 }
 
-/// How far the outline of the sections has come in, now: in while the
-/// thumb is held, out once it is let go. Asks for frames only while it moves.
-fn outline_presence(
-    page: &mut SettingsPage,
-    look: &Look,
-    window: &mut Window,
-    cx: &mut Context<SettingsPage>,
-) -> f32 {
-    let dragging = page.scroll.dragging();
-    let now = cx.background_executor().now();
-    match page.outline {
-        Some((was, _)) if was == dragging => {}
-        None if !dragging => return 0.0,
-        _ => page.outline = Some((dragging, now)),
-    }
-    let Some((coming, since)) = page.outline else {
-        return 0.0;
-    };
-    let lasts = if look.settings.reduce_motion {
-        motion::FADE
-    } else {
-        motion::OUTLINE_ENTER
-    };
-    let through = now.saturating_duration_since(since).as_secs_f32() / lasts.as_secs_f32();
-    if through < 1.0 {
-        crate::ui::frames::ask(window);
-    }
-    let eased = motion::ease_out(through.min(1.0));
-    if coming { eased } else { 1.0 - eased }
-}
-
-/// Beside the scrollbar while its thumb is held: the headings of the
-/// sections shown, each where its section is on the track, the one read now
-/// standing out. Never focused: the keyboard has the search.
-fn outline(
+/// The section read now: the last the list has scrolled to the top of
+/// (`state::settings::read`), from where each was last laid out.
+fn read_now(
     shown: &[(Section, Vec<Row>)],
     first: usize,
-    list: &scroll::OutlinedScroll,
-    presence: f32,
-    covered: f32,
-    look: &Look,
-) -> Option<AnyElement> {
-    if presence <= 0.0 {
-        return None;
-    }
-    let palette = look.palette;
-    let viewport = list.handle.bounds();
-    let scrolled = -f32::from(list.handle.offset().y);
+    list: &gpui_kit::ScrollHandle,
+) -> Option<Section> {
+    let viewport = list.bounds();
     // The toolkit keeps a child's bounds as laid out before the scroll, so
     // its distance from the viewport's top is already its top in the list.
+    // One not laid out yet is not reached.
     let tops: Vec<f32> = (0..shown.len())
         .map(|at| {
-            list.handle
-                .bounds_for_item(first + at)
-                .map_or(0.0, |item| f32::from(item.origin.y - viewport.origin.y))
+            list.bounds_for_item(first + at)
+                .map_or(f32::INFINITY, |item| {
+                    f32::from(item.origin.y - viewport.origin.y)
+                })
         })
         .collect();
-    // The track is the scrollbar's, which starts under the heading that
-    // stays over the list.
-    let seen = f32::from(viewport.size.height);
-    let track = (seen - covered).max(0.0);
-    let whole = f32::from(list.handle.max_offset().y) + seen;
-    let (at, read) = scroll::outline(&tops, scrolled, whole, track);
-    // The pill's height and a gap below it, in pixels at this text size.
-    let pill = 28.0 * look.settings.text_scale();
-    Some(
-        div()
-            .id("settings-outline")
-            .test_support()
-            .role(Role::Group)
-            .aria_label(look.tr("settings-outline"))
-            .absolute()
-            .top_0()
-            .bottom_0()
-            .right(px(18.))
-            .w(sp(180.))
-            .opacity(presence)
-            .children(
-                shown
-                    .iter()
-                    .zip(at)
-                    .enumerate()
-                    .map(|(n, ((section, _), y))| {
-                        let here = read == Some(n);
-                        div()
-                            .absolute()
-                            .right_0()
-                            .top(px(y.min(track - pill).max(0.)))
-                            .h(sp(26.))
-                            .px(sp(10.))
-                            .flex()
-                            .items_center()
-                            .gap(sp(6.))
-                            .rounded(px(shape::CONTROL_RADIUS))
-                            .border_1()
-                            .border_color(color(if here {
-                                palette.control_line
-                            } else {
-                                palette.line
-                            }))
-                            .bg(color(palette.panel))
-                            .shadow_sm()
-                            .text_size(sp(12.5))
-                            .text_color(color(if here {
-                                palette.text
-                            } else {
-                                palette.secondary
-                            }))
-                            .when(here, |label| {
-                                label.font_weight(FontWeight::BOLD).child(
-                                    div()
-                                        .w(px(3.))
-                                        .h(sp(12.))
-                                        .rounded(px(2.))
-                                        .bg(color(palette.accent)),
-                                )
-                            })
-                            .child(heading(*section, look))
-                    }),
-            )
-            .into_any_element(),
-    )
+    let offset = -f32::from(list.offset().y);
+    let end = f32::from(list.max_offset().y);
+    listed::read(&tops, offset, end).and_then(|at| shown.get(at).map(|(section, _)| *section))
 }
 
 pub fn render(
@@ -3083,14 +2904,51 @@ pub fn render(
         .collect();
 
     let first = usize::from(shell.crash.is_some());
-    // A section asked for from elsewhere is brought to the top once.
+    // A section pressed or asked for from elsewhere is brought to the top
+    // once, and marked from the next frame by where that left the list.
     let bring = page_entity.update(cx, |page, _| page.bring.take());
-    if let Some(at) = bring.and_then(|section| shown.iter().position(|(each, _)| *each == section))
-    {
-        scroll.handle.scroll_to_top_of_item(first + at);
-    }
-    let presence = page_entity.update(cx, |page, cx| outline_presence(page, &look, window, cx));
-    let outline = outline(&shown, first, &scroll, presence, f32::from(covered), &look);
+    let brought = bring.and_then(|section| {
+        let at = shown.iter().position(|(each, _)| *each == section)?;
+        scroll.scroll_to_top_of_item(first + at);
+        crate::ui::frames::ask(window);
+        Some(section)
+    });
+    let read = read_now(&shown, first, &scroll);
+    let read = page_entity.update(cx, |page, _| {
+        if let Some(section) = brought {
+            page.brought = Some((section, None));
+        }
+        let offset = -f32::from(scroll.offset().y);
+        match page.brought {
+            Some((section, None)) => {
+                if brought.is_none() {
+                    page.brought = Some((section, Some(offset)));
+                }
+                Some(section)
+            }
+            Some((section, Some(left))) if (left - offset).abs() < 0.5 => Some(section),
+            _ => {
+                page.brought = None;
+                read
+            }
+        }
+    });
+    let room = f32::from(window.viewport_size().width) - frame::RAIL - frame::SIDE;
+    let named = listed::named_categories(room, look.settings.text_scale());
+    let beside = if named {
+        sp(listed::CATEGORIES).to_pixels(window.rem_size())
+    } else {
+        px(COMPACT)
+    };
+    let sections_listed = listed::categories(&shown);
+    let column = categories(
+        &page_entity,
+        &sections_listed,
+        read,
+        named,
+        covered + sp(8.).to_pixels(window.rem_size()),
+        &look,
+    );
     let bar = Scrollbar::vertical(&stays.under(&scroll))
         .id("settings-scrollbar")
         // Shown while there is more than is in sight, never only while
@@ -3135,42 +2993,54 @@ pub fn render(
                 .min_h_0()
                 .relative()
                 .tab_group()
+                .flex()
+                .flex_row()
+                .child(column)
                 .child(
                     div()
-                        .id("settings-list")
-                        .test_support()
-                        .size_full()
-                        .overflow_y_scroll()
-                        .track_scroll(&scroll.handle)
-                        // The languages are put under their field where it
-                        // was: a scroll that moves it closes them.
-                        .on_scroll({
-                            let page = page_entity.clone();
-                            move |_, _, cx| {
-                                page.update(cx, |page, cx| page.close_the_languages(cx));
-                            }
-                        })
-                        .flex()
-                        .flex_col()
-                        .items_center()
-                        .px(sp(32.))
-                        .pt(covered + sp(8.).to_pixels(window.rem_size()))
-                        .children(home::crash(shell, &look, cx).map(|card| card.mb(sp(24.))))
-                        .children(sections)
-                        .children(none),
-                )
-                .children(stays.edges(&scroll.handle, &look))
-                // Over the list, its track kept off the window's edge, where
-                // a resize strip may lie.
-                .child(
-                    div()
-                        .absolute()
-                        .top(covered)
-                        .bottom_0()
-                        .left_0()
-                        .right(px(6.))
-                        .child(bar)
-                        .children(outline),
+                        .flex_1()
+                        .min_w_0()
+                        .h_full()
+                        .relative()
+                        .child(
+                            div()
+                                .id("settings-list")
+                                .test_support()
+                                .size_full()
+                                .overflow_y_scroll()
+                                .track_scroll(&scroll)
+                                // The languages are put under their field where it
+                                // was: a scroll that moves it closes them.
+                                .on_scroll({
+                                    let page = page_entity.clone();
+                                    move |_, _, cx| {
+                                        page.update(cx, |page, cx| page.close_the_languages(cx));
+                                    }
+                                })
+                                .flex()
+                                .flex_col()
+                                .items_center()
+                                .pl(sp(16.))
+                                .pr(sp(listed::GUTTER))
+                                .pt(covered + sp(8.).to_pixels(window.rem_size()))
+                                .children(
+                                    home::crash(shell, &look, cx).map(|card| card.mb(sp(24.))),
+                                )
+                                .children(sections)
+                                .children(none),
+                        )
+                        .children(stays.edges_beside(&scroll, beside, &look))
+                        // Over the list, its track kept off the window's edge, where
+                        // a resize strip may lie.
+                        .child(
+                            div()
+                                .absolute()
+                                .top(covered)
+                                .bottom_0()
+                                .left_0()
+                                .right(px(6.))
+                                .child(bar),
+                        ),
                 ),
         )
         .child(stays.over(header, &look))

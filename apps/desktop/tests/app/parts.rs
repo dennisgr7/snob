@@ -10,7 +10,9 @@ use gpui_kit::{
 };
 use snob_desktop::system::Settings;
 use snob_desktop::theme::tokens::shape;
+use snob_desktop::ui::assets;
 use snob_desktop::ui::look::Look;
+use snob_desktop::ui::parts::dialog::{Dialog, paragraph};
 use snob_desktop::ui::parts::{self, Tone};
 
 struct Drawn {
@@ -158,4 +160,99 @@ fn room_for_a_focus_ring_moves_nothing_and_leaves_the_ring_its_reach_on_every_si
         assert_eq!(clip.bottom() - holder.bottom(), room);
         assert_eq!(holder.top() - clip.top(), room);
     });
+}
+
+/// A question asked over the window on the one shape every dialog has,
+/// with a shortcut's caps in what it says.
+struct Asked {
+    look: Look,
+    trap: gpui_kit::FocusHandle,
+    closed: std::rc::Rc<std::cell::Cell<u32>>,
+}
+
+impl Render for Asked {
+    fn render(&mut self, window: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let look = &self.look;
+        let closed = self.closed.clone();
+        let answers = [
+            parts::button("asked-cancel", "Cancel", parts::Kind::Secondary, true, look)
+                .into_any_element(),
+            parts::button("asked-yes", "Leave", parts::Kind::Primary, true, look)
+                .into_any_element(),
+        ];
+        div().size_full().relative().child(
+            Dialog::new("asked", "Leave it?", &self.trap)
+                .alert("It cannot be undone.")
+                .drawing(assets::TRASH)
+                .body([
+                    paragraph("asked-body", "It cannot be undone.", look).into_any_element(),
+                    parts::kbd::caps(&["Ctrl", ","], look).into_any_element(),
+                ])
+                .answers(answers)
+                .close(None, move |_, _, _| closed.set(closed.get() + 1))
+                .render(look, window),
+        )
+    }
+}
+
+#[gpui_kit::test]
+fn a_dialog_is_named_by_its_title_closes_by_its_x_and_ends_on_its_answers(cx: &mut TestAppContext) {
+    let look = Look::of(
+        Settings {
+            reduce_motion: true,
+            ..Settings::default()
+        },
+        false,
+    );
+    let closed = std::rc::Rc::new(std::cell::Cell::new(0));
+    cx.update(gpui_kit::init);
+    let (_, cx) = cx.add_window_view({
+        let closed = closed.clone();
+        move |_, cx| Asked {
+            look,
+            trap: cx.focus_handle(),
+            closed,
+        }
+    });
+    cx.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        let card = window.find("asked");
+        assert_eq!(
+            window.find("asked-body").label(),
+            Some("It cannot be undone.")
+        );
+        assert_eq!(card.role(), Some(Role::AlertDialog));
+        assert_eq!(card.label(), Some("Leave it?"));
+        let headings = window.find_all_by_label("Leave it?");
+        assert_eq!(
+            headings
+                .iter()
+                .filter(|node| node.role() == Some(Role::Heading))
+                .count(),
+            1,
+            "one heading, under the screen's own title"
+        );
+
+        let x = window.find("asked-dismiss");
+        assert_eq!(x.role(), Some(Role::Button));
+        assert_eq!(x.label(), Some("Close Leave it?"));
+        let at = x.bounds();
+        assert!(
+            f32::from(at.size.width) >= shape::MIN_TARGET
+                && f32::from(at.size.height) >= shape::MIN_TARGET,
+            "{at:?}"
+        );
+
+        // The one that does it last, at the right of the foot.
+        let (card, yes) = (card.bounds(), window.find("asked-yes").bounds());
+        let room = f32::from(card.right() - yes.right());
+        assert!((0.0..=25.0).contains(&room), "{room} from the right");
+
+        assert!(
+            window.find_all_by_label("Ctrl").is_empty(),
+            "a key's cap is no node of its own"
+        );
+    });
+    cx.update(|window, cx| window.click("asked-dismiss", cx));
+    assert_eq!(closed.get(), 1, "the X does what it was given, once");
 }

@@ -114,10 +114,13 @@ fn simulated(args: &[String]) -> anyhow::Result<Option<(Settings, bool)>> {
             more_contrast: has("--more-contrast"),
             reduce_motion: has("--reduce-motion"),
             reduce_transparency: has("--reduce-transparency"),
+            saving_battery: has("--saving-battery"),
             text_scale: value_of(args, "--text-scale")
                 .and_then(|scale| scale.parse().ok())
                 .unwrap_or(1.0),
             locale: value_of(args, "--locale").unwrap_or("en").to_string(),
+            // No picture can see it, so a simulated system never offers it.
+            material: false,
         };
         (settings, hidden)
     }))
@@ -331,6 +334,10 @@ fn main() -> anyhow::Result<()> {
     if simulated.is_some() {
         snob_desktop::system::hidden::at_one_scale();
     }
+    #[cfg(all(feature = "testing", target_os = "macos"))]
+    if simulated.is_some() {
+        snob_desktop::system::unconstrained::any_size();
+    }
     let reopen: Rc<RefCell<Option<Opens>>> = Rc::default();
     let app = gpui_kit::application().with_assets(Assets);
     {
@@ -374,8 +381,10 @@ fn main() -> anyhow::Result<()> {
             more_contrast = settings.more_contrast,
             reduce_motion = settings.reduce_motion,
             reduce_transparency = settings.reduce_transparency,
+            saving_battery = settings.saving_battery,
             text_scale = settings.text_scale,
             locale = settings.locale,
+            material = settings.material,
             "the system's settings"
         );
         let backend = EngineBackend::new(
@@ -461,6 +470,13 @@ fn main() -> anyhow::Result<()> {
                 cx.quit();
                 return;
             };
+            // A person's start goes through Launch Services, which brings the
+            // app forward; a test's starts the binary itself, which macOS
+            // leaves behind, so no window of it would ever be looked at.
+            #[cfg(all(feature = "testing", target_os = "macos"))]
+            if !real_system {
+                cx.activate(true);
+            }
             be_driven(&paths, &runtime, window, shell, spoken, cx);
         }
         let kept = paths.clone();

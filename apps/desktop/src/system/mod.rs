@@ -26,6 +26,8 @@ pub mod native;
 #[cfg(feature = "testing")]
 pub mod simulated;
 pub mod tray;
+#[cfg(all(feature = "testing", target_os = "macos"))]
+pub mod unconstrained;
 #[cfg(windows)]
 mod windows;
 #[cfg(windows)]
@@ -42,10 +44,17 @@ pub struct Settings {
     /// The system asks for no transparency, or is saving battery: the band
     /// stays opaque.
     pub reduce_transparency: bool,
+    /// The battery saver is on: decoration that moves stops.
+    pub saving_battery: bool,
     /// The system's text size, where 1 is its default. Followed up to 2.
     pub text_scale: f32,
     /// The language the interface is in: a BCP 47 tag.
     pub locale: String,
+    /// The window can be laid on the system's material, and what is
+    /// translucent in it shows the material: Windows 11 from 22H2 (build
+    /// 22621) with GPUI drawing through DirectComposition. Never in a test
+    /// build.
+    pub material: bool,
 }
 
 impl Default for Settings {
@@ -55,8 +64,10 @@ impl Default for Settings {
             more_contrast: false,
             reduce_motion: false,
             reduce_transparency: false,
+            saving_battery: false,
             text_scale: 1.0,
             locale: "en".to_string(),
+            material: false,
         }
     }
 }

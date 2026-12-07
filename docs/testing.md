@@ -11,13 +11,17 @@ commands it runs and stops at the first that fails; `--print` runs nothing.
 
 | When | Flow | What it runs |
 |---|---|---|
-| While working on a part | `cargo xtask test <part>...` | That part's tests: `guards`, `core`, `ig`, `engine`, `mcp`, `cli`, `desktop`, `browser`, `all` |
-| Before each commit | `cargo xtask affected` | The tests the files changed since the merge base can reach (a change to a crate's `tests/` alone, that crate's tests; to `AGENTS.md`, the test holding its list of use cases to `api::entries()`), the source-reading guards, snob-ig's doc tests when snob-ig or snob-core changed, and the app's tests when the app or what it links changed |
+| While working on a part | `cargo xtask test <part>... [--fast]` | That part's tests: `guards`, `core`, `ig`, `engine`, `mcp`, `cli`, `desktop`, `browser`, `all`. With `--fast`, runs the source-reading guards and unit tests (`--lib --bins`) only, skipping integration and binary-level tests while iterating; **does not replace full `affected` before a commit** |
+| Before each commit | `cargo xtask affected [--lint] [--fast]` | Checks `cargo fmt` first (and `apps/desktop`'s when the app is reached), with `--lint` runs `cargo clippy` on the reached crates with CI's flags, then runs the tests the files changed since the merge base can reach (a change to a crate's `tests/` alone, that crate's tests; to `AGENTS.md`, the test holding its list of use cases to `api::entries()`), the source-reading guards, snob-ig's doc tests when snob-ig or snob-core changed, and the app's tests when the app or what it links changed. `--fast` runs `fmt`, guards and unit tests (`--lib --bins`) only while iterating and **does not replace full `affected` before a commit** |
 | Before handing over a change a person would see | `cargo xtask verify [cli\|mcp\|browser\|app]` | The real binary against the fake Instagram |
 | While a branch is under way | `cargo xtask quick-ci [--no-desktop]` | `ci` but the two lines that build snob as it ships (nextest without `--all-features`, snob-cli's clippy without default features), which CI still runs |
 | Before a pull request | `cargo xtask ci [--no-desktop]` | Every line CI runs on this system, in CI's order |
 | For a change Linux may take differently | `cargo xtask docker [cli\|desktop]` | The Linux job in a container |
 | Reading exports people handed over (not a test) | `cargo xtask telemetry <export>...` | snob-engine's example `telemetry-summary` on them (docs/engine.md, "Reading what people handed over") |
+
+For which flow to pick by area touched, with measured warm and cold times, run
+`cargo xtask` and read the `If you touch` table at the bottom of its help
+(`xtask/src/main.rs`).
 
 - **Arguments after `--` reach nextest**; a filterset given there narrows the flow's own
   (`(<flow>) & (<yours>)`), never widens it.
@@ -84,7 +88,7 @@ The toolchain is pinned in `rust-toolchain.toml` (`1.100.0`); bump it together w
 `tools/ci/Dockerfile`. `rust-version = "1.95"` is the floor for `cargo install --git`.
 Everything that resolves dependencies takes `--locked`.
 
-`.github/workflows/ci.yml` (pushes to `main` and `dev`, every pull request):
+`.github/workflows/ci.yml` (pushes to `main`, `dev` and `feat/desktop-app`, every pull request):
 
 ```bash
 # lint (ubuntu-latest)
@@ -94,7 +98,8 @@ cargo clippy -p snob-cli --all-targets --no-default-features --locked -- -D warn
 cargo test --doc -p snob-ig --locked   # its compile-fail tests; nextest runs no doc test
 bash packaging/render.sh <version> SHA256SUMS   # then git diff --exit-code on Formula, bucket, packaging/winget
 
-# test: ubuntu-latest, ubuntu-24.04-arm, windows-latest, windows-11-arm, macos-latest
+# test: ubuntu-latest, windows-latest, macos-latest; and, off a pull request,
+# ubuntu-24.04-arm and windows-11-arm
 # Windows and macOS (Linux never compiles their cfg code):
 cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
 SNOB_TEST_REQUIRE_BROWSER=1 cargo nextest run --profile ci --workspace --locked
@@ -114,6 +119,12 @@ SNOB_TEST_REQUIRE_FFMPEG=1 dbus-run-session -- bash -c '
   the code cites one and a test reads the other.
 - **The render check is skipped while the version is unreleased**; never hand-edit
   `Formula/`, `bucket/` or `packaging/winget/`.
+- **The two ARM runners (`windows-11-arm`, `ubuntu-24.04-arm`) run on pushes, the
+  schedule and `workflow_dispatch`, never on a pull request**, in `ci.yml`'s `test` and
+  in `desktop.yml`: they are the slowest, and with them a pull request asked for more
+  than the account's 20 simultaneous jobs, so all of it queued. What only ARM breaks
+  shows on the push to `dev`; `gh workflow run CI --ref <branch>` (or `Desktop`) runs
+  all five on a branch beforehand.
 - **Of each pair of nextest lines**, the first runs snob as it ships and the second adds
   the `testing` seam and the binary-level tests. They need `cargo-nextest` (`cargo
   install --locked cargo-nextest@0.9.150`, the version CI pins).
@@ -121,8 +132,17 @@ SNOB_TEST_REQUIRE_FFMPEG=1 dbus-run-session -- bash -c '
   snob-cli` for the five targets, `--version`, a static check of the musl binaries, and
   the `.deb` with `cargo-deb@3.8.0`.
 - **`supply-chain.yml`** (pushes, pull requests, Mondays): `cargo deny check advisories
-  sources licenses`, never a bare `cargo deny check` (`bans` is off on purpose). Every
-  `ignore` in `deny.toml` says why and when it goes.
+  sources licenses`, never a bare `cargo deny check` (`bans` is off on purpose), on the
+  root workspace (`deny.toml`) and, in a job of its own, on the app's
+  (`--manifest-path apps/desktop/Cargo.toml`, `apps/desktop/deny.toml`: the same policy,
+  the app's targets). Every `ignore` in either says why and when it goes. `fuzz/` is
+  covered by Dependabot alone. A third job runs `zizmor` over `.github/workflows/`
+  (the action and its version pinned, no code scanning): a finding fails it, and what is
+  accepted is in `.github/zizmor.yml`, each with its reason. Locally,
+  `zizmor .github/workflows/`; its prebuilt binary is on the project's releases page.
+- **Every workflow checkout sets `persist-credentials: false`** (zizmor's `artipacked`),
+  but the one job that pushes (`packaging` in `release.yml`); what an event, a matrix
+  or a job's output gives a script reaches it through `env:`, never inside it.
 - **`weekly.yml`** (Mondays, manual): `feature-powerset` (`cargo hack check --workspace
   --feature-powerset --no-dev-deps` on Linux and Windows, without `--locked`, which
   refuses the lockfile `--no-dev-deps` prunes); `fuzz` (`cargo-fuzz` in `fuzz/`, a
@@ -131,7 +151,30 @@ SNOB_TEST_REQUIRE_FFMPEG=1 dbus-run-session -- bash -c '
   `mutants` (`cargo mutants --test-tool=nextest -p snob-core -p snob-ig`, report-only, so
   surviving equivalents do not fail CI); and `coverage` (`cargo llvm-cov nextest
   --workspace --all-features --locked` on Windows, which exports LCOV).
-- **`desktop.yml`** runs the app's lines (docs/app.md, "Its tests").
+- **`desktop.yml`** runs the app's lines (docs/app.md, "Its tests"). On pushes, pull
+  requests and default `workflow_dispatch` (`quick`), `harness` splits the five quick
+  suites across three parallel jobs per system (`visual`, `behavior accessibility`, and
+  `logic privacy` with fmt and clippy) and uploads each group as
+  `harness-<os>-<group>`. Nightly schedules (`performance endurance`, plus `--window
+  shown` on Windows, with `performance-history.jsonl` in `harness-<os>`) and custom
+  `workflow_dispatch` suite runs use `harness-single` (one job per OS). Job `desktop`
+  (`Desktop`) summarizes both as one stable check name.
+- **The Rust cache** (`Swatinem/rust-cache`) is saved by pushes to `main`, `dev` and
+  `feat/desktop-app` in `ci.yml`, and to `dev` and `feat/desktop-app` in `desktop.yml`
+  (the `SAVE_RUST_CACHE` of each): a run restores what its own ref, its pull request's
+  base and `main` saved, so a pull request never saves a copy nobody else reads.
+  Windows, macOS, `desktop.yml` on Linux and `ci.yml`'s `lint` (shared with `changes`,
+  which never saves) keep compiled dependency targets (`desktop.yml` caches both `.` and
+  `apps/desktop` so the harness's `snob-cli` build stays warm); Linux `test` jobs set
+  `cache-targets: false` (Cargo registry only) and the ARM runners save nothing, since
+  no pull request restores it, so every active branch fits inside the repository's 10 GB
+  limit. `gh workflow run CI --ref <branch>` or `Desktop --ref
+  <branch>` refreshes a branch on demand. Both `ci.yml` and `desktop.yml` set
+  `CARGO_PROFILE_DEV_DEBUG=0` (never in `Cargo.toml` or `release.yml`) so CI caches stay
+  smaller and linking is faster while local builds keep `line-tables-only`. The `build`
+  job has none; `release.yml` never has one (a cache is an input to what ships);
+  `weekly.yml` restores one and never saves it (GitHub drops a cache unread for seven
+  days, the workflow's own period).
 - **Locally**, `cargo xtask ci` runs the lines of this system; on Windows they skip
   `cfg(unix)` code. `bash tools/ci/run.sh` runs the Linux job in Docker, and
   `tools/ci/ci.sh` stays in step with `ci.yml`.
@@ -198,7 +241,9 @@ document for the same action).
 - **Browser tests** skip when no browser starts, fail under
   `SNOB_TEST_REQUIRE_BROWSER=1`, and never run as root. Under nextest each test is a
   process of its own, so they run in parallel (measured on 16 and 4 cores) and the `ci`
-  profile retries them; `.config/nextest.toml` serializes the `keyring` group. Under
+  profile retries them, but for those that assert snob sent nothing more after a push-back
+  or a stop, which are never retried; CI names each test that passed only on a retry
+  (`tools/ci/flaky.sh`). `.config/nextest.toml` serializes the `keyring` group. Under
   `cargo test`, give them `--test-threads=1`.
 - **Real-ffmpeg tests** (`crates/snob-engine/tests/ffmpeg_play.rs`, a reel played from
   clips made at test time) skip when no ffmpeg is found and fail under

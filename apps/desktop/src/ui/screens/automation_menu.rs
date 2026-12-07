@@ -6,15 +6,15 @@
 use gpui_kit::base::{FocusTrapElement as _, POPUP_PRIORITY, TestSupportExt as _};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    Anchor, AnyElement, Context, FontWeight, MouseButton, Role, Window, anchored, deferred, div, px,
+    Anchor, AnyElement, Context, MouseButton, Role, Window, anchored, deferred, div, px,
 };
 
 use super::automation_dialogs::{item, labeled, modal};
 use super::words::automation_name;
-use crate::theme::tokens::{frame, shape};
 use crate::ui::automations::AutomationsPage;
 use crate::ui::automations_menu::is_the_persons_own;
 use crate::ui::look::{Look, color, sp};
+use crate::ui::parts::dialog::{Dialog, paragraph};
 use crate::ui::parts::{self, Kind};
 use crate::ui::shell::Shell;
 use crate::ui::{MenuDown, MenuUp, assets};
@@ -130,19 +130,14 @@ fn menu(page: &AutomationsPage, look: &Look, cx: &mut Context<AutomationsPage>) 
         }))
         .occlude()
         .w(sp(240.))
-        .p(sp(6.))
-        .bg(color(palette.panel))
-        .border_1()
-        .border_color(color(palette.control_line))
-        .rounded(px(shape::CARD_RADIUS))
-        .shadow_lg()
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .children(items)
-                .focus_trap("automation-menu-items", &menu.focus),
-        );
+        .p(sp(6.));
+    let shown = parts::glass::surface(shown, look).child(
+        div()
+            .flex()
+            .flex_col()
+            .children(items)
+            .focus_trap("automation-menu-items", &menu.focus),
+    );
     let placed = deferred(
         anchored()
             .position(menu.at)
@@ -163,105 +158,51 @@ fn question(
     window: &Window,
     cx: &mut Context<AutomationsPage>,
 ) -> Option<AnyElement> {
-    let palette = look.palette;
     let asking = page.deleting.as_ref()?;
     let automation = page.automations.iter().find(|one| one.id == asking.id)?;
     let named = automation_name(automation, look);
     let question = look.tr_with("automation-delete-title", &[("name", &named)]);
     let body = look.tr("automation-delete-body");
-    let arrival = crate::ui::arrive::dialog("automation-delete-question", look, window);
-    let dialog = div()
-        .id("automation-delete-question")
-        .test_support()
-        .role(Role::AlertDialog)
-        .aria_label(question.clone())
-        .aria_description(body.clone())
-        .occlude()
-        .w(sp(440.))
-        .max_w_full()
-        .p(sp(24.))
-        .bg(color(palette.panel))
-        .border_1()
-        .border_color(color(palette.control_line))
-        .rounded(px(shape::CARD_RADIUS))
-        .shadow_lg()
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .gap(sp(14.))
-                .child(
-                    div()
-                        .id("automation-delete-title")
-                        .test_support()
-                        .role(Role::Heading)
-                        .aria_level(2)
-                        .aria_label(question.clone())
-                        .font_weight(FontWeight::BOLD)
-                        .text_size(sp(18.))
-                        .line_height(sp(26.))
-                        .text_color(color(palette.text))
-                        .child(question),
-                )
-                .child(
-                    div()
-                        .text_size(sp(14.))
-                        .line_height(sp(21.))
-                        .text_color(color(palette.secondary))
-                        .child(parts::said("automation-delete-body", body)),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .flex_wrap()
-                        .justify_end()
-                        .gap(sp(10.))
-                        .pt(sp(6.))
-                        .child(
-                            parts::button(
-                                "automation-delete-cancel",
-                                look.tr("cancel"),
-                                Kind::Secondary,
-                                true,
-                                look,
-                            )
-                            .track_focus(&asking.cancel)
-                            .on_click(cx.listener(
-                                |page, _, window, cx| {
-                                    page.keep_the_automation(window, cx);
-                                },
-                            )),
-                        )
-                        .child(
-                            parts::button(
-                                "automation-delete-confirm",
-                                look.tr("automation-delete-confirm"),
-                                Kind::Danger,
-                                true,
-                                look,
-                            )
-                            .on_click(cx.listener(
-                                |page, _, window, cx| {
-                                    page.delete_the_automation(window, cx);
-                                },
-                            )),
-                        ),
-                )
-                .focus_trap("automation-delete-answers", &asking.focus),
-        );
+    let answers = [
+        parts::button(
+            "automation-delete-cancel",
+            look.tr("cancel"),
+            Kind::Secondary,
+            true,
+            look,
+        )
+        .track_focus(&asking.cancel)
+        .on_click(cx.listener(|page, _, window, cx| {
+            page.keep_the_automation(window, cx);
+        }))
+        .into_any_element(),
+        parts::button(
+            "automation-delete-confirm",
+            look.tr("automation-delete-confirm"),
+            Kind::Danger,
+            true,
+            look,
+        )
+        .on_click(cx.listener(|page, _, window, cx| {
+            page.delete_the_automation(window, cx);
+        }))
+        .into_any_element(),
+    ];
     Some(
-        div()
-            .id("automation-delete-backdrop")
-            .absolute()
-            .inset_0()
-            .occlude()
-            .flex()
-            .items_center()
-            .justify_center()
-            .p(px(frame::SIDE * 2.))
-            .bg(arrival.veil("automation-delete-question", &palette, window))
-            .child(arrival.lands(dialog))
-            .into_any_element(),
+        Dialog::new("automation-delete-question", question, &asking.focus)
+            .alert(body.clone())
+            .drawing(assets::TRASH)
+            .width(440.)
+            .body([paragraph("automation-delete-body", body, look).into_any_element()])
+            .answers(answers)
+            .close(
+                None,
+                cx.listener(|page, _, window, cx| page.keep_the_automation(window, cx)),
+            )
+            .title_id("automation-delete-title")
+            .backdrop_id("automation-delete-backdrop")
+            .trap_id("automation-delete-answers")
+            .render(look, window),
     )
 }
 
@@ -310,6 +251,7 @@ fn rename(
         actions,
         &renaming.focus,
         &renaming.scroll,
+        cx.listener(|page, _, window, cx| page.keep_the_name(window, cx)),
         look,
         window,
     ))

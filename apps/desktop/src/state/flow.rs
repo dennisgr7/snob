@@ -1,7 +1,7 @@
 //! Which screen is shown, and what moves the app from one to the next: the
 //! start, the two ways to sign in, the update that may come between, the
-//! error, the welcome, and once somebody is signed in the sections and the
-//! settings. **A function of what happened, with no clock, no
+//! error, the welcome, how far a first way in has come, and once somebody
+//! is signed in the sections and the settings. **A function of what happened, with no clock, no
 //! window and no engine in it**, so every path of the flow is a test here
 //! before it is a screen.
 
@@ -135,6 +135,51 @@ impl Screen {
             Self::Profile(_) | Self::People { .. } | Self::Scan { .. }
         )
     }
+}
+
+/// A step of a person's first way in, in its order.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Step {
+    /// The start: how to sign in.
+    Choose,
+    /// Signing in, with the update between and a failure on the way.
+    SignIn,
+    /// The notice of what snob records, on Home.
+    Notice,
+}
+
+/// Where a first way in stands: its step, which of how many it is, and how
+/// many are behind it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Progress {
+    pub step: Step,
+    pub at: u8,
+    pub of: u8,
+    pub done: u8,
+}
+
+/// The way in's progress on `screen`: only on a `first` way in, with the
+/// notice as its last step while it is `notice_due`. None on the splash, on
+/// an account added beside another, on a session that stopped working, and
+/// once somebody signed in has nothing left to do.
+pub fn onboarding(screen: &Screen, first: bool, notice_due: bool) -> Option<Progress> {
+    if !first {
+        return None;
+    }
+    let of = if notice_due { 3 } else { 2 };
+    let (step, at, done) = match screen {
+        Screen::Start {
+            expired: None,
+            back: false,
+        } => (Step::Choose, 1, 0),
+        Screen::Updating { .. } | Screen::Browser | Screen::Paste | Screen::Failed { .. } => {
+            (Step::SignIn, 2, 1)
+        }
+        Screen::Welcome(_) | Screen::Home if notice_due => (Step::Notice, 3, 2),
+        Screen::Welcome(_) => (Step::SignIn, 2, 2),
+        _ => return None,
+    };
+    Some(Progress { step, at, of, done })
 }
 
 /// A section of the app, which the rail goes to.
@@ -275,6 +320,10 @@ pub struct Flow {
     trail: Vec<Screen>,
     /// The engine's flags, which decide the sections offered.
     flags: Flags,
+    /// Whether the way in walked now is a first one: nobody was found signed
+    /// in, or the last account was signed out. Not an account added beside
+    /// another, and not a session that stopped working.
+    first: bool,
 }
 
 impl Default for Flow {
@@ -286,6 +335,7 @@ impl Default for Flow {
             trail: Vec::new(),
             // What the registry ships, until the engine's are followed.
             flags: Flags::shipped(Build::Released),
+            first: false,
         }
     }
 }
@@ -293,6 +343,12 @@ impl Default for Flow {
 impl Flow {
     pub fn screen(&self) -> &Screen {
         &self.screen
+    }
+
+    /// Whether the way in walked now is a first one, which shows how far it
+    /// has come (`onboarding`).
+    pub fn first(&self) -> bool {
+        self.first
     }
 
     /// What is known about a newer version, for the band.
@@ -419,21 +475,24 @@ impl Flow {
     /// a late answer to a screen already left is not an error.
     pub fn on(&mut self, event: Event) -> Vec<Effect> {
         let (screen, effects) = match (&self.screen, event) {
-            (Screen::Splash, Event::Loaded { found, resume }) => match (found, resume) {
-                (Found::SignedIn(_), _) => {
-                    self.signed_in = true;
-                    (Screen::Home, vec![Effect::ForgetResume])
+            (Screen::Splash, Event::Loaded { found, resume }) => {
+                self.first = matches!(found, Found::Nobody);
+                match (found, resume) {
+                    (Found::SignedIn(_), _) => {
+                        self.signed_in = true;
+                        (Screen::Home, vec![Effect::ForgetResume])
+                    }
+                    // Back from the restart an update asked for: straight to the
+                    // method chosen before it, with no second check.
+                    (Found::Nobody | Found::Expired(_), Some(method)) => {
+                        let (screen, mut effects) = Self::method(method);
+                        effects.push(Effect::ForgetResume);
+                        (screen, effects)
+                    }
+                    (Found::Nobody, None) => (self.start(None), Vec::new()),
+                    (Found::Expired(account), None) => (self.start(Some(account)), Vec::new()),
                 }
-                // Back from the restart an update asked for: straight to the
-                // method chosen before it, with no second check.
-                (Found::Nobody | Found::Expired(_), Some(method)) => {
-                    let (screen, mut effects) = Self::method(method);
-                    effects.push(Effect::ForgetResume);
-                    (screen, effects)
-                }
-                (Found::Nobody, None) => (self.start(None), Vec::new()),
-                (Found::Expired(account), None) => (self.start(Some(account)), Vec::new()),
-            },
+            }
 
             // The check answers whenever it does, on whichever screen.
             (
@@ -579,6 +638,7 @@ impl Flow {
                 }
             }
             (screen, Event::AddAccount) if screen.signed_in() => {
+                self.first = false;
                 self.trail.clear();
                 (self.start(None), Vec::new())
             }
@@ -588,11 +648,13 @@ impl Flow {
                 (Screen::Home, Vec::new())
             }
             (screen, Event::SignedOut { next: None }) if screen.signed_in() => {
+                self.first = true;
                 self.signed_in = false;
                 self.trail.clear();
                 (self.start(None), Vec::new())
             }
             (screen, Event::Expired(account)) if screen.signed_in() => {
+                self.first = false;
                 self.signed_in = false;
                 self.trail.clear();
                 (self.start(Some(account)), Vec::new())
@@ -1202,5 +1264,154 @@ mod tests {
         flow.on(Event::SignedOut { next: None });
         assert_eq!(flow.screen(), &start());
         assert!(flow.trail().is_empty());
+    }
+
+    /// The way in's progress where `flow` stands, as (step, at, of, done).
+    fn progress(flow: &Flow, notice_due: bool) -> Option<(Step, u8, u8, u8)> {
+        onboarding(flow.screen(), flow.first(), notice_due)
+            .map(|progress| (progress.step, progress.at, progress.of, progress.done))
+    }
+
+    fn failed() -> Event {
+        Event::Failed {
+            why: Failure::Rejected,
+            id: "x".into(),
+        }
+    }
+
+    #[test]
+    fn a_first_way_in_counts_its_steps_up_to_the_notice() {
+        let (mut flow, _) = after([Event::Checked(Update::None), loaded(Found::Nobody)]);
+        assert_eq!(flow.screen(), &start());
+        assert_eq!(progress(&flow, true), Some((Step::Choose, 1, 3, 0)));
+        flow.on(Event::Chose(Method::Paste));
+        assert_eq!(progress(&flow, true), Some((Step::SignIn, 2, 3, 1)));
+        flow.on(failed());
+        assert!(matches!(flow.screen(), Screen::Failed { .. }));
+        assert_eq!(progress(&flow, true), Some((Step::SignIn, 2, 3, 1)));
+        flow.on(Event::Retry);
+        assert_eq!(progress(&flow, true), Some((Step::SignIn, 2, 3, 1)));
+        flow.on(Event::SignedIn(me()));
+        assert_eq!(flow.screen(), &Screen::Welcome(me()));
+        assert_eq!(progress(&flow, true), Some((Step::Notice, 3, 3, 2)));
+        flow.on(Event::Welcomed);
+        assert_eq!(flow.screen(), &Screen::Home);
+        assert_eq!(progress(&flow, true), Some((Step::Notice, 3, 3, 2)));
+        assert_eq!(progress(&flow, false), None, "the notice read");
+    }
+
+    #[test]
+    fn without_the_notice_the_way_in_is_two_steps() {
+        let (mut flow, _) = after([Event::Checked(Update::None), loaded(Found::Nobody)]);
+        assert_eq!(progress(&flow, false), Some((Step::Choose, 1, 2, 0)));
+        flow.on(Event::Chose(Method::Paste));
+        assert_eq!(progress(&flow, false), Some((Step::SignIn, 2, 2, 1)));
+        flow.on(Event::SignedIn(me()));
+        assert_eq!(progress(&flow, false), Some((Step::SignIn, 2, 2, 2)));
+        flow.on(Event::Welcomed);
+        assert_eq!(progress(&flow, false), None);
+    }
+
+    #[test]
+    fn the_update_on_the_way_is_part_of_signing_in() {
+        let (flow, _) = after([loaded(Found::Nobody), Event::Chose(Method::Browser)]);
+        assert!(matches!(flow.screen(), Screen::Updating { .. }));
+        assert_eq!(progress(&flow, true), Some((Step::SignIn, 2, 3, 1)));
+
+        let (flow, _) = after([Event::Loaded {
+            found: Found::Nobody,
+            resume: Some(Method::Paste),
+        }]);
+        assert_eq!(flow.screen(), &Screen::Paste);
+        assert_eq!(progress(&flow, false), Some((Step::SignIn, 2, 2, 1)));
+    }
+
+    #[test]
+    fn adding_an_account_or_signing_in_again_shows_no_progress() {
+        let (mut flow, _) = after([
+            Event::Checked(Update::None),
+            loaded(Found::SignedIn(me())),
+            Event::AddAccount,
+        ]);
+        assert_eq!(progress(&flow, true), None);
+        flow.on(Event::Chose(Method::Browser));
+        assert_eq!(flow.screen(), &Screen::Browser);
+        assert_eq!(progress(&flow, true), None);
+        flow.on(Event::GaveUp);
+        assert_eq!(progress(&flow, true), None);
+
+        let (mut flow, _) = after([Event::Checked(Update::None), loaded(Found::Expired(me()))]);
+        assert_eq!(progress(&flow, true), None);
+        flow.on(Event::Chose(Method::Paste));
+        assert_eq!(progress(&flow, true), None);
+        flow.on(Event::Back);
+        assert_eq!(flow.screen(), &start(), "the account is not named again");
+        assert_eq!(progress(&flow, true), None);
+
+        let (flow, _) = after([loaded(Found::SignedIn(me())), Event::Expired(me())]);
+        assert_eq!(progress(&flow, true), None);
+    }
+
+    #[test]
+    fn signing_out_of_the_last_account_walks_the_way_in_again() {
+        let (flow, _) = after([
+            loaded(Found::SignedIn(me())),
+            Event::SignedOut { next: None },
+        ]);
+        assert_eq!(progress(&flow, false), Some((Step::Choose, 1, 2, 0)));
+    }
+
+    #[test]
+    fn the_splash_and_the_sections_show_no_progress() {
+        assert_eq!(progress(&Flow::default(), true), None);
+        let (mut flow, _) = after([
+            Event::Checked(Update::None),
+            loaded(Found::Nobody),
+            Event::Chose(Method::Paste),
+            Event::SignedIn(me()),
+            Event::Welcomed,
+        ]);
+        assert_eq!(progress(&flow, false), None);
+        flow.on(Event::Go(Place::Reels));
+        assert_eq!(progress(&flow, false), None);
+        flow.on(Event::OpenSettings);
+        assert_eq!(progress(&flow, true), None, "only Home carries the notice");
+    }
+
+    #[test]
+    fn a_way_in_that_is_not_a_first_one_says_nothing_on_any_screen() {
+        let screens = [
+            Screen::Splash,
+            start(),
+            Screen::Start {
+                expired: Some(me()),
+                back: false,
+            },
+            Screen::Start {
+                expired: None,
+                back: true,
+            },
+            Screen::Updating {
+                then: Method::Paste,
+                at: Updating::Checking,
+            },
+            Screen::Browser,
+            Screen::Paste,
+            Screen::Failed {
+                why: Failure::Network,
+                id: "x".into(),
+                retry: Method::Paste,
+            },
+            Screen::Welcome(me()),
+            Screen::Home,
+        ];
+        for screen in &screens {
+            for due in [false, true] {
+                assert_eq!(onboarding(screen, false, due), None, "{screen:?}");
+            }
+        }
+        for screen in &screens[2..4] {
+            assert_eq!(onboarding(screen, true, true), None, "{screen:?}");
+        }
     }
 }

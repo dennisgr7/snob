@@ -328,7 +328,14 @@ enum Tested {
 
 fn cargo_test() -> std::io::Result<Tested> {
     let ran = Command::new(env!("CARGO"))
-        .args(["test", "--features", "testing", "--lib", "--tests"])
+        .args([
+            "test",
+            "--features",
+            "testing",
+            "--lib",
+            "--tests",
+            "--no-fail-fast",
+        ])
         .current_dir(app_dir())
         .output()?;
     let said = String::from_utf8_lossy(&ran.stdout);
@@ -341,14 +348,32 @@ fn cargo_test() -> std::io::Result<Tested> {
         return Ok(Tested::Passed(passed));
     }
     Ok(Tested::Failed {
-        failed: said
-            .lines()
-            .filter(|line| line.ends_with("FAILED") || line.starts_with("---- "))
-            .map(str::to_string)
-            .collect(),
+        failed: failures_of(&said),
         stderr: String::from_utf8_lossy(&ran.stderr).into_owned(),
     })
 }
+
+/// Each test that failed, and what it said as it failed: its panic and the
+/// values it compared, at most [`SAID_LINES`] lines a test.
+fn failures_of(said: &str) -> Vec<String> {
+    let mut kept = Vec::new();
+    let mut telling = 0;
+    for line in said.lines() {
+        if line.ends_with("FAILED") || line.starts_with("---- ") {
+            kept.push(line.to_string());
+            telling = usize::from(line.starts_with("---- ")) * SAID_LINES;
+        } else if line == "failures:" || line.starts_with("test result:") {
+            telling = 0;
+        } else if telling > 0 && !line.trim().is_empty() {
+            kept.push(format!("    {line}"));
+            telling -= 1;
+        }
+    }
+    kept
+}
+
+/// How many lines of what a failed test said are kept.
+const SAID_LINES: usize = 12;
 
 /// The last [`STDERR_LINES`] of what cargo said.
 fn last_lines(said: &str) -> String {
@@ -361,10 +386,11 @@ const STDERR_LINES: usize = 40;
 
 /// The screens a picture is taken of and an audit made of, and how each is
 /// reached from the screen before it.
-const SCREENS: [&str; 67] = [
+const SCREENS: [&str; 68] = [
     "start",
     "paste",
     "failed",
+    "notice",
     "home",
     "menu",
     "menu-accounts",
@@ -447,6 +473,9 @@ const SETTINGS_KEYS: &str = if cfg!(target_os = "macos") {
 async fn reach(stage: &mut Stage<'_>, screen: &str) -> anyhow::Result<()> {
     match screen {
         "start" => {
+            // A first start: the notice is due, so the way in is three steps
+            // and its last is pictured (`notice`).
+            std::fs::remove_file(stage.root.join("config").join("telemetry.json"))?;
             stage.open().await?.until_screen("start").await?;
         }
         "paste" => {
@@ -463,10 +492,26 @@ async fn reach(stage: &mut Stage<'_>, screen: &str) -> anyhow::Result<()> {
             app.click("paste-submit").await?;
             app.until_screen("failed").await?;
         }
-        "home" => {
+        "notice" => {
+            // Back from the failure and signed in: Home, with the notice and
+            // the way in's last step over it.
             stage.app()?.click("back").await?;
             stage.sign_in(world::ME, "screens").await?;
+            stage
+                .app()?
+                .until("the notice on Home", |seen| {
+                    node(seen, "notice-title").is_ok()
+                })
+                .await?;
+            pictures_settled(stage).await;
+        }
+        "home" => {
             let app = stage.app()?;
+            app.click("notice-ok").await?;
+            app.until("the notice put away", |seen| {
+                node(seen, "notice-title").is_err()
+            })
+            .await?;
             app.click("account").await?;
             app.click("menu-add").await?;
             stage.sign_in(world::SOMEONE, "screens").await?;
@@ -1025,8 +1070,13 @@ async fn reach(stage: &mut Stage<'_>, screen: &str) -> anyhow::Result<()> {
             // its cost read and nothing sent.
             let app = stage.app()?;
             app.click("profile-following").await?;
-            app.until("the scan's following", scenarios::results_shown)
-                .await?;
+            // Its own title, not only a scan's rows: those of the set opened
+            // before may still be shown for a moment.
+            app.until("the scan's following", |seen| {
+                scenarios::results_shown(seen)
+                    && label(seen, "title").is_ok_and(|title| title.starts_with("Accounts "))
+            })
+            .await?;
             app.click("person#0").await?;
             app.until_screen("profile").await?;
             app.until("their profile read", scenarios::profile_read)
@@ -1265,13 +1315,17 @@ async fn reach(stage: &mut Stage<'_>, screen: &str) -> anyhow::Result<()> {
                 })
                 .await?;
             }
-            for _ in 0..80 {
+            // Bounded by a while without a step on, not by a count: the
+            // feed's next page takes what the machine's load makes it.
+            let mut moved = Instant::now();
+            while moved.elapsed() < Duration::from_secs(10) {
                 let seen = app.look().await?;
                 if node(&seen, "reels-end-text").is_ok() {
                     break;
                 }
                 if node(&seen, "reels-next").is_ok_and(|n| n.disabled != Some(true)) {
                     app.press("j").await?;
+                    moved = Instant::now();
                 } else {
                     tokio::time::sleep(Duration::from_millis(40)).await;
                 }
@@ -1583,7 +1637,7 @@ const USUAL: Looks = Looks {
     window: (1100.0, 760.0),
 };
 
-const LOOKS: [Looks; 6] = [
+const LOOKS: [Looks; 7] = [
     USUAL,
     Looks {
         name: "dark",
@@ -1609,6 +1663,12 @@ const LOOKS: [Looks; 6] = [
     Looks {
         name: "small-window",
         window: (800.0, 600.0),
+        ..USUAL
+    },
+    // Wider and taller than the window opens at, and than a runner's display.
+    Looks {
+        name: "large-window",
+        window: (1600.0, 1000.0),
         ..USUAL
     },
 ];
@@ -1749,6 +1809,9 @@ fn approved_dir() -> PathBuf {
 /// A picture of every screen in every look, against the approved ones.
 async fn visual(lab: &Lab, asked: &Asked) -> Vec<Outcome> {
     let mut outcomes = Vec::new();
+    // The pictures show reels as nobody has liked them, whatever the
+    // behavior suite liked in the same world before.
+    lab.world.forget_likes();
     let start = Start {
         reduce_motion: true,
         fixed_storage: true,
@@ -1780,6 +1843,7 @@ async fn visual(lab: &Lab, asked: &Asked) -> Vec<Outcome> {
             let pictured = async {
                 let app = stage.app()?;
                 look_like(app, look).await?;
+                settled(app).await?;
                 turned_for(app, screen, look).await?;
                 app.capture(&taken).await
             }

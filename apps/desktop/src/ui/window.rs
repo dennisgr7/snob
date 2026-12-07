@@ -1,5 +1,5 @@
-//! The one window: where it opens, what it is made of before anything is
-//! drawn in it, and what it remembers of where it was.
+//! The one window: where it opens, what it is made of and laid on before
+//! anything is drawn in it, and what it remembers of where it was.
 //!
 //! **It opens hidden and is shown once its first frame is drawn**, so
 //! it is never a white rectangle on a dark desktop, and it opens where it
@@ -122,6 +122,9 @@ pub fn open(
         // median (+31.3 ms worst) against +1.65 ms without it (2026-11-22);
         // low-power and thermal limits stay GPUI's.
         inactive_frame_interval: None,
+        // Its first frame is drawn on what it was made for; the frame's
+        // render follows every change after (`frame::render`).
+        window_background: Look::now(cx).backdrop().appearance(),
         ..Default::default()
     };
     let shows = Rc::clone(&system);

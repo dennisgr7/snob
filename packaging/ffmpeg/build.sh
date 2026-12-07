@@ -4,9 +4,10 @@
 #
 #     packaging/ffmpeg/build.sh TARGET OUTPUT [TARBALL]
 #
-# TARGET is one of the desktop edition's four targets:
+# TARGET is one of the desktop edition's five targets:
 #   x86_64-pc-windows-msvc   aarch64-pc-windows-msvc
 #   x86_64-unknown-linux-gnu aarch64-unknown-linux-gnu
+#   aarch64-apple-darwin
 #
 # Reads version, URL and SHA-256 from packaging/ffmpeg/source.env, downloads
 # the tarball when TARBALL is not given, and refuses any tarball whose
@@ -51,7 +52,7 @@ case "$target" in
   x86_64-pc-windows-msvc|aarch64-pc-windows-msvc)
     exe=.exe
     ;;
-  x86_64-unknown-linux-gnu|aarch64-unknown-linux-gnu)
+  x86_64-unknown-linux-gnu|aarch64-unknown-linux-gnu|aarch64-apple-darwin)
     exe=
     ;;
   *)
@@ -156,6 +157,16 @@ case "$target" in
       --target-os=linux
     )
     ;;
+  aarch64-apple-darwin)
+    # The oldest macOS the bundle opens on (`LSMinimumSystemVersion` in
+    # packaging/macos/Info.plist), Rust's own for this target.
+    configure_args+=(
+      --arch=aarch64
+      --target-os=darwin
+      --extra-cflags="-mmacosx-version-min=11.0"
+      --extra-ldflags="-mmacosx-version-min=11.0"
+    )
+    ;;
   x86_64-pc-windows-msvc)
     # Static CRT (-MT) and deterministic PE timestamps (-Brepro), matching
     # .cargo/config.toml so ffmpeg.exe needs no VC++ redistributable.
@@ -195,6 +206,8 @@ mkdir -p "$build_dir"
 jobs=1
 if command -v nproc >/dev/null 2>&1; then
   jobs="$(nproc)"
+elif command -v sysctl >/dev/null 2>&1; then
+  jobs="$(sysctl -n hw.ncpu)"
 fi
 
 (

@@ -98,12 +98,13 @@ workspace of its own with its own `Cargo.lock`, links `snob-engine` and `snob-co
 - **The engine's door** is `Engine::open(EngineConfig)` and `engine.run::<UseCase>(call,
   request)`, answered with a document of `snob_core::doc` or the one `api::Failure`. A
   host sets no process-wide state itself (engine).
-- **Tests**: `cargo xtask test <part>` while working, `cargo xtask affected` before each
-  commit (`--base HEAD` on a long branch), `cargo xtask verify` before handing over what a
-  person would see, `cargo xtask quick-ci` while a branch is under way, `cargo xtask ci`
-  before a pull request; `cargo xtask` lists them (testing). The app builds and tests
-  from `apps/desktop`. `bash tools/setup.sh` readies a new checkout or worktree
-  (testing).
+- **Tests**: `cargo xtask test <part>` (or `--fast` while iterating) while working,
+  `cargo xtask affected` before each commit (`--base HEAD` on a long branch, `--lint` for
+  scoped clippy), `cargo xtask verify` before handing over what a person would see,
+  `cargo xtask quick-ci` while a branch is under way, `cargo xtask ci` before a pull
+  request; `cargo xtask` lists them with the "if you touch X, run Y" table (testing). The
+  app builds and tests from `apps/desktop`. `bash tools/setup.sh` readies a new checkout
+  or worktree (testing).
 - **A guard in `crates/snob-core/tests/` that fails is telling you the rule**: change
   the code, or, when the architecture legitimately changes, the guard in the same commit,
   saying so.

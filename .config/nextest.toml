@@ -72,6 +72,20 @@ filter = """
 """
 test-group = "keyring"
 
+# The report `tools/ci/flaky.sh` reads to say which tests passed only on a
+# retry.
+[profile.ci.junit]
+path = "junit.xml"
+
+# Never retried, whichever binary holds them, and first because the first
+# override that sets a value is the one used: these assert that snob sent
+# nothing more once Instagram pushed back or the run was stopped. A request
+# that goes out one run in three is the failure itself, and a retry would
+# pass it.
+[[profile.ci.overrides]]
+filter = "test(/push_back|stops_the_run|sends_nothing/)"
+retries = 0
+
 # Retried only where a flake comes from outside the code, a browser or the
 # credential store, and shows as FLAKY. A property test draws a new seed on a
 # retry, so a retry there would turn a found panic green.

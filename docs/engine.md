@@ -483,6 +483,15 @@ as not known.
   Homebrew, Scoop, WinGet and Cargo by their own command; a script install by replacing
   itself; the `.deb` only by `apt` as root (run on a terminal, printed otherwise). A
   build in a Cargo `target` directory never updates.
+- **The desktop edition's two packages** (docs/release.md). The Windows installer's copy
+  (`installer`, its uninstaller `unins000.exe` beside `snob`) replaces itself from the
+  desktop archive as a script install does; the person's list of installed programs
+  keeps the installer's version until the next installer runs. **Snob.app's (`bundle`,
+  `<name>.app/Contents/MacOS/` with an `Info.plist` naming `dev.dennisgr7.snob`) is
+  never written into**: on Apple silicon a file changed in a signed bundle stops it from
+  opening, and the release has no archive of the app for macOS. `snob update`, its
+  `--check` and the day's check say where the new app is (`open
+  https://github.com/dennisgr7/snob/releases/latest`), download nothing and exit 0.
 - **Every command takes part first** (`platform::update::at_start`): it applies a staged
   version when no other snob runs (`running.lock`) and starts the day's check detached
   (`__update fetch`). `snob mcp`, the owner and jobs take no part.

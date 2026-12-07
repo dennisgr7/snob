@@ -11,7 +11,8 @@ Releases: `x86_64-pc-windows-msvc` (`x86-64-v2`, Windows 11 only),
 `release.yml`, `deny.toml` and `packaging/render.sh`: a new target touches all four. The
 desktop edition adds `x86_64-unknown-linux-gnu` and `aarch64-unknown-linux-gnu` for the
 app alone (`release.yml`'s job `desktop`, `platform::update::edition::APP_TARGET`,
-`install.sh`).
+`install.sh`, and the app's own `apps/desktop/deny.toml`, which lists them with macOS),
+and is a bundle on `aarch64-apple-darwin` ("The macOS bundle").
 
 Platform code compiles only on that OS's CI job. The engine's is under
 `platform/system/`, but for what a browser alone needs (`browser/`) and the relay
@@ -41,7 +42,8 @@ Static CRT and `/Brepro` on Windows come from `.cargo/config.toml`.
 ## Release and packaging
 
 1. Changes land on `dev` by pull request; Dependabot targets `dev` weekly (cargo updates
-   lockfile-only).
+   lockfile-only, the root, `apps/desktop` and `fuzz/` each with its own lockfile, the
+   app's in one grouped pull request).
 2. A release commit sets the version (subject `Snob CLI X.Y.Z`); `dev` goes to `main` by
    pull request. **The release after 0.9.0's commit also moves `packaging/render.sh`'s
    description to the three writes**, in the `.deb`'s words: CI renders the released
@@ -64,8 +66,11 @@ definition of what each holds; it rebuilds 0.9.0's archives byte for byte):
 
 | Edition | Archive | Holds | Targets |
 |---|---|---|---|
-| desktop | `snob-desktop-v<version>-<target>` | `snob-desktop`, `snob` and `ffmpeg` (with its LGPL v2.1 license and source offer). On Linux, also `share/` with the hicolor icons and the desktop entry (docs/icons.md) | the two Windows ones, and Linux as `-gnu` (GPUI needs glibc); no macOS until there is a bundle |
+| desktop | `snob-desktop-v<version>-<target>` | `snob-desktop`, `snob` and `ffmpeg` (with its LGPL v2.1 license and source offer). On Linux, also `share/` with the hicolor icons and the desktop entry (docs/icons.md) | the two Windows ones, and Linux as `-gnu` (GPUI needs glibc); on macOS, Snob.app instead ("The macOS bundle") |
 | cli | `snob-v<version>-<target>`, and the `.deb` | `snob` | the five |
+
+The desktop edition also comes as `snob-desktop-v<version>-<target>-setup.exe` on the two
+Windows targets: the same files, installed ("The Windows installer").
 
 - **The cli archive keeps the name** every released snob updates from and Homebrew,
   Scoop and WinGet install from.
@@ -87,6 +92,84 @@ definition of what each holds; it rebuilds 0.9.0's archives byte for byte):
 Workflows pin every action to a commit SHA with its version in a comment, and start from
 `permissions: contents: read`.
 
+### The Windows installer
+
+**`snob-desktop-v<version>-<target>-setup.exe` installs the desktop archive's files for
+one person, without administrator rights.** Inno Setup compiles it
+(`packaging/windows/snob.iss`) from what `package.sh desktop-installer` staged, the same
+files the archive holds, every one dated the commit's time, so two builds give the same
+bytes. The compiler is the release pinned with its SHA-256 in `packaging/windows/inno.env`,
+unpacked by `inno.ps1` in Inno Setup's portable mode (no uninstaller, no entry, no
+administrator).
+
+- **Where**: `%LOCALAPPDATA%\Programs\snob`, fixed, the directory `install.ps1` uses
+  too; a Start menu entry for the app; the person's PATH for `snob` (a task, on by
+  default); an entry in their list of installed programs,
+  `HKCU\...\Uninstall\dev.dennisgr7.snob_is1`.
+- **One identity, `AppId=dev.dennisgr7.snob`**: a later installer upgrades in place.
+  The Restart Manager closes the app, `snob` and `ffmpeg` running from there before
+  their files are replaced (`CloseApplications=force`), and starts none again.
+- **The uninstaller** stops what runs from that directory (it has no Restart Manager:
+  PowerShell, matched by path), removes the files with what an update left beside them
+  (`.new`, `.old`, `install.ps1`'s `.old-<guid>`), the Start menu entry, the PATH entry,
+  and "Start with the system" with its Task Manager mark when it names that install's
+  app. The data directory and the automations' scheduled task stay: they are the
+  person's (`snob watch unit --remove` removes the task).
+- **Architectures**: the x64 installer refuses Windows on ARM (`x64os`), which has its
+  own; that one is Inno Setup's x64 program, run emulated, installing ARM64 binaries.
+- **It updates as `install.ps1`'s copy does**, with `snob update` (docs/engine.md,
+  "Updates", the method `installer`). The entry's version stays the installed one until
+  the next installer runs.
+- **Unsigned**, as the archives are: SmartScreen warns about a download few have run.
+- `release.yml` installs it, upgrades it over a running copy and uninstalls it on its
+  runner (`packaging/windows/check-installer.ps1`, which runs on GitHub Actions alone)
+  before keeping it.
+
+### The macOS bundle
+
+**Snob.app is the desktop edition on `aarch64-apple-darwin`**, written by `package.sh
+desktop-bundle` as `snob-desktop-v<version>-aarch64-apple-darwin.zip`, Snob.app at its
+top and the same bytes twice, and as a `.dmg` holding Snob.app and a link to
+`/Applications`, which differs from build to build (hdiutil writes its own identifiers
+and times) around the same bundle.
+
+- **Inside**: the three programs in `Contents/MacOS/`, beside each other as everywhere
+  else (`snob-desktop` is `CFBundleExecutable`); `snob.icns` and the license texts in
+  `Contents/Resources/`; `Contents/Info.plist` from `packaging/macos/Info.plist` with
+  the release's version: `dev.dennisgr7.snob`, macOS 11 or later, which `ffmpeg` is
+  built for too.
+- **Signed ad hoc, inside out**: `snob` and `ffmpeg`, then the bundle, whose signature
+  seals them and every resource; `codesign --verify --strict --deep` checks it in the
+  build. No Developer ID and no notarization, so Gatekeeper refuses a download's first
+  open until the person allows it (System Settings, Privacy & Security, Open Anyway).
+  **Apple silicon runs no code whose signature does not match its bytes**: a file of
+  the bundle changed in place stops it from opening, so nothing writes into it: a new
+  version is a new Snob.app, downloaded by the person (docs/engine.md, "Updates", the
+  method `bundle`).
+- **Opened from the `.dmg` or from Downloads**, macOS runs it from a random read-only
+  copy (App Translocation), and "Start with the system" turned on then names that
+  copy: it belongs in Applications first.
+- **Read by no install or update**: `install.sh` and Homebrew install the cli edition on
+  macOS as before.
+- **What a bundle makes possible, none of it done**: notifications with the app's own
+  identity (`UNUserNotificationCenter`), `SMAppService` for "Start with the system"
+  instead of the launch agent, the Dock's menu, `Assets.car` compiled from `snob.icon`
+  (docs/icons.md).
+
+### A rehearsal
+
+**`gh workflow run Release --ref <branch> -f rehearsal=true` builds and packages
+everything a release would, and publishes nothing.** Every job up to `assemble` runs as
+in a release, from any branch, with the version `Cargo.toml` says: both editions, the
+symbols, the `.deb`, `SHA256SUMS` and the notes, kept as the run's artifact `release`;
+the manifests `packaging/render.sh` writes from that `SHA256SUMS` as the artifact
+`manifests`. **The desktop edition is built even while the app says `0.0.0`**, the one
+check a rehearsal relaxes besides the tag's ancestry and the tag itself. Skipped:
+`publish` (no attestation, no release, no tag), `packaging` (no commit) and `image`,
+which installs from the published release and so has nothing to install from. The
+choice is `check`'s output `rehearsal`: the checks are skipped only on `true`, and the
+jobs that publish run only on `false`, so a tag's push is always a release.
+
 ### Debug symbols
 
 **Each release keeps the debug symbols of what it ships, attached to it** as one archive
@@ -101,7 +184,7 @@ config file, never in the manifest, and **the binaries ship as stripped as befor
 | System | In the archive | How it is made |
 |---|---|---|
 | Linux | `snob.debug`, `snob-desktop.debug` | linked into the binary (`strip = false` for that build), copied out with `objcopy --only-keep-debug`, then `objcopy --strip-all` (`snob`, as `strip = true`) or `--strip-debug` (the app, as cargo's default for its profile) |
-| macOS | `snob.dSYM` | `split-debuginfo = "packed"`: `dsymutil` before the binary is stripped |
+| macOS | `snob.dSYM`, `snob-desktop.dSYM` | `split-debuginfo = "packed"`: `dsymutil` before the binary is stripped (`snob`) or keeps only its symbol table (the app) |
 | Windows | `snob.pdb`, `snob_desktop.pdb` | the linker's `.pdb`; the executable holds only its name |
 
 **Reading a native crash's address** (`offset` of a `crashed` event: the distance from

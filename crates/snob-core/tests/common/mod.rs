@@ -26,15 +26,145 @@
 
 use std::path::{Path, PathBuf};
 
-/// Walks up from the manifest until a `Cargo.lock` shows up.
+/// Walks up from the manifest until the workspace root shows up, refusing to
+/// read another checkout when this test binary was built for a different tree.
 ///
 /// `None` from a packaged build, where there is no repository to walk and the
-/// guard has nothing to say rather than something to fail about.
+/// guard has nothing to say rather than something to fail about. When run from
+/// an extracted `cargo nextest` archive (identified by `nextest/binaries-metadata.json`
+/// beside the binary and `NEXTEST_WORKSPACE_ROOT`), the remapped workspace root
+/// is used instead of treating the relocation as a stale shared `target`.
 pub fn repo_root() -> Option<PathBuf> {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .ancestors()
-        .find(|d| d.join("Cargo.lock").is_file())
+    let compiled_manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let nextest_root = std::env::var_os("NEXTEST_WORKSPACE_ROOT").map(PathBuf::from);
+    let runtime_manifest = std::env::var_os("CARGO_MANIFEST_DIR").map(PathBuf::from);
+    let cwd = std::env::current_dir().ok();
+    let from_archive = nextest_root.is_some()
+        && std::env::current_exe().ok().is_some_and(|exe| {
+            exe.ancestors()
+                .any(|dir| dir.join("nextest").join("binaries-metadata.json").is_file())
+        });
+    match resolve_repo_root(
+        compiled_manifest,
+        nextest_root.as_deref(),
+        runtime_manifest.as_deref(),
+        cwd.as_deref(),
+        from_archive,
+    ) {
+        Ok(root) => root,
+        Err(why) => panic!("{why}"),
+    }
+}
+
+fn resolve_repo_root(
+    compiled_manifest: &Path,
+    nextest_root: Option<&Path>,
+    runtime_manifest: Option<&Path>,
+    cwd: Option<&Path>,
+    from_archive: bool,
+) -> Result<Option<PathBuf>, String> {
+    let compiled_root = find_repo_root(compiled_manifest);
+    let caller_root = nextest_root
+        .filter(|dir| is_repo_root(dir))
         .map(Path::to_path_buf)
+        .or_else(|| runtime_manifest.and_then(find_repo_root))
+        .or_else(|| cwd.and_then(caller_repo_root));
+
+    if from_archive {
+        return Ok(caller_root.or(compiled_root));
+    }
+
+    if let Some(caller) = &caller_root {
+        let expected = compiled_root.as_deref().or_else(|| {
+            // `crates/snob-core` -> repository root even if the original
+            // worktree was removed while a shared `target` stayed behind.
+            compiled_manifest.parent().and_then(Path::parent)
+        });
+        if let Some(compiled) = expected
+            && !same_path(compiled, caller)
+        {
+            return Err(format!(
+                "snob-core guard tests were built for {}, not {}: rebuild them in this tree \
+                 (`cargo test -p snob-core --no-run --all-features --locked`, or touch \
+                 `crates/snob-core/tests/common/mod.rs`) and do not share `target` across \
+                 worktrees",
+                compiled.display(),
+                caller.display()
+            ));
+        }
+    }
+
+    Ok(compiled_root)
+}
+
+fn is_repo_root(dir: &Path) -> bool {
+    dir.join("Cargo.lock").is_file()
+        && dir
+            .join("crates")
+            .join("snob-core")
+            .join("Cargo.toml")
+            .is_file()
+}
+
+fn find_repo_root(start: &Path) -> Option<PathBuf> {
+    for dir in start.ancestors() {
+        if is_repo_root(dir) {
+            return Some(dir.to_path_buf());
+        }
+        // Do not walk out of a build directory (`target/package/...` during
+        // `cargo package`, or a test's scratch tree under `target/tmp/`).
+        if dir.file_name().is_some_and(|name| name == "target") {
+            return None;
+        }
+    }
+    None
+}
+
+fn caller_repo_root(dir: &Path) -> Option<PathBuf> {
+    if let Some(found) = find_repo_root(dir) {
+        return Some(found);
+    }
+    // If `dir` sits inside a `target` directory, do not ask git about the
+    // enclosing repository.
+    if dir
+        .components()
+        .any(|part| part.as_os_str() == std::ffi::OsStr::new("target"))
+    {
+        return None;
+    }
+    let out = std::process::Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args(["rev-parse", "--show-toplevel"])
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let text = String::from_utf8(out.stdout).ok()?;
+    let trimmed = text.trim();
+    (!trimmed.is_empty())
+        .then(|| PathBuf::from(trimmed))
+        .filter(|top| is_repo_root(top))
+}
+
+fn same_path(a: &Path, b: &Path) -> bool {
+    normalize_path(a) == normalize_path(b)
+}
+
+fn normalize_path(path: &Path) -> String {
+    let resolved = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let text = resolved.to_string_lossy();
+    let stripped = text
+        .strip_prefix(r"\\?\")
+        .unwrap_or(&text)
+        .replace('\\', "/");
+    let trimmed = stripped.trim_end_matches('/');
+    if cfg!(windows) {
+        trimmed.to_ascii_lowercase()
+    } else {
+        trimmed.to_string()
+    }
 }
 
 /// Directories the walk never descends into, and never takes a new file
@@ -50,6 +180,12 @@ pub fn repo_root() -> Option<PathBuf> {
 /// outcome the language rule warns about, arriving with someone else's
 /// personal data attached.
 pub const SKIP_DIRS: [&str; 6] = ["target", ".git", ".claude", ".vscode", ".idea", "exports"];
+
+/// Skipped at the repository's root alone: untracked notes of a local
+/// investigation, in whatever language they were written. A directory of that
+/// name anywhere deeper is source like any other, and what git tracks under
+/// the root's is still read.
+const NOTES_AT_THE_ROOT: &str = "research";
 
 /// Every file of the repository at `root` whose extension is one of
 /// `extensions`.
@@ -95,7 +231,8 @@ fn listed_by_git(root: &Path) -> Option<Vec<PathBuf>> {
     // An editor's settings are not ignored everywhere, and are not source.
     let new = list(&["--others", "--exclude-standard"])?
         .into_iter()
-        .filter(|name| !name.split('/').any(|part| SKIP_DIRS.contains(&part)));
+        .filter(|name| !name.split('/').any(|part| SKIP_DIRS.contains(&part)))
+        .filter(|name| name.split_once('/').map(|(top, _)| top) != Some(NOTES_AT_THE_ROOT));
     Some(
         tracked
             .into_iter()
@@ -122,7 +259,10 @@ fn walked(root: &Path) -> Vec<PathBuf> {
             let name = entry.file_name().to_string_lossy().to_string();
 
             if path.is_dir() {
-                if !SKIP_DIRS.contains(&name.as_str()) && path != root.join("docs") {
+                if !SKIP_DIRS.contains(&name.as_str())
+                    && path != root.join("docs")
+                    && path != root.join(NOTES_AT_THE_ROOT)
+                {
                     pending.push(path);
                 }
             } else {
@@ -361,6 +501,8 @@ fn the_walk_reads_what_git_would_commit() {
         ("tracked.rs", ""),
         ("src/new.rs", ""),
         (".vscode/settings.rs", ""),
+        ("research/notes.rs", ""),
+        ("src/research/new.rs", ""),
     ] {
         let path = root.join(name);
         std::fs::create_dir_all(path.parent().expect("a parent")).expect("a directory");
@@ -373,5 +515,75 @@ fn the_walk_reads_what_git_would_commit() {
         .map(|file| relative(root, file))
         .collect();
     found.sort();
-    assert_eq!(found, ["src/new.rs", "tracked.rs"]);
+    assert_eq!(found, ["src/new.rs", "src/research/new.rs", "tracked.rs"]);
+}
+
+/// Guards refuse to validate a different checkout when a shared `target` hands
+/// them a stale binary, while still working on the same tree, in a packaged
+/// build, or when explicitly relocated by a `cargo nextest` archive.
+#[test]
+fn guards_refuse_another_worktree_unless_relocated_by_a_nextest_archive() {
+    let first = Scratch::new("tree-a");
+    let second = Scratch::new("tree-b");
+    for tree in [&first.0, &second.0] {
+        std::fs::create_dir_all(tree.join("crates/snob-core")).expect("a crate dir");
+        std::fs::write(tree.join("Cargo.lock"), "").expect("a lockfile");
+        std::fs::write(
+            tree.join("crates/snob-core/Cargo.toml"),
+            "[package]\nname = \"snob-core\"\n",
+        )
+        .expect("a manifest");
+    }
+    let compiled = first.0.join("crates/snob-core");
+    let other_manifest = second.0.join("crates/snob-core");
+
+    // Same tree passes.
+    assert!(
+        resolve_repo_root(
+            &compiled,
+            Some(&first.0),
+            Some(&compiled),
+            Some(&first.0),
+            false
+        )
+        .is_ok()
+    );
+
+    // Another tree via runtime CARGO_MANIFEST_DIR, NEXTEST_WORKSPACE_ROOT, or cwd fails.
+    for (nextest, runtime, cwd) in [
+        (Some(second.0.as_path()), None, None),
+        (None, Some(other_manifest.as_path()), None),
+        (None, None, Some(second.0.as_path())),
+    ] {
+        let err = resolve_repo_root(&compiled, nextest, runtime, cwd, false).unwrap_err();
+        assert!(err.contains("cargo test -p snob-core"), "{err}");
+    }
+
+    // Relocated nextest archive uses the remapped tree without failing.
+    let remapped = resolve_repo_root(
+        &compiled,
+        Some(&second.0),
+        Some(&other_manifest),
+        Some(&other_manifest),
+        true,
+    )
+    .expect("archive remap passes")
+    .expect("remapped root");
+    assert!(same_path(&remapped, &second.0));
+
+    // Packaged build (neither compiled nor runtime is a repository root) returns None.
+    let packaged = Scratch::new("tree-pkg");
+    let pkg_manifest = packaged.0.join("snob-core-0.9.0");
+    std::fs::create_dir_all(&pkg_manifest).expect("a packaged dir");
+    assert_eq!(
+        resolve_repo_root(
+            &pkg_manifest,
+            None,
+            Some(&pkg_manifest),
+            Some(&pkg_manifest),
+            false
+        )
+        .unwrap(),
+        None
+    );
 }

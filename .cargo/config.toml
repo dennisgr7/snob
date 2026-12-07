@@ -71,4 +71,4 @@ rustflags = ["-Ctarget-feature=+crt-static", "-Clink-arg=/Brepro", "-Ctarget-cpu
 rustflags = ["-Ctarget-feature=+crt-static", "-Clink-arg=/Brepro"]
 
 [alias]
-xtask = "run --quiet --package xtask --"
+xtask = "run --quiet --locked --package xtask --"
