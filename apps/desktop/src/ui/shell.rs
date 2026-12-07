@@ -30,7 +30,9 @@ use super::{frame, screens};
 use crate::backend::{Account, Backend, Loaded, SignIn};
 use crate::state::automations::Introduced;
 use crate::state::commands::{self, Command};
-use crate::state::flow::{Effect, Event, Flow, Found, Method, Named, Place, Screen, Update};
+use crate::state::flow::{
+    self, Effect, Event, Flow, Found, Method, Named, Place, Progress, Screen, Update,
+};
 use crate::state::frame::{self as shape, Icon, Morph, Pill, SECTIONS};
 use crate::state::frames::FrameMeter;
 use crate::state::paste::{self, Field};
@@ -857,6 +859,11 @@ impl Shell {
     /// The screen drawn.
     pub fn shown(&self) -> &Screen {
         &self.shown
+    }
+
+    /// How far a first way in has come on the screen drawn.
+    pub(crate) fn onboarding(&self) -> Option<Progress> {
+        flow::onboarding(&self.shown, self.flow.first(), self.telemetry_notice)
     }
 
     /// The screen drawn, as the log names it.

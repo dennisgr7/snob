@@ -3,7 +3,8 @@
 //! the flow, the controls pressed and how, the window and what it is shown
 //! on. **Never a name**: an account's username is nowhere in it. And what
 //! the person is offered and does with it: the usage record's section, the
-//! notice, the export offered after a failure or a crash.
+//! notice and the way in's steps up to it, the export offered after a failure
+//! or a crash.
 
 #![cfg(feature = "testing")]
 
@@ -279,6 +280,101 @@ async fn the_notice_is_put_away_when_read(cx: &mut TestAppContext) {
         actions(&backend).last(),
         Some(&(AppAction::DismissTelemetryNotice, How::Click))
     );
+}
+
+/// What the way in's bar says, when it is shown.
+fn progress_said(app: &App, cx: &mut TestAppContext) -> Option<String> {
+    app.in_window(cx, |window, _| {
+        window.try_find("onboarding-progress").map(|bar| {
+            assert_eq!(bar.role(), Some(Role::ProgressIndicator));
+            assert_eq!(bar.label(), Some("Getting started"));
+            bar.value().unwrap_or_default().to_string()
+        })
+    })
+}
+
+/// A first way in says how far it has come, from the start to the notice,
+/// and the bar goes with the notice.
+#[gpui_kit::test]
+async fn a_first_way_in_says_how_far_it_has_come(cx: &mut TestAppContext) {
+    let backend = Scripted::with(Vec::new());
+    backend.script(|script| {
+        script.notice_due();
+    });
+    let app = open(cx, backend.clone());
+    app.until_screen(cx, |screen| matches!(screen, Screen::Start { .. }))
+        .await;
+    app.until(cx, |window, _| {
+        window
+            .try_find("onboarding-progress")
+            .is_some_and(|bar| bar.value() == Some("Step 1 of 3: Choose how to sign in"))
+    })
+    .await;
+    assert_eq!(app.title(cx).0, "Let's get started.");
+
+    backend.hold();
+    app.click(cx, "start-browser");
+    app.until_screen(cx, |screen| *screen == Screen::Browser)
+        .await;
+    assert_eq!(
+        progress_said(&app, cx).as_deref(),
+        Some("Step 2 of 3: Sign in")
+    );
+
+    backend.release();
+    app.until_screen(cx, |screen| *screen == Screen::Home).await;
+    app.until(cx, |window, _| window.try_find("notice-ok").is_some())
+        .await;
+    assert_eq!(
+        progress_said(&app, cx).as_deref(),
+        Some("Step 3 of 3: Read the notice")
+    );
+
+    app.click(cx, "notice-ok");
+    app.until(cx, |window, _| window.try_find("notice-ok").is_none())
+        .await;
+    assert_eq!(progress_said(&app, cx), None);
+}
+
+/// Adding an account beside another is no first way in: no bar, on Home
+/// with the notice or on the way to the second account.
+#[gpui_kit::test]
+async fn adding_an_account_shows_no_progress(cx: &mut TestAppContext) {
+    let backend = me();
+    backend.script(|script| {
+        script.notice_due();
+    });
+    let app = at_home(cx, backend).await;
+    app.until(cx, |window, _| window.try_find("notice-ok").is_some())
+        .await;
+    assert_eq!(progress_said(&app, cx), None);
+
+    app.click(cx, "account");
+    app.click(cx, "menu-add");
+    app.until_screen(cx, |screen| {
+        matches!(screen, Screen::Start { back: true, .. })
+    })
+    .await;
+    assert_eq!(progress_said(&app, cx), None);
+    app.click(cx, "start-paste");
+    app.until_screen(cx, |screen| *screen == Screen::Paste)
+        .await;
+    assert_eq!(progress_said(&app, cx), None);
+}
+
+/// Signing in again after a session stopped working is no first way in.
+#[gpui_kit::test]
+async fn a_session_that_expired_shows_no_progress(cx: &mut TestAppContext) {
+    let backend = me();
+    backend.script(|script| {
+        script.notice_due();
+        script.expired(account(42, "me", true).named);
+    });
+    let app = open(cx, backend);
+    app.until_screen(cx, |screen| matches!(screen, Screen::Start { .. }))
+        .await;
+    assert_eq!(app.label_of(cx, "expired-photo"), "Profile picture of @me");
+    assert_eq!(progress_said(&app, cx), None);
 }
 
 /// The export asks for a folder, writes the file there at the depth chosen,

@@ -55,6 +55,11 @@ start-title = Empecemos.
 start-browser = Iniciar sesión en Instagram
 start-paste = Usar tu ID de sesión (avanzado)
 start-expired = Tu sesión ha caducado. Vuelve a iniciar sesión.
+onboarding-progress = Primeros pasos
+onboarding-step = Paso { $at } de { $of }: { $name }
+onboarding-step-choose = Elegir cómo entrar
+onboarding-step-sign-in = Iniciar sesión
+onboarding-step-notice = Leer el aviso
 
 ## La actualización entre elegir un método y usarlo
 

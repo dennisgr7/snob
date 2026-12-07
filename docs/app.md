@@ -21,7 +21,12 @@ whether or not it is enabled.
 ### The frame
 
 - **Signing in** through snob's own browser window or with a pasted session ID; several
-  accounts; signing out; a command palette.
+  accounts; signing out; a command palette. **A first way in shows how far it has come**
+  (`state::flow::onboarding`, `screens::progress`): choose how to sign in, sign in, and
+  read the notice while it is due, as round marks over the name of the step, at the top
+  of the panel on the way in's screens and above the notice on Home; one progress bar to
+  a screen reader, its value the same words, with no heading and nothing to press. Not
+  when an account is added beside another, nor when a session stopped working.
 - **The command palette** (Ctrl+K, Cmd+K on macOS, `ui::palette`) lists what the screen
   can do, each command with its drawing, what it does in a line and its keys, under its
   group's heading (Go to, Account, Diagnostics) while nothing is typed. **What is typed
@@ -155,7 +160,8 @@ newest first, each row opening its profile. A scan going is said on its row with
 it is and a Stop; with none, Home says how to make the first. Until it is read here, a
 card says what snob records of its use (`telemetry::notice::TEXT`, the words the
 command line says once), with "Got it" and "Settings", which opens the usage record's
-section; either marks it read for the app (`notice::shown`, `Front::App`).
+section; either marks it read for the app (`notice::shown`, `Front::App`). At the end of
+a first way in, its last step is shown above the card.
 
 ### Reels
 
@@ -641,8 +647,10 @@ steps as pictures, one of the window when it failed, and the app's log.
   the control channel's `Said::Front` and `Said::Visible` drive the window's activation
   and visibility.
 - **Every scenario starts with the notice read** (`suites::read_the_notice` writes the
-  setting's file into its root), so the card is on no picture of Home but the one
-  scenario that reads it; `Said::ChosenFolder` answers the next choice of a folder, and
+  setting's file into its root), so the card is on no picture of Home but `notice`,
+  and the one scenario that reads it removes the file; the visual and accessibility stages remove the file at `start`, as a first start
+  finds it, so the way in is pictured with its three steps and `notice` pictures the
+  card under the last; `Said::ChosenFolder` answers the next choice of a folder, and
   the harness starts the app without `SNOB_TELEMETRY` and `DO_NOT_TRACK`.
 - **A test build's window is never laid on the material**: `Settings::material` is false
   in a simulated system and in any test build, so no picture depends on the desktop. The

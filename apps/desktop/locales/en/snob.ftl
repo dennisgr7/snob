@@ -56,6 +56,11 @@ start-title = Let's get started.
 start-browser = Sign in to Instagram
 start-paste = Use your session ID (advanced)
 start-expired = Your session has expired. Sign in again.
+onboarding-progress = Getting started
+onboarding-step = Step { $at } of { $of }: { $name }
+onboarding-step-choose = Choose how to sign in
+onboarding-step-sign-in = Sign in
+onboarding-step-notice = Read the notice
 
 ## The update between choosing a method and using it
 
