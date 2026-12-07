@@ -4,26 +4,27 @@
 //! chroma repeated over each 2x2 block as swscale's unscaled converter does.
 //!
 //! Uses AVX2 when the CPU has it (detected at run time: the release floor on
-//! Windows x86-64 is `x86-64-v2`, which has no AVX2), and a plain scalar
-//! path otherwise (ARM64 and older x86-64). Measured at 0.77 ms per
-//! 1080x1920 frame with AVX2 (2026-11-22).
+//! Windows x86-64 is `x86-64-v2`, which has no AVX2), NEON on ARM64, and a
+//! plain scalar path otherwise (older x86-64). Measured at 0.77 ms per
+//! 1080x1920 frame with AVX2 (2026-11-22), and 0.54 ms with NEON against
+//! 6.04 ms scalar (Snapdragon X, 2026-12-07).
 
 use snob_engine::platform::ffmpeg::play::Layout;
 
 /// Color matrix for limited-range YCbCr to BGRA conversion.
 #[derive(Debug, Clone, Copy)]
 pub struct Matrix {
-    /// Q15 coefficients for the AVX2 path: Y gain past 1, V to R past 1,
+    /// Q15 coefficients for the AVX2 and NEON paths: Y gain past 1, V to R past 1,
     /// U to G, V to G, U to B past 2.
-    #[cfg(target_arch = "x86_64")]
+    #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
     y: i16,
-    #[cfg(target_arch = "x86_64")]
+    #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
     rv: i16,
-    #[cfg(target_arch = "x86_64")]
+    #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
     gu: i16,
-    #[cfg(target_arch = "x86_64")]
+    #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
     gv: i16,
-    #[cfg(target_arch = "x86_64")]
+    #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
     bu: i16,
     /// The same coefficients as floats for the scalar path.
     f: [f32; 5],
@@ -37,18 +38,18 @@ impl Matrix {
         } else {
             (1.164384, 1.596027, 0.391762, 0.812968, 2.017232)
         };
-        #[cfg(target_arch = "x86_64")]
+        #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
         let q = |x: f64| (x * 32768.0).round() as i16;
         Self {
-            #[cfg(target_arch = "x86_64")]
+            #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
             y: q(y - 1.0),
-            #[cfg(target_arch = "x86_64")]
+            #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
             rv: q(rv - 1.0),
-            #[cfg(target_arch = "x86_64")]
+            #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
             gu: q(-gu),
-            #[cfg(target_arch = "x86_64")]
+            #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
             gv: q(-gv),
-            #[cfg(target_arch = "x86_64")]
+            #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
             bu: q(bu - 2.0),
             f: [y as f32, rv as f32, gu as f32, gv as f32, bu as f32],
         }
@@ -166,6 +167,13 @@ unsafe fn convert_raw(
         }
         return;
     }
+    #[cfg(target_arch = "aarch64")]
+    {
+        // SAFETY: NEON is part of every ARM64 target; the sizes are the
+        // caller's, as this function's contract says.
+        unsafe { neon::frame(layout, matrix, y, c, width, height, out) };
+    }
+    #[cfg(not(target_arch = "aarch64"))]
     for row in 0..height {
         // SAFETY: caller guarantees `out` has `width * height * 4` writable bytes.
         unsafe {
@@ -333,13 +341,97 @@ mod avx2 {
     }
 }
 
+#[cfg(target_arch = "aarch64")]
+mod neon {
+    use std::arch::aarch64::*;
+
+    use super::{Layout, Matrix, scalar_row};
+
+    /// # Safety
+    /// `width` and `height` must be even, `y` must have at least
+    /// `width * height` bytes, `c` at least `2 * (width / 2) * (height / 2)`
+    /// bytes, and `out` at least `width * height * 4` writable bytes.
+    #[target_feature(enable = "neon")]
+    pub(super) unsafe fn frame(
+        layout: Layout,
+        matrix: &Matrix,
+        y: &[u8],
+        c: &[u8],
+        width: usize,
+        height: usize,
+        out: *mut u8,
+    ) {
+        let whole = width / 16 * 16;
+        let cw = width / 2;
+        let v_plane = cw * (height / 2);
+        // SAFETY: the caller guarantees the slice and buffer sizes, which
+        // cover every 16-pixel load and store and the scalar tail.
+        unsafe {
+            let sixteen = vdupq_n_s16(16 << 6);
+            let half = vdupq_n_s16(128);
+            let alpha = vdupq_n_u8(255);
+            for row in 0..height {
+                let yrow = y.as_ptr().add(row * width);
+                let orow = out.add(row * width * 4);
+                let mut x = 0;
+                while x < whole {
+                    let (u8s, v8s) = match layout {
+                        Layout::I420 => {
+                            let ci = (row / 2) * cw + x / 2;
+                            (
+                                vld1_u8(c.as_ptr().add(ci)),
+                                vld1_u8(c.as_ptr().add(v_plane + ci)),
+                            )
+                        }
+                        Layout::Nv12 => {
+                            let uv = vld2_u8(c.as_ptr().add((row / 2) * width + x));
+                            (uv.0, uv.1)
+                        }
+                    };
+                    // Eight chroma samples, each for two pixels across.
+                    let u = vshlq_n_s16::<6>(vsubq_s16(vreinterpretq_s16_u16(vmovl_u8(u8s)), half));
+                    let v = vshlq_n_s16::<6>(vsubq_s16(vreinterpretq_s16_u16(vmovl_u8(v8s)), half));
+                    let r_c = vqaddq_s16(v, vqrdmulhq_n_s16(v, matrix.rv));
+                    let g_c =
+                        vqaddq_s16(vqrdmulhq_n_s16(u, matrix.gu), vqrdmulhq_n_s16(v, matrix.gv));
+                    let b_c = vqaddq_s16(vqaddq_s16(u, u), vqrdmulhq_n_s16(u, matrix.bu));
+                    let ys = vld1q_u8(yrow.add(x));
+                    let luma = |half_of: uint8x8_t| {
+                        let y6 = vsubq_s16(
+                            vshlq_n_s16::<6>(vreinterpretq_s16_u16(vmovl_u8(half_of))),
+                            sixteen,
+                        );
+                        vqaddq_s16(y6, vqrdmulhq_n_s16(y6, matrix.y))
+                    };
+                    let (lo, hi) = (luma(vget_low_u8(ys)), luma(vget_high_u8(ys)));
+                    // Rounded, shifted back and held to a byte in one step.
+                    let px = |chroma: int16x8_t| {
+                        vcombine_u8(
+                            vqrshrun_n_s16::<6>(vqaddq_s16(lo, vzip1q_s16(chroma, chroma))),
+                            vqrshrun_n_s16::<6>(vqaddq_s16(hi, vzip2q_s16(chroma, chroma))),
+                        )
+                    };
+                    vst4q_u8(
+                        orow.add(x * 4),
+                        uint8x16x4_t(px(b_c), px(g_c), px(r_c), alpha),
+                    );
+                    x += 16;
+                }
+                if whole < width {
+                    scalar_row(layout, matrix, y, c, width, height, row, whole, out);
+                }
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn the_avx2_and_scalar_paths_agree_within_one_for_both_layouts_and_matrices() {
-        // 40 is not a multiple of 16, exercising both the AVX2 loop and its scalar tail.
+    fn the_fast_and_scalar_paths_agree_within_one_for_both_layouts_and_matrices() {
+        // 40 is not a multiple of 16, exercising both the fast loop and its scalar tail.
         for (width, height) in [(16, 4), (40, 6), (2, 2), (34, 8)] {
             for layout in [Layout::I420, Layout::Nv12] {
                 for bt709 in [false, true] {
@@ -366,7 +458,7 @@ mod tests {
     }
 
     #[test]
-    fn extreme_yuv_corners_agree_between_avx2_and_scalar() {
+    fn extreme_yuv_corners_agree_between_fast_and_scalar() {
         let (width, height) = (32, 2);
         let corners: &[(u8, u8, u8)] = &[
             (0, 0, 0),
@@ -399,6 +491,43 @@ mod tests {
                 );
                 // Alpha channel is always 255.
                 assert!(fast.as_chunks::<4>().0.iter().all(|px| px[3] == 255));
+            }
+        }
+    }
+
+    #[test]
+    fn every_luma_against_a_grid_of_chroma_agrees_with_scalar_in_both_layouts() {
+        // Two pixels across for each Y, so each chroma sample covers one Y.
+        let (width, height) = (512, 2);
+        let y: Vec<u8> = (0..height)
+            .flat_map(|_| (0..width).map(|x| (x / 2) as u8))
+            .collect();
+        let chroma = (width / 2) * (height / 2);
+        for bt709 in [false, true] {
+            let matrix = Matrix::of(bt709);
+            for u in (0..=255u8).step_by(15) {
+                for v in (0..=255u8).step_by(15) {
+                    let mut i420 = y.clone();
+                    i420.extend(std::iter::repeat_n(u, chroma));
+                    i420.extend(std::iter::repeat_n(v, chroma));
+                    let mut nv12 = y.clone();
+                    nv12.extend(std::iter::repeat_n([u, v], chroma).flatten());
+                    let fast = convert(Layout::I420, &matrix, &i420, width, height);
+                    assert_eq!(
+                        fast,
+                        convert(Layout::Nv12, &matrix, &nv12, width, height),
+                        "u={u} v={v} bt709={bt709}"
+                    );
+                    let mut plain = vec![0u8; width * height * 4];
+                    convert_scalar(Layout::I420, &matrix, &i420, width, height, &mut plain);
+                    let worst = fast
+                        .iter()
+                        .zip(&plain)
+                        .map(|(a, b)| (i32::from(*a) - i32::from(*b)).abs())
+                        .max()
+                        .unwrap();
+                    assert!(worst <= 1, "u={u} v={v} bt709={bt709}: worst {worst}");
+                }
             }
         }
     }
