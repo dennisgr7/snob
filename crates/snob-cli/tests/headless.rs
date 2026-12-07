@@ -1156,6 +1156,14 @@ fn assert_one_rate_limit_was_recorded(root: &Path) {
 /// The app runs on the tab snob sends from, and Instagram talks to the session
 /// through every one of its calls. A 429 there that nobody read would let the
 /// run go on asking until the next answer to snob stopped it.
+///
+/// The app's call is answered while the document loads, so the push-back
+/// reaches the browser before snob can have asked anything: what the server
+/// receives after it is then what snob sent after it. A request of snob's
+/// already on its way when the push-back arrives is
+/// `a_push_back_heard_while_snob_is_asking_is_recorded_once`'s; one the
+/// browser pauses after it, `listen`'s
+/// `a_request_paused_after_the_apps_429_was_told_is_failed`.
 #[tokio::test]
 async fn a_push_back_on_the_apps_own_call_stops_the_run() {
     let Some(_alone) = a_browser_alone().await else {
@@ -1167,7 +1175,12 @@ async fn a_push_back_on_the_apps_own_call_stops_the_run() {
 
     Mock::given(method("GET"))
         .and(url_path("/"))
-        .respond_with(page_running(&world, "fetch('/api/v1/app-call/');"))
+        .respond_with(page_running(
+            &world,
+            "const call = new XMLHttpRequest();
+             call.open('GET', '/api/v1/app-call/', false);
+             call.send();",
+        ))
         .with_priority(1)
         .mount(&instagram)
         .await;

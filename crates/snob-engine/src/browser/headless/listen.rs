@@ -744,6 +744,69 @@ mod tests {
         )
     }
 
+    /// The listener and the guard as a browser is started with them: a
+    /// request the browser pauses right after it told of a 429 on the app's
+    /// call is failed, however soon after it came.
+    #[tokio::test]
+    async fn a_request_paused_after_the_apps_429_was_told_is_failed() {
+        use crate::platform::system::pipe::Frame;
+
+        let (connection, (mut written, browser)) = Connection::unanswered();
+        let shared = Arc::new(Shared::default());
+        connection.set_pause_rule(super::super::launch::pause_rule(
+            Arc::clone(&shared),
+            Arc::new(super::super::guard::Armed::default()),
+        ));
+        let tmp = tempfile::tempdir().unwrap();
+        let paths =
+            crate::store::paths::AppPaths::rooted_at(tmp.path()).account(snob_core::Pk::new(42));
+        listen(
+            &connection,
+            Tab::Account,
+            "tab".to_string(),
+            "the-tab".to_string(),
+            Arc::clone(&shared),
+            paths,
+        );
+        let snobs = event(
+            "Fetch.requestPaused",
+            json!({
+                "requestId": "interception-1",
+                "resourceType": "Fetch",
+                "request": { "url": "https://www.instagram.com/api/graphql", "method": "GET" },
+            }),
+        );
+        for said in [
+            sent(
+                "1",
+                "https://www.instagram.com/api/v1/app-call/",
+                "XHR",
+                "https://static.cdninstagram.com/a.js",
+            ),
+            answered("1", 429, "application/json"),
+            snobs,
+        ] {
+            let message =
+                json!({ "method": said.method, "sessionId": "tab", "params": said.params });
+            browser
+                .send(Frame::Message(message.to_string().into_bytes()))
+                .await
+                .unwrap();
+        }
+        let verdict = loop {
+            let message = tokio::time::timeout(Duration::from_secs(5), written.recv())
+                .await
+                .expect("a verdict within five seconds")
+                .expect("the connection is open");
+            let message: Value = serde_json::from_slice(&message).unwrap();
+            if message["params"]["requestId"] == "interception-1" {
+                break message;
+            }
+        };
+        assert_eq!(verdict["method"], "Fetch.failRequest");
+        assert_eq!(shared.latch.get(), Some(PushedBack::RateLimited));
+    }
+
     #[test]
     fn a_429_on_the_apps_call_is_heard_at_once() {
         let mut t = traffic();

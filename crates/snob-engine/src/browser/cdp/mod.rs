@@ -20,7 +20,7 @@ use crate::platform::system::sync::lock;
 
 mod connection;
 
-pub use connection::{CallError, Connection, Event, Observer, OnAttach, Paused};
+pub use connection::{CallError, Connection, Event, Observer, OnAttach, PauseRule, Paused};
 
 /// How long to wait for the browser to answer its first command.
 const STARTUP_TIMEOUT: Duration = Duration::from_secs(30);
