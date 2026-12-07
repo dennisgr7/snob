@@ -1,7 +1,8 @@
 //! What Windows says and GPUI does not: a contrast theme, animations turned
-//! off, transparency turned off or the battery saver on, the text size,
-//! whether it offers its material for the window, whether there is a
-//! network, and the session ending.
+//! off, transparency turned off or the battery saver on (which also stops
+//! the automations' drifting grid), the text size, whether it offers its
+//! material for the window, whether there is a network, and the session
+//! ending.
 //!
 //! **A window of its own, never shown, on a thread of its own**: a change
 //! of settings and the end of a session are broadcasts, which a window
@@ -154,7 +155,8 @@ fn read_into(settings: &mut Settings) {
     settings.material = material();
     settings.more_contrast = more_contrast();
     settings.reduce_motion = reduce_motion();
-    settings.reduce_transparency = saving_battery()
+    settings.saving_battery = saving_battery();
+    settings.reduce_transparency = settings.saving_battery
         || stored(
             r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize",
             "EnableTransparency",

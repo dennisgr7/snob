@@ -94,6 +94,7 @@ pub enum Said {
     MoreContrast(bool),
     ReduceMotion(bool),
     ReduceTransparency(bool),
+    SavingBattery(bool),
     TextScale(f32),
     Locale(String),
     /// The default sound device changed (its new sample rate, or none).
@@ -401,6 +402,9 @@ impl Driven {
                         }
                         Said::ReduceTransparency(reduce) => {
                             system.change(|settings| settings.reduce_transparency = reduce);
+                        }
+                        Said::SavingBattery(on) => {
+                            system.change(|settings| settings.saving_battery = on);
                         }
                         Said::TextScale(scale) => {
                             system.change(|settings| settings.text_scale = scale);

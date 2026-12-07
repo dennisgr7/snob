@@ -3,7 +3,8 @@
 //! in a fixed state**; nothing loops but the loading ring, which says that
 //! something is going on and keeps turning either way, and the grid behind
 //! the automations' introduction, which is decoration: it drifts only while
-//! the window is looked at, and never under "reduce motion". **One curve
+//! the window is looked at, at a paced thirty frames a second, easing in
+//! and out, and never under "reduce motion". **One curve
 //! for every move** ([`STANDARD`]) but the frame's, which starts and ends
 //! slowly ([`ease_in_out`]), and what lands on something ([`spring`]): a
 //! dialog over the screen, a switch's thumb. A dialog leaves faster than it

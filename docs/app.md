@@ -223,6 +223,15 @@ The Reels section plays the feed in a fitted 9:16 video column (`state::reels`,
   Shift+F10) offers "Run now" first, then "Rename", "Open editor" and "Delete"
   (`ui::automations_menu`); `watch.toml`'s automation is neither renamed nor deleted from
   the app.
+- **The introduction's grid**: 44 px cells drifting down and to the right at about 10 px
+  a second, which breathes within a fifth of that once every 17 s, with a wave of light
+  across it every 7 s whose crest lights about half the crossings in pink, each at its
+  own moment, rising in about 0.4 s and fading over 1.2 s with a short trail back the
+  way the wave came. Its lines sit on whole device pixels. It eases in and out over
+  600 ms, drifts only while the window is looked at, and stops under less motion (at
+  once) and under the battery saver or macOS's Low Power Mode
+  (`state::automations::{Drift, DriftingGrid}`). A frame of it reuses its buffers and
+  works out its light once a line, not once a stroke.
 - **Deleting is asked first**, from the menu or the trash beside an automation's pencil:
   focus starts on "Cancel", Escape is "Cancel", and a yes removes it with its history, its
   library and its webhooks' secrets (`Backend::remove_automation`), then shows the list.
@@ -433,10 +442,10 @@ with what the app shows instead:
   its results (`filters.rs`) and its row on Home (`home.rs`), the Reels viewer
   (`reels.rs`, with its wheel accumulator and key table), how wide a panel at a view's
   right is and when a list's is a sheet (`panel.rs`), how often the window is drawn
-  while something moves (`frames.rs`), what a picture under the band lights it with
-  (`glow.rs`), and what the recorder is told of the screens,
-  the flow, the displays, the GPU, how a reel played, the frames and the scrolling
-  (`telemetry.rs`). No window, clock or network there.
+  while something moves (`frames.rs`), how slow decoration is paced (`pace.rs`), what
+  a picture under the band lights it with (`glow.rs`), and what the recorder is told of
+  the screens, the flow, the displays, the GPU, how a reel played, the frames and the
+  scrolling (`telemetry.rs`). No window, clock or network there.
 - **What the app records of its use** (docs/engine.md, "Telemetry") is begun in
   `main.rs` as `app`/`app`, ended as the app quits, and pushed straight onto the
   process's recorder (`TelemetryBackend::record`): each screen entered (`Shell::enter`)
@@ -693,7 +702,7 @@ steps as pictures, one of the window when it failed, and the app's log.
 | A display scaled past 100% | **not tested**: every run of the harness draws at 100% |
 | Linux x86-64 (glibc) in Docker under Xvfb with openbox, on Mesa's CPU Vulkan | lints, and the suites of a change but for the pictures: GPUI does not draw the window to a picture there, and the visual suite says so |
 | Windows ARM64, Linux ARM64, Wayland, macOS, GitHub's runners | **not yet**: `desktop.yml` has never run |
-| What Windows is set to (contrast theme, animations, transparency, battery saver, text size, network, session end) | read and followed; a change is tested by sending the window its message, not by changing the machine |
+| What Windows is set to (contrast theme, animations, transparency, battery saver, text size, network, session end) | read and followed (the battery saver stops the automations' grid); a change is tested by sending the window its message, not by changing the machine |
 | Mica Alt behind the frame on Windows 11 | the rule, the build check and the colors' contrast over a black and a white desktop are tested, and the frame on it is drawn in process; the material itself is seen only on a shown window, never pictured |
 | The same on macOS and Linux | **not asked yet**: the app follows only the theme there |
 | Staying in the Dock on macOS, and opening the window again from it | **written, never run** |
@@ -714,6 +723,19 @@ steps as pictures, one of the window when it failed, and the app's log.
   reel plays), `frames`, `mean_ms`, `p95_ms`, `worst_ms`, `hz`, `ended_ms_ago`, the
   `display`, whether the window was `active` and the `power` mode at its last frame, and
   the `thermal` state.
+- **Decoration that moves slowly asks for a paced frame** (`ui::frames::pace`,
+  `state::pace`): one pending frame a window, due half a refresh short of 33 ms after the
+  last frame drawn, and drawn at the first refresh that finds it due, so the
+  automations' grid draws every second refresh at 60 Hz and every fifth at 164 Hz, not
+  each one. A frame drawn meanwhile pushes it back. Each refresh looks at it with a
+  next-frame callback that notifies nothing until it is due; a thread pool timer was
+  tried first, and Windows' 15.6 ms tick, firing one early now and then, made it 16 frames
+  a second. The grid's place comes from the clock, so a late frame is never a step behind.
+  Its geometry costs 22 µs a frame in a release build at 1600 by 1000, against 57 µs
+  before (measured 2026-12-07). A hidden window's refreshes come at about 64 Hz, so a
+  hidden run drew 32 frames a second both ways; the cut from one a refresh is the app
+  test `the_grid_draws_thirty_frames_a_second_not_one_a_refresh`. The loading ring and
+  what answers a pointer keep `ui::frames::ask`.
 - **The band's glow asks for a frame only while a color comes in or goes out.** Lit and
   still, or following a scroll that draws the window anyway, it asks for none and keeps
   no timer; a picture that glows was already decoded to be drawn, and is reduced to its

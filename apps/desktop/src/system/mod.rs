@@ -42,6 +42,8 @@ pub struct Settings {
     /// The system asks for no transparency, or is saving battery: the band
     /// stays opaque.
     pub reduce_transparency: bool,
+    /// The battery saver is on: decoration that moves stops.
+    pub saving_battery: bool,
     /// The system's text size, where 1 is its default. Followed up to 2.
     pub text_scale: f32,
     /// The language the interface is in: a BCP 47 tag.
@@ -60,6 +62,7 @@ impl Default for Settings {
             more_contrast: false,
             reduce_motion: false,
             reduce_transparency: false,
+            saving_battery: false,
             text_scale: 1.0,
             locale: "en".to_string(),
             material: false,

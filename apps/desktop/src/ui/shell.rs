@@ -2359,6 +2359,7 @@ impl Shell {
                     more_contrast = settings.more_contrast,
                     reduce_motion = settings.reduce_motion,
                     reduce_transparency = settings.reduce_transparency,
+                    saving_battery = settings.saving_battery,
                     text_scale = settings.text_scale,
                     material = settings.material,
                     "the system's settings changed"
