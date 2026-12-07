@@ -12,8 +12,8 @@ mod scan;
 mod step;
 
 use std::env;
-use std::path::Path;
-use std::process::ExitCode;
+use std::path::{Path, PathBuf};
+use std::process::{Command, ExitCode};
 
 use args::Flag;
 use parts::Screen;
@@ -50,9 +50,12 @@ a 16-thread Windows 11 x86-64 machine; where two are given, the
 longer had other agents' builds and browsers running beside. A cold build
 adds about 5 minutes in the workspace and 6 for the app.
 
-  test <part>... [--browser] [--open-browser-window]         16 s to 19 min
+  test <part>... [--fast] [--browser]                        16 s to 19 min
       While working on a part: its tests, the browser-driven ones only
-      with --browser. Parts: guards (the source-reading tests, 30 s),
+      with --browser (and --open-browser-window). With --fast, runs the
+      guards and unit tests (--lib --bins) only, skipping integration and
+      binary-level tests while iterating; does not replace `affected`
+      before a commit. Parts: guards (the source-reading tests, 30 s),
       core (16 s), ig (and its doc tests), engine (45 s, 3 min), mcp
       (the server and the command line's tests that start it, 100 s,
       3.5 min), cli, desktop (the app's in-process tests, no window,
@@ -60,15 +63,21 @@ adds about 5 minutes in the workspace and 6 for the app.
       screen, 3.5 min, 19 min), all (every part, 5 min; 7 to 12 min with
       --browser).
 
-  affected [--base <rev>] [--browser] [--open-browser-window] 30 s to 5 min
-      Before each commit: the tests the files changed since the merge
-      base with origin/dev (else dev, or <rev>) can reach: the crates
-      depending on them (on a crate's tests/ alone, that crate's tests)
-      and the source-reading guards, snob-ig's doc tests when snob-ig
-      or snob-core changed, then, in the app's own cargo, the app's
-      tests when the app, a crate it links or what builds both
-      changed. A change to the app alone runs the guards and
-      the app (30 s and 96 s). Everything changed is `test all`.
+  affected [--base <rev>] [--fast] [--lint] [--browser]       30 s to 5 min
+      Before each commit: checks `cargo fmt` first (and in apps/desktop
+      when the app is reached), with --lint runs clippy on the reached
+      crates with CI's flags, then runs the tests the files changed since
+      the merge base with origin/dev (else dev, or <rev>) can reach: the
+      crates depending on them (on a crate's tests/ alone, that crate's
+      tests) and the source-reading guards, snob-ig's doc tests when
+      snob-ig or snob-core changed, then, in the app's own cargo, the
+      app's tests when the app, a crate it links or what builds both
+      changed. With --fast, runs fmt, guards and unit tests (--lib
+      --bins) only, skipping integration and binary-level tests while
+      iterating; does not replace full `affected` before a commit. Takes
+      --open-browser-window like `test`. A change to the app alone runs
+      fmt, the guards and the app (30 s and 96 s). Everything changed is
+      `test all`.
 
   verify [cli|mcp|browser|app]...                             2.5 to 40 min
       Before handing over a change a person would see: the real binary
@@ -115,6 +124,20 @@ flow's own (`-- -E 'test(scan)'`, `-- --no-capture`); in the container they
 run its last test line alone, without the lints. With `test desktop` alone
 they reach the app's test binaries, and with `verify app` alone or `docker
 desktop` the harness (`-- behavior`).
+
+If you touch (root workspace medians measured 2026-12-07; app adds ~6 min
+cold):
+    Zone                        | Flow            | Warm    | Cold
+    docs/, web/, .github/       | affected        | 12 s    | 37 s
+    AGENTS.md                   | affected        | 13 s    | 3.2 min
+    crates/snob-cli (iterating) | affected --fast | 25 s    | 3.2 min
+    crates/snob-cli (commit)    | affected        | 56 s    | 3.2 min
+    crates/snob-engine (iter.)  | affected --fast | 60 s    | 3.2 min
+    crates/snob-engine (commit) | affected        | 2.4 min | 3.2 min
+    Any crate (+ clippy)        | affected --lint | 2.6 min | 3.5 min
+    Cargo.toml, xtask/          | affected        | 1.2 min | 3.2 min
+    apps/desktop/ (logic)       | test desktop    | 1.6 min | 6 min
+    Before a pull request       | ci --no-desktop | 7.5 min | 13 min
 ";
 
 fn main() -> ExitCode {
@@ -123,25 +146,44 @@ fn main() -> ExitCode {
         print!("{HELP}");
         return ExitCode::SUCCESS;
     };
+    if matches!(flow.as_str(), "-h" | "--help" | "help") {
+        print!("{HELP}");
+        return ExitCode::SUCCESS;
+    }
     // Anchored on the workspace, not the working directory, so a flow runs
-    // the same from any directory of the repository.
+    // the same from any directory of the repository. Refuse to act if this
+    // binary was compiled for another worktree (for instance via a shared
+    // target directory).
     let root = Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
         .expect("xtask sits in the workspace");
+    let runtime_manifest = env::var_os("CARGO_MANIFEST_DIR").map(PathBuf::from);
+    let here = env::current_dir().ok();
+    if let Err(why) = verify_tree(root, runtime_manifest.as_deref(), here.as_deref()) {
+        eprintln!("xtask: {why}");
+        return ExitCode::from(2);
+    }
 
     let planned = match flow.as_str() {
-        "-h" | "--help" | "help" => {
-            print!("{HELP}");
-            return ExitCode::SUCCESS;
+        "test" => {
+            args::parse(rest, &[Flag::Fast, Flag::Browser, Flag::BrowserWindow]).and_then(|asked| {
+                Ok((
+                    parts::test_steps(root, &asked, Screen::this())?,
+                    asked.print,
+                ))
+            })
         }
-        "test" => args::parse(rest, &[Flag::Browser, Flag::BrowserWindow]).and_then(|asked| {
-            Ok((
-                parts::test_steps(root, &asked, Screen::this())?,
-                asked.print,
-            ))
-        }),
-        "affected" => args::parse(rest, &[Flag::Base, Flag::Browser, Flag::BrowserWindow])
-            .and_then(|asked| Ok((affected::steps(root, &asked, Screen::this())?, asked.print))),
+        "affected" => args::parse(
+            rest,
+            &[
+                Flag::Base,
+                Flag::Fast,
+                Flag::Lint,
+                Flag::Browser,
+                Flag::BrowserWindow,
+            ],
+        )
+        .and_then(|asked| Ok((affected::steps(root, &asked, Screen::this())?, asked.print))),
         "verify" => args::parse(rest, &[]).and_then(|asked| {
             Ok((
                 parts::verify_steps(root, &asked, Screen::this())?,
@@ -181,6 +223,96 @@ fn main() -> ExitCode {
             eprintln!("xtask: {why}");
             ExitCode::from(2)
         }
+    }
+}
+
+/// Ensures `compiled_root` matches the checkout that invoked `xtask`.
+///
+/// With a shared `target` directory across worktrees, Cargo can reuse an
+/// `xtask` binary whose compiled `CARGO_MANIFEST_DIR` still points at the
+/// other worktree. Checking both the runtime `CARGO_MANIFEST_DIR` Cargo sets
+/// and the caller's working directory (via git, falling back to a workspace
+/// root walk when git is unavailable or refuses a container mount) catches
+/// that mismatch instead of silently checking the wrong tree.
+fn verify_tree(
+    compiled_root: &Path,
+    runtime_manifest: Option<&Path>,
+    cwd: Option<&Path>,
+) -> Result<(), String> {
+    if let Some(manifest) = runtime_manifest
+        && let Some(runtime_root) = manifest.parent()
+        && !same_path(compiled_root, runtime_root)
+    {
+        return Err(mismatch_message(compiled_root, runtime_root));
+    }
+    if let Some(dir) = cwd
+        && let Some(caller_root) = caller_repo_root(dir)
+        && !same_path(compiled_root, &caller_root)
+    {
+        return Err(mismatch_message(compiled_root, &caller_root));
+    }
+    Ok(())
+}
+
+fn mismatch_message(compiled_root: &Path, caller_root: &Path) -> String {
+    format!(
+        "this xtask binary was built for {}, not {}: rebuild it in this tree \
+         (`cargo build -p xtask --locked`) and do not share `target` across worktrees",
+        compiled_root.display(),
+        caller_root.display()
+    )
+}
+
+/// Finds the repository root containing `dir`: walks up to an ancestor holding
+/// both `Cargo.lock` and `xtask/Cargo.toml` (stopping at `target/` so a
+/// packaged build or scratch directory under `target/` does not climb into the
+/// enclosing checkout, and skipping `apps/desktop/Cargo.lock`), then falls
+/// back to `git rev-parse --show-toplevel` when outside a snob checkout.
+fn caller_repo_root(dir: &Path) -> Option<PathBuf> {
+    for ancestor in dir.ancestors() {
+        if ancestor.join("Cargo.lock").is_file()
+            && ancestor.join("xtask").join("Cargo.toml").is_file()
+        {
+            return Some(ancestor.to_path_buf());
+        }
+        if ancestor.file_name().is_some_and(|name| name == "target") {
+            return None;
+        }
+    }
+    git_toplevel(dir)
+}
+
+fn git_toplevel(dir: &Path) -> Option<PathBuf> {
+    let out = Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args(["rev-parse", "--show-toplevel"])
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let text = String::from_utf8(out.stdout).ok()?;
+    let trimmed = text.trim();
+    (!trimmed.is_empty()).then(|| PathBuf::from(trimmed))
+}
+
+fn same_path(a: &Path, b: &Path) -> bool {
+    normalize_path(a) == normalize_path(b)
+}
+
+fn normalize_path(path: &Path) -> String {
+    let resolved = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let text = resolved.to_string_lossy();
+    let stripped = text
+        .strip_prefix(r"\\?\")
+        .unwrap_or(&text)
+        .replace('\\', "/");
+    let trimmed = stripped.trim_end_matches('/');
+    if cfg!(windows) {
+        trimmed.to_ascii_lowercase()
+    } else {
+        trimmed.to_string()
     }
 }
 
@@ -270,6 +402,72 @@ mod tests {
     }
 
     #[test]
+    fn every_flow_cited_in_the_touch_table_exists() {
+        let table = HELP
+            .split("If you touch ")
+            .nth(1)
+            .expect("the touch table in HELP");
+        let rows: Vec<&str> = table
+            .lines()
+            .filter(|line| line.starts_with("    ") && line.contains('|'))
+            .skip(1) // header row
+            .collect();
+        assert!(!rows.is_empty(), "touch table has no rows");
+        for row in rows {
+            let flow_col = row.split('|').nth(1).expect("a Flow column").trim();
+            let words: Vec<String> = flow_col.split_whitespace().map(String::from).collect();
+            let (flow, rest) = words.split_first().expect("a flow name");
+            match flow.as_str() {
+                "test" => {
+                    let parsed =
+                        args::parse(rest, &[Flag::Fast, Flag::Browser, Flag::BrowserWindow])
+                            .unwrap_or_else(|e| panic!("bad row `{row}`: {e}"));
+                    assert!(
+                        !parsed.words.is_empty()
+                            && parsed
+                                .words
+                                .iter()
+                                .all(|w| parts::PARTS.contains(&w.as_str())),
+                        "unknown part in `{row}`"
+                    );
+                }
+                "affected" => {
+                    let parsed = args::parse(
+                        rest,
+                        &[
+                            Flag::Base,
+                            Flag::Fast,
+                            Flag::Lint,
+                            Flag::Browser,
+                            Flag::BrowserWindow,
+                        ],
+                    )
+                    .unwrap_or_else(|e| panic!("bad row `{row}`: {e}"));
+                    assert!(parsed.words.is_empty(), "unexpected words in `{row}`");
+                }
+                "verify" => {
+                    let parsed =
+                        args::parse(rest, &[]).unwrap_or_else(|e| panic!("bad row `{row}`: {e}"));
+                    assert!(
+                        parsed
+                            .words
+                            .iter()
+                            .all(|w| parts::TARGETS.contains(&w.as_str())),
+                        "unknown target in `{row}`"
+                    );
+                }
+                "ci" | "quick-ci" => {
+                    let parsed = args::parse(rest, &[Flag::NoDesktop, Flag::BrowserWindow])
+                        .unwrap_or_else(|e| panic!("bad row `{row}`: {e}"));
+                    assert!(parsed.words.is_empty(), "unexpected words in `{row}`");
+                }
+                "docker" | "telemetry" => {}
+                other => panic!("unknown flow `{other}` in touch table row `{row}`"),
+            }
+        }
+    }
+
+    #[test]
     fn telemetry_reads_the_files_named_from_where_it_was_started() {
         let asked = args::parse(
             &["a.json".to_string(), "--".to_string(), "--json".to_string()],
@@ -289,5 +487,36 @@ mod tests {
         );
         let none = args::parse(&[], &[]).unwrap();
         assert!(telemetry_steps(&none, Path::new("/")).is_err());
+    }
+
+    #[test]
+    fn verify_tree_accepts_this_checkout_and_its_desktop_subdirectory() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+        let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
+        assert!(verify_tree(root, Some(manifest), Some(root)).is_ok());
+        assert!(verify_tree(root, Some(manifest), Some(&root.join("apps/desktop"))).is_ok());
+        assert!(verify_tree(root, None, Some(&root.join("crates/snob-core"))).is_ok());
+    }
+
+    #[test]
+    fn verify_tree_refuses_another_worktree_via_env_or_working_directory() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+        let other = env::temp_dir().join(format!("snob-xtask-other-tree-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&other);
+        std::fs::create_dir_all(other.join("xtask")).unwrap();
+        std::fs::write(other.join("Cargo.lock"), "").unwrap();
+        std::fs::write(
+            other.join("xtask/Cargo.toml"),
+            "[package]\nname = \"xtask\"\n",
+        )
+        .unwrap();
+
+        let from_env = verify_tree(root, Some(&other.join("xtask")), None).unwrap_err();
+        assert!(from_env.contains("cargo build -p xtask"), "{from_env}");
+
+        let from_cwd = verify_tree(root, None, Some(&other)).unwrap_err();
+        assert!(from_cwd.contains("cargo build -p xtask"), "{from_cwd}");
+
+        let _ = std::fs::remove_dir_all(&other);
     }
 }
