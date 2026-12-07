@@ -76,6 +76,12 @@ pub enum Lint {
 pub struct Reach {
     /// The workspace's nextest filter, `None` when nothing changed.
     pub filter: Option<String>,
+    /// Workspace packages to pass with `-p` to nextest (empty when
+    /// `filter == Some("all()")` or `None`).
+    pub packages: Vec<String>,
+    /// Workspace packages to pass with `-p` to the `--lib --bins` step under
+    /// `--fast` (omits `snob-core` when only its guards are needed).
+    pub unit_packages: Vec<String>,
     /// Root crates reached for `--lint`.
     pub lint: Lint,
     /// snob-ig's compile-fail doc tests, which hold the line on what is
@@ -124,8 +130,7 @@ fn steps_for_reach(reach: &Reach, args: &Args, screen: Screen) -> Result<Vec<Ste
         if let Some(filter) = &reach.filter
             && filter != GUARDS_FILTER
         {
-            let mut selection = selection_of(filter.clone());
-            selection.lib_and_bins_only = true;
+            let selection = selection_of(reach, true);
             steps.push(parts::nextest(
                 &selection,
                 Browsers::asked(args),
@@ -133,8 +138,8 @@ fn steps_for_reach(reach: &Reach, args: &Args, screen: Screen) -> Result<Vec<Ste
                 screen,
             )?);
         }
-    } else if let Some(filter) = &reach.filter {
-        let selection = selection_of(filter.clone());
+    } else if reach.filter.is_some() {
+        let selection = selection_of(reach, false);
         steps.push(parts::nextest(
             &selection,
             Browsers::asked(args),
@@ -247,20 +252,27 @@ fn cli_no_default_features_clippy() -> Step {
     )
 }
 
-/// What nextest builds for a filter: the guards, or snob-core's tests, alone
-/// are snob-core's, so only it is built; anything else may reach any crate.
-fn selection_of(filter: String) -> Selection {
-    if filter == GUARDS_FILTER || filter == CORE_FILTER {
+/// What nextest builds for a reach: `-p` for every package the filter can
+/// match, and `--workspace` only when the change is build-wide (`all()`).
+fn selection_of(reach: &Reach, fast: bool) -> Selection {
+    if reach.filter.as_deref() == Some("all()") {
         return Selection {
-            packages: vec!["snob-core"],
-            filter: Some(filter),
-            ..Selection::default()
+            packages: Vec::new(),
+            filter: None,
+            whole_workspace: true,
+            lib_and_bins_only: fast,
         };
     }
+    let packages = if fast {
+        reach.unit_packages.clone()
+    } else {
+        reach.packages.clone()
+    };
     Selection {
-        filter: (filter != "all()").then_some(filter),
-        whole_workspace: true,
-        ..Selection::default()
+        packages,
+        filter: reach.filter.clone(),
+        whole_workspace: false,
+        lib_and_bins_only: fast,
     }
 }
 
@@ -451,17 +463,46 @@ pub fn reach_of(paths: &[&str], workspace: &Workspace) -> Reach {
                 .any(|wide| path == wide || (wide.ends_with('/') && path.starts_with(wide)))
             || built_on(path, packages).is_some_and(|package| THE_APP_LINKS.contains(&package))
     });
-    let (filter, lint) = filter_and_lint_for(paths, workspace);
-    let ig_doc_tests = filter.as_deref() == Some("all()")
+    let plan = plan_for(paths, workspace);
+    let ig_doc_tests = plan.filter.as_deref() == Some("all()")
         || paths.iter().any(|path| {
             built_on(path, packages)
                 .is_some_and(|package| THE_IG_DOC_TESTS_BUILD_ON.contains(&package))
         });
     Reach {
-        filter,
-        lint,
+        filter: plan.filter,
+        packages: plan.packages,
+        unit_packages: plan.unit_packages,
+        lint: plan.lint,
         ig_doc_tests,
         app,
+    }
+}
+
+struct Plan {
+    filter: Option<String>,
+    packages: Vec<String>,
+    unit_packages: Vec<String>,
+    lint: Lint,
+}
+
+impl Plan {
+    fn none() -> Self {
+        Self {
+            filter: None,
+            packages: Vec::new(),
+            unit_packages: Vec::new(),
+            lint: Lint::None,
+        }
+    }
+
+    fn all() -> Self {
+        Self {
+            filter: Some("all()".to_string()),
+            packages: Vec::new(),
+            unit_packages: Vec::new(),
+            lint: Lint::WholeWorkspace,
+        }
     }
 }
 
@@ -491,22 +532,22 @@ fn in_tests_dir(path: &str) -> bool {
         .is_some_and(|(_, inside)| inside.starts_with(TESTS_DIR))
 }
 
-/// Decides the nextest `-E` filter expression and `--lint` crates for a list
-/// of repository-relative paths. Returns `(None, Lint::None)` when nothing changed.
-fn filter_and_lint_for(paths: &[&str], workspace: &Workspace) -> (Option<String>, Lint) {
+/// Decides the nextest `-E` filter, the exact `-p` package set, and `--lint`
+/// crates for a list of repository-relative paths.
+fn plan_for(paths: &[&str], workspace: &Workspace) -> Plan {
     if paths.is_empty() {
-        return (None, Lint::None);
+        return Plan::none();
     }
 
     let packages = &workspace.packages;
     let mut affected = BTreeSet::new();
     let mut tests_alone = BTreeSet::new();
-    let mut alone = Vec::new();
+    let mut alone: Vec<(&'static str, &'static str)> = Vec::new();
     for &path in paths {
         if BUILD_WIDE_FILES.contains(&path)
             || BUILD_WIDE_PREFIXES.iter().any(|p| path.starts_with(p))
         {
-            return (Some("all()".to_string()), Lint::WholeWorkspace);
+            return Plan::all();
         }
         // A test in snob-cli reads the README (the monitor's payload it
         // publishes).
@@ -518,7 +559,7 @@ fn filter_and_lint_for(paths: &[&str], workspace: &Workspace) -> (Option<String>
         }
         // AGENTS.md lists the use cases, held to `api::entries()` by one test.
         if path == "AGENTS.md" {
-            alone.push(AGENTS_MD_TEST);
+            alone.push((AGENTS_MD_TEST, "snob-engine"));
             continue;
         }
         if let Some((prefix, rest)) = PACKAGE_ROOTS
@@ -527,12 +568,12 @@ fn filter_and_lint_for(paths: &[&str], workspace: &Workspace) -> (Option<String>
         {
             let Some((dir, _)) = rest.split_once('/') else {
                 // Top-level files inside a package root do not belong to a known crate.
-                return (Some("all()".to_string()), Lint::WholeWorkspace);
+                return Plan::all();
             };
             let key = &path[..prefix.len() + dir.len()];
             let Some(pkg) = packages.get(key) else {
                 // Unknown or removed crate directory: fall back safely.
-                return (Some("all()".to_string()), Lint::WholeWorkspace);
+                return Plan::all();
             };
             if in_tests_dir(path) {
                 tests_alone.insert(pkg.as_str());
@@ -543,12 +584,28 @@ fn filter_and_lint_for(paths: &[&str], workspace: &Workspace) -> (Option<String>
     }
 
     if affected.is_empty() && tests_alone.is_empty() {
-        let mut terms: Vec<String> = alone.iter().map(|term| format!("({term})")).collect();
+        let mut terms: Vec<String> = alone.iter().map(|(term, _)| format!("({term})")).collect();
         if terms.is_empty() {
-            return (Some(GUARDS_FILTER.to_string()), Lint::None);
+            return Plan {
+                filter: Some(GUARDS_FILTER.to_string()),
+                packages: vec!["snob-core".to_string()],
+                unit_packages: Vec::new(),
+                lint: Lint::None,
+            };
         }
+        let mut unit_pkgs = BTreeSet::new();
+        for (_, pkg) in &alone {
+            unit_pkgs.insert((*pkg).to_string());
+        }
+        let mut full_pkgs = unit_pkgs.clone();
+        full_pkgs.insert("snob-core".to_string());
         terms.push(format!("({GUARDS_FILTER})"));
-        return (Some(terms.join(" | ")), Lint::None);
+        return Plan {
+            filter: Some(terms.join(" | ")),
+            packages: full_pkgs.into_iter().collect(),
+            unit_packages: unit_pkgs.into_iter().collect(),
+            lint: Lint::None,
+        };
     }
 
     let mut lint_pkgs = BTreeSet::new();
@@ -562,10 +619,21 @@ fn filter_and_lint_for(paths: &[&str], workspace: &Workspace) -> (Option<String>
     for pkg in &tests_alone {
         lint_pkgs.insert((*pkg).to_string());
     }
+    let mut unit_pkgs = lint_pkgs.clone();
+    for (_, pkg) in &alone {
+        unit_pkgs.insert((*pkg).to_string());
+    }
+    let mut full_pkgs = unit_pkgs.clone();
+    full_pkgs.insert("snob-core".to_string());
     let lint = Lint::Packages(lint_pkgs.into_iter().collect());
 
     if affected.is_empty() && alone.is_empty() && tests_alone.iter().eq(["snob-core"].iter()) {
-        return (Some(CORE_FILTER.to_string()), lint);
+        return Plan {
+            filter: Some(CORE_FILTER.to_string()),
+            packages: vec!["snob-core".to_string()],
+            unit_packages: vec!["snob-core".to_string()],
+            lint,
+        };
     }
 
     let mut terms: Vec<String> = affected.iter().map(|p| format!("rdeps({p})")).collect();
@@ -574,9 +642,14 @@ fn filter_and_lint_for(paths: &[&str], workspace: &Workspace) -> (Option<String>
             .difference(&affected)
             .map(|p| format!("package({p})")),
     );
-    terms.extend(alone.iter().map(|term| format!("({term})")));
+    terms.extend(alone.iter().map(|(term, _)| format!("({term})")));
     terms.push(format!("({GUARDS_FILTER})"));
-    (Some(terms.join(" | ")), lint)
+    Plan {
+        filter: Some(terms.join(" | ")),
+        packages: full_pkgs.into_iter().collect(),
+        unit_packages: unit_pkgs.into_iter().collect(),
+        lint,
+    }
 }
 
 #[cfg(test)]
@@ -633,7 +706,11 @@ mod tests {
     }
 
     fn filter_for(paths: &[&str], ws: &Workspace) -> Option<String> {
-        filter_and_lint_for(paths, ws).0
+        plan_for(paths, ws).filter
+    }
+
+    fn strs(names: &[&str]) -> Vec<String> {
+        names.iter().map(|s| (*s).to_string()).collect()
     }
 
     #[test]
@@ -668,6 +745,8 @@ mod tests {
             reach_of(&["deny.toml"], &sample_workspace()),
             Reach {
                 filter: Some(GUARDS_FILTER.to_string()),
+                packages: strs(&["snob-core"]),
+                unit_packages: Vec::new(),
                 lint: Lint::None,
                 ig_doc_tests: false,
                 app: false,
@@ -684,7 +763,9 @@ mod tests {
                 filter: Some(
                     "package(snob-engine) | (package(snob-core) & kind(test))".to_string()
                 ),
-                lint: Lint::Packages(vec!["snob-engine".to_string()]),
+                packages: strs(&["snob-core", "snob-engine"]),
+                unit_packages: strs(&["snob-engine"]),
+                lint: Lint::Packages(strs(&["snob-engine"])),
                 ig_doc_tests: false,
                 app: false,
             }
@@ -695,12 +776,14 @@ mod tests {
             guard,
             Reach {
                 filter: Some(CORE_FILTER.to_string()),
-                lint: Lint::Packages(vec!["snob-core".to_string()]),
+                packages: strs(&["snob-core"]),
+                unit_packages: strs(&["snob-core"]),
+                lint: Lint::Packages(strs(&["snob-core"])),
                 ig_doc_tests: false,
                 app: false,
             }
         );
-        let selection = selection_of(guard.filter.unwrap());
+        let selection = selection_of(&guard, false);
         assert_eq!(selection.packages, ["snob-core"]);
         assert!(!selection.whole_workspace);
         // Its sources beside still reach what depends on it.
@@ -793,6 +876,8 @@ mod tests {
             reach_of(&paths, &ws),
             Reach {
                 filter: Some("package(snob-core) & kind(test)".to_string()),
+                packages: strs(&["snob-core"]),
+                unit_packages: Vec::new(),
                 lint: Lint::None,
                 ig_doc_tests: false,
                 app: false,
@@ -876,6 +961,8 @@ mod tests {
             reach_of(&["apps/desktop/src/ui/shell.rs"], &sample_workspace()),
             Reach {
                 filter: Some(GUARDS_FILTER.to_string()),
+                packages: strs(&["snob-core"]),
+                unit_packages: Vec::new(),
                 lint: Lint::None,
                 ig_doc_tests: false,
                 app: true,
@@ -1094,7 +1181,7 @@ mod tests {
     fn the_guards_alone_build_snob_core_alone_as_test_guards_does() {
         let reach = reach_of(&["apps/desktop/src/main.rs"], &sample_workspace());
         let step = parts::nextest(
-            &selection_of(reach.filter.unwrap()),
+            &selection_of(&reach, false),
             Browsers::Skipped,
             &[],
             Screen::Other,
@@ -1108,17 +1195,94 @@ mod tests {
     }
 
     #[test]
-    fn a_crate_changed_builds_the_workspace_and_filters_to_what_it_reaches() {
-        let reach = reach_of(&["crates/snob-ig/src/pace.rs"], &sample_workspace());
-        let selection = selection_of(reach.filter.unwrap());
-        assert!(selection.whole_workspace);
+    fn a_crate_changed_builds_only_its_reached_packages_and_build_wide_builds_the_workspace() {
+        let ws = sample_workspace();
+        let reach = reach_of(&["crates/snob-ig/src/pace.rs"], &ws);
+        let selection = selection_of(&reach, false);
+        assert!(!selection.whole_workspace);
+        assert_eq!(
+            selection.packages,
+            strs(&[
+                "snob-cli",
+                "snob-core",
+                "snob-engine",
+                "snob-fake-ig",
+                "snob-ig",
+                "snob-mcp",
+            ])
+        );
         assert_eq!(
             selection.filter.as_deref(),
             Some("rdeps(snob-ig) | (package(snob-core) & kind(test))")
         );
-        let everything = selection_of("all()".to_string());
+
+        // AGENTS.md builds snob-core and snob-engine alone, never the whole workspace.
+        let agents = reach_of(&["AGENTS.md"], &ws);
+        let agents_sel = selection_of(&agents, false);
+        assert!(!agents_sel.whole_workspace);
+        assert_eq!(agents_sel.packages, strs(&["snob-core", "snob-engine"]));
+        // Under --fast, snob-core guards run separately so the unit step builds snob-engine alone.
+        let agents_fast = selection_of(&agents, true);
+        assert_eq!(agents_fast.packages, strs(&["snob-engine"]));
+
+        let everything = selection_of(&reach_of(&["Cargo.toml"], &ws), false);
         assert!(everything.whole_workspace);
         assert_eq!(everything.filter, None);
+    }
+
+    #[test]
+    fn the_packages_passed_with_p_match_the_rdeps_and_package_filter_terms() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+        let ws = workspace_of(root).unwrap();
+
+        let extract_calls = |filter: &str, prefix: &str| -> Vec<String> {
+            let mut found = Vec::new();
+            let mut rest = filter;
+            while let Some(at) = rest.find(prefix) {
+                let tail = &rest[at + prefix.len()..];
+                let Some(end) = tail.find(')') else {
+                    break;
+                };
+                found.push(tail[..end].trim().to_string());
+                rest = &tail[end + 1..];
+            }
+            found
+        };
+
+        for paths in [
+            &["docs/engine.md"][..],
+            &["AGENTS.md"],
+            &["README.md"],
+            &["crates/snob-cli/src/main.rs"],
+            &["crates/snob-mcp/src/lib.rs"],
+            &["crates/snob-engine/src/lib.rs"],
+            &["crates/snob-ig/src/pace.rs"],
+            &["crates/snob-core/src/lib.rs"],
+            &["crates/snob-core/tests/fronts.rs"],
+            &["crates/snob-engine/tests/login.rs"],
+            &["testing/fake-ig/src/world.rs"],
+            &["apps/desktop/src/main.rs"],
+            &["AGENTS.md", "crates/snob-cli/src/main.rs"],
+            &[
+                "crates/snob-engine/tests/login.rs",
+                "crates/snob-mcp/src/lib.rs",
+            ],
+        ] {
+            let reach = reach_of(paths, &ws);
+            let selection = selection_of(&reach, false);
+            assert!(!selection.whole_workspace, "{paths:?}");
+            let filter = selection.filter.as_deref().unwrap();
+
+            let mut expected = BTreeSet::new();
+            for pkg in extract_calls(filter, "rdeps(") {
+                expected.extend(ws.rdeps[&pkg].iter().cloned());
+            }
+            for pkg in extract_calls(filter, "package(") {
+                expected.insert(pkg);
+            }
+            let built: BTreeSet<String> = selection.packages.into_iter().collect();
+            assert_eq!(built, expected, "{paths:?}: filter={filter}");
+        }
     }
 
     #[test]

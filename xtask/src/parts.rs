@@ -63,7 +63,7 @@ pub const PARTS: [&str; 9] = [
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Selection {
     /// Empty means the whole workspace.
-    pub packages: Vec<&'static str>,
+    pub packages: Vec<String>,
     /// `None` runs every test of the packages built.
     pub filter: Option<String>,
     pub whole_workspace: bool,
@@ -72,10 +72,10 @@ pub struct Selection {
 }
 
 impl Selection {
-    fn add(&mut self, packages: &[&'static str]) {
+    fn add(&mut self, packages: &[&str]) {
         for package in packages {
-            if !self.packages.contains(package) {
-                self.packages.push(package);
+            if !self.packages.iter().any(|existing| existing == package) {
+                self.packages.push((*package).to_string());
             }
         }
     }
@@ -197,7 +197,7 @@ pub fn nextest(
 /// The source-reading guards in `snob-core`: always run even under `--fast`.
 pub fn guards_step(extra: &[String], screen: Screen) -> Result<Step, String> {
     let selection = Selection {
-        packages: vec!["snob-core"],
+        packages: vec!["snob-core".to_string()],
         filter: Some(GUARDS_FILTER.to_string()),
         whole_workspace: false,
         lib_and_bins_only: false,
@@ -373,7 +373,7 @@ pub fn verify_steps(root: &Path, args: &Args, screen: Screen) -> Result<Vec<Step
     };
     if let Some(filter) = filter {
         let selection = Selection {
-            packages: vec!["snob-cli"],
+            packages: vec!["snob-cli".to_string()],
             filter: Some(filter),
             ..Selection::default()
         };
@@ -381,7 +381,7 @@ pub fn verify_steps(root: &Path, args: &Args, screen: Screen) -> Result<Vec<Step
     }
     if asked("browser") {
         let selection = Selection {
-            packages: vec!["snob-cli"],
+            packages: vec!["snob-cli".to_string()],
             filter: Some("package(snob-cli) & binary(headless)".to_string()),
             ..Selection::default()
         };
