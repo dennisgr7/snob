@@ -96,3 +96,31 @@ fn a_tests_directory_with_a_main_is_a_binary_and_its_modules_are_not() {
     assert_eq!(binary_of("crates/snob-cli/tests/common/mod.rs"), None);
     assert_eq!(binary_of("crates/snob-cli/src/main.rs"), None);
 }
+
+#[test]
+fn the_agent_profile_retries_the_same_external_flakes_as_ci() {
+    let Some(root) = repo_root() else {
+        return;
+    };
+    let toml = std::fs::read_to_string(root.join(".config/nextest.toml")).unwrap();
+    let extract = |header: &str| -> (String, String) {
+        let section = toml.split(header).nth(1).expect(header);
+        let filter = section
+            .lines()
+            .find_map(|line| line.trim().strip_prefix("filter = "))
+            .expect("a filter")
+            .trim()
+            .to_string();
+        let retries = section
+            .lines()
+            .find_map(|line| line.trim().strip_prefix("retries = "))
+            .expect("retries")
+            .trim()
+            .to_string();
+        (filter, retries)
+    };
+    assert_eq!(
+        extract("[[profile.agent.overrides]]"),
+        extract("[[profile.ci.overrides]]")
+    );
+}
