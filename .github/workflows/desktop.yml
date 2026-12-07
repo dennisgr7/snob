@@ -33,6 +33,13 @@ on:
         description: What `cargo harness` runs (quick, all, or suites by name)
         default: quick
 
+# A new push to a pull request supersedes the run before it. Pushes to main,
+# dev or feat/desktop-app, nightly schedules and manual dispatches each keep
+# their own group so a newer run never cancels them.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 env:
   CARGO_TERM_COLOR: always
   CARGO_INCREMENTAL: 0
