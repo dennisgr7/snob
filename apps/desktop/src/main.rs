@@ -331,6 +331,10 @@ fn main() -> anyhow::Result<()> {
     if simulated.is_some() {
         snob_desktop::system::hidden::at_one_scale();
     }
+    #[cfg(all(feature = "testing", target_os = "macos"))]
+    if simulated.is_some() {
+        snob_desktop::system::unconstrained::any_size();
+    }
     let reopen: Rc<RefCell<Option<Opens>>> = Rc::default();
     let app = gpui_kit::application().with_assets(Assets);
     {
@@ -461,6 +465,13 @@ fn main() -> anyhow::Result<()> {
                 cx.quit();
                 return;
             };
+            // A person's start goes through Launch Services, which brings the
+            // app forward; a test's starts the binary itself, which macOS
+            // leaves behind, so no window of it would ever be looked at.
+            #[cfg(all(feature = "testing", target_os = "macos"))]
+            if !real_system {
+                cx.activate(true);
+            }
             be_driven(&paths, &runtime, window, shell, spoken, cx);
         }
         let kept = paths.clone();

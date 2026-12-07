@@ -277,7 +277,17 @@ async fn choosing_a_set_shows_its_subfilters_after_it_and_its_rows_sending_nothi
     cx: &mut TestAppContext,
 ) {
     let backend = scanned();
-    let app = own_results(cx, backend.clone()).await;
+    // Where the subfilters end up: they come in from above over a time
+    // the wall clock measures, which a fast machine is still inside of.
+    let app = open_with(
+        cx,
+        backend.clone(),
+        Settings {
+            reduce_motion: true,
+            ..Settings::default()
+        },
+    );
+    results_of(cx, &app).await;
     let before = sent(&backend);
     app.click(cx, "people-filters");
     app.in_window(cx, |window, cx| window.click(("people-set", 3usize), cx));

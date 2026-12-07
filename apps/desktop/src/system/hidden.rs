@@ -19,19 +19,23 @@
 //!
 //! A shown test window is resized here as well ([`resize`]): GPUI's own
 //! resize activates the window and raises it over the person's, at every
-//! picture.
+//! picture. **A test window is the size it is asked, whatever the display**
+//! ([`any_size`]): Windows holds a window to the desktop's size, so on a
+//! runner's 1024 by 768 a window asked 1100 across came out 1028.
 
 use std::cell::RefCell;
 use std::time::Duration;
 
 use gpui_kit::{App, Pixels, Size, Window, WindowBounds};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
-use windows_sys::Win32::Foundation::{HWND, RECT};
+use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows_sys::Win32::UI::HiDpi::{DPI_AWARENESS_CONTEXT_UNAWARE, SetThreadDpiAwarenessContext};
+use windows_sys::Win32::UI::Shell::{DefSubclassProc, SetWindowSubclass};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    GWL_EXSTYLE, GetClientRect, GetWindowLongPtrW, GetWindowRect, IsWindow, PostMessageW,
-    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOZORDER, SetWindowLongPtrW, SetWindowPos,
-    WA_ACTIVE, WA_INACTIVE, WM_ACTIVATE, WM_PAINT, WS_EX_NOACTIVATE,
+    GWL_EXSTYLE, GetClientRect, GetWindowLongPtrW, GetWindowRect, IsWindow, MINMAXINFO,
+    PostMessageW, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOZORDER, SetWindowLongPtrW,
+    SetWindowPos, WA_ACTIVE, WA_INACTIVE, WM_ACTIVATE, WM_GETMINMAXINFO, WM_PAINT,
+    WS_EX_NOACTIVATE,
 };
 
 /// How often a hidden window is offered a frame: a 60 Hz display's pace.
@@ -39,6 +43,10 @@ const FRAME: Duration = Duration::from_millis(16);
 
 /// Moved or sized, the window is neither activated nor raised.
 const QUIETLY: u32 = SWP_NOACTIVATE | SWP_NOZORDER | SWP_NOOWNERZORDER;
+
+/// The largest side a test window may have, in device pixels: the most a
+/// Direct3D 11 texture holds, past any size a test asks for.
+const LARGEST: i32 = 16_384;
 
 /// Has every window this thread opens drawn at 100%, whatever the display
 /// is set to: the scale the approved pictures are taken at, so a run on a
@@ -83,6 +91,39 @@ fn frame_of(hwnd: HWND) -> Option<(i32, i32, i32, i32)> {
     Some((across / 2, down / 2, across, down))
 }
 
+/// Lets the window take any size it is given, however small the display:
+/// left to itself, Windows answers `WM_GETMINMAXINFO` with the desktop's
+/// size and holds every resize to it, which GPUI leaves as it is. Once a
+/// window is enough; on a handle gone it fails and changes nothing.
+fn any_size(hwnd: HWND) {
+    // SAFETY: a plain call on a window of this thread, with a procedure
+    // that lives as long as the program.
+    unsafe { SetWindowSubclass(hwnd, Some(as_asked), 1, 0) };
+}
+
+/// The window's own procedure first, then the largest it may be raised.
+unsafe extern "system" fn as_asked(
+    hwnd: HWND,
+    message: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+    _: usize,
+    _: usize,
+) -> LRESULT {
+    // SAFETY: what the system called this subclass with, passed on.
+    let answer = unsafe { DefSubclassProc(hwnd, message, wparam, lparam) };
+    if message == WM_GETMINMAXINFO && lparam != 0 {
+        // SAFETY: with this message the system points `lparam` at a
+        // `MINMAXINFO` it reads back once this returns.
+        let info = unsafe { &mut *(lparam as *mut MINMAXINFO) };
+        info.ptMaxTrackSize = POINT {
+            x: LARGEST,
+            y: LARGEST,
+        };
+    }
+    answer
+}
+
 /// Puts the window, opened hidden, where `bounds` say without showing it,
 /// tells it it is looked at, and offers it frames until it is gone. Whatever
 /// `bounds` say, it is a window of that size: never maximized, which would
@@ -108,6 +149,7 @@ pub fn put(window: &mut Window, bounds: WindowBounds, cx: &mut App) {
             let style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
             SetWindowLongPtrW(hwnd, GWL_EXSTYLE, style | WS_EX_NOACTIVATE as isize);
         }
+        any_size(hwnd);
         if let Some((left, top, across, down)) = frame_of(hwnd) {
             // SAFETY: as above; no `SWP_SHOWWINDOW`, so it stays hidden.
             unsafe {
@@ -221,6 +263,7 @@ pub fn resize(window: &mut Window, size: Size<Pixels>, cx: &mut App) {
     let (width, height) = (device(size.width, scale), device(size.height, scale));
     cx.spawn(async move |_| {
         let hwnd = hwnd as HWND;
+        any_size(hwnd);
         if let Some((_, _, across, down)) = frame_of(hwnd) {
             // SAFETY: a plain call on a window of this thread, outside any
             // update, so the `WM_SIZE` it sends at once finds GPUI free.

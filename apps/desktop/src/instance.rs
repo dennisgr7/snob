@@ -45,7 +45,14 @@ pub async fn claim(paths: &AppPaths) -> std::io::Result<Instance> {
     let handed_over = async {
         let mut first = local_socket::connect(paths, &INSTANCE).await?;
         first.write_all(ACTIVATE).await?;
-        first.flush().await
+        first.flush().await?;
+        // Connected until the first has read it and hung up: macOS tells
+        // the first who is at this end only while this end is still there.
+        let mut rest = Vec::new();
+        match first.read_to_end(&mut rest).await {
+            Err(e) if e.kind() != std::io::ErrorKind::BrokenPipe => Err(e),
+            _ => Ok(()),
+        }
     };
     match tokio::time::timeout(PATIENCE, handed_over).await {
         Ok(Ok(())) => {}

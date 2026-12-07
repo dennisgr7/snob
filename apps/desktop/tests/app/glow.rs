@@ -6,7 +6,7 @@
 
 #![cfg(feature = "testing")]
 
-use crate::common::{App, open_with};
+use crate::common::{App, asks_a_frame, open_with, rests};
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{PlatformInput, ScrollDelta, ScrollEvent, TestAppContext, point, px};
 use snob_desktop::backend::scripted::{Scripted, account};
@@ -25,20 +25,6 @@ fn me() -> Scripted {
 fn lit(app: &App, cx: &mut TestAppContext) -> Vec<Rect> {
     let shell = app.shell.clone();
     app.in_window(cx, move |_, cx| shell.read(cx).glow.lit())
-}
-
-/// Whether the frame just drawn asked for the next one.
-fn asks_a_frame(app: &App, cx: &mut TestAppContext) -> bool {
-    app.in_window(cx, |window, _| snob_desktop::ui::frames::asked(window))
-}
-
-/// Waits until a frame asks for no other, then holds that for a few more.
-async fn rests(app: &App, cx: &mut TestAppContext) {
-    app.until(cx, |window, _| !snob_desktop::ui::frames::asked(window))
-        .await;
-    for _ in 0..3 {
-        assert!(!asks_a_frame(app, cx), "nothing moves, nothing is asked");
-    }
 }
 
 /// The Reels section playing the first of twelve reels.
@@ -158,8 +144,9 @@ async fn nothing_glows_where_the_system_asks_for_no_transparency(cx: &mut TestAp
     assert_eq!(lit(&app, cx), []);
     app.system
         .change(|settings| settings.reduce_transparency = false);
-    cx.run_until_parked();
-    assert_eq!(lit(&app, cx).len(), 1);
+    let shell = app.shell.clone();
+    app.until(cx, move |_, cx| shell.read(cx).glow.lit().len() == 1)
+        .await;
 }
 
 /// The account's own profile, every post's small picture a file of one

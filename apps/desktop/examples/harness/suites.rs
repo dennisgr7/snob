@@ -328,7 +328,14 @@ enum Tested {
 
 fn cargo_test() -> std::io::Result<Tested> {
     let ran = Command::new(env!("CARGO"))
-        .args(["test", "--features", "testing", "--lib", "--tests"])
+        .args([
+            "test",
+            "--features",
+            "testing",
+            "--lib",
+            "--tests",
+            "--no-fail-fast",
+        ])
         .current_dir(app_dir())
         .output()?;
     let said = String::from_utf8_lossy(&ran.stdout);
@@ -341,14 +348,32 @@ fn cargo_test() -> std::io::Result<Tested> {
         return Ok(Tested::Passed(passed));
     }
     Ok(Tested::Failed {
-        failed: said
-            .lines()
-            .filter(|line| line.ends_with("FAILED") || line.starts_with("---- "))
-            .map(str::to_string)
-            .collect(),
+        failed: failures_of(&said),
         stderr: String::from_utf8_lossy(&ran.stderr).into_owned(),
     })
 }
+
+/// Each test that failed, and what it said as it failed: its panic and the
+/// values it compared, at most [`SAID_LINES`] lines a test.
+fn failures_of(said: &str) -> Vec<String> {
+    let mut kept = Vec::new();
+    let mut telling = 0;
+    for line in said.lines() {
+        if line.ends_with("FAILED") || line.starts_with("---- ") {
+            kept.push(line.to_string());
+            telling = usize::from(line.starts_with("---- ")) * SAID_LINES;
+        } else if line == "failures:" || line.starts_with("test result:") {
+            telling = 0;
+        } else if telling > 0 && !line.trim().is_empty() {
+            kept.push(format!("    {line}"));
+            telling -= 1;
+        }
+    }
+    kept
+}
+
+/// How many lines of what a failed test said are kept.
+const SAID_LINES: usize = 12;
 
 /// The last [`STDERR_LINES`] of what cargo said.
 fn last_lines(said: &str) -> String {
@@ -1265,13 +1290,17 @@ async fn reach(stage: &mut Stage<'_>, screen: &str) -> anyhow::Result<()> {
                 })
                 .await?;
             }
-            for _ in 0..80 {
+            // Bounded by a while without a step on, not by a count: the
+            // feed's next page takes what the machine's load makes it.
+            let mut moved = Instant::now();
+            while moved.elapsed() < Duration::from_secs(10) {
                 let seen = app.look().await?;
                 if node(&seen, "reels-end-text").is_ok() {
                     break;
                 }
                 if node(&seen, "reels-next").is_ok_and(|n| n.disabled != Some(true)) {
                     app.press("j").await?;
+                    moved = Instant::now();
                 } else {
                     tokio::time::sleep(Duration::from_millis(40)).await;
                 }
@@ -1583,7 +1612,7 @@ const USUAL: Looks = Looks {
     window: (1100.0, 760.0),
 };
 
-const LOOKS: [Looks; 6] = [
+const LOOKS: [Looks; 7] = [
     USUAL,
     Looks {
         name: "dark",
@@ -1609,6 +1638,12 @@ const LOOKS: [Looks; 6] = [
     Looks {
         name: "small-window",
         window: (800.0, 600.0),
+        ..USUAL
+    },
+    // Wider and taller than the window opens at, and than a runner's display.
+    Looks {
+        name: "large-window",
+        window: (1600.0, 1000.0),
         ..USUAL
     },
 ];
@@ -1749,6 +1784,9 @@ fn approved_dir() -> PathBuf {
 /// A picture of every screen in every look, against the approved ones.
 async fn visual(lab: &Lab, asked: &Asked) -> Vec<Outcome> {
     let mut outcomes = Vec::new();
+    // The pictures show reels as nobody has liked them, whatever the
+    // behavior suite liked in the same world before.
+    lab.world.forget_likes();
     let start = Start {
         reduce_motion: true,
         fixed_storage: true,
@@ -1780,6 +1818,7 @@ async fn visual(lab: &Lab, asked: &Asked) -> Vec<Outcome> {
             let pictured = async {
                 let app = stage.app()?;
                 look_like(app, look).await?;
+                settled(app).await?;
                 turned_for(app, screen, look).await?;
                 app.capture(&taken).await
             }

@@ -681,10 +681,32 @@ async fn the_page_and_its_worker_look_like_a_desktop_browser() {
     }
 
     logged_in(tmp.path(), &instagram, SESSIONID, "the login failed: ");
-    // A second run, so the worker registered by the first has certainly been
-    // installed and has asked for what it asks for.
-    let out = snob(tmp.path(), &instagram, &["whoami"], None);
-    assert!(out.status.success(), "{}", told(tmp.path(), &out));
+    // The worker installs in the browser's own time, and a sandbox's browser
+    // closes with the last command using it, which on a slow runner came
+    // before the worker had asked: a walk held on its lists keeps the
+    // browser open until it has, and is then stopped.
+    Mock::given(method("GET"))
+        .and(path_regex(
+            r"^/api/v1/friendships/42/(followers|following)/$",
+        ))
+        .respond_with(Held(world.lists()))
+        .with_priority(1)
+        .mount(&instagram)
+        .await;
+    let mut walk = snob_started(tmp.path(), &instagram, CROSSING_42, None, &[]);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    while std::time::Instant::now() < deadline
+        && !instagram
+            .received_requests()
+            .await
+            .unwrap_or_default()
+            .iter()
+            .any(|r| r.url.path() == "/sw-probe")
+    {
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    let _ = walk.kill();
+    let _ = walk.wait();
 
     let received = instagram.received_requests().await.unwrap_or_default();
     let paths: Vec<String> = received.iter().map(|r| r.url.path().to_string()).collect();
