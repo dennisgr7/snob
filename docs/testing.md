@@ -240,7 +240,9 @@ document for the same action).
 - **Browser tests** skip when no browser starts, fail under
   `SNOB_TEST_REQUIRE_BROWSER=1`, and never run as root. Under nextest each test is a
   process of its own, so they run in parallel (measured on 16 and 4 cores) and the `ci`
-  profile retries them; `.config/nextest.toml` serializes the `keyring` group. Under
+  profile retries them, but for those that assert snob sent nothing more after a push-back
+  or a stop, which are never retried; CI names each test that passed only on a retry
+  (`tools/ci/flaky.sh`). `.config/nextest.toml` serializes the `keyring` group. Under
   `cargo test`, give them `--test-threads=1`.
 - **Real-ffmpeg tests** (`crates/snob-engine/tests/ffmpeg_play.rs`, a reel played from
   clips made at test time) skip when no ffmpeg is found and fail under
