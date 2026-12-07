@@ -110,9 +110,3 @@ default-filter = """
     ))
   )
 """
-
-# Same external-flake retries as `ci` (credential store and binary-level
-# sandboxes under parallel load), never property tests.
-[[profile.agent.overrides]]
-filter = "binary(headless) | binary(web) | binary(browser_pipe) | binary(sandbox) | binary(parity) | binary(watch_tick) | (package(snob-engine) & (test(/^browser::(headless|owner)::/) | test(store::secrets::tests)))"
-retries = 2
