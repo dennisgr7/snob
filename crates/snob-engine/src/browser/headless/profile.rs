@@ -428,8 +428,37 @@ fn holds_account_profiles(dir: &Path) -> bool {
     })
 }
 
-/// Whether a browser on this machine has the profile at `dir` open.
+/// The file the snob process that started a browser on a profile keeps locked
+/// until that browser, and every process it started, is gone ([`hold`]).
+///
+/// **Chromium lets go of its own lock before it is done with the profile**: on
+/// Linux and macOS `SingletonLock` is removed as the browser starts to leave,
+/// before its profiles are torn down and written. Measured on Linux with
+/// Chrome 158 in December 2026: the lock went about 16 ms after
+/// `Browser.close` and the last process about 90 ms after it, 23 to 28 files of
+/// the profile were written in between, and a profile removed the moment the
+/// lock went was there again once in eight. On Windows `lockfile` went about
+/// 40 ms before the last process, with nothing written after it.
+pub(crate) const BROWSER_LOCK: &str = "snob-browser.lock";
+
+/// Takes [`BROWSER_LOCK`] of `profile` for a browser about to start on it,
+/// held until the file is dropped: `None` when another holds it, a browser of
+/// another snob's still running on the profile or still leaving it.
+pub(crate) fn hold(profile: &Path) -> std::io::Result<Option<std::fs::File>> {
+    crate::store::fs_security::try_lock_file(&profile.join(BROWSER_LOCK))
+}
+
+/// Whether a browser on this machine has the profile at `dir` open, or one of
+/// snob's has not finished leaving it ([`BROWSER_LOCK`]).
 pub(crate) fn in_use(dir: &Path) -> bool {
+    crate::store::fs_security::lock_is_held(&dir.join(BROWSER_LOCK))
+        .is_ok_and(|held| held == Some(true))
+        || opened_by_a_browser(dir)
+}
+
+/// Whether a browser on this machine holds Chromium's own lock on the profile
+/// at `dir`.
+fn opened_by_a_browser(dir: &Path) -> bool {
     #[cfg(unix)]
     {
         let Ok(target) = std::fs::read_link(dir.join("SingletonLock")) else {
@@ -585,6 +614,26 @@ mod tests {
     fn touch(path: &Path) {
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(path, b"x").unwrap();
+    }
+
+    /// A profile whose browser a snob process has not seen gone is in use, to
+    /// that process and every other, and no second hold is given on it; once
+    /// let go of it is free, the file left behind included.
+    #[test]
+    fn a_profile_is_in_use_until_the_snob_that_started_its_browser_lets_go() {
+        let tmp = tempfile::tempdir().unwrap();
+        let profile = tmp.path().join("42");
+        std::fs::create_dir_all(&profile).unwrap();
+        assert!(!in_use(&profile));
+
+        let held = hold(&profile).unwrap().expect("nobody holds it yet");
+        assert!(in_use(&profile));
+        assert!(hold(&profile).unwrap().is_none(), "held twice");
+
+        drop(held);
+        assert!(profile.join(BROWSER_LOCK).exists());
+        assert!(!in_use(&profile));
+        assert!(hold(&profile).unwrap().is_some());
     }
 
     /// On Instagram every one of its cookies is the site's; on a local fake,
