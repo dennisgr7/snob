@@ -51,6 +51,9 @@ async fn an_engine_records_its_use_cases_and_what_failed() {
         .await
         .expect_err("nobody by that name is signed in here");
     telemetry::finish(Outcome::Ok);
+    // Leaving waits at most half a second for the write; a slow runner's
+    // first write, which makes the file, takes longer.
+    telemetry::flush(std::time::Duration::from_secs(10));
 
     let records = telemetry::recorded(&paths, 100).unwrap();
     let events: Vec<&Event> = records.iter().map(|record| &record.event).collect();

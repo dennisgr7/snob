@@ -121,6 +121,8 @@ pub struct Played {
     /// Frames shown more than a frame's interval after their time, and
     /// frames skipped for being later still.
     pub late: u32,
+    /// Of `late`, the frames skipped, never shown.
+    pub skipped: u32,
     /// The longest wait between two frames shown while it played.
     pub worst_ms: u16,
     /// Times the frames' channel stayed empty [`STALL_AFTER`] past a frame's
@@ -145,6 +147,7 @@ struct Tally {
     watched: Duration,
     frames: u32,
     late: u32,
+    skipped: u32,
     worst: Duration,
     last_shown: Option<Instant>,
     last_index: Option<u64>,
@@ -169,6 +172,7 @@ impl Tally {
             watched: Duration::ZERO,
             frames: 0,
             late: 0,
+            skipped: 0,
             worst: Duration::ZERO,
             last_shown: None,
             last_index: None,
@@ -186,6 +190,7 @@ impl Tally {
             .late
             .saturating_add(skipped)
             .saturating_add(u32::from(late));
+        self.skipped = self.skipped.saturating_add(skipped);
         if let Some(last) = self.last_shown {
             self.worst = self.worst.max(now.saturating_duration_since(last));
         }
@@ -241,6 +246,7 @@ impl Tally {
             watched_ms: ms(self.watched),
             frames: self.frames,
             late: self.late,
+            skipped: self.skipped,
             worst_ms: u16::try_from(self.worst.as_millis()).unwrap_or(u16::MAX),
             stalls: self.stalls,
             underruns: u32::try_from(self.underruns).unwrap_or(u32::MAX),
@@ -2183,6 +2189,7 @@ mod tests {
                 watched_ms: 360,
                 frames: 4,
                 late: 3,
+                skipped: 2,
                 worst_ms: 127,
                 stalls: 0,
                 underruns: 3,

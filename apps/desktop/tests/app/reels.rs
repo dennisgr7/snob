@@ -209,12 +209,7 @@ async fn a_focused_button_takes_space_and_palette_takes_shortcuts(cx: &mut TestA
     });
 
     // Open command palette and type "j", "m" — must NOT affect the reel.
-    let palette_key = if cfg!(target_os = "macos") {
-        "cmd-k"
-    } else {
-        "ctrl-k"
-    };
-    app.press(cx, palette_key);
+    app.press(cx, snob_desktop::ui::PALETTE_KEYS);
     app.in_window(cx, |window, cx| {
         assert!(window.try_find("palette").is_some());
         window.input("jm", cx);

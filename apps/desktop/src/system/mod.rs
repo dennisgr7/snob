@@ -26,6 +26,8 @@ pub mod native;
 #[cfg(feature = "testing")]
 pub mod simulated;
 pub mod tray;
+#[cfg(all(feature = "testing", target_os = "macos"))]
+pub mod unconstrained;
 #[cfg(windows)]
 mod windows;
 #[cfg(windows)]

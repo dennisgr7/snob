@@ -229,9 +229,15 @@ async fn the_brand_stays_in_the_middle_whatever_the_band_says(cx: &mut TestAppCo
             "the status ends before the brand begins"
         );
         assert!(status.left() >= px(0.), "and is cut short, not pushed out");
-        let close = window.find("window-close");
-        if close.visible() {
-            assert!(window.find("account").bounds().right() <= close.bounds().left());
+        // macOS draws its own buttons for the window, and the app none.
+        match window.try_find("window-close") {
+            Some(close) => {
+                if close.visible() {
+                    assert!(window.find("account").bounds().right() <= close.bounds().left());
+                }
+            }
+            None if cfg!(target_os = "macos") => {}
+            None => panic!("no close button"),
         }
     });
 }

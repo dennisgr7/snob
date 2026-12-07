@@ -930,7 +930,7 @@ async fn each_item_of_a_cards_menu_does_its_thing(cx: &mut TestAppContext) {
         assert_eq!(dialog.label(), Some("Rename the automation"));
     });
     app.in_window(cx, |window, cx| {
-        window.press("ctrl-a", cx);
+        window.press(crate::common::SELECT_ALL, cx);
         window.press("backspace", cx);
     });
     settle(&app, cx);
@@ -945,7 +945,7 @@ async fn each_item_of_a_cards_menu_does_its_thing(cx: &mut TestAppContext) {
     app.click(cx, "automation-menu-rename");
     settle(&app, cx);
     app.in_window(cx, |window, cx| {
-        window.press("ctrl-a", cx);
+        window.press(crate::common::SELECT_ALL, cx);
         window.input("Morning lists", cx);
     });
     settle(&app, cx);
@@ -965,7 +965,7 @@ async fn each_item_of_a_cards_menu_does_its_thing(cx: &mut TestAppContext) {
     app.click(cx, "automation-menu-rename");
     settle(&app, cx);
     app.in_window(cx, |window, cx| {
-        window.press("ctrl-a", cx);
+        window.press(crate::common::SELECT_ALL, cx);
         window.input("Lists at dawn", cx);
         window.press("enter", cx);
     });

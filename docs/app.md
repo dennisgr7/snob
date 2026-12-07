@@ -609,7 +609,7 @@ steps as pictures, one of the window when it failed, and the app's log.
 |---|---|
 | `logic` | `cargo test --features testing`: the state, the backend on the engine against the fake Instagram, the views in process |
 | `behavior` | the real binary, driven through its control channel, from a first start to signing out with the keyboard alone |
-| `visual` | a picture of every screen in six looks (light, dark, both with more contrast, twice the text, 800 by 600), against `tests/approved/<os>/` |
+| `visual` | a picture of every screen in seven looks (light, dark, both with more contrast, twice the text, 800 by 600, 1600 by 1000), against `tests/approved/<os>/`; a test window is the size asked whatever the display (`system/hidden.rs` on Windows) |
 | `accessibility` | a name, a role and 24 by 24 on every control; one title a screen; every control reached with Tab |
 | `privacy` | no secret in the log, the report or the files; nothing recorded holds the secret or a name or number of the fake world; no test mode in a build without the feature |
 | `performance` (nightly) | start, memory and processor at rest, size, against this machine's `tests/baseline/<os>.json`, or `<os>.hidden.json` for a hidden window; fails on 10% worse. And 200 reels moved through, recording and with `SNOB_TELEMETRY=0`: the usage record's file is written at most once every 2 s, and 95 of 100 of the video's frames are drawn within 10% and 2 ms of the run that records nothing |

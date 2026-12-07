@@ -102,7 +102,7 @@ async fn entering_a_screen_and_pressing_a_control_are_recorded(cx: &mut TestAppC
     );
     assert_eq!(screens(&app.backend).last(), Some(&Recorded::Settings));
 
-    app.press(cx, "alt-left");
+    app.press(cx, snob_desktop::ui::BACK_KEYS);
     app.until_screen(cx, |screen| *screen == Screen::Home).await;
     assert_eq!(
         actions(&app.backend).last(),
@@ -236,7 +236,7 @@ async fn the_notice_is_shown_once(cx: &mut TestAppContext) {
     })
     .await;
 
-    app.press(cx, "alt-left");
+    app.press(cx, snob_desktop::ui::BACK_KEYS);
     app.until_screen(cx, |screen| *screen == Screen::Home).await;
     app.in_window(cx, |window, _| {
         assert!(window.try_find("notice-title").is_none());
@@ -573,7 +573,7 @@ async fn escape_answers_the_offer_not_now(cx: &mut TestAppContext) {
     let app = at_home(cx, backend.clone()).await;
     app.until(cx, |window, _| window.try_find("offer").is_some())
         .await;
-    app.press(cx, "ctrl-k");
+    app.press(cx, snob_desktop::ui::PALETTE_KEYS);
     app.in_window(cx, |window, _| {
         assert!(
             window.try_find("palette").is_none(),
