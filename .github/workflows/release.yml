@@ -11,10 +11,22 @@ name: Release
 # (`gh workflow run Release --ref v0.5.0`), for when a tag's push event never
 # reaches Actions. Started on a branch, `check` refuses it: the ref is not a
 # version.
+#
+# **A rehearsal publishes nothing** (`gh workflow run Release --ref <branch>
+# -f rehearsal=true`): every job that builds or packages runs, on any branch
+# and with the app at 0.0.0 too, and none that publishes: no release, no tag,
+# no commit, no image, no attestation. What it made stays as this run's
+# artifacts, `release` holding all of it with its SHA256SUMS
+# (docs/release.md, "A rehearsal").
 on:
   push:
     tags: ["v*"]
   workflow_dispatch:
+    inputs:
+      rehearsal:
+        description: Build and package everything, publish nothing
+        type: boolean
+        default: false
 
 env:
   CARGO_TERM_COLOR: always
@@ -48,6 +60,7 @@ jobs:
     outputs:
       version: ${{ steps.version.outputs.version }}
       desktop: ${{ steps.desktop.outputs.ships }}
+      rehearsal: ${{ steps.rehearsal.outputs.is }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -57,11 +70,28 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
+      # `true` only when started by hand and asked for: a tag's push is
+      # always a release. The checks below are skipped only on `true`, and
+      # the jobs that publish run only on `false`, so an answer that is
+      # neither checks everything and publishes nothing.
+      - name: Whether this run is a rehearsal
+        id: rehearsal
+        env:
+          ASKED: ${{ github.event_name == 'workflow_dispatch' && inputs.rehearsal }}
+        run: |
+          if [ "$ASKED" = true ]; then
+            echo "::notice::a rehearsal of the release from $GITHUB_REF_NAME: nothing is published"
+            echo "is=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "is=false" >> "$GITHUB_OUTPUT"
+          fi
+
       # A tag can be pushed at any commit, and nothing else in this workflow
       # runs a single test -- the suite is CI's job, and CI runs on branches.
       # So without this, `git tag v9.9.9 && git push` on a commit that was
       # never merged, never tested and never reviewed publishes a release.
       - name: The tag must be on a commit that reached main
+        if: steps.rehearsal.outputs.is != 'true'
         run: |
           git fetch --no-tags origin main
           if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
@@ -69,30 +99,43 @@ jobs:
             exit 1
           fi
 
+      # A rehearsal has no tag: it packages the version the manifest says,
+      # under the names that release would give its files.
       - name: The tag and the manifest must agree
         id: version
+        env:
+          REHEARSAL: ${{ steps.rehearsal.outputs.is }}
         run: |
-          version="${GITHUB_REF_NAME#v}"
           # The first `version` in the root manifest is the workspace one, which
           # every crate inherits.
           manifest=$(grep -m1 '^version = ' Cargo.toml | cut -d'"' -f2)
-          if [ "$version" != "$manifest" ]; then
-            echo "::error::tag $GITHUB_REF_NAME says $version, Cargo.toml says $manifest"
-            exit 1
+          if [ "$REHEARSAL" = true ]; then
+            version="$manifest"
+          else
+            version="${GITHUB_REF_NAME#v}"
+            if [ "$version" != "$manifest" ]; then
+              echo "::error::tag $GITHUB_REF_NAME says $version, Cargo.toml says $manifest"
+              exit 1
+            fi
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
       # The app ships when its manifest says the release's version, and not
       # while it says 0.0.0: until then a release is the command line's alone,
       # as every release before the app was. Any other version is a mistake
-      # this refuses before anything is built.
+      # this refuses before anything is built. A rehearsal builds the app at
+      # 0.0.0 all the same, which is what it is for until the app ships.
       - name: Whether the app ships with this release
         id: desktop
         env:
           VERSION: ${{ steps.version.outputs.version }}
+          REHEARSAL: ${{ steps.rehearsal.outputs.is }}
         run: |
           app=$(grep -m1 '^version = ' apps/desktop/Cargo.toml | cut -d'"' -f2)
           if [ "$app" = "$VERSION" ]; then
+            echo "ships=true" >> "$GITHUB_OUTPUT"
+          elif [ "$app" = 0.0.0 ] && [ "$REHEARSAL" = true ]; then
+            echo "::notice::apps/desktop/Cargo.toml says 0.0.0: a release would leave the app out, and this rehearsal builds it anyway"
             echo "ships=true" >> "$GITHUB_OUTPUT"
           elif [ "$app" = 0.0.0 ]; then
             echo "ships=false" >> "$GITHUB_OUTPUT"
@@ -283,7 +326,8 @@ jobs:
   # The desktop edition: the app, with the very `snob` the command line's
   # archive for that machine holds, taken out of it rather than built again.
   # Only when `check` says the app ships; otherwise skipped, and the release
-  # is the command line's alone. No macOS: the app waits for a bundle there.
+  # is the command line's alone. On macOS it is Snob.app (docs/release.md,
+  # "The macOS bundle").
   desktop:
     name: Build the app for ${{ matrix.target }}
     needs: [check, build]
@@ -307,6 +351,9 @@ jobs:
           - target: aarch64-unknown-linux-gnu
             cli: aarch64-unknown-linux-musl
             runner: ubuntu-24.04-arm
+          - target: aarch64-apple-darwin
+            cli: aarch64-apple-darwin
+            runner: macos-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -353,7 +400,10 @@ jobs:
           {
             echo '[profile.release]'
             echo 'debug = "line-tables-only"'
-            if [ "$RUNNER_OS" = Linux ]; then echo 'strip = false'; fi
+            case "$RUNNER_OS" in
+              Linux) echo 'strip = false' ;;
+              macOS) echo 'split-debuginfo = "packed"' ;;
+            esac
           } >> "$CARGO_HOME/config.toml"
       - name: Build the app
         working-directory: apps/desktop
@@ -362,7 +412,8 @@ jobs:
         run: cargo build --release --locked --target "$TARGET"
       # On Linux the app keeps its symbol table and loses its debug sections,
       # as cargo's default for its manifest's profile (`strip = "debuginfo"`
-      # without debug information) would have left it.
+      # without debug information) would have left it. On macOS `dsymutil`
+      # has written them apart already, and the app keeps its symbol table.
       - name: Take the app's debug symbols out
         shell: bash
         env:
@@ -373,6 +424,8 @@ jobs:
           dir="apps/desktop/target/$TARGET/release"
           if [ "$RUNNER_OS" = Windows ]; then
             symbols="$dir/snob_desktop.pdb"
+          elif [ "$RUNNER_OS" = macOS ]; then
+            symbols="$dir/snob-desktop.dSYM"
           else
             objcopy --only-keep-debug "$dir/snob-desktop" "$dir/snob-desktop.debug"
             objcopy --strip-debug "$dir/snob-desktop"
@@ -386,8 +439,8 @@ jobs:
           bash packaging/package.sh desktop-symbols "$VERSION" "$TARGET" "$symbols"
       # Minimal LGPL ffmpeg from the source archive pinned in
       # `packaging/ffmpeg/source.env`, verified by SHA-256.
-      - name: Build ffmpeg (Linux)
-        if: runner.os == 'Linux'
+      - name: Build ffmpeg (Linux, macOS)
+        if: runner.os != 'Windows'
         env:
           TARGET: ${{ matrix.target }}
         run: bash packaging/ffmpeg/build.sh "$TARGET" ffmpeg-out/ffmpeg
@@ -448,23 +501,151 @@ jobs:
             exe=
             tar -xzf "cli/$top.tar.gz" -C cli
           fi
-          bash packaging/package.sh desktop "$VERSION" "$TARGET" \
+          kind=desktop
+          if [ "$RUNNER_OS" = macOS ]; then kind=desktop-bundle; fi
+          bash packaging/package.sh "$kind" "$VERSION" "$TARGET" \
             "cli/$top/snob$exe" "apps/desktop/target/$TARGET/release/snob-desktop$exe" \
             "ffmpeg-out/ffmpeg$exe"
+      # Inno Setup, pinned with its SHA-256 in `packaging/windows/inno.env`,
+      # unpacked in its portable mode. The x64 build, which Windows on ARM
+      # runs emulated: Inno Setup has no ARM64 one.
+      - name: Inno Setup
+        if: runner.os == 'Windows'
+        id: inno
+        shell: pwsh
+        run: |
+          $iscc = & packaging/windows/inno.ps1 -Into (Join-Path $env:RUNNER_TEMP 'inno')
+          "iscc=$iscc" >> $env:GITHUB_OUTPUT
+      # The archive's files as a per-user installer (docs/release.md, "The
+      # Windows installer"), then installed, upgraded over a running copy and
+      # uninstalled on this runner before it is kept.
+      - name: Installer
+        if: runner.os == 'Windows'
+        shell: bash
+        env:
+          VERSION: ${{ needs.check.outputs.version }}
+          TARGET: ${{ matrix.target }}
+          CLI: ${{ matrix.cli }}
+          ISCC: ${{ steps.inno.outputs.iscc }}
+        run: |
+          bash packaging/package.sh desktop-installer "$VERSION" "$TARGET" \
+            "cli/snob-v$VERSION-$CLI/snob.exe" \
+            "apps/desktop/target/$TARGET/release/snob-desktop.exe" "ffmpeg-out/ffmpeg.exe"
+      - name: Check the installer
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          VERSION: ${{ needs.check.outputs.version }}
+          TARGET: ${{ matrix.target }}
+        run: |
+          packaging/windows/check-installer.ps1 -Version $env:VERSION `
+            -Setup "snob-desktop-v$env:VERSION-$env:TARGET-setup.exe"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: desktop-${{ matrix.target }}
           path: |
             snob-desktop-v*.zip
             snob-desktop-v*.tar.gz
+            snob-desktop-v*-setup.exe
+            snob-desktop-v*.dmg
           if-no-files-found: error
 
-  publish:
-    name: Publish the release
+  # Everything a release publishes, put together with read-only permissions:
+  # both editions' files, their SHA256SUMS and the notes, left as the
+  # artifact `release` for `publish` to attest and publish as it is. A
+  # rehearsal stops here, and renders the manifests `packaging` would commit.
+  assemble:
+    name: Put the release together
     needs: [check, build, desktop]
     # `desktop` is skipped while the app does not ship, and a skipped need
     # would skip this job too without saying so.
     if: ${{ !cancelled() && needs.build.result == 'success' && contains(fromJSON('["success","skipped"]'), needs.desktop.result) }} # spelling-allow: GitHub's function
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: artifacts
+          merge-multiple: true
+
+      # One file rather than one per archive: `sha256sum -c SHA256SUMS
+      # --ignore-missing` then verifies whatever the user downloaded without
+      # them having to know which line belongs to it.
+      - name: Checksums
+        working-directory: artifacts
+        # Both editions; the desktop edition's files exist only when the app
+        # ships.
+        run: |
+          shopt -s nullglob
+          sha256sum snob-v* snob-desktop-v* | tee SHA256SUMS
+
+      - name: Release notes
+        run: |
+          cat > notes.md <<'EOF'
+          Download the archive for your system, unpack it, and put `snob`
+          anywhere on your `PATH`. It sends its requests from a Chrome, Edge,
+          Brave or Chromium installed on the machine; there is nothing else to
+          install.
+
+          Where a `snob-desktop-v...` archive is listed for your system, it
+          is the desktop app with the same `snob` and `ffmpeg` beside it: keep
+          them in one directory. `snob-v...` is the command line and the MCP
+          server alone, for a server or a container. On Windows,
+          `snob-desktop-v...-setup.exe` installs the same three for your
+          account alone, without administrator rights, with a Start menu
+          entry and an uninstaller. On macOS, `snob-desktop-v...` is
+          Snob.app, the same three inside, as a `.dmg` and a `.zip`: move
+          it to Applications. It is signed ad hoc, by no developer Apple
+          knows, so the first time it opens from System Settings, Privacy
+          & Security, Open Anyway.
+
+          The `.symbols` archives hold each build's debug symbols, which
+          turn the address of a crash into a line of the source; nothing
+          needs them to run snob.
+
+          Verify a download with `sha256sum -c SHA256SUMS --ignore-missing` on
+          Linux or macOS, or `Get-FileHash` on Windows, and where it was built
+          with `gh attestation verify <archive> --repo dennisgr7/snob`.
+          EOF
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release
+          path: |
+            artifacts/
+            notes.md
+          if-no-files-found: error
+
+      # What `packaging` would commit, rendered from this run's SHA256SUMS and
+      # kept as the artifact `manifests`; nothing is committed. A release
+      # renders them from the published SHA256SUMS instead, after `publish`.
+      - name: The manifests a release would point at
+        if: needs.check.outputs.rehearsal == 'true'
+        env:
+          VERSION: ${{ needs.check.outputs.version }}
+        run: |
+          bash packaging/render.sh "$VERSION" artifacts/SHA256SUMS
+          git diff --stat -- Formula bucket packaging/winget
+          mkdir -p manifests/packaging
+          cp -R Formula bucket manifests/
+          cp -R packaging/winget manifests/packaging/
+
+      - if: needs.check.outputs.rehearsal == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: manifests
+          path: manifests/
+          if-no-files-found: error
+
+  publish:
+    name: Publish the release
+    needs: [check, assemble]
+    # Never in a rehearsal, and only on an answer that says so: an empty
+    # one publishes nothing. Past a skipped `desktop`, as `assemble` runs.
+    if: ${{ !cancelled() && needs.assemble.result == 'success' && needs.check.outputs.rehearsal == 'false' }} # spelling-allow: GitHub's function
     runs-on: ubuntu-latest
     permissions:
       # The only writes this workflow needs anywhere.
@@ -483,19 +664,8 @@ jobs:
 
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          path: artifacts
-          merge-multiple: true
-
-      # One file rather than one per archive: `sha256sum -c SHA256SUMS
-      # --ignore-missing` then verifies whatever the user downloaded without
-      # them having to know which line belongs to it.
-      - name: Checksums
-        working-directory: artifacts
-        # Both editions; the desktop edition's archives exist only when the
-        # app ships.
-        run: |
-          shopt -s nullglob
-          sha256sum snob-v* snob-desktop-v* | tee SHA256SUMS
+          name: release
+          path: .
 
       # What a checksum file cannot say is who produced it. This binds every
       # archive's digest to this repository, this workflow and this commit,
@@ -503,34 +673,12 @@ jobs:
       # question `sha256sum -c` cannot: not "is this the file the release page
       # lists" but "did this file come out of this pipeline".
       #
-      # `subject-checksums` reads the file the step above already wrote, so
-      # there is no second list of artifacts to keep in step with the first.
+      # `subject-checksums` reads the file `assemble` wrote, so there is no
+      # second list of artifacts to keep in step with the first.
       - name: Attest what was built
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4
         with:
           subject-checksums: artifacts/SHA256SUMS
-
-      - name: Release notes
-        run: |
-          cat > notes.md <<'EOF'
-          Download the archive for your system, unpack it, and put `snob`
-          anywhere on your `PATH`. It sends its requests from a Chrome, Edge,
-          Brave or Chromium installed on the machine; there is nothing else to
-          install.
-
-          Where a `snob-desktop-v...` archive is listed for your system, it
-          is the desktop app with the same `snob` and `ffmpeg` beside it: keep
-          them in one directory. `snob-v...` is the command line and the MCP
-          server alone, for a server or a container.
-
-          The `.symbols` archives hold each build's debug symbols, which
-          turn the address of a crash into a line of the source; nothing
-          needs them to run snob.
-
-          Verify a download with `sha256sum -c SHA256SUMS --ignore-missing` on
-          Linux or macOS, or `Get-FileHash` on Windows, and where it was built
-          with `gh attestation verify <archive> --repo dennisgr7/snob`.
-          EOF
 
       - name: Publish
         env:
@@ -551,7 +699,7 @@ jobs:
     name: Point the packages at the new version
     needs: [check, publish]
     # `publish` runs past a skipped `desktop`; so does this.
-    if: ${{ !cancelled() && needs.publish.result == 'success' }} # spelling-allow: GitHub's function
+    if: ${{ !cancelled() && needs.publish.result == 'success' && needs.check.outputs.rehearsal == 'false' }} # spelling-allow: GitHub's function
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -621,7 +769,7 @@ jobs:
   image:
     name: Publish the container image
     needs: [check, publish]
-    if: ${{ !cancelled() && needs.publish.result == 'success' }} # spelling-allow: GitHub's function
+    if: ${{ !cancelled() && needs.publish.result == 'success' && needs.check.outputs.rehearsal == 'false' }} # spelling-allow: GitHub's function
     runs-on: ubuntu-latest
     permissions:
       # Pushing to ghcr.io with this run's own token, and the attestation's
