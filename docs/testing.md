@@ -172,7 +172,9 @@ SNOB_TEST_REQUIRE_FFMPEG=1 dbus-run-session -- bash -c '
   <branch>` refreshes a branch on demand. Both `ci.yml` and `desktop.yml` set
   `CARGO_PROFILE_DEV_DEBUG=0` (never in `Cargo.toml` or `release.yml`) so CI caches stay
   smaller and linking is faster while local builds keep `line-tables-only`. The `build`
-  job has none; `release.yml` never has one (a cache is an input to what ships).
+  job has none; `release.yml` never has one (a cache is an input to what ships);
+  `weekly.yml` restores one and never saves it (GitHub drops a cache unread for seven
+  days, the workflow's own period).
 - **Locally**, `cargo xtask ci` runs the lines of this system; on Windows they skip
   `cfg(unix)` code. `bash tools/ci/run.sh` runs the Linux job in Docker, and
   `tools/ci/ci.sh` stays in step with `ci.yml`.

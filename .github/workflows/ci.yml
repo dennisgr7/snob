@@ -263,11 +263,21 @@ jobs:
         env:
           SNOB_TEST_REQUIRE_BROWSER: 1
         run: cargo nextest run --profile ci --workspace --locked
+      # A test that passed only on a retry leaves the job green: this puts a
+      # warning on the run and a line in its summary for each.
+      - name: Say what passed only on a retry, as it ships
+        if: ${{ !cancelled() && runner.os != 'Linux' }} # spelling-allow: GitHub's function
+        shell: bash
+        run: bash tools/ci/flaky.sh "as it ships"
       - name: Test with the testing seam
         if: runner.os != 'Linux'
         env:
           SNOB_TEST_REQUIRE_BROWSER: 1
         run: cargo nextest run --profile ci --workspace --all-features --locked
+      - name: Say what passed only on a retry, with the testing seam
+        if: ${{ !cancelled() && runner.os != 'Linux' }} # spelling-allow: GitHub's function
+        shell: bash
+        run: bash tools/ci/flaky.sh "with the testing seam"
       # Against musl, which is what Linux users get. The same reasoning as the
       # keyring daemon above: a suite that passes on a build nobody receives
       # has not tested the thing that ships. This is where a musl-only problem
@@ -288,8 +298,13 @@ jobs:
           dbus-run-session -- bash -c '
             set -euo pipefail
             echo "" | gnome-keyring-daemon --unlock --components=secrets
-            cargo nextest run --profile ci --workspace --locked --target '"$target"'
-            cargo nextest run --profile ci --workspace --all-features --locked --target '"$target"'
+            # Each run says what passed only on a retry, failed or not.
+            for features in "" --all-features; do
+              status=0
+              cargo nextest run --profile ci --workspace $features --locked --target '"$target"' || status=$?
+              bash tools/ci/flaky.sh "musl ${features:-as it ships}"
+              [ "$status" -eq 0 ] || exit "$status"
+            done
           '
 
   build:
