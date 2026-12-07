@@ -14,7 +14,8 @@
 //! ([`people`]), a scan's button, question, progress and end ([`scan`]),
 //! the filters of its results ([`filters`]) and its row on Home
 //! ([`home`]), how wide a panel at a view's right is ([`panel`]), how
-//! often the window is drawn while something moves ([`frames`]), how a
+//! often the window is drawn while something moves ([`frames`]), how slow
+//! decoration is paced ([`pace`]), how a
 //! control answers the pointer ([`touch`]), what the band shows of the
 //! pictures that go under it ([`glow`]), and what the recorder is told of
 //! it ([`telemetry`]).
@@ -30,6 +31,7 @@ pub mod frames;
 pub mod glow;
 pub mod greeting;
 pub mod home;
+pub mod pace;
 pub mod panel;
 pub mod paste;
 pub mod people;

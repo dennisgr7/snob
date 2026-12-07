@@ -1088,7 +1088,6 @@ fn menu(
     window: &mut Window,
     cx: &App,
 ) -> Vec<AnyElement> {
-    let palette = look.palette;
     let read = list.read(cx);
     let Some(open) = &read.menu else {
         return Vec::new();
@@ -1137,12 +1136,8 @@ fn menu(
         .on_action(move |_: &MenuDown, window, cx| down(window, cx))
         .occlude()
         .w(sp(250.))
-        .p(sp(6.))
-        .bg(color(palette.panel))
-        .border_1()
-        .border_color(color(palette.control_line))
-        .rounded(px(shape::CARD_RADIUS))
-        .shadow_lg()
+        .p(sp(6.));
+    let shown = parts::glass::surface(shown, look)
         .relative()
         .top(px(-moved.travels * (1.0 - came)))
         .opacity(came)

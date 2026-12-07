@@ -169,9 +169,9 @@ pub fn all() -> Vec<Scenario> {
             forgetting_history
         ),
         scenario!(
-            "the outline shows while the scrollbar is dragged",
+            "the settings' categories follow the list",
             "9",
-            outline_while_dragging
+            categories_follow_the_list
         ),
         scenario!("switching between two accounts", "3", switch_accounts),
         scenario!("signing out asks first", "3", signing_out),
@@ -1472,47 +1472,43 @@ async fn forgetting_history(stage: &mut Stage<'_>) -> anyhow::Result<()> {
     app.until_screen("home").await.map(drop)
 }
 
-async fn outline_while_dragging(stage: &mut Stage<'_>) -> anyhow::Result<()> {
+async fn categories_follow_the_list(stage: &mut Stage<'_>) -> anyhow::Result<()> {
     stage.open().await?;
-    stage.sign_in(world::ME, "outline").await?;
+    stage.sign_in(world::ME, "categories").await?;
     let app = stage.app()?;
-    app.resize(900.0, 560.0).await?;
+    app.resize(1100.0, 640.0).await?;
     let seen = to_the_settings(app).await?;
-    let (left, top, width, height) = bounds(&seen, "settings-list")?;
-    // On the scrollbar's track, a little under the top of a list scrolled a
-    // little. Where the thumb is depends on how long the list is, so a press
-    // on the track first moves the thumb's middle under the pointer, as a
-    // press there does, and the press after it lands on the thumb.
-    let (x, y) = (left + width - 13.0, top + height * 0.3);
-    for _ in 0..2 {
-        app.point(left + width / 2.0, y, Pointing::Wheel(30.0))
-            .await?;
-    }
-    app.point(x, y, Pointing::Down).await?;
-    app.point(x, y, Pointing::Up).await?;
-    app.until("no outline once the press is over", |seen| {
-        node(seen, "settings-outline").is_err()
-    })
-    .await?;
-    let seen = app.point(x, y, Pointing::Move).await?;
-    expect(node(&seen, "settings-outline").is_err(), || {
-        "the outline shows without a drag".to_string()
-    })?;
-    app.point(x, y, Pointing::Down).await?;
+    expect_eq(
+        node(&seen, "settings-categories")?.role.as_deref(),
+        Some("Navigation"),
+        "the categories' role",
+    )?;
+    expect_eq(
+        node(&seen, "settings-category-app")?.selected,
+        Some(true),
+        "the first category marked at the top",
+    )?;
+    app.click("settings-category-diagnostics").await?;
     let seen = app
-        .until("the outline shown", |seen| {
-            node(seen, "settings-outline").is_ok()
+        .until("the diagnostic data marked", |seen| {
+            node(seen, "settings-category-diagnostics")
+                .is_ok_and(|category| category.selected == Some(true))
         })
         .await?;
-    expect_eq(
-        node(&seen, "settings-outline")?.role.as_deref(),
-        Some("Group"),
-        "the outline's role",
-    )?;
-    app.point(x, y + 40.0, Pointing::Drag).await?;
-    app.point(x, y + 40.0, Pointing::Up).await?;
-    app.until("the outline gone", |seen| {
-        node(seen, "settings-outline").is_err()
+    let (_, heading, _, _) = bounds(&seen, "settings-diagnostics")?;
+    let (_, search, _, tall) = bounds(&seen, "settings-search")?;
+    expect(heading >= search + tall, || {
+        "the diagnostic data's heading is under the search".to_string()
+    })?;
+    let (left, top, width, height) = bounds(&seen, "settings-list")?;
+    app.point(
+        left + width / 2.0,
+        top + height / 2.0,
+        Pointing::Wheel(-100_000.0),
+    )
+    .await?;
+    app.until("the first category marked again", |seen| {
+        node(seen, "settings-category-app").is_ok_and(|category| category.selected == Some(true))
     })
     .await
     .map(drop)

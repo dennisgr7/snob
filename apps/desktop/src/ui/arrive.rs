@@ -1,7 +1,11 @@
 //! How what opens over the screen comes in ([`dialog`], [`menu`]): it fades
-//! in while it lands on its place (`motion::spring`), the veil behind a
-//! dialog darkening with it, and once the dialog is gone its veil lifts
-//! over a moment ([`lifting`]) where it would be gone in one frame.
+//! in while it lands on its place (`motion::spring`), a dialog's glass
+//! growing into its place from inside it on the same spring (no transform:
+//! GPUI moves no box, so only the glass under what it holds grows), the
+//! veil behind a dialog darkening with it. Once the dialog is gone its veil
+//! lifts over a moment ([`lifting`]) where it would be gone in one frame,
+//! and its glass, with nothing on it, fades and sinks over a shorter one.
+//! A menu closes at once.
 //!
 //! **Drawn at rest exactly as it was without any of this**: once arrived,
 //! nothing is moved or faded, and no frame is asked for. **Under "reduce
@@ -13,17 +17,27 @@ use std::cell::RefCell;
 use std::time::Instant;
 
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Div, ElementId, Hsla, ViewElement, Window, div, px};
+use gpui_kit::{
+    AnyElement, App, Bounds, Div, ElementId, Hsla, Pixels, ViewElement, Window, div, px,
+};
 
 use super::look::{Look, color_at};
 use crate::theme::motion;
-use crate::theme::tokens::Palette;
+use crate::theme::tokens::{self, Glass, Palette};
 
 /// How much of the frame's color the veil behind a dialog is.
-pub const VEIL: f32 = 0.72;
+pub const VEIL: f32 = tokens::frame::DIALOG_VEIL;
 
 /// How far under its place a dialog starts, in logical pixels.
-const DIALOG_RISES: f32 = 14.0;
+const DIALOG_RISES: f32 = 10.0;
+
+/// How far inside its place a dialog's glass starts, on each side, in
+/// logical pixels: some 0.965 of a dialog 460 wide. In pixels, as the
+/// dialog's size is not known before it is laid out.
+const DIALOG_GROWS: f32 = 8.0;
+
+/// How far a dialog's glass sinks, and draws in, as it leaves.
+const GHOST_SINKS: f32 = 4.0;
 
 /// How far above its place a menu starts.
 const MENU_DROPS: f32 = 6.0;
@@ -37,21 +51,26 @@ const SHOWN_BY: f32 = 0.6;
 pub struct Arrival {
     shown: f32,
     off: f32,
+    grown: f32,
 }
 
 /// The arrival `at` of its time, from 0 to 1, of something that travels
-/// `travels` (under its place when positive): arrived at once when it
-/// travels nowhere, as under "reduce motion".
-fn along(at: f32, travels: f32) -> Arrival {
+/// `travels` (under its place when positive) and whose glass starts
+/// `grows` inside its place: arrived at once when it travels nowhere, as
+/// under "reduce motion".
+fn along(at: f32, travels: f32, grows: f32) -> Arrival {
     if at >= 1.0 || travels == 0.0 {
         return Arrival {
             shown: 1.0,
             off: 0.0,
+            grown: 0.0,
         };
     }
+    let left = 1.0 - motion::spring(at);
     Arrival {
         shown: motion::ease_out((at / SHOWN_BY).min(1.0)),
-        off: travels * (1.0 - motion::spring(at)),
+        off: travels * left,
+        grown: grows * left,
     }
 }
 
@@ -64,7 +83,12 @@ pub fn dialog(key: &'static str, look: &Look, window: &Window) -> Arrival {
     let came = came(id, key, Instant::now());
     let moved = look.moved(motion::MODAL_ENTER, DIALOG_RISES, 1.0);
     let at = motion::progress(came.elapsed(), moved.lasts);
-    let arrival = along(at, moved.travels);
+    let grows = if moved.travels == 0.0 {
+        0.0
+    } else {
+        DIALOG_GROWS
+    };
+    let arrival = along(at, moved.travels, grows);
     if !arrival.arrived() {
         super::frames::ask(window);
     }
@@ -84,7 +108,7 @@ fn dropping(key: ElementId, reduce: bool, window: &mut Window, cx: &mut App) -> 
         .read(cx);
     let moved = motion::moved(reduce, motion::MENU_ENTER, -MENU_DROPS, 1.0);
     let at = motion::progress(came.elapsed(), moved.lasts);
-    let arrival = along(at, moved.travels);
+    let arrival = along(at, moved.travels, 0.0);
     if !arrival.arrived() {
         super::frames::ask(window);
     }
@@ -140,8 +164,15 @@ impl Arrival {
         self.off
     }
 
+    /// How far inside its place its glass still is, on each side, in
+    /// logical pixels: 0 once arrived, and a little past its place once on
+    /// the way.
+    pub fn grown(self) -> f32 {
+        self.grown
+    }
+
     fn arrived(self) -> bool {
-        self.shown >= 1.0 && self.off == 0.0
+        self.shown >= 1.0 && self.off == 0.0 && self.grown == 0.0
     }
 
     /// `card` where it is on its way: itself, untouched, once it arrived.
@@ -168,6 +199,8 @@ struct Open {
     came: Instant,
     /// Its veil as last drawn.
     veil: Option<Hsla>,
+    /// Its glass as last drawn, and where.
+    glass: Option<(Bounds<Pixels>, Glass)>,
     /// Whether the frame being built drew it.
     drawn: bool,
 }
@@ -176,6 +209,7 @@ struct Open {
 struct Lifting {
     window: u64,
     color: Hsla,
+    glass: Option<(Bounds<Pixels>, Glass)>,
     since: Instant,
 }
 
@@ -202,6 +236,7 @@ fn came(window: u64, key: &'static str, now: Instant) -> Instant {
                     key,
                     came: now,
                     veil: None,
+                    glass: None,
                     drawn: true,
                 });
                 now
@@ -221,16 +256,33 @@ fn note(window: u64, key: &'static str, color: Hsla) {
     });
 }
 
-/// The veils of the dialogs of `window` that the frame being built did not
-/// draw, forgotten once said; the others are to be drawn again next frame.
-fn gone(window: u64) -> Vec<Hsla> {
+/// Notes where the glass of the dialog `key` was drawn, so it can leave a
+/// trace once the dialog is gone.
+pub fn noted(key: &'static str, bounds: Bounds<Pixels>, glass: Glass, window: &Window) {
+    let id = window.window_handle().window_id().as_u64();
+    OPEN.with_borrow_mut(|open| {
+        if let Some(dialog) = open
+            .iter_mut()
+            .find(|dialog| dialog.window == id && dialog.key == key)
+        {
+            dialog.glass = Some((bounds, glass));
+        }
+    });
+}
+
+/// A dialog gone: its veil, and its glass where it was drawn.
+type Gone = (Hsla, Option<(Bounds<Pixels>, Glass)>);
+
+/// What the dialogs of `window` that the frame being built did not draw
+/// leave, forgotten once said; the others are to be drawn again next frame.
+fn gone(window: u64) -> Vec<Gone> {
     OPEN.with_borrow_mut(|open| {
         let mut gone = Vec::new();
         open.retain_mut(|dialog| {
             if dialog.window != window || std::mem::take(&mut dialog.drawn) {
                 return true;
             }
-            gone.extend(dialog.veil);
+            gone.extend(dialog.veil.map(|veil| (veil, dialog.glass)));
             false
         });
         gone
@@ -244,18 +296,48 @@ fn left(elapsed: std::time::Duration) -> Option<f32> {
     (at < 1.0).then(|| 1.0 - motion::ease_out(at))
 }
 
-/// The veils of dialogs that are gone, lifting: **asked after everything
-/// that may draw a veil this frame, and drawn under it**. They hold no
-/// pointer and no focus, and a screen reader is told nothing of them.
+/// How much of a dialog's glass is left `elapsed` after it went; none once
+/// [`motion::MODAL_EXIT`] has gone.
+fn ghost_left(elapsed: std::time::Duration) -> Option<f32> {
+    let at = motion::progress(elapsed, motion::MODAL_EXIT);
+    (at < 1.0).then(|| 1.0 - motion::ease_out(at))
+}
+
+/// The glass of a dialog gone, `left` of it: sinking and drawing in, with
+/// nothing on it.
+fn ghost(bounds: Bounds<Pixels>, g: &Glass, left: f32) -> Div {
+    let gone = GHOST_SINKS * (1.0 - left);
+    let mut shadows = super::parts::glass::shadows(g);
+    for shadow in &mut shadows {
+        shadow.color = shadow.color.opacity(shadow.color.a * left);
+    }
+    div()
+        .absolute()
+        .left(bounds.origin.x + px(gone))
+        .top(bounds.origin.y + px(gone * 2.0))
+        .w((bounds.size.width - px(2.0 * gone)).max(px(0.)))
+        .h((bounds.size.height - px(2.0 * gone)).max(px(0.)))
+        .rounded(px(tokens::glass::RADIUS))
+        .border_1()
+        .border_color(color_at(g.edge, g.edge_alpha * left))
+        .bg(color_at(g.fill, g.alpha * left))
+        .shadow(shadows)
+}
+
+/// The veils of dialogs that are gone, lifting, each with its dialog's
+/// glass while that is left: **asked after everything that may draw a veil
+/// this frame, and drawn under it**. They hold no pointer and no focus, and
+/// a screen reader is told nothing of them.
 pub fn lifting(look: &Look, window: &mut Window) -> Vec<Div> {
     let id = window.window_handle().window_id().as_u64();
     let gone = gone(id);
     let now = Instant::now();
     let drawn = LIFTING.with_borrow_mut(|lifting| {
         if !look.settings.reduce_motion {
-            lifting.extend(gone.into_iter().map(|color| Lifting {
+            lifting.extend(gone.into_iter().map(|(color, glass)| Lifting {
                 window: id,
                 color,
+                glass,
                 since: now,
             }));
         }
@@ -264,9 +346,19 @@ pub fn lifting(look: &Look, window: &mut Window) -> Vec<Div> {
             if veil.window != id {
                 return true;
             }
-            match left(now - veil.since) {
+            let since = now - veil.since;
+            match left(since) {
                 Some(left) => {
-                    drawn.push(veil.color.opacity(left));
+                    let glass = veil.glass.and_then(|(bounds, g)| {
+                        ghost_left(since).map(|left| ghost(bounds, &g, left))
+                    });
+                    drawn.push(
+                        div()
+                            .absolute()
+                            .inset_0()
+                            .bg(veil.color.opacity(left))
+                            .children(glass),
+                    );
                     true
                 }
                 None => false,
@@ -278,9 +370,6 @@ pub fn lifting(look: &Look, window: &mut Window) -> Vec<Div> {
         super::frames::ask(window);
     }
     drawn
-        .into_iter()
-        .map(|color| div().absolute().inset_0().bg(color))
-        .collect()
 }
 
 #[cfg(test)]
@@ -291,31 +380,76 @@ mod tests {
 
     #[test]
     fn a_dialog_starts_unseen_under_its_place_and_ends_untouched() {
-        let start = along(0.0, DIALOG_RISES);
-        assert_eq!((start.shown, start.off), (0.0, DIALOG_RISES));
-        let end = along(1.0, DIALOG_RISES);
+        let start = along(0.0, DIALOG_RISES, DIALOG_GROWS);
+        assert_eq!(
+            (start.shown, start.off, start.grown),
+            (0.0, DIALOG_RISES, DIALOG_GROWS)
+        );
+        let end = along(1.0, DIALOG_RISES, DIALOG_GROWS);
         assert!(end.arrived());
-        assert_eq!((end.shown, end.off), (1.0, 0.0));
+        assert_eq!((end.shown, end.off, end.grown), (1.0, 0.0, 0.0));
         // All there while it still lands, and past its place once.
-        let landing = along(SHOWN_BY, DIALOG_RISES);
+        let landing = along(SHOWN_BY, DIALOG_RISES, DIALOG_GROWS);
         assert_eq!(landing.shown, 1.0);
         assert!(!landing.arrived());
-        let furthest = (0..100)
-            .map(|step| along(step as f32 / 100.0, DIALOG_RISES).off)
-            .fold(0.0, f32::min);
+        let steps = || (0..100).map(|step| along(step as f32 / 100.0, DIALOG_RISES, DIALOG_GROWS));
+        let furthest = steps().map(|arrival| arrival.off).fold(0.0, f32::min);
         assert!(
             furthest < 0.0 && furthest > -1.0,
             "{furthest} past its place"
+        );
+        let widest = steps().map(|arrival| arrival.grown).fold(0.0, f32::min);
+        assert!(
+            widest < 0.0 && widest > -1.0,
+            "its glass {widest} past its place"
         );
     }
 
     #[test]
     fn a_menu_drops_from_above_and_less_motion_goes_nowhere() {
-        assert_eq!(along(0.0, -MENU_DROPS).off, -MENU_DROPS);
+        assert_eq!(along(0.0, -MENU_DROPS, 0.0).off, -MENU_DROPS);
         for step in 0..=10 {
-            let reduced = along(step as f32 / 10.0, 0.0);
+            let at = step as f32 / 10.0;
+            assert_eq!(along(at, -MENU_DROPS, 0.0).grown, 0.0, "a menu never grows");
+            let reduced = along(at, 0.0, DIALOG_GROWS);
             assert!(reduced.arrived(), "there at once");
+            assert_eq!(reduced.grown, 0.0);
         }
+    }
+
+    #[test]
+    fn a_dialog_gone_leaves_its_glass_for_a_moment_and_then_nothing() {
+        let veil = Hsla {
+            h: 0.0,
+            s: 0.0,
+            l: 0.0,
+            a: 0.5,
+        };
+        let bounds = Bounds::new(
+            gpui_kit::point(px(10.), px(20.)),
+            gpui_kit::size(px(300.), px(200.)),
+        );
+        let glass = Glass::of(tokens::Scheme::Dark);
+        let first = Instant::now();
+        came(73, "glassy", first);
+        note(73, "glassy", veil);
+        OPEN.with_borrow_mut(|open| {
+            let dialog = open
+                .iter_mut()
+                .find(|dialog| dialog.window == 73 && dialog.key == "glassy")
+                .unwrap();
+            dialog.glass = Some((bounds, glass));
+        });
+        assert!(gone(73).is_empty(), "drawn this frame");
+        assert_eq!(gone(73), vec![(veil, Some((bounds, glass)))]);
+        assert_eq!(ghost_left(Duration::ZERO), Some(1.0));
+        let half = ghost_left(motion::MODAL_EXIT / 2).unwrap();
+        assert!(half > 0.0 && half < 0.5, "{half}");
+        assert_eq!(ghost_left(motion::MODAL_EXIT), None);
+        assert!(
+            motion::MODAL_EXIT < motion::VEIL_LIFTS,
+            "gone before its veil"
+        );
     }
 
     #[test]
@@ -334,7 +468,7 @@ mod tests {
         assert!(gone(71).is_empty(), "drawn this frame");
         assert_eq!(came(71, "one", later), first, "still the same arrival");
         assert!(gone(71).is_empty(), "and drawn again the next");
-        assert_eq!(gone(71), vec![veil], "not drawn: gone");
+        assert_eq!(gone(71), vec![(veil, None)], "not drawn: gone");
         assert!(gone(71).is_empty(), "said once");
         assert_eq!(
             came(71, "one", later),

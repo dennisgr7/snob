@@ -19,8 +19,8 @@ use gpui_kit::{
 
 use super::assets;
 use super::frames;
-use super::lively::Lively;
 use super::look::{Look, color, color_at, sp};
+use super::parts::dialog::{Dialog, paragraph};
 use super::parts::{self, Kind, icon};
 use super::screens::handle;
 use super::screens::profile::{as_account, grouped};
@@ -94,7 +94,6 @@ fn question(
     window: &Window,
     cx: &mut Context<Shell>,
 ) -> Option<AnyElement> {
-    let palette = look.palette;
     let asking = shell.pages.asking.as_ref()?;
     let account = handle(&asking.owner);
     let title = look.tr_with(
@@ -105,108 +104,43 @@ fn question(
         &[("account", &account)],
     );
     let body = look.tr("list-question-body");
-    let trap = asking.focus.clone();
-
-    let dialog = div()
-        .id("list-question")
-        .test_support()
-        .role(Role::AlertDialog)
-        .aria_label(title.clone())
-        .aria_description(body.clone())
-        .occlude()
-        .w(sp(460.))
-        .max_w_full()
-        .p(sp(24.))
-        .bg(color(palette.panel))
-        .border_1()
-        .border_color(color(palette.control_line))
-        .rounded(px(shape::CARD_RADIUS))
-        .shadow_lg()
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .gap(sp(14.))
-                .child(
-                    div()
-                        .id("list-question-title")
-                        .test_support()
-                        .role(Role::Heading)
-                        .aria_level(2)
-                        .aria_label(title.clone())
-                        .font_weight(FontWeight::BOLD)
-                        .text_size(sp(18.))
-                        .line_height(sp(26.))
-                        .text_color(color(palette.text))
-                        .child(title),
-                )
-                .child(
-                    div()
-                        .text_size(sp(14.))
-                        .line_height(sp(21.))
-                        .text_color(color(palette.secondary))
-                        .child(parts::said("list-question-body", body)),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .flex_wrap()
-                        .justify_end()
-                        .gap(sp(10.))
-                        .pt(sp(6.))
-                        .child(
-                            parts::button(
-                                "list-question-cancel",
-                                look.tr("cancel"),
-                                Kind::Secondary,
-                                true,
-                                look,
-                            )
-                            .track_focus(&asking.cancel)
-                            .on_click(cx.listener(
-                                |shell, _, window, cx| {
-                                    shell.keep_the_list_closed(window, cx);
-                                },
-                            )),
-                        )
-                        .child(
-                            parts::button(
-                                "list-question-confirm",
-                                look.tr("list-question-confirm"),
-                                Kind::Primary,
-                                true,
-                                look,
-                            )
-                            .on_click(cx.listener(
-                                |shell, _, window, cx| {
-                                    shell.read_the_list(window, cx);
-                                },
-                            )),
-                        ),
-                )
-                .focus_trap("list-question-answers", &trap),
-        );
-
-    let arrival = super::arrive::dialog("list-question", look, window);
+    let answers = [
+        parts::button(
+            "list-question-cancel",
+            look.tr("cancel"),
+            Kind::Secondary,
+            true,
+            look,
+        )
+        .track_focus(&asking.cancel)
+        .on_click(cx.listener(|shell, _, window, cx| {
+            shell.keep_the_list_closed(window, cx);
+        }))
+        .into_any_element(),
+        parts::button(
+            "list-question-confirm",
+            look.tr("list-question-confirm"),
+            Kind::Primary,
+            true,
+            look,
+        )
+        .on_click(cx.listener(|shell, _, window, cx| {
+            shell.read_the_list(window, cx);
+        }))
+        .into_any_element(),
+    ];
     Some(
-        div()
-            .id("list-question-backdrop")
-            .absolute()
-            .inset_0()
-            .occlude()
-            .flex()
-            .items_center()
-            .justify_center()
-            .p(px(frame::SIDE * 2.))
-            // Below the band, which holds the window's own buttons.
-            .pt(px(frame::BAND + frame::SIDE))
-            .bg(arrival.veil("list-question", &palette, window))
-            .on_mouse_down(
-                MouseButton::Left,
+        Dialog::new("list-question", title, &asking.focus)
+            .alert(body.clone())
+            .drawing(assets::FOLLOWERS)
+            .body([paragraph("list-question-body", body, look).into_any_element()])
+            .answers(answers)
+            .close(
+                None,
                 cx.listener(|shell, _, window, cx| shell.keep_the_list_closed(window, cx)),
             )
-            .child(arrival.lands(dialog))
-            .into_any_element(),
+            .outside(cx.listener(|shell, _, window, cx| shell.keep_the_list_closed(window, cx)))
+            .render(look, window),
     )
 }
 
@@ -281,197 +215,140 @@ fn scan_question(
             .child(div().flex_1().min_w_0().child(said))
     });
 
-    let dialog = div()
-        .id("scan-question")
-        .test_support()
-        .role(Role::AlertDialog)
-        .aria_label(title.clone())
-        .aria_description(format!("{body} {described}"))
-        .occlude()
-        .w(sp(500.))
-        .max_w_full()
-        .max_h_full()
+    let region = div()
+        // What it says scrolls where the room runs short, its bar shown
+        // while there is more, the keys scrolling it once it has focus; that
+        // it goes on stays in sight by the answers.
+        .relative()
+        .flex_1()
+        .min_h_0()
         .flex()
         .flex_col()
-        .p(sp(24.))
-        .bg(color(palette.panel))
-        .border_1()
-        .border_color(color(palette.control_line))
-        .rounded(px(shape::CARD_RADIUS))
-        .shadow_lg()
         .child(
             div()
+                .id("scan-question-lines")
+                .test_support()
+                .role(Role::Group)
+                .aria_label(look.tr("scan-question-details"))
+                .track_focus(&lines_focus)
+                .focus_visible(parts::focus_ring(&palette))
+                .rounded(px(shape::CONTROL_RADIUS))
                 .flex_1()
                 .min_h_0()
+                .w_full()
+                .overflow_y_scroll()
+                .track_scroll(&scroll)
+                .on_key_down(move |event: &KeyDownEvent, window, cx| {
+                    let seen = f32::from(keyed.bounds().size.height);
+                    let by = match event.keystroke.key.as_str() {
+                        "down" => -40.0,
+                        "up" => 40.0,
+                        "pagedown" => -seen,
+                        "pageup" => seen,
+                        "home" => f32::MAX,
+                        "end" => f32::MIN,
+                        _ => return,
+                    };
+                    let most = f32::from(keyed.max_offset().y);
+                    let now = f32::from(keyed.offset().y);
+                    let to = (now + by).clamp(-most, 0.0);
+                    keyed.set_offset(point(px(0.), px(to)));
+                    window.refresh();
+                    cx.stop_propagation();
+                })
+                .pr(sp(12.))
                 .flex()
                 .flex_col()
-                .gap(sp(14.))
+                .gap(sp(10.))
+                .text_size(sp(14.))
+                .line_height(sp(21.))
+                .text_color(color(palette.secondary))
+                // Never shrunk to the room: what does not fit scrolls.
                 .child(
                     div()
-                        .id("scan-question-title")
-                        .test_support()
-                        .role(Role::Heading)
-                        .aria_level(2)
-                        .aria_label(title.clone())
-                        .font_weight(FontWeight::BOLD)
-                        .text_size(sp(18.))
-                        .line_height(sp(26.))
-                        .text_color(color(palette.text))
-                        .child(title),
+                        .flex_none()
+                        .child(parts::said("scan-question-body", body.clone())),
                 )
                 .child(
-                    // What it says scrolls where the room runs short, its bar
-                    // shown while there is more, the keys scrolling it once it
-                    // has focus; that it goes on stays in sight by the answers.
                     div()
-                        .relative()
-                        .flex_1()
-                        .min_h_0()
+                        .flex_none()
                         .flex()
                         .flex_col()
-                        .child(
-                            div()
-                                .id("scan-question-lines")
-                                .test_support()
-                                .role(Role::Group)
-                                .aria_label(look.tr("scan-question-details"))
-                                .track_focus(&lines_focus)
-                                .focus_visible(parts::focus_ring(&palette))
-                                .rounded(px(shape::CONTROL_RADIUS))
-                                .flex_1()
-                                .min_h_0()
-                                .w_full()
-                                .overflow_y_scroll()
-                                .track_scroll(&scroll)
-                                .on_key_down(move |event: &KeyDownEvent, window, cx| {
-                                    let seen = f32::from(keyed.bounds().size.height);
-                                    let by = match event.keystroke.key.as_str() {
-                                        "down" => -40.0,
-                                        "up" => 40.0,
-                                        "pagedown" => -seen,
-                                        "pageup" => seen,
-                                        "home" => f32::MAX,
-                                        "end" => f32::MIN,
-                                        _ => return,
-                                    };
-                                    let most = f32::from(keyed.max_offset().y);
-                                    let now = f32::from(keyed.offset().y);
-                                    let to = (now + by).clamp(-most, 0.0);
-                                    keyed.set_offset(point(px(0.), px(to)));
-                                    window.refresh();
-                                    cx.stop_propagation();
-                                })
-                                .pr(sp(12.))
-                                .flex()
-                                .flex_col()
-                                .gap(sp(10.))
-                                .text_size(sp(14.))
-                                .line_height(sp(21.))
-                                .text_color(color(palette.secondary))
-                                // Never shrunk to the room: what does not fit scrolls.
-                                .child(
-                                    div()
-                                        .flex_none()
-                                        .child(parts::said("scan-question-body", body)),
-                                )
-                                .child(
-                                    div()
-                                        .flex_none()
-                                        .flex()
-                                        .flex_col()
-                                        .gap(sp(4.))
-                                        .text_color(color(palette.text))
-                                        .children(lines),
-                                ),
-                        )
-                        .child(parts::scrollbar(
-                            "scan-question-scrollbar",
-                            &scroll,
-                            sp(0.),
-                            look,
-                        )),
-                )
-                .children(goes_on.map(|said| {
-                    div()
-                        .id("scan-question-goes-on-line")
-                        .test_support()
-                        .flex_none()
-                        .text_size(sp(14.))
-                        .line_height(sp(21.))
-                        .text_color(color(palette.secondary))
-                        .child(parts::said("scan-question-goes-on", said))
-                }))
-                .child(
-                    div()
-                        .flex()
-                        .flex_wrap()
-                        .justify_end()
-                        .gap(sp(10.))
-                        .pt(sp(6.))
-                        .child(
-                            parts::button(
-                                "scan-question-cancel",
-                                look.tr(if can_go {
-                                    "cancel"
-                                } else {
-                                    "scan-question-close"
-                                }),
-                                Kind::Secondary,
-                                true,
-                                look,
-                            )
-                            .track_focus(&cancel)
-                            .on_click({
-                                let scans = scans.clone();
-                                move |_, window, cx| {
-                                    scans.update(cx, |scans, cx| {
-                                        scans.keep_from_scanning(window, cx);
-                                    });
-                                }
-                            }),
-                        )
-                        .when(can_go, |answers| {
-                            answers.child(
-                                parts::button(
-                                    "scan-question-confirm",
-                                    look.tr("scan-question-confirm"),
-                                    Kind::Primary,
-                                    true,
-                                    look,
-                                )
-                                .on_click({
-                                    let scans = scans.clone();
-                                    move |_, window, cx| {
-                                        scans.update(cx, |scans, cx| {
-                                            scans.start_the_scan(window, cx);
-                                        });
-                                    }
-                                }),
-                            )
-                        }),
-                )
-                .focus_trap("scan-question-answers", &trap),
-        );
-
-    let arrival = super::arrive::dialog("scan-question", look, window);
-    Some(
+                        .gap(sp(4.))
+                        .text_color(color(palette.text))
+                        .children(lines),
+                ),
+        )
+        .child(parts::scrollbar(
+            "scan-question-scrollbar",
+            &scroll,
+            sp(0.),
+            look,
+        ));
+    let goes_on = goes_on.map(|said| {
         div()
-            .id("scan-question-backdrop")
-            .absolute()
-            .inset_0()
-            .occlude()
-            .flex()
-            .items_center()
-            .justify_center()
-            .p(px(frame::SIDE * 2.))
-            // Below the band, which holds the window's own buttons.
-            .pt(px(frame::BAND + frame::SIDE))
-            .bg(arrival.veil("scan-question", &palette, window))
-            .on_mouse_down(MouseButton::Left, move |_, window, cx| {
-                scans.update(cx, |scans, cx| scans.keep_from_scanning(window, cx));
+            .id("scan-question-goes-on-line")
+            .test_support()
+            .flex_none()
+            .text_size(sp(14.))
+            .line_height(sp(21.))
+            .text_color(color(palette.secondary))
+            .child(parts::said("scan-question-goes-on", said))
+            .into_any_element()
+    });
+    let keep_from_scanning = {
+        let scans = scans.clone();
+        move |window: &mut Window, cx: &mut gpui_kit::App| {
+            scans.update(cx, |scans, cx| scans.keep_from_scanning(window, cx));
+        }
+    };
+    let mut answers = vec![
+        parts::button(
+            "scan-question-cancel",
+            look.tr(if can_go {
+                "cancel"
+            } else {
+                "scan-question-close"
+            }),
+            Kind::Secondary,
+            true,
+            look,
+        )
+        .track_focus(&cancel)
+        .on_click({
+            let keep = keep_from_scanning.clone();
+            move |_, window, cx| keep(window, cx)
+        })
+        .into_any_element(),
+    ];
+    if can_go {
+        answers.push(
+            parts::button(
+                "scan-question-confirm",
+                look.tr("scan-question-confirm"),
+                Kind::Primary,
+                true,
+                look,
+            )
+            .on_click(move |_, window, cx| {
+                scans.update(cx, |scans, cx| scans.start_the_scan(window, cx));
             })
-            .child(arrival.lands(dialog))
             .into_any_element(),
+        );
+    }
+    Some(
+        Dialog::new("scan-question", title, &trap)
+            .alert(format!("{body} {described}"))
+            .drawing(assets::SEARCH)
+            .width(500.)
+            .body(std::iter::once(region.into_any_element()).chain(goes_on))
+            .answers(answers)
+            .close(None, {
+                let keep = keep_from_scanning.clone();
+                move |_, window, cx| keep(window, cx)
+            })
+            .outside(move |_, window, cx| keep_from_scanning(window, cx))
+            .render(look, window),
     )
 }
 
@@ -501,7 +378,7 @@ fn about(
             .gap_x(sp(16.))
             .py(sp(10.))
             .border_t_1()
-            .border_color(color(palette.line))
+            .border_color(parts::glass::edge(look))
             .text_size(sp(14.))
             .line_height(sp(21.))
             .child(
@@ -525,142 +402,59 @@ fn about(
     });
 
     // What it tells scrolls when the window is too low for it whole; the
-    // title and Close stay.
-    let told = div()
-        .relative()
-        .flex_1()
-        .min_h_0()
-        .flex()
-        .flex_col()
-        .child(
-            div()
-                .id("profile-about-body")
-                .flex_1()
-                .min_h_0()
-                .overflow_y_scroll()
-                .track_scroll(&about.scroll)
-                .flex()
-                .flex_col()
-                .gap(sp(14.))
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .items_center()
-                        .gap(sp(8.))
-                        .child(parts::avatar(&account, 72., look, 1.0))
-                        .child(
-                            div()
-                                .id("profile-about-username")
-                                .test_support()
-                                .role(Role::Label)
-                                .aria_label(handle(&about.who))
-                                .child(
-                                    parts::username(look)
-                                        .font_weight(FontWeight::MEDIUM)
-                                        .text_size(sp(16.))
-                                        .line_height(sp(24.))
-                                        .child(handle(&about.who)),
-                                ),
-                        ),
-                )
-                .child(div().flex().flex_col().children(rows))
-                .child(
-                    div()
-                        .text_size(sp(13.))
-                        .line_height(sp(19.))
-                        .text_color(color(palette.secondary))
-                        .child(parts::said(
-                            "profile-about-note",
-                            look.tr("profile-about-note"),
-                        )),
-                ),
-        )
-        .child(parts::scrollbar(
-            "profile-about-scrollbar",
-            &about.scroll,
-            sp(20.),
-            look,
-        ));
-
-    let dialog = div()
-        .id("profile-about")
-        .test_support()
-        .role(Role::Dialog)
-        .aria_label(title.clone())
-        .occlude()
-        .w(sp(400.))
-        .max_w_full()
-        .max_h_full()
-        .flex()
-        .flex_col()
-        .p(sp(24.))
-        .bg(color(palette.panel))
-        .border_1()
-        .border_color(color(palette.control_line))
-        .rounded(px(shape::CARD_RADIUS))
-        .shadow_lg()
-        .child(
-            div()
-                .min_h_0()
-                .flex()
-                .flex_col()
-                .gap(sp(14.))
-                .child(
-                    div()
-                        .id("profile-about-title")
-                        .test_support()
-                        .role(Role::Heading)
-                        .aria_level(2)
-                        .aria_label(title.clone())
-                        .font_weight(FontWeight::BOLD)
-                        .text_size(sp(18.))
-                        .line_height(sp(26.))
-                        .text_color(color(palette.text))
-                        .child(title),
-                )
-                .child(told)
-                .child(
-                    // Named apart from the window's own Close, its word in
-                    // the name.
-                    div().flex().justify_end().child(
-                        parts::plain_button(
-                            "profile-about-close",
-                            look.tr("profile-about-close-name"),
-                            Kind::Secondary,
-                            true,
-                            look,
-                        )
-                        .child(look.tr("profile-about-close"))
-                        .track_focus(&about.close)
-                        .on_click(cx.listener(|shell, _, window, cx| {
-                            shell.close_about_the_account(window, cx);
-                        })),
-                    ),
-                )
-                .focus_trap("profile-about-items", &about.focus),
-        );
-
-    let arrival = super::arrive::dialog("profile-about", look, window);
-    Some(
+    // title and its X stay.
+    let told = [
         div()
-            .id("profile-about-backdrop")
-            .absolute()
-            .inset_0()
-            .occlude()
             .flex()
+            .flex_col()
             .items_center()
-            .justify_center()
-            .p(px(frame::SIDE * 2.))
-            // Below the band, which holds the window's own buttons.
-            .pt(px(frame::BAND + frame::SIDE))
-            .bg(arrival.veil("profile-about", &palette, window))
-            .on_mouse_down(
-                MouseButton::Left,
+            .gap(sp(8.))
+            .child(parts::avatar(&account, 72., look, 1.0))
+            .child(
+                div()
+                    .id("profile-about-username")
+                    .test_support()
+                    .role(Role::Label)
+                    .aria_label(handle(&about.who))
+                    .child(
+                        parts::username(look)
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_size(sp(16.))
+                            .line_height(sp(24.))
+                            .child(handle(&about.who)),
+                    ),
+            )
+            .into_any_element(),
+        div().flex().flex_col().children(rows).into_any_element(),
+        div()
+            .text_size(sp(13.))
+            .line_height(sp(19.))
+            .text_color(color(palette.secondary))
+            .child(parts::said(
+                "profile-about-note",
+                look.tr("profile-about-note"),
+            ))
+            .into_any_element(),
+    ];
+
+    let close = look.tr("profile-about-close-name");
+    Some(
+        Dialog::new("profile-about", title, &about.focus)
+            .drawing(assets::PROFILE)
+            .width(400.)
+            .body(told)
+            .body_id("profile-about-body")
+            .scrolls(&about.scroll, "profile-about-scrollbar")
+            .close(
+                Some(close),
                 cx.listener(|shell, _, window, cx| shell.close_about_the_account(window, cx)),
             )
-            .child(arrival.lands(dialog))
-            .into_any_element(),
+            .close_as("profile-about-close", &about.close)
+            .trap_id("profile-about-items")
+            .outside(cx.listener(|shell, _, window, cx| {
+                shell.close_about_the_account(window, cx);
+            }))
+            .render(look, window),
     )
 }
 
@@ -888,47 +682,46 @@ fn viewer(
                 .text_color(color(palette.text))
                 .focus_visible(parts::focus_ring(&palette))
                 .cursor_pointer()
-                .child(Lively::on_panel(&palette))
+                .child(parts::glass::lively(look))
                 .child(label)
         };
         let menu_width = 220.0 * look.settings.text_scale();
-        div()
-            .id("viewer-menu")
-            .test_support()
-            .role(Role::Menu)
-            .aria_label(look.tr("viewer-menu"))
-            .occlude()
-            .absolute()
-            .left(px(f32::from(at.x).min(width - menu_width - 8.0).max(8.0)))
-            .top(px(f32::from(at.y).min(height - 100.0).max(8.0)))
-            .w(px(menu_width))
-            .p(sp(6.))
-            .bg(color(palette.panel))
-            .border_1()
-            .border_color(color(palette.control_line))
-            .rounded(px(shape::CARD_RADIUS))
-            .shadow_lg()
-            .on_mouse_down_out(cx.listener(|shell, _, window, cx| {
-                shell.picture_menu(None, window, cx);
-            }))
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .child(
-                        item("viewer-menu-copy", look.tr("viewer-menu-copy")).on_click(
-                            cx.listener(|shell, _, window, cx| shell.copy_the_picture(window, cx)),
-                        ),
-                    )
-                    .child(
-                        item("viewer-menu-save", look.tr("viewer-menu-save")).on_click(
-                            cx.listener(|shell, _, window, cx| {
-                                shell.save_the_picture(true, window, cx);
-                            }),
-                        ),
-                    )
-                    .focus_trap("viewer-menu-items", &viewer.menu_focus),
-            )
+        // On the glass too: the backdrop under it stays dark.
+        parts::glass::surface(
+            div()
+                .id("viewer-menu")
+                .test_support()
+                .role(Role::Menu)
+                .aria_label(look.tr("viewer-menu"))
+                .occlude()
+                .absolute()
+                .left(px(f32::from(at.x).min(width - menu_width - 8.0).max(8.0)))
+                .top(px(f32::from(at.y).min(height - 100.0).max(8.0)))
+                .w(px(menu_width))
+                .p(sp(6.)),
+            look,
+        )
+        .on_mouse_down_out(cx.listener(|shell, _, window, cx| {
+            shell.picture_menu(None, window, cx);
+        }))
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .child(
+                    item("viewer-menu-copy", look.tr("viewer-menu-copy")).on_click(
+                        cx.listener(|shell, _, window, cx| shell.copy_the_picture(window, cx)),
+                    ),
+                )
+                .child(
+                    item("viewer-menu-save", look.tr("viewer-menu-save")).on_click(cx.listener(
+                        |shell, _, window, cx| {
+                            shell.save_the_picture(true, window, cx);
+                        },
+                    )),
+                )
+                .focus_trap("viewer-menu-items", &viewer.menu_focus),
+        )
     });
 
     let size = (fit.w, fit.h);

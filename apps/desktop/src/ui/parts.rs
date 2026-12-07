@@ -1,9 +1,10 @@
 //! What the screens are built from: the title a screen is known by, text
 //! that is read, the buttons and their tips, boxes to tick, chips and
 //! badges, menus, a select and a list of suggestions, the loading ring, an
-//! account's picture. **Each has its name, its role and its state for a
-//! screen reader built in**, so a screen cannot draw a control that is only
-//! a shape.
+//! account's picture; and the glass what floats is drawn on ([`glass`]), a
+//! key's caps ([`kbd`]) and the one shape of a dialog ([`dialog`]). **Each
+//! has its name, its role and its state for a screen reader built in**, so a
+//! screen cannot draw a control that is only a shape.
 
 use std::cell::Cell;
 use std::f32::consts::TAU;
@@ -24,7 +25,12 @@ use gpui_kit::{
     Stateful, StyleRefinement, Text, Toggled, Window, canvas, deferred, div, img, point, px, svg,
 };
 
+pub mod dialog;
+pub mod glass;
+pub mod kbd;
+
 use super::assets;
+use super::keys::Keys;
 use super::lively::Lively;
 use super::look::{Look, color, color_at, sp};
 use super::turns::Shift;
@@ -179,11 +185,68 @@ pub fn keep_in_sight(
 }
 
 /// What a control that shows no words says when the pointer rests on it:
-/// its own name. **One per control**: GPUI refuses a second, so a control
-/// built here with its tip is never given another.
+/// its own name, on the glass. **One per control**: GPUI refuses a second,
+/// so a control built here with its tip is never given another.
 pub fn tip(label: impl Into<SharedString>) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
     let label = label.into();
-    move |window, cx| Tooltip::new(label.clone()).build(window, cx)
+    move |window, cx| {
+        let tip = Tooltip::new(label.clone());
+        match cx.try_global::<Look>().cloned() {
+            Some(look) => glass::tooltip(tip, &look).build(window, cx),
+            None => tip.build(window, cx),
+        }
+    }
+}
+
+/// A [`tip`] that says the control's name and its keys as caps. **A screen
+/// reader is told the keys by the control** (`aria_keyshortcuts`).
+pub fn tip_with_keys(
+    label: impl Into<SharedString>,
+    keys: Keys,
+) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
+    let label = label.into();
+    move |window, cx| {
+        let Some(look) = cx.try_global::<Look>().cloned() else {
+            return Tooltip::new(label.clone()).build(window, cx);
+        };
+        let shown = label.clone();
+        let caps = look.clone();
+        let tip = Tooltip::element(move |_, _| {
+            div()
+                .flex()
+                .items_center()
+                .gap(sp(8.))
+                .child(shown.clone())
+                .child(kbd::caps(keys.caps, &caps))
+        });
+        glass::tooltip(tip, &look).build(window, cx)
+    }
+}
+
+/// The X at a dialog's corner: what its Cancel does, named for the dialog
+/// ("Close" and its title) so it is not the window's own Close.
+pub fn close_button(
+    id: impl Into<ElementId>,
+    name: impl Into<SharedString>,
+    look: &Look,
+) -> Button {
+    let palette = look.palette;
+    let name = name.into();
+    Button::new(id)
+        .accessibility_label(name.clone())
+        .tooltip(tip(name))
+        .flex_none()
+        .size(sp(28.))
+        .min_w(px(shape::MIN_TARGET))
+        .min_h(px(shape::MIN_TARGET))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(shape::CONTROL_RADIUS))
+        .focus_visible(focus_ring(&palette))
+        .cursor_pointer()
+        .child(Lively::tint(&palette, 0.07))
+        .child(icon(assets::CLOSE, 14.).text_color(color(palette.secondary)))
 }
 
 /// The title a screen is known by: its one heading of the first level, and
@@ -722,7 +785,7 @@ pub fn menu_item(
         .text_color(color(palette.text))
         .focus_visible(focus_ring(&palette))
         .cursor_pointer()
-        .child(Lively::on_panel(&palette))
+        .child(glass::lively(look))
         .child(icon(drawing, 16.).text_color(color(palette.text)))
         .child(label)
 }
@@ -800,7 +863,6 @@ fn popup_list<V: 'static>(
     window: &Window,
     cx: &mut Context<V>,
 ) -> AnyElement {
-    let palette = look.palette;
     let drawn = opener.get();
     let under = Bounds::new(
         point(drawn.origin.x - px(shape::FOCUS_ROOM), drawn.origin.y),
@@ -819,6 +881,7 @@ fn popup_list<V: 'static>(
     });
     let bar = scrollbar("popup-scrollbar", scroll, sp(0.), look);
     let scroll = scroll.clone();
+    let look = look.clone();
     deferred(
         Positioner::side(under)
             .placement(placement)
@@ -829,39 +892,39 @@ fn popup_list<V: 'static>(
             .child(super::arrive::Opening::new(
                 (id.clone(), 2usize),
                 move |opening| {
+                    // It hangs from a field, not a card: a field's corners.
                     opening
                         .lands(
-                            div()
-                                .id(id.clone())
-                                .test_support()
-                                .role(Role::ListBox)
-                                .aria_label(label)
-                                .occlude()
-                                .relative()
-                                .w(under.size.width)
-                                .max_h(room)
-                                .flex()
-                                .flex_col()
-                                .rounded(px(shape::CONTROL_RADIUS + 2.))
-                                .border_1()
-                                .border_color(color(palette.control_line))
-                                .bg(color(palette.panel))
-                                .shadow_lg()
-                                .on_mouse_down_out(outside)
-                                .child(
-                                    div()
-                                        .id((id, 1usize))
-                                        .flex_initial()
-                                        .min_h_0()
-                                        .overflow_y_scroll()
-                                        .track_scroll(&scroll)
-                                        .p(sp(4.))
-                                        .flex()
-                                        .flex_col()
-                                        .gap(px(2.))
-                                        .children(rows),
-                                )
-                                .child(bar),
+                            glass::surface(
+                                div()
+                                    .id(id.clone())
+                                    .test_support()
+                                    .role(Role::ListBox)
+                                    .aria_label(label)
+                                    .occlude()
+                                    .relative()
+                                    .w(under.size.width)
+                                    .max_h(room)
+                                    .flex()
+                                    .flex_col(),
+                                &look,
+                            )
+                            .rounded(px(shape::CONTROL_RADIUS + 2.))
+                            .on_mouse_down_out(outside)
+                            .child(
+                                div()
+                                    .id((id, 1usize))
+                                    .flex_initial()
+                                    .min_h_0()
+                                    .overflow_y_scroll()
+                                    .track_scroll(&scroll)
+                                    .p(sp(4.))
+                                    .flex()
+                                    .flex_col()
+                                    .gap(px(2.))
+                                    .children(rows),
+                            )
+                            .child(bar),
                         )
                         .into_any_element()
                 },
@@ -1356,6 +1419,10 @@ mod tests {
             true,
             &look
         )));
+        assert!(!takes_a_tip(close_button("dialog-dismiss", "Close", &look)));
+        assert!(!takes_a_tip(
+            Button::new("back").tooltip(tip_with_keys("Back", crate::ui::keys::BACK))
+        ));
         assert!(
             takes_a_tip(button("save", "Save", Kind::Primary, true, &look)),
             "a button that says its name in words has no tip of its own"

@@ -3,11 +3,12 @@
 //! theme and the language are the system's unless the person chose others
 //! in the settings. **One value for the whole app**, swapped when the system
 //! or a choice changes, so every view redraws with it and none keeps a color
-//! of its own.
+//! of its own. It also says what the window is laid on ([`Backdrop`]): its
+//! own color, or the system's material where that reads.
 
 use std::sync::Arc;
 
-use gpui_kit::{App, Global, Hsla, Rems, Rgba, px, rems, rgb};
+use gpui_kit::{App, Global, Hsla, Rems, Rgba, WindowBackgroundAppearance, px, rems, rgb};
 
 use crate::i18n::{self, Texts};
 use crate::state::prefs::{Appearance, ThemeChoice};
@@ -15,6 +16,25 @@ use crate::system::Settings;
 use crate::theme::fonts::{MONO, SANS};
 use crate::theme::motion::{self, Move};
 use crate::theme::tokens::{Palette, Rgb, Scheme, shape};
+
+/// What the window is laid on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Backdrop {
+    /// Its own color: the frame's, every pixel opaque.
+    Opaque,
+    /// Windows 11's Mica Alt, under a frame of `Palette::backdrop`.
+    Mica,
+}
+
+impl Backdrop {
+    /// What GPUI is asked for.
+    pub fn appearance(self) -> WindowBackgroundAppearance {
+        match self {
+            Self::Opaque => WindowBackgroundAppearance::Opaque,
+            Self::Mica => WindowBackgroundAppearance::MicaAltBackdrop,
+        }
+    }
+}
 
 /// The look of the app.
 #[derive(Clone)]
@@ -90,6 +110,18 @@ impl Look {
     /// where content scrolls past an edge.
     pub fn translucent(&self) -> bool {
         !self.settings.reduce_transparency && !self.settings.more_contrast
+    }
+
+    /// The system's material shows through the frame only where the system
+    /// offers it, nothing asks for less transparency or more contrast, and
+    /// the theme drawn is the system's, which is what tints the material.
+    pub fn backdrop(&self) -> Backdrop {
+        let systems_theme = (self.scheme == Scheme::Dark) == self.settings.dark;
+        if self.settings.material && self.translucent() && systems_theme {
+            Backdrop::Mica
+        } else {
+            Backdrop::Opaque
+        }
     }
 }
 
@@ -220,6 +252,54 @@ mod tests {
             unspoken.texts.language(),
             "es",
             "a language the app lacks is the system's"
+        );
+    }
+
+    #[test]
+    fn the_window_is_laid_on_the_material_only_where_it_reads() {
+        let on = |material: bool,
+                  more_contrast: bool,
+                  reduce_transparency: bool,
+                  dark: bool,
+                  theme: ThemeChoice| {
+            let settings = Settings {
+                material,
+                more_contrast,
+                reduce_transparency,
+                dark,
+                ..Settings::default()
+            };
+            let chosen = Appearance {
+                theme,
+                language: None,
+            };
+            Look::chosen(settings, chosen, false).backdrop()
+        };
+        use ThemeChoice::{Dark, Light, System};
+        for (material, contrast, clear, dark, theme, laid) in [
+            (true, false, false, false, System, Backdrop::Mica),
+            (true, false, false, true, System, Backdrop::Mica),
+            (true, false, false, true, Dark, Backdrop::Mica),
+            (true, false, false, false, Light, Backdrop::Mica),
+            (false, false, false, false, System, Backdrop::Opaque),
+            (true, true, false, false, System, Backdrop::Opaque),
+            (true, false, true, true, System, Backdrop::Opaque),
+            (true, false, false, false, Dark, Backdrop::Opaque),
+            (true, false, false, true, Light, Backdrop::Opaque),
+        ] {
+            assert_eq!(
+                on(material, contrast, clear, dark, theme),
+                laid,
+                "material {material}, contrast {contrast}, clear {clear}, dark {dark}, {theme:?}"
+            );
+        }
+        assert_eq!(
+            Backdrop::Mica.appearance(),
+            WindowBackgroundAppearance::MicaAltBackdrop
+        );
+        assert_eq!(
+            Backdrop::Opaque.appearance(),
+            WindowBackgroundAppearance::Opaque
         );
     }
 

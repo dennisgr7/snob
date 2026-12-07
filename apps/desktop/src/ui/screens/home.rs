@@ -5,7 +5,8 @@
 //! come; each with its title at the top left as the settings have theirs;
 //! the report of the last crash, which home and the settings show until
 //! the person has dealt with it; and, once, the notice of what snob records
-//! of its own use; its title greets the person (`state::greeting`).
+//! of its own use, under the way in's last step when it ends one; its title
+//! greets the person (`state::greeting`).
 //! **Nothing of it is sent anywhere**: the scans are read
 //! from files, and the report can be read and copied here.
 
@@ -218,6 +219,11 @@ pub fn home(shell: &mut Shell, phase: Phase, cx: &mut Context<Shell>) -> AnyElem
     let title = greeting(shell, &look, cx);
     page(shell, title, phase, &look)
         .children(crash(shell, &look, cx))
+        .children(
+            shell
+                .onboarding()
+                .map(|progress| super::progress::bar(progress, &look)),
+        )
         .children(notice(shell, &look, cx))
         .children(scans)
         .into_any_element()
