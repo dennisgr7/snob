@@ -26,10 +26,16 @@ $repo = 'dennisgr7/snob'
 $installDir = if ($env:SNOB_INSTALL_DIR) { $env:SNOB_INSTALL_DIR }
               else { Join-Path $env:LOCALAPPDATA 'Programs\snob' }
 
-# ARM64 Windows reports AMD64 to a 32-bit or emulated process, so the
-# environment variable alone is not enough to tell the two apart.
-$arch = switch ([System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture) {
-    'Arm64' { 'aarch64-pc-windows-msvc' }
+# The machine's own architecture, which every process reads the same. An
+# x64 PowerShell emulated on ARM64 Windows is told AMD64 by its environment
+# and X64 by RuntimeInformation.
+$machine = [Environment]::GetEnvironmentVariable('PROCESSOR_ARCHITECTURE', 'Machine')
+if (-not $machine) {
+    $machine = "$([System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture)"
+}
+$arch = switch ($machine) {
+    'ARM64' { 'aarch64-pc-windows-msvc' }
+    'AMD64' { 'x86_64-pc-windows-msvc' }
     'X64'   { 'x86_64-pc-windows-msvc' }
     default { throw "snob has no build for $_" }
 }
