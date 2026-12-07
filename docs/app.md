@@ -338,6 +338,17 @@ deletes ends the page, what snob keeps on the computer: the disk it is on, and e
 clear and its history to delete after a question. A clearing or a deletion is the
 shell's and runs on in the engine whatever screen is shown.
 
+Beside the list, a column of its sections (App, Agents (MCP), Diagnostic data, Storage),
+marked as the rail marks a place: the one read has a wash, the accent's bar and its words
+in the text's color, and `aria_selected`. **The mark follows the list** as the wheel or
+the scrollbar's thumb moves it (the last section whose top has reached the list's, or
+the last once the list is at its end); a section pressed is brought to the top, and stays
+the one marked while the list stays where that left it, even where the end of the list
+keeps it from the top. A search narrows the column with the list. Where the window has
+no room for the names beside a list 560 points wide, at 800 × 600 or with larger text, it
+shows the drawings alone, at the rail's measures, each named by its tip and to a screen
+reader. Tab reaches the column after the search and before the list.
+
 ### What it does not offer
 
 Each is a use case's `Offer::No` (docs/engine.md, "One engine, every front"), said here
@@ -383,8 +394,8 @@ with what the app shows instead:
 - **What is shown is decided apart from how it is drawn** (`state/`): the screen and why
   (`flow.rs`), the frame's shape and its way between them (`frame.rs`), what the band
   says (`status.rs`), what a pasted ID is (`paste.rs`), what the palette offers and how
-  what is typed ranks it (`commands.rs`), what the settings hold and what their search
-  shows (`settings.rs`, `storage.rs`), what is remembered between runs (`prefs.rs`), when
+  what is typed ranks it (`commands.rs`), what the settings hold, what their search
+  shows and which section is read (`settings.rs`, `storage.rs`), what is remembered between runs (`prefs.rs`), when
   the app rests (`rest.rs`), the automations section (`automations.rs`), the automation being edited
   with its undo and its saves (`editing.rs`), its panel of steps (`shelf.rs`), what its
   dialogs turn what is typed into (`steps.rs`), a schedule as its dialog chooses it

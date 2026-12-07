@@ -127,6 +127,8 @@ pub struct Node {
     pub disabled: Option<bool>,
     pub expanded: Option<bool>,
     pub checked: Option<bool>,
+    #[serde(default)]
+    pub selected: Option<bool>,
 }
 
 /// What the app answers.
@@ -321,6 +323,7 @@ impl Driven {
                         disabled: found.disabled(),
                         expanded: found.expanded(),
                         checked: found.checked(),
+                        selected: found.selected(),
                     })
                 })
                 .collect();

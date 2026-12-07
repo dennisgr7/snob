@@ -1,5 +1,6 @@
 //! Settings screen state and actions on [`SettingsPage`]: search,
-//! language picker, section outline, theme and language selection, the
+//! language picker, the categories beside the list, theme and language
+//! selection, the
 //! agents' section, the diagnostic data's (its level, its folder, the log's
 //! detailed switch, the export and the report, through the engine's
 //! `api::telemetry`, and forgetting it, from the storage's line of it), and
@@ -13,12 +14,12 @@
 use std::cell::Cell;
 use std::rc::Rc;
 use std::sync::Arc;
-use std::time::Instant;
 
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    Bounds, Context, Entity, FocusHandle, Pixels, Subscription, WeakEntity, Window, point, px,
+    Bounds, Context, Entity, FocusHandle, Pixels, ScrollHandle, Subscription, WeakEntity, Window,
+    point, px,
 };
 use snob_core::Pk;
 use snob_engine::local::storage::Kind;
@@ -34,7 +35,6 @@ use crate::ui::input::act;
 use crate::ui::look::Look;
 use crate::ui::screens;
 use crate::ui::screens::settings::Connect;
-use crate::ui::scroll::OutlinedScroll;
 use snob_core::telemetry::AppAction;
 
 /// What clearing or deleting what is kept did.
@@ -164,7 +164,7 @@ pub(crate) struct SettingsPage {
     system: Rc<dyn crate::system::System>,
     shell: WeakEntity<Shell>,
     pub search: Entity<InputState>,
-    pub scroll: OutlinedScroll,
+    pub scroll: ScrollHandle,
     pub choosing_language: bool,
     /// The language field, where focus goes back when its list closes, and
     /// where it was last drawn, which the list is put under.
@@ -172,9 +172,6 @@ pub(crate) struct SettingsPage {
     pub language_bounds: Rc<Cell<Bounds<Pixels>>>,
     /// Each language listed, the one chosen focused when the list opens.
     pub language_options: Vec<FocusHandle>,
-    /// Whether the outline of the sections is coming or going, and since
-    /// when, by the executor's clock: none before the thumb was first held.
-    pub outline: Option<(bool, Instant)>,
     /// What is kept, once measured.
     pub storage: Option<Storage>,
     /// The question deleting history asks first, while it is asked.
@@ -215,6 +212,11 @@ pub(crate) struct SettingsPage {
     pub recorded: Option<RecordedView>,
     /// The section to bring into sight at the next frame.
     pub bring: Option<crate::state::settings::Section>,
+    /// The section last brought, marked among the categories while the list
+    /// stays where bringing it left it, by how far that is once drawn: one
+    /// a short end of the list cannot bring to the top is still the one
+    /// marked.
+    pub brought: Option<(crate::state::settings::Section, Option<f32>)>,
     /// Whether the app starts with the system, once read.
     pub starts_with_system: Option<bool>,
     /// Whether the system took the last change of it: `Some(false)` says
@@ -238,7 +240,7 @@ impl SettingsPage {
     ) -> Self {
         let placeholder = Look::now(cx).tr("settings-search");
         let search = cx.new(|cx| InputState::new(window, cx).placeholder(placeholder));
-        let scroll = OutlinedScroll::new();
+        let scroll = ScrollHandle::new();
         let listen_input =
             cx.new(|cx| InputState::new(window, cx).placeholder("127.0.0.1:8750".to_string()));
         let public_input = cx.new(|cx| {
@@ -247,7 +249,8 @@ impl SettingsPage {
         let watching = cx.subscribe_in(&search, window, |page, _, event: &InputEvent, _, cx| {
             if let InputEvent::Change = event {
                 // What is found is read from the top.
-                page.scroll.handle.set_offset(point(px(0.), px(0.)));
+                page.scroll.set_offset(point(px(0.), px(0.)));
+                page.brought = None;
                 cx.notify();
             }
         });
@@ -263,7 +266,6 @@ impl SettingsPage {
             language_options: (0..screens::settings::LANGUAGES.len())
                 .map(|_| cx.focus_handle())
                 .collect(),
-            outline: None,
             storage: None,
             forgetting: None,
             report_copied: false,
@@ -282,6 +284,7 @@ impl SettingsPage {
             telemetry_said: None,
             recorded: None,
             bring: None,
+            brought: None,
             starts_with_system: None,
             start_said: None,
             keeps_in_tray: None,
@@ -1175,6 +1178,21 @@ impl SettingsPage {
         } else {
             window.focus(&self.language_field, cx);
         }
+        cx.notify();
+    }
+
+    /// A category pressed: its section brought to the top of the list.
+    pub(crate) fn go_to_section(
+        &mut self,
+        section: crate::state::settings::Section,
+        cx: &mut Context<Self>,
+    ) {
+        act!(cx, self.backend, AppAction::GoToSettingsSection);
+        self.backend.record(snob_core::telemetry::Event::Screen {
+            screen: crate::state::telemetry::section(section),
+        });
+        self.close_the_languages(cx);
+        self.bring = Some(section);
         cx.notify();
     }
 

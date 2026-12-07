@@ -1,5 +1,9 @@
 //! The settings: a header that stays, with the title and a search, over a
-//! list that scrolls on its own, in sections (`state::settings`). The
+//! column of the sections and a list that scrolls on its own, in sections
+//! (`state::settings`). **The column marks the section read**, as the rail
+//! marks a place, follows the list as it scrolls and brings a section to
+//! the top when pressed; where the window has no room for its names, it
+//! shows their drawings alone, each named by its tip. The
 //! app's theme, language and log; the agents' section; the usage record,
 //! with the view of what it holds over the page; what snob keeps on this
 //! computer, the disk it is on, and what can be cleared or deleted here:
@@ -30,10 +34,10 @@ use crate::backend::{AccountStorage, ChatYes, McpChange, McpClient, McpSettings,
 use crate::state::prefs::ThemeChoice;
 use crate::state::settings::{self as listed, Row, Section};
 use crate::state::storage;
-use crate::theme::motion;
-use crate::theme::tokens::shape;
+use crate::theme::tokens::{frame, shape};
 use crate::ui::assets;
 use crate::ui::frame::clock;
+use crate::ui::lively::Lively;
 use crate::ui::look::{Look, color, color_at, sp};
 use crate::ui::parts::dialog::{Dialog, paragraph};
 use crate::ui::parts::{self, Kind as ButtonKind, icon};
@@ -46,6 +50,11 @@ use snob_core::telemetry::Depth;
 
 /// How wide the sections are at most.
 const WIDTH: f32 = 680.0;
+
+/// How wide the categories are when they show their drawings alone, in
+/// logical pixels: the rail's width less its gap, so twice the text does
+/// not widen it.
+const COMPACT: f32 = 56.0;
 
 /// The languages offered: the system's, then each the app speaks, named in
 /// itself.
@@ -88,6 +97,146 @@ fn heading(section: Section, look: &Look) -> String {
         Section::Mcp => look.tr("settings-mcp"),
         Section::Diagnostics => look.tr("settings-diagnostics"),
     }
+}
+
+/// A section's drawing among the categories.
+fn drawing(section: Section) -> &'static str {
+    match section {
+        Section::App => assets::SETTINGS,
+        Section::Mcp => assets::AGENTS,
+        Section::Diagnostics => assets::LIST,
+        Section::Storage => assets::FOLDER,
+    }
+}
+
+/// A section's category, as its id.
+fn category_id(section: Section) -> &'static str {
+    match section {
+        Section::App => "settings-category-app",
+        Section::Storage => "settings-category-storage",
+        Section::Mcp => "settings-category-mcp",
+        Section::Diagnostics => "settings-category-diagnostics",
+    }
+}
+
+/// The categories beside the list: the sections `shown`, the one `read`
+/// marked as the rail marks its place, each bringing its section to the
+/// top when pressed. Named, or drawings alone with their names in a tip.
+/// Starts `top` down, under the heading that stays over the page.
+fn categories(
+    page: &Entity<SettingsPage>,
+    shown: &[Section],
+    read: Option<Section>,
+    named: bool,
+    top: gpui_kit::Pixels,
+    look: &Look,
+) -> impl IntoElement {
+    let palette = look.palette;
+    // The rail's own measures when only the drawings show.
+    let inset = (COMPACT - frame::RAIL_BUTTON) / 2.0;
+    let buttons = shown.iter().map(|section| {
+        let section = *section;
+        let here = read == Some(section);
+        let name = heading(section, look);
+        let ink = color(if here {
+            palette.text
+        } else {
+            palette.secondary
+        });
+        let page = page.clone();
+        Button::new(category_id(section))
+            .accessibility_label(name.clone())
+            .aria_selected(here)
+            .relative()
+            .flex_none()
+            .flex()
+            .items_center()
+            .rounded(px(shape::CONTROL_RADIUS))
+            .map(|button| {
+                if named {
+                    button
+                        .w_full()
+                        .h(sp(36.))
+                        .px(sp(12.))
+                        .gap(sp(10.))
+                        .justify_start()
+                        .child(icon(drawing(section), 16.).text_color(ink))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .truncate()
+                                .text_size(sp(14.))
+                                .text_color(ink)
+                                .when(here, |name| name.font_weight(FontWeight::BOLD))
+                                .child(name.clone()),
+                        )
+                } else {
+                    button
+                        .size(px(frame::RAIL_BUTTON))
+                        .justify_center()
+                        .tooltip(parts::tip(name.clone()))
+                        .child(
+                            gpui_kit::svg()
+                                .path(drawing(section))
+                                .size(px(20.))
+                                .text_color(ink),
+                        )
+                }
+            })
+            .map(|button| {
+                if here {
+                    button
+                        .bg(color_at(palette.text, 0.08))
+                        .when(look.settings.more_contrast, |button| {
+                            button.border_1().border_color(color(palette.line))
+                        })
+                        .child(
+                            div()
+                                .absolute()
+                                .left(px(if named { 0. } else { -inset }))
+                                .top(px(10.))
+                                .bottom(px(10.))
+                                .w(px(3.))
+                                .rounded_r(px(2.))
+                                .bg(color(palette.accent)),
+                        )
+                } else {
+                    button.child(Lively::tint(&palette, 0.05))
+                }
+            })
+            .focus_visible(parts::focus_ring(&palette))
+            .cursor_pointer()
+            .on_click(move |_, _, cx| {
+                page.update(cx, |page, cx| page.go_to_section(section, cx));
+            })
+    });
+    div()
+        .id("settings-categories")
+        .test_support()
+        .when(!shown.is_empty(), |column| {
+            column
+                .role(Role::Navigation)
+                .aria_label(look.tr("settings-categories"))
+        })
+        .flex_none()
+        .h_full()
+        .flex()
+        .flex_col()
+        .pt(top)
+        .map(|column| {
+            if named {
+                // The names start under the title's first letter.
+                column
+                    .w(sp(listed::CATEGORIES))
+                    .pl(sp(20.))
+                    .pr(sp(4.))
+                    .gap(sp(2.))
+            } else {
+                column.w(px(COMPACT)).px(px(inset)).gap(px(frame::RAIL_GAP))
+            }
+        })
+        .children(buttons)
 }
 
 /// A section's heading, as its id.
@@ -2611,128 +2760,28 @@ pub fn key_question(shell: &Shell, look: &Look, window: &Window, cx: &App) -> Op
     )
 }
 
-/// How far the outline of the sections has come in, now: in while the
-/// thumb is held, out once it is let go. Asks for frames only while it moves.
-fn outline_presence(
-    page: &mut SettingsPage,
-    look: &Look,
-    window: &mut Window,
-    cx: &mut Context<SettingsPage>,
-) -> f32 {
-    let dragging = page.scroll.dragging();
-    let now = cx.background_executor().now();
-    match page.outline {
-        Some((was, _)) if was == dragging => {}
-        None if !dragging => return 0.0,
-        _ => page.outline = Some((dragging, now)),
-    }
-    let Some((coming, since)) = page.outline else {
-        return 0.0;
-    };
-    let lasts = if look.settings.reduce_motion {
-        motion::FADE
-    } else {
-        motion::OUTLINE_ENTER
-    };
-    let through = now.saturating_duration_since(since).as_secs_f32() / lasts.as_secs_f32();
-    if through < 1.0 {
-        crate::ui::frames::ask(window);
-    }
-    let eased = motion::ease_out(through.min(1.0));
-    if coming { eased } else { 1.0 - eased }
-}
-
-/// Beside the scrollbar while its thumb is held: the headings of the
-/// sections shown, each where its section is on the track, the one read now
-/// standing out. Never focused: the keyboard has the search.
-fn outline(
+/// The section read now: the last the list has scrolled to the top of
+/// (`state::settings::read`), from where each was last laid out.
+fn read_now(
     shown: &[(Section, Vec<Row>)],
     first: usize,
-    list: &scroll::OutlinedScroll,
-    presence: f32,
-    covered: f32,
-    look: &Look,
-) -> Option<AnyElement> {
-    if presence <= 0.0 {
-        return None;
-    }
-    let palette = look.palette;
-    let viewport = list.handle.bounds();
-    let scrolled = -f32::from(list.handle.offset().y);
+    list: &gpui_kit::ScrollHandle,
+) -> Option<Section> {
+    let viewport = list.bounds();
     // The toolkit keeps a child's bounds as laid out before the scroll, so
     // its distance from the viewport's top is already its top in the list.
+    // One not laid out yet is not reached.
     let tops: Vec<f32> = (0..shown.len())
         .map(|at| {
-            list.handle
-                .bounds_for_item(first + at)
-                .map_or(0.0, |item| f32::from(item.origin.y - viewport.origin.y))
+            list.bounds_for_item(first + at)
+                .map_or(f32::INFINITY, |item| {
+                    f32::from(item.origin.y - viewport.origin.y)
+                })
         })
         .collect();
-    // The track is the scrollbar's, which starts under the heading that
-    // stays over the list.
-    let seen = f32::from(viewport.size.height);
-    let track = (seen - covered).max(0.0);
-    let whole = f32::from(list.handle.max_offset().y) + seen;
-    let (at, read) = scroll::outline(&tops, scrolled, whole, track);
-    // The pill's height and a gap below it, in pixels at this text size.
-    let pill = 28.0 * look.settings.text_scale();
-    Some(
-        div()
-            .id("settings-outline")
-            .test_support()
-            .role(Role::Group)
-            .aria_label(look.tr("settings-outline"))
-            .absolute()
-            .top_0()
-            .bottom_0()
-            .right(px(18.))
-            .w(sp(180.))
-            .opacity(presence)
-            .children(
-                shown
-                    .iter()
-                    .zip(at)
-                    .enumerate()
-                    .map(|(n, ((section, _), y))| {
-                        let here = read == Some(n);
-                        div()
-                            .absolute()
-                            .right_0()
-                            .top(px(y.min(track - pill).max(0.)))
-                            .h(sp(26.))
-                            .px(sp(10.))
-                            .flex()
-                            .items_center()
-                            .gap(sp(6.))
-                            .rounded(px(shape::CONTROL_RADIUS))
-                            .border_1()
-                            .border_color(color(if here {
-                                palette.control_line
-                            } else {
-                                palette.line
-                            }))
-                            .bg(color(palette.panel))
-                            .shadow_sm()
-                            .text_size(sp(12.5))
-                            .text_color(color(if here {
-                                palette.text
-                            } else {
-                                palette.secondary
-                            }))
-                            .when(here, |label| {
-                                label.font_weight(FontWeight::BOLD).child(
-                                    div()
-                                        .w(px(3.))
-                                        .h(sp(12.))
-                                        .rounded(px(2.))
-                                        .bg(color(palette.accent)),
-                                )
-                            })
-                            .child(heading(*section, look))
-                    }),
-            )
-            .into_any_element(),
-    )
+    let offset = -f32::from(list.offset().y);
+    let end = f32::from(list.max_offset().y);
+    listed::read(&tops, offset, end).and_then(|at| shown.get(at).map(|(section, _)| *section))
 }
 
 pub fn render(
@@ -2855,14 +2904,51 @@ pub fn render(
         .collect();
 
     let first = usize::from(shell.crash.is_some());
-    // A section asked for from elsewhere is brought to the top once.
+    // A section pressed or asked for from elsewhere is brought to the top
+    // once, and marked from the next frame by where that left the list.
     let bring = page_entity.update(cx, |page, _| page.bring.take());
-    if let Some(at) = bring.and_then(|section| shown.iter().position(|(each, _)| *each == section))
-    {
-        scroll.handle.scroll_to_top_of_item(first + at);
-    }
-    let presence = page_entity.update(cx, |page, cx| outline_presence(page, &look, window, cx));
-    let outline = outline(&shown, first, &scroll, presence, f32::from(covered), &look);
+    let brought = bring.and_then(|section| {
+        let at = shown.iter().position(|(each, _)| *each == section)?;
+        scroll.scroll_to_top_of_item(first + at);
+        crate::ui::frames::ask(window);
+        Some(section)
+    });
+    let read = read_now(&shown, first, &scroll);
+    let read = page_entity.update(cx, |page, _| {
+        if let Some(section) = brought {
+            page.brought = Some((section, None));
+        }
+        let offset = -f32::from(scroll.offset().y);
+        match page.brought {
+            Some((section, None)) => {
+                if brought.is_none() {
+                    page.brought = Some((section, Some(offset)));
+                }
+                Some(section)
+            }
+            Some((section, Some(left))) if (left - offset).abs() < 0.5 => Some(section),
+            _ => {
+                page.brought = None;
+                read
+            }
+        }
+    });
+    let room = f32::from(window.viewport_size().width) - frame::RAIL - frame::SIDE;
+    let named = listed::named_categories(room, look.settings.text_scale());
+    let beside = if named {
+        sp(listed::CATEGORIES).to_pixels(window.rem_size())
+    } else {
+        px(COMPACT)
+    };
+    let sections_listed = listed::categories(&shown);
+    let column = categories(
+        &page_entity,
+        &sections_listed,
+        read,
+        named,
+        covered + sp(8.).to_pixels(window.rem_size()),
+        &look,
+    );
     let bar = Scrollbar::vertical(&stays.under(&scroll))
         .id("settings-scrollbar")
         // Shown while there is more than is in sight, never only while
@@ -2907,42 +2993,54 @@ pub fn render(
                 .min_h_0()
                 .relative()
                 .tab_group()
+                .flex()
+                .flex_row()
+                .child(column)
                 .child(
                     div()
-                        .id("settings-list")
-                        .test_support()
-                        .size_full()
-                        .overflow_y_scroll()
-                        .track_scroll(&scroll.handle)
-                        // The languages are put under their field where it
-                        // was: a scroll that moves it closes them.
-                        .on_scroll({
-                            let page = page_entity.clone();
-                            move |_, _, cx| {
-                                page.update(cx, |page, cx| page.close_the_languages(cx));
-                            }
-                        })
-                        .flex()
-                        .flex_col()
-                        .items_center()
-                        .px(sp(32.))
-                        .pt(covered + sp(8.).to_pixels(window.rem_size()))
-                        .children(home::crash(shell, &look, cx).map(|card| card.mb(sp(24.))))
-                        .children(sections)
-                        .children(none),
-                )
-                .children(stays.edges(&scroll.handle, &look))
-                // Over the list, its track kept off the window's edge, where
-                // a resize strip may lie.
-                .child(
-                    div()
-                        .absolute()
-                        .top(covered)
-                        .bottom_0()
-                        .left_0()
-                        .right(px(6.))
-                        .child(bar)
-                        .children(outline),
+                        .flex_1()
+                        .min_w_0()
+                        .h_full()
+                        .relative()
+                        .child(
+                            div()
+                                .id("settings-list")
+                                .test_support()
+                                .size_full()
+                                .overflow_y_scroll()
+                                .track_scroll(&scroll)
+                                // The languages are put under their field where it
+                                // was: a scroll that moves it closes them.
+                                .on_scroll({
+                                    let page = page_entity.clone();
+                                    move |_, _, cx| {
+                                        page.update(cx, |page, cx| page.close_the_languages(cx));
+                                    }
+                                })
+                                .flex()
+                                .flex_col()
+                                .items_center()
+                                .pl(sp(16.))
+                                .pr(sp(listed::GUTTER))
+                                .pt(covered + sp(8.).to_pixels(window.rem_size()))
+                                .children(
+                                    home::crash(shell, &look, cx).map(|card| card.mb(sp(24.))),
+                                )
+                                .children(sections)
+                                .children(none),
+                        )
+                        .children(stays.edges_beside(&scroll, beside, &look))
+                        // Over the list, its track kept off the window's edge, where
+                        // a resize strip may lie.
+                        .child(
+                            div()
+                                .absolute()
+                                .top(covered)
+                                .bottom_0()
+                                .left_0()
+                                .right(px(6.))
+                                .child(bar),
+                        ),
                 ),
         )
         .child(stays.over(header, &look))

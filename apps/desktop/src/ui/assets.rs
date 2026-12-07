@@ -97,6 +97,7 @@ icons! {
     SHARE = "share.svg";
     TRASH = "trash.svg";
     RENAME = "rename.svg";
+    AGENTS = "agents.svg";
 }
 
 /// The drawing of the browser the engine calls `name`: its own mark, drawn
@@ -136,7 +137,7 @@ mod tests {
 
     #[test]
     fn every_drawing_named_is_built_in_and_is_a_drawing() {
-        assert_eq!(ALL.len(), 77);
+        assert_eq!(ALL.len(), 78);
         for (name, bytes) in ALL {
             let loaded = Assets.load(name).unwrap().expect("built in");
             assert_eq!(&*loaded, *bytes);

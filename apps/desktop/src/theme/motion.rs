@@ -102,10 +102,6 @@ pub const RAIL_ICON_STAGGER: Duration = Duration::from_millis(70);
 /// How long the icons take to leave, all together, as the frame closes.
 pub const RAIL_ICON_LEAVE: Duration = Duration::from_millis(150);
 
-/// The outline of the settings beside their scrollbar, coming and going as
-/// the thumb is held and let go.
-pub const OUTLINE_ENTER: Duration = INTERACTION;
-
 /// What a transition does, beside taking time.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Move {

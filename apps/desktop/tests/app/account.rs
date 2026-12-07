@@ -2019,19 +2019,105 @@ fn pointer(app: &App, cx: &mut TestAppContext, event: impl FnOnce(Point<Pixels>)
     });
 }
 
-#[gpui_kit::test]
-async fn the_outline_of_the_sections_shows_while_the_scrollbar_s_thumb_is_held(
-    cx: &mut TestAppContext,
-) {
+/// The settings with every kind of what is kept measured, so the list is
+/// longer than the window.
+async fn at_long_settings(cx: &mut TestAppContext) -> App {
     let backend = Scripted::with(vec![account(42, "me", true)]);
     backend.script(|script| {
         let kinds: Vec<(Kind, u64)> = Kind::ALL.iter().map(|kind| (*kind, 4096)).collect();
         script.storage(&kinds, 8192);
     });
-    let app = at_the_settings(cx, backend).await;
+    at_the_settings(cx, backend).await
+}
+
+const CATEGORIES: [&str; 4] = [
+    "settings-category-app",
+    "settings-category-mcp",
+    "settings-category-diagnostics",
+    "settings-category-storage",
+];
+
+/// The category marked as read, by its id.
+fn marked(app: &App, cx: &mut TestAppContext) -> Vec<&'static str> {
+    app.in_window(cx, |window, _| {
+        CATEGORIES
+            .into_iter()
+            .filter(|id| window.try_find(*id).and_then(|found| found.selected()) == Some(true))
+            .collect()
+    })
+}
+
+#[gpui_kit::test]
+async fn the_categories_mark_the_section_read_and_bring_one_to_the_top(cx: &mut TestAppContext) {
+    let app = at_long_settings(cx).await;
+    cx.simulate_window_resize(app.window, size(px(1100.), px(760.)));
+    app.in_window(cx, |window, _| {
+        let column = window.find("settings-categories");
+        assert_eq!(column.role(), Some(Role::Navigation));
+        assert_eq!(column.label(), Some("Settings sections"));
+        let names: Vec<_> = CATEGORIES
+            .into_iter()
+            .map(|id| {
+                let found = window.find(id);
+                assert_eq!(found.role(), Some(Role::Button), "{id}");
+                assert!(found.bounds().size.height >= px(24.), "{id}");
+                found.label().unwrap_or_default().to_string()
+            })
+            .collect();
+        assert_eq!(names, ["App", "Agents (MCP)", "Diagnostic data", "Storage"]);
+    });
+    assert_eq!(marked(&app, cx), ["settings-category-app"]);
+
+    app.click(cx, "settings-category-diagnostics");
+    app.until(cx, |window, _| {
+        let heading = window.find("settings-diagnostics").bounds();
+        let search = window.find("settings-search").bounds();
+        let under = search.origin.y + search.size.height;
+        heading.origin.y >= under && heading.origin.y <= under + px(48.)
+    })
+    .await;
+    assert_eq!(marked(&app, cx), ["settings-category-diagnostics"]);
+
+    // The last section, which the end of the list may keep from the top,
+    // is still the one marked once pressed.
+    app.click(cx, "settings-category-storage");
+    app.until(cx, |window, _| {
+        window
+            .find("settings-category-storage")
+            .selected()
+            .unwrap_or_default()
+    })
+    .await;
+    // Drawn again, once where bringing it left the list is known.
+    cx.run_until_parked();
+    app.in_window(cx, |_, _| ());
+    assert_eq!(marked(&app, cx), ["settings-category-storage"]);
+
+    // The wheel back to the top marks the first again.
+    for _ in 0..40 {
+        pointer(&app, cx, |position| {
+            PlatformInput::Scroll(ScrollEvent {
+                position,
+                delta: ScrollDelta::Pixels(point(px(0.), px(200.))),
+                ..ScrollEvent::default()
+            })
+        });
+    }
+    app.until(cx, |window, _| {
+        window
+            .find("settings-category-app")
+            .selected()
+            .unwrap_or_default()
+    })
+    .await;
+    assert_eq!(marked(&app, cx), ["settings-category-app"]);
+}
+
+#[gpui_kit::test]
+async fn the_marked_category_follows_the_scrollbar_s_thumb(cx: &mut TestAppContext) {
+    let app = at_long_settings(cx).await;
     cx.simulate_window_resize(app.window, size(px(900.), px(560.)));
-    // Turned, so the bar shows, and held as soon as it does. The bar sees
-    // the list scrolled from the second turn on.
+    // Turned, so the bar shows and its thumb is near the top of the track.
     for _ in 0..2 {
         pointer(&app, cx, |position| {
             PlatformInput::Scroll(ScrollEvent {
@@ -2041,10 +2127,7 @@ async fn the_outline_of_the_sections_shows_while_the_scrollbar_s_thumb_is_held(
             })
         });
     }
-    assert!(
-        !shown(&app, cx, "settings-outline"),
-        "a wheel shows no outline"
-    );
+    assert_eq!(marked(&app, cx), ["settings-category-app"]);
     pointer(&app, cx, |position| {
         PlatformInput::MouseMove(MouseMoveEvent {
             position,
@@ -2061,29 +2144,76 @@ async fn the_outline_of_the_sections_shows_while_the_scrollbar_s_thumb_is_held(
             first_mouse: false,
         })
     });
-    app.until(cx, |window, _| {
-        window
-            .try_find("settings-outline")
-            .is_some_and(|outline| outline.role() == Some(Role::Group))
-    })
-    .await;
-    assert_eq!(
-        app.label_of(cx, "settings-outline"),
-        "The sections of the settings"
-    );
-
+    // Dragged to the bottom of the window: the end of the list.
+    let bottom = app.in_window(cx, |window, _| f32::from(window.viewport_size().height));
+    pointer(&app, cx, |position| {
+        PlatformInput::MouseMove(MouseMoveEvent {
+            position: point(position.x, px(bottom - 2.)),
+            pressed_button: Some(MouseButton::Left),
+            modifiers: Modifiers::default(),
+        })
+    });
     pointer(&app, cx, |position| {
         PlatformInput::MouseUp(MouseUpEvent {
             button: MouseButton::Left,
-            position,
+            position: point(position.x, px(bottom - 2.)),
             modifiers: Modifiers::default(),
             click_count: 1,
         })
     });
     app.until(cx, |window, _| {
-        window.try_find("settings-outline").is_none()
+        window
+            .find("settings-category-storage")
+            .selected()
+            .unwrap_or_default()
     })
     .await;
+    assert_eq!(marked(&app, cx), ["settings-category-storage"]);
+}
+
+#[gpui_kit::test]
+async fn a_search_narrows_the_categories_with_the_list(cx: &mut TestAppContext) {
+    let app = at_long_settings(cx).await;
+    app.click(cx, "settings-search");
+    app.in_window(cx, |window, cx| window.input("cach", cx));
+    // Once what is kept is measured.
+    app.until(cx, |window, _| {
+        window.try_find("settings-category-storage").is_some()
+    })
+    .await;
+    app.in_window(cx, |window, _| {
+        let left: Vec<_> = CATEGORIES
+            .into_iter()
+            .filter(|id| window.try_find(*id).is_some())
+            .collect();
+        assert_eq!(left, ["settings-category-storage"]);
+    });
+    assert_eq!(marked(&app, cx), ["settings-category-storage"]);
+
+    app.in_window(cx, |window, cx| window.input(" printer", cx));
+    app.in_window(cx, |window, _| {
+        assert!(CATEGORIES.iter().all(|id| window.try_find(*id).is_none()));
+        assert_eq!(window.find("settings-categories").role(), None);
+    });
+}
+
+#[gpui_kit::test]
+async fn the_categories_fold_to_their_drawings_where_the_window_is_narrow(cx: &mut TestAppContext) {
+    let app = at_long_settings(cx).await;
+    cx.simulate_window_resize(app.window, size(px(1100.), px(760.)));
+    let wide = app.in_window(cx, |window, _| {
+        window.find("settings-category-app").bounds().size.width
+    });
+    assert!(wide > px(100.), "named, the category is {wide:?} wide");
+
+    cx.simulate_window_resize(app.window, size(px(800.), px(600.)));
+    app.in_window(cx, |window, _| {
+        let button = window.find("settings-category-app").bounds();
+        assert_eq!(button.size, size(px(40.), px(40.)));
+        let column = window.find("settings-categories").bounds();
+        assert_eq!(column.size.width, px(56.));
+    });
+    assert_eq!(app.label_of(cx, "settings-category-app"), "App");
 }
 
 #[gpui_kit::test]
