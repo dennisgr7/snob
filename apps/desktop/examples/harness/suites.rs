@@ -1784,6 +1784,9 @@ fn approved_dir() -> PathBuf {
 /// A picture of every screen in every look, against the approved ones.
 async fn visual(lab: &Lab, asked: &Asked) -> Vec<Outcome> {
     let mut outcomes = Vec::new();
+    // The pictures show reels as nobody has liked them, whatever the
+    // behavior suite liked in the same world before.
+    lab.world.forget_likes();
     let start = Start {
         reduce_motion: true,
         fixed_storage: true,

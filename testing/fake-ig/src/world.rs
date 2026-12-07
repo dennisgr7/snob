@@ -559,6 +559,11 @@ impl World {
         self.state().clips.liked.contains(&pk)
     }
 
+    /// Takes back every like the fake keeps, as if none had been made.
+    pub fn forget_likes(&self) {
+        self.state().clips.liked.clear();
+    }
+
     /// Serves the `n`th reel of the feed as a post (`product_type` `feed`),
     /// its document's seed included: what a like must not be made to.
     pub fn serve_as_a_post(&self, n: usize) {
