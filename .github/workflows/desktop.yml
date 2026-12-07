@@ -1,7 +1,7 @@
 name: Desktop
 
 # The desktop app (apps/desktop), a workspace of its own: its lints and its
-# harness, on the five runners the command line is tested on. ci.yml does not
+# harness, on the runners the command line is tested on. ci.yml does not
 # change because the app exists.
 #
 # Actions are pinned to a commit, as in ci.yml.
@@ -12,6 +12,10 @@ name: Desktop
 # nightly schedule (`performance endurance`, plus `--window shown` on Windows)
 # and a `workflow_dispatch` that names its suites run in `harness-single`, one
 # job per system. `desktop` is one stable check name over both.
+#
+# A pull request runs the three x86_64 and Apple runners; the two ARM ones
+# (windows-11-arm, ubuntu-24.04-arm) join on a push, the schedule and a
+# dispatch, as in ci.yml's `test`, which has why.
 on:
   push:
     branches: [main, dev, feat/desktop-app]
@@ -52,10 +56,10 @@ env:
   # Only the integration branches pull requests target save the app's Rust
   # cache (`dev`, and `feat/desktop-app` until merged). Saving on `main` as
   # well would hold two copies of GPUI's dependencies after a release and push
-  # the repository over its 10 GB limit. Linux caches only the Cargo registry
-  # (`cache-targets: false`) because it is off the critical path; Windows and
-  # macOS keep full targets. Drop `feat/desktop-app` from here and from `push`
-  # when it is merged; `gh workflow run Desktop --ref <branch>` refreshes it.
+  # the repository over its 10 GB limit. The ARM runners save none: no pull
+  # request runs them, so nobody waits on what they would restore. Drop
+  # `feat/desktop-app` from here and from `push` when it is merged;
+  # `gh workflow run Desktop --ref <branch>` refreshes it.
   SAVE_RUST_CACHE: ${{ github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/feat/desktop-app' }}
 
 permissions:
@@ -69,67 +73,23 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
+        # Windows first: its jobs are the longest (measured), so they are the
+        # ones to start before the account's cap on simultaneous jobs.
+        os: ${{ fromJSON(github.event_name == 'pull_request' && '["windows-latest","macos-latest","ubuntu-latest"]' || '["windows-latest","windows-11-arm","macos-latest","ubuntu-latest","ubuntu-24.04-arm"]') }}
+        group: [visual, behavior-accessibility, logic-privacy]
+        # Three groups per system: `visual` alone (785 s on Windows),
+        # `behavior accessibility` (686 s), and `logic privacy` (290 s, which
+        # also carries fmt, clippy and the one cache save per system).
         include:
-          # Critical-path OSes first so GitHub schedules the longest jobs
-          # before the concurrency cap. Three groups per OS: `visual` alone
-          # (785 s on Windows), `behavior accessibility` (686 s), and
-          # `logic privacy` (290 s, which also carries fmt, clippy and the one
-          # cache save per OS).
-          - os: windows-latest
-            group: visual
+          - group: visual
             suites: visual
             lints: false
-          - os: windows-latest
-            group: behavior-accessibility
+          - group: behavior-accessibility
             suites: behavior accessibility
             lints: false
-          - os: windows-latest
-            group: logic-privacy
+          - group: logic-privacy
             suites: logic privacy
             lints: true
-          - os: windows-11-arm
-            group: visual
-            suites: visual
-            lints: false
-          - os: windows-11-arm
-            group: behavior-accessibility
-            suites: behavior accessibility
-            lints: false
-          - os: windows-11-arm
-            group: logic-privacy
-            suites: logic privacy
-            lints: true
-          - os: macos-latest
-            group: visual
-            suites: visual
-            lints: false
-          - os: macos-latest
-            group: behavior-accessibility
-            suites: behavior accessibility
-            lints: false
-          - os: macos-latest
-            group: logic-privacy
-            suites: logic privacy
-            lints: true
-          # Linux is off the critical path; two balanced groups (716 s vs 716 s
-          # on ubuntu-latest) keep total PR concurrency closer to GitHub Free's
-          # 20-job cap without pushing Linux onto the critical path.
-          - os: ubuntu-latest
-            group: visual-logic
-            suites: visual logic
-            lints: true
-          - os: ubuntu-latest
-            group: behavior-accessibility-privacy
-            suites: behavior accessibility privacy
-            lints: false
-          - os: ubuntu-24.04-arm
-            group: visual-logic
-            suites: visual logic
-            lints: true
-          - os: ubuntu-24.04-arm
-            group: behavior-accessibility-privacy
-            suites: behavior accessibility privacy
-            lints: false
     defaults:
       run:
         working-directory: apps/desktop
@@ -145,16 +105,15 @@ jobs:
       # Both workspaces: `examples/harness/suites.rs` builds `snob-cli
       # --all-features` at the root to put beside the app, which compiled 274
       # third-party crates cold (~3 min on Windows) on every run without `.`.
-      # Only the `lints` job per OS saves so parallel groups do not race on
-      # the same key; it builds clippy, tests, the app and `snob-cli`.
+      # Only the `lints` job per system saves so parallel groups do not race
+      # on the same key; it builds clippy, tests, the app and `snob-cli`.
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           shared-key: desktop
           workspaces: |
             .
             apps/desktop
-          cache-targets: ${{ runner.os != 'Linux' }}
-          save-if: ${{ env.SAVE_RUST_CACHE == 'true' && matrix.lints }}
+          save-if: ${{ env.SAVE_RUST_CACHE == 'true' && matrix.lints && !contains(matrix.os, 'arm') }}
       # What GPUI and cpal link on Linux, and a display and a GPU that exist
       # nowhere: the packages of tools/ci/desktop.Dockerfile.
       - name: What GPUI and cpal need on Linux
@@ -198,8 +157,8 @@ jobs:
             "${run[@]}"
           fi
       # The report, its pictures and the log of whatever failed. Every picture
-      # for a system lives in its `visual` (or `visual-logic`) artifact, so
-      # approving shots still takes one archive per OS.
+      # for a system lives in its `visual` artifact, so approving shots still
+      # takes one archive per system.
       - name: Keep the report
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -242,7 +201,6 @@ jobs:
           workspaces: |
             .
             apps/desktop
-          cache-targets: ${{ runner.os != 'Linux' }}
           save-if: false
       - name: What GPUI and cpal need on Linux
         if: runner.os == 'Linux'

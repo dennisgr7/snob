@@ -36,8 +36,10 @@ env:
   # reads against the repository's 10 GB limit. Linux `test` jobs cache only
   # the Cargo registry (`cache-targets: false`) because they are off the
   # critical path; Windows, macOS and `lint` keep full targets so all three
-  # branches fit beside desktop.yml. Drop `feat/desktop-app` when it is merged;
-  # `gh workflow run CI --ref <branch>` refreshes a branch on demand.
+  # branches fit beside desktop.yml. The ARM runners save none: no pull
+  # request runs them, so nobody waits on what they would restore. Drop
+  # `feat/desktop-app` when it is merged; `gh workflow run CI --ref <branch>`
+  # refreshes a branch on demand.
   SAVE_RUST_CACHE: ${{ github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/feat/desktop-app' }}
 
 # Nothing here writes anything back. Said explicitly rather than inherited,
@@ -195,12 +197,13 @@ jobs:
         # schannel rather than rustls, and `--strict-roots` refused rather
         # than honored (crates/snob-ig/Cargo.toml has why). The build job
         # below only runs its `--version`, which tests nothing on that path.
-        os:
-          - ubuntu-latest
-          - ubuntu-24.04-arm
-          - windows-latest
-          - windows-11-arm
-          - macos-latest
+        #
+        # The two ARM runners join once a change has landed (a push, or a
+        # dispatch), not on a pull request: they are the slowest of the five
+        # (measured), and with desktop.yml's they put a pull request over the
+        # account's 20 simultaneous jobs, so every job queued. What only ARM
+        # breaks shows on the push to `dev`, before `main` takes it.
+        os: ${{ fromJSON(github.event_name == 'pull_request' && '["ubuntu-latest","windows-latest","macos-latest"]' || '["ubuntu-latest","ubuntu-24.04-arm","windows-latest","windows-11-arm","macos-latest"]') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -212,7 +215,7 @@ jobs:
         with:
           shared-key: ci-test
           cache-targets: ${{ runner.os != 'Linux' }}
-          save-if: ${{ env.SAVE_RUST_CACHE }}
+          save-if: ${{ env.SAVE_RUST_CACHE == 'true' && !contains(matrix.os, 'arm') }}
       - uses: taiki-e/install-action@1919c4a95903d2c33e4a221102edca87309fc14b # v2.89.0
         with:
           tool: cargo-nextest@0.9.150
@@ -292,7 +295,7 @@ jobs:
   build:
     name: Build ${{ matrix.target }}
     # Only once a change has landed: five native builds on every pull request
-    # buys very little over the five test runs above, on the same runners.
+    # buys very little over the test runs above, on the same runners.
     needs: changes
     if: needs.changes.outputs.rust == 'true' && github.event_name != 'pull_request'
     runs-on: ${{ matrix.runner }}
