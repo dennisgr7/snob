@@ -131,6 +131,9 @@ SNOB_TEST_REQUIRE_FFMPEG=1 dbus-run-session -- bash -c '
 - **Job `build`** (pushes only): `cargo build --release --locked --target <triple> -p
   snob-cli` for the five targets, `--version`, a static check of the musl binaries, and
   the `.deb` with `cargo-deb@3.8.0`.
+- **Job `ci`** (`CI`) passes when every job of `ci.yml` passed or was skipped: the one
+  name of this workflow a branch requires, since a matrix job skipped whole never
+  reports under the names its runs have.
 - **`supply-chain.yml`** (pushes, pull requests, Mondays): `cargo deny check advisories
   sources licenses`, never a bare `cargo deny check` (`bans` is off on purpose), on the
   root workspace (`deny.toml`) and, in a job of its own, on the app's
@@ -158,7 +161,13 @@ SNOB_TEST_REQUIRE_FFMPEG=1 dbus-run-session -- bash -c '
   `harness-<os>-<group>`. Nightly schedules (`performance endurance`, plus `--window
   shown` on Windows, with `performance-history.jsonl` in `harness-<os>`) and custom
   `workflow_dispatch` suite runs use `harness-single` (one job per OS). Job `desktop`
-  (`Desktop`) summarizes both as one stable check name.
+  (`Desktop`) summarizes both as one stable check name. A pull request always starts
+  the workflow, and job `changes` skips the harness when it touches nothing that builds
+  the app (the paths of `push`): `Desktop` then passes at once, so a branch can require
+  it of every pull request.
+- **A branch requires** `CI`, `Desktop` and the jobs of `supply-chain.yml`, by those
+  names (the repository's settings, not a file here): each reports on every pull
+  request, whatever it changes.
 - **The Rust cache** (`Swatinem/rust-cache`) is saved by pushes to `main`, `dev` and
   `feat/desktop-app` in `ci.yml`, and to `dev` and `feat/desktop-app` in `desktop.yml`
   (the `SAVE_RUST_CACHE` of each): a run restores what its own ref, its pull request's

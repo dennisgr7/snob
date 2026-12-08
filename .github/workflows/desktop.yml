@@ -20,6 +20,10 @@ name: Desktop
 # The paths are what builds the app: itself, the crates it links, and from the
 # root the dependency table, the compiler and the build settings
 # (`BUILDS_THE_APP_TOO` in xtask/src/affected.rs), with what this workflow runs.
+# A push is filtered by them at the trigger. A pull request always starts, and
+# job `changes` reads the same paths: a check a branch requires has to report
+# on every pull request, and a workflow its trigger filtered out reports
+# nothing, which leaves the pull request waiting for good.
 on:
   push:
     branches: [main, dev, feat/desktop-app]
@@ -34,16 +38,6 @@ on:
       - tools/ci/with-a-window-manager.sh
       - .github/workflows/desktop.yml
   pull_request:
-    paths:
-      - apps/desktop/**
-      - crates/**
-      - testing/**
-      - Cargo.toml
-      - rust-toolchain.toml
-      - .cargo/**
-      - tools/ci/desktop*
-      - tools/ci/with-a-window-manager.sh
-      - .github/workflows/desktop.yml
   schedule:
     - cron: "41 3 * * *"
   workflow_dispatch:
@@ -78,9 +72,47 @@ permissions:
   contents: read
 
 jobs:
+  # Whether a pull request touches what builds the app: the paths of `push`
+  # above, kept the same as them. Every other event has been filtered already,
+  # or was asked for.
+  changes:
+    name: Changed paths of the app
+    runs-on: ubuntu-latest
+    outputs:
+      app: ${{ steps.filter.outputs.app }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check whether the app can be affected
+        id: filter
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PULL_REQUEST_BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          app=false
+          if [ "$EVENT_NAME" != "pull_request" ] || ! git cat-file -e "$PULL_REQUEST_BASE^{commit}" 2>/dev/null; then
+            app=true
+          else
+            # Three dots: what the pull request changes, not what its base
+            # gained since it branched.
+            changed="$(git diff --name-only --no-renames "$PULL_REQUEST_BASE...HEAD")"
+            while IFS= read -r path; do
+              case "$path" in
+                apps/desktop/*|crates/*|testing/*) app=true ;;
+                Cargo.toml|rust-toolchain.toml|.cargo/*) app=true ;;
+                tools/ci/desktop*|tools/ci/with-a-window-manager.sh) app=true ;;
+                .github/workflows/desktop.yml) app=true ;;
+              esac
+            done <<<"$changed"
+          fi
+          echo "app=$app" >> "$GITHUB_OUTPUT"
+
   harness:
     name: Harness on ${{ matrix.os }} (${{ matrix.group }})
-    if: github.event_name == 'push' || github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && (inputs.suites == '' || inputs.suites == 'quick'))
+    needs: changes
+    if: needs.changes.outputs.app == 'true' && (github.event_name == 'push' || github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && (inputs.suites == '' || inputs.suites == 'quick')))
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -271,19 +303,31 @@ jobs:
           if-no-files-found: ignore
 
   # One stable check name over both matrix jobs so branch protection can name
-  # `Desktop` regardless of how the suites are split across runners.
+  # `Desktop` regardless of how the suites are split across runners. It passes
+  # with no harness run only when `changes` said the pull request touches
+  # nothing that builds the app.
   desktop:
     name: Desktop
-    needs: [harness, harness-single]
+    needs: [changes, harness, harness-single]
     if: always()
     runs-on: ubuntu-latest
     steps:
       - name: Check harness results
         env:
+          CHANGES_RESULT: ${{ needs.changes.result }}
+          APP_CHANGED: ${{ needs.changes.outputs.app }}
           HARNESS_RESULT: ${{ needs.harness.result }}
           SINGLE_RESULT: ${{ needs.harness-single.result }}
         run: |
+          if [ "$CHANGES_RESULT" != "success" ]; then
+            echo "could not tell what the pull request changes (changes=$CHANGES_RESULT)" >&2
+            exit 1
+          fi
           if [ "$HARNESS_RESULT" = "skipped" ] && [ "$SINGLE_RESULT" = "skipped" ]; then
+            if [ "$APP_CHANGED" = "false" ]; then
+              echo "nothing that builds the app changed"
+              exit 0
+            fi
             echo "no harness job ran" >&2
             exit 1
           fi

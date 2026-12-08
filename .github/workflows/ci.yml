@@ -419,3 +419,34 @@ jobs:
             --output "snob-v0.0.0-check.deb"
           dpkg-deb --info snob-v0.0.0-check.deb | head -12
           dpkg-deb --contents snob-v0.0.0-check.deb
+
+  # One stable check name over every job above, for branch protection to name:
+  # a matrix job skipped whole reports under its name as written here, the
+  # expression unexpanded, never as `Test on windows-latest`, so a branch that
+  # required those would wait for good on a pull request that changes no Rust.
+  ci:
+    name: CI
+    needs: [changes, lint, test, build]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check every job passed or was skipped
+        env:
+          CHANGES_RESULT: ${{ needs.changes.result }}
+          LINT_RESULT: ${{ needs.lint.result }}
+          TEST_RESULT: ${{ needs.test.result }}
+          BUILD_RESULT: ${{ needs.build.result }}
+        run: |
+          if [ "$CHANGES_RESULT" != "success" ]; then
+            echo "the changed paths and source guards did not pass (changes=$CHANGES_RESULT)" >&2
+            exit 1
+          fi
+          for result in "$LINT_RESULT" "$TEST_RESULT" "$BUILD_RESULT"; do
+            case "$result" in
+              success|skipped) ;;
+              *)
+                echo "CI did not pass (lint=$LINT_RESULT, test=$TEST_RESULT, build=$BUILD_RESULT)" >&2
+                exit 1
+                ;;
+            esac
+          done
