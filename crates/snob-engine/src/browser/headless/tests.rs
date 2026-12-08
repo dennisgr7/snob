@@ -75,8 +75,29 @@ async fn a_push_back_heard_here_stops_nothing_past_its_browsers_idle() {
         eprintln!("this machine's clock started too recently to say; skipping");
         return;
     };
-    *account.used.lock().unwrap() = Some(long_ago);
+    *account.used.lock().unwrap() = Some((long_ago, std::time::SystemTime::now()));
     assert_eq!(headless.heard_for(pk), None);
+}
+
+#[test]
+fn idle_time_counts_sleep_by_the_wall_clock_and_ignores_a_clock_set_back() {
+    let start = std::time::Instant::now();
+    let wall_start = std::time::SystemTime::UNIX_EPOCH + Duration::from_secs(1_800_000_000);
+    // On Linux and macOS `Instant` pauses during suspend while the wall clock
+    // advances across the sleep.
+    let after_sleep = elapsed_since(
+        (start, wall_start),
+        start + Duration::from_secs(2),
+        wall_start + IDLE + Duration::from_secs(60),
+    );
+    assert!(after_sleep >= IDLE);
+    // A wall clock moved backwards falls back to monotonic elapsed time.
+    let stepped_back = elapsed_since(
+        (start, wall_start),
+        start + Duration::from_secs(10),
+        wall_start - Duration::from_secs(3_600),
+    );
+    assert_eq!(stepped_back, Duration::from_secs(10));
 }
 
 /// A program that runs the engine on a runtime it then drops (one per

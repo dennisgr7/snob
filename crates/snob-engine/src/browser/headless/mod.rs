@@ -268,8 +268,22 @@ struct Account {
     /// Its listener's share, where `Page::heard` can reach it without waiting
     /// on a request in flight.
     listened: std::sync::Mutex<Option<Arc<listen::Shared>>>,
-    /// When it last finished a request, or started.
-    used: std::sync::Mutex<Option<std::time::Instant>>,
+    /// When it last finished a request, or started: monotonic and wall clock
+    /// together, because `Instant` pauses during sleep on Linux and macOS
+    /// while counting through it on Windows.
+    used: std::sync::Mutex<Option<(std::time::Instant, std::time::SystemTime)>>,
+}
+
+/// How long ago `used` was, accounting for time spent asleep on systems where
+/// `Instant` pauses during suspend. A wall clock moved backwards is ignored.
+fn elapsed_since(
+    used: (std::time::Instant, std::time::SystemTime),
+    now: std::time::Instant,
+    wall_now: std::time::SystemTime,
+) -> Duration {
+    let mono = now.saturating_duration_since(used.0);
+    let wall = wall_now.duration_since(used.1).unwrap_or(Duration::ZERO);
+    mono.max(wall)
 }
 
 impl Account {
@@ -278,18 +292,22 @@ impl Account {
     }
 
     fn touch(&self) {
-        *lock(&self.used) = Some(std::time::Instant::now());
+        *lock(&self.used) = Some((std::time::Instant::now(), std::time::SystemTime::now()));
     }
 
     fn idle(&self) -> Duration {
-        lock(&self.used).map_or(Duration::MAX, |at| at.elapsed())
+        lock(&self.used).map_or(Duration::MAX, |at| {
+            elapsed_since(at, std::time::Instant::now(), std::time::SystemTime::now())
+        })
     }
 
     /// Whether its browser has gone [`IDLE`] since its last request, which
     /// the reaper of a process without an owner closes it after, what it
     /// heard with it.
     fn idled_out(&self) -> bool {
-        lock(&self.used).is_some_and(|at| at.elapsed() >= IDLE)
+        lock(&self.used).is_some_and(|at| {
+            elapsed_since(at, std::time::Instant::now(), std::time::SystemTime::now()) >= IDLE
+        })
     }
 
     /// Closes the browser in `slot`, if there is one, and forgets what its

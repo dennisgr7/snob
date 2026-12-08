@@ -967,3 +967,126 @@ async fn a_system_without_the_material_keeps_the_window_opaque(cx: &mut TestAppC
     let asked = app.in_window(cx, move |_, cx| shell.read(cx).backdrop());
     assert_eq!(asked, Backdrop::Opaque);
 }
+
+#[gpui_kit::test]
+async fn shutting_down_acquires_a_shutdown_hold_saves_and_releases_it(cx: &mut TestAppContext) {
+    use snob_desktop::backend::scripted::Asked;
+
+    let app = open(cx, Scripted::with(vec![account(42, "me", true)]));
+    app.until_screen(cx, |screen| *screen == Screen::Home).await;
+
+    app.backend.hold();
+    app.system.say(Event::ShuttingDown);
+    let system = app.system.clone();
+    app.until(cx, move |_, _| system.holds().1 == 1).await;
+
+    let (reasons, active) = app.system.holds();
+    assert_eq!(reasons, vec!["Saving snob state".to_string()]);
+    assert_eq!(active, 1);
+    let asked = app.backend.asked();
+    assert!(asked.contains(&Asked::SaveBeforeShutdown { window: true }));
+    assert!(
+        app.backend.window().is_some(),
+        "where the window is was kept"
+    );
+
+    app.backend.release();
+    let system = app.system.clone();
+    app.until(cx, move |_, _| system.holds().1 == 0).await;
+    assert_eq!(app.system.holds().1, 0);
+
+    // Called off and back: saved again, and the engine never closed.
+    app.system.say(Event::ShuttingDown);
+    let backend = app.backend.clone();
+    app.until(cx, move |_, _| {
+        backend
+            .asked()
+            .iter()
+            .filter(|asked| matches!(asked, Asked::SaveBeforeShutdown { .. }))
+            .count()
+            == 2
+    })
+    .await;
+    let system = app.system.clone();
+    app.until(cx, move |_, _| system.holds().1 == 0).await;
+    assert!(!app.backend.asked().contains(&Asked::PrepareShutdown));
+    let shell = app.shell.clone();
+    let home = app.in_window(cx, move |_, cx| *shell.read(cx).shown() == Screen::Home);
+    assert!(home, "the app goes on as it was");
+}
+
+#[gpui_kit::test]
+async fn shutting_down_with_the_window_closed_still_holds_and_saves(cx: &mut TestAppContext) {
+    use snob_desktop::backend::scripted::Asked;
+
+    let app = open(cx, Scripted::with(vec![account(42, "me", true)]));
+    app.until_screen(cx, |screen| *screen == Screen::Home).await;
+    app.in_window(cx, |window, _| window.remove_window());
+    cx.run_until_parked();
+
+    app.system.say(Event::ShuttingDown);
+    cx.run_until_parked();
+
+    assert_eq!(
+        app.system.holds(),
+        (vec!["Saving snob state".to_string()], 0),
+        "held, and let go once saved"
+    );
+    assert!(
+        app.backend
+            .asked()
+            .contains(&Asked::SaveBeforeShutdown { window: false })
+    );
+    assert!(!app.backend.asked().contains(&Asked::PrepareShutdown));
+}
+
+#[gpui_kit::test]
+async fn reconnecting_after_an_offline_start_runs_the_deferred_update_check_once(
+    cx: &mut TestAppContext,
+) {
+    use snob_desktop::backend::scripted::Asked;
+    use snob_desktop::state::flow::Update;
+    use snob_desktop::system::simulated::Simulated;
+
+    let backend = Scripted::with(Vec::new());
+    backend.script(|script| {
+        script.update(Update::ByItsManager);
+    });
+    let system = Simulated::new(Settings::default());
+    system.say(Event::Online(false));
+
+    let app = common::open_on(cx, backend, system);
+    app.until_screen(cx, start()).await;
+    assert!(
+        !app.backend.asked().contains(&Asked::CheckForUpdate),
+        "update check is skipped while offline"
+    );
+
+    app.system.say(Event::Online(true));
+    let shell = app.shell.clone();
+    app.until(cx, move |_, cx| {
+        shell.read(cx).status() == Some(&Status::UpdateAvailable)
+    })
+    .await;
+    assert_eq!(
+        app.backend
+            .asked()
+            .iter()
+            .filter(|a| **a == Asked::CheckForUpdate)
+            .count(),
+        1
+    );
+
+    app.system.say(Event::Online(false));
+    app.system.say(Event::Online(true));
+    cx.run_until_parked();
+    assert_eq!(
+        app.backend
+            .asked()
+            .iter()
+            .filter(|a| **a == Asked::CheckForUpdate)
+            .count(),
+        1,
+        "deferred update check runs once"
+    );
+}

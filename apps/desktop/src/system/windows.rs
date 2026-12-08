@@ -1,17 +1,18 @@
 //! What Windows says and GPUI does not: a contrast theme, animations turned
 //! off, transparency turned off or the battery saver on (which also stops
 //! the automations' drifting grid), the text size, whether it offers its
-//! material for the window, whether there is a network, and the session
-//! ending.
+//! material for the window, whether there is a network, user-present wake
+//! versus unattended Modern Standby wake, display/DPI changes, session lock,
+//! and the session ending.
 //!
 //! **A window of its own, never shown, on a thread of its own**: a change
-//! of settings and the end of a session are broadcasts, which a window
-//! only for messages is not sent. **The network is what Windows says it
-//! is**: nothing is sent to find out.
+//! of settings, display changes, session locks, and the end of a session are
+//! broadcasts, which a window only for messages is not sent. **The network is
+//! what Windows says it is**: nothing is sent to find out.
 
 use std::sync::atomic::{AtomicU8, Ordering};
-use std::sync::{Arc, Condvar, Mutex, OnceLock};
-use std::time::Duration;
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::{Duration, SystemTime};
 
 use snob_engine::platform::system::sync::lock;
 use windows_sys::Wdk::System::SystemServices::RtlGetVersion;
@@ -25,24 +26,29 @@ use windows_sys::Win32::Networking::WinSock::{
     NetworkConnectivityLevelHintInternetAccess, NetworkConnectivityLevelHintNone,
 };
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows_sys::Win32::System::Power::{GetSystemPowerStatus, SYSTEM_POWER_STATUS};
+use windows_sys::Win32::System::Power::{
+    GetSystemPowerStatus, RegisterSuspendResumeNotification, SYSTEM_POWER_STATUS,
+};
 use windows_sys::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RegGetValueW};
+use windows_sys::Win32::System::RemoteDesktop::{
+    NOTIFY_FOR_THIS_SESSION, WTSRegisterSessionNotification,
+};
 use windows_sys::Win32::System::Shutdown::{ShutdownBlockReasonCreate, ShutdownBlockReasonDestroy};
 use windows_sys::Win32::System::SystemInformation::OSVERSIONINFOW;
 use windows_sys::Win32::UI::Accessibility::{HCF_HIGHCONTRASTON, HIGHCONTRASTW};
+use windows_sys::Win32::UI::Shell::SetCurrentProcessExplicitAppUserModelID;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DispatchMessageW, GWLP_USERDATA, GetMessageW,
-    GetWindowLongPtrW, MSG, PBT_APMPOWERSTATUSCHANGE, PostMessageW, RegisterClassW,
-    SPI_GETCLIENTAREAANIMATION, SPI_GETHIGHCONTRAST, SetWindowLongPtrW, SystemParametersInfoW,
-    WM_APP, WM_ENDSESSION, WM_POWERBROADCAST, WM_QUERYENDSESSION, WM_SETTINGCHANGE,
-    WM_THEMECHANGED, WNDCLASSW, WS_OVERLAPPED,
+    CreateWindowExW, DEVICE_NOTIFY_WINDOW_HANDLE, DefWindowProcW, DispatchMessageW, GWLP_USERDATA,
+    GetMessageW, GetWindowLongPtrW, MSG, PBT_APMPOWERSTATUSCHANGE, PBT_APMRESUMESUSPEND,
+    PBT_APMSUSPEND, PostMessageW, RegisterClassW, SPI_GETCLIENTAREAANIMATION, SPI_GETHIGHCONTRAST,
+    SetWindowLongPtrW, SystemParametersInfoW, WM_APP, WM_DISPLAYCHANGE, WM_DPICHANGED,
+    WM_ENDSESSION, WM_POWERBROADCAST, WM_QUERYENDSESSION, WM_SETTINGCHANGE, WM_THEMECHANGED,
+    WM_WTSSESSION_CHANGE, WNDCLASSW, WS_OVERLAPPED, WTS_SESSION_LOCK, WTS_SESSION_UNLOCK,
 };
 
+use super::holds::Holds;
+use super::parse::{NOT_SAID, OFFLINE, ONLINE, online_from};
 use super::{Event, Settings};
-
-/// How long the end of a session waits for what holds it: inside the five
-/// seconds or so Windows waits for an answer.
-const PATIENCE: Duration = Duration::from_millis(4_500);
 
 const CLASS: &str = "snob-desktop-system";
 
@@ -52,12 +58,19 @@ const HOLD: u32 = WM_APP + 1;
 /// Sent to the window when a hold is dropped.
 const RELEASE: u32 = WM_APP + 2;
 
-const NOT_SAID: u8 = 0;
-const ONLINE: u8 = 1;
-const OFFLINE: u8 = 2;
-
 fn wide(text: &str) -> Vec<u16> {
     text.encode_utf16().chain(Some(0)).collect()
+}
+
+/// Binds this process to an explicit AppUserModelID for taskbar grouping and
+/// desktop toast identity.
+pub(super) fn set_app_id(id: &str) {
+    let app_id = wide(id);
+    // SAFETY: `app_id` is a NUL-terminated UTF-16 string that outlives the call.
+    let hr = unsafe { SetCurrentProcessExplicitAppUserModelID(app_id.as_ptr()) };
+    if hr < 0 {
+        tracing::debug!(hr, "Windows did not set the AppUserModelID");
+    }
 }
 
 /// A number the person's own registry holds.
@@ -184,9 +197,10 @@ struct Shared {
     settings: Arc<Mutex<Settings>>,
     said: Box<dyn Fn(Event) + Send + Sync>,
     network: AtomicU8,
-    /// How many things ask the end of the session to wait.
-    holds: Mutex<usize>,
-    released: Condvar,
+    /// When the machine last suspended, by the wall clock.
+    slept_at: Mutex<Option<SystemTime>>,
+    /// What asks the end of the session to wait.
+    holds: Holds,
 }
 
 impl Shared {
@@ -236,8 +250,8 @@ impl Windows {
             settings,
             said: Box::new(said),
             network: AtomicU8::new(NOT_SAID),
-            holds: Mutex::new(0),
-            released: Condvar::new(),
+            slept_at: Mutex::new(None),
+            holds: Holds::default(),
         });
 
         let mut hint = NL_NETWORK_CONNECTIVITY_HINT::default();
@@ -270,18 +284,14 @@ impl Windows {
     }
 
     pub(super) fn online(&self) -> Option<bool> {
-        match self.shared.network.load(Ordering::Relaxed) {
-            ONLINE => Some(true),
-            OFFLINE => Some(false),
-            _ => None,
-        }
+        online_from(self.shared.network.load(Ordering::Relaxed))
     }
 
     /// Asks the end of a session to wait until the guard is dropped, for
-    /// `PATIENCE` at most; `why` is what Windows shows if it is kept
+    /// `holds::PATIENCE` at most; `why` is what Windows shows if it is kept
     /// waiting longer than it likes.
     pub(super) fn hold_shutdown(&self, why: &str) -> Box<dyn Send> {
-        *lock(&self.shared.holds) += 1;
+        self.shared.holds.take();
         if let Some(window) = self.window {
             let reason = Box::into_raw(Box::new(wide(why)));
             // SAFETY: a window of this process; the reason is handed over to
@@ -306,11 +316,7 @@ struct Hold {
 
 impl Drop for Hold {
     fn drop(&mut self) {
-        {
-            let mut holds = lock(&self.shared.holds);
-            *holds = holds.saturating_sub(1);
-        }
-        self.shared.released.notify_all();
+        self.shared.holds.release();
         if let Some(window) = self.window {
             // SAFETY: a window of this process, sent a message with no
             // pointer in it.
@@ -403,6 +409,13 @@ fn make_window(shared: Arc<Shared>) -> Option<isize> {
     // SAFETY: `window` was made above, and the value stored is a pointer the
     // procedure reads back as what it is.
     unsafe { SetWindowLongPtrW(window, GWLP_USERDATA, kept as isize) };
+    // Register for Modern Standby suspend/resume broadcasts and session lock
+    // notifications for the life of this hidden window.
+    // SAFETY: `window` is a valid top-level window of this process.
+    let _ =
+        unsafe { RegisterSuspendResumeNotification(window.cast(), DEVICE_NOTIFY_WINDOW_HANDLE) };
+    // SAFETY: `window` is a valid window owned by this thread.
+    let _ = unsafe { WTSRegisterSessionNotification(window, NOTIFY_FOR_THIS_SESSION) };
     Some(window as isize)
 }
 
@@ -434,10 +447,34 @@ unsafe extern "system" fn answer(
             shared.settings_may_have_changed();
             0
         }
+        (WM_DISPLAYCHANGE | WM_DPICHANGED, Some(shared)) => {
+            shared.say(Event::DisplaysChanged);
+            0
+        }
+        (WM_WTSSESSION_CHANGE, Some(shared)) => {
+            if wparam == WTS_SESSION_LOCK as WPARAM {
+                shared.say(Event::Locked(true));
+            } else if wparam == WTS_SESSION_UNLOCK as WPARAM {
+                shared.say(Event::Locked(false));
+            }
+            0
+        }
         (WM_POWERBROADCAST, Some(shared)) => {
-            // The battery saver came on or went off, among other things.
+            // The battery saver came on or went off, or the machine suspended
+            // or resumed. Only `PBT_APMRESUMESUSPEND` indicates a user-present
+            // wake; `PBT_APMRESUMEAUTOMATIC` alone fires on unattended Modern
+            // Standby maintenance wakes.
             if wparam == PBT_APMPOWERSTATUSCHANGE as WPARAM {
                 shared.settings_may_have_changed();
+            } else if wparam == PBT_APMSUSPEND as WPARAM {
+                *lock(&shared.slept_at) = Some(SystemTime::now());
+                shared.say(Event::Sleeping);
+            } else if wparam == PBT_APMRESUMESUSPEND as WPARAM {
+                let slept = lock(&shared.slept_at)
+                    .take()
+                    .and_then(|at| at.elapsed().ok())
+                    .unwrap_or(Duration::ZERO);
+                shared.say(Event::Woke { slept });
             }
             1
         }
@@ -451,7 +488,7 @@ unsafe extern "system" fn answer(
             0
         }
         (RELEASE, Some(shared)) => {
-            if *lock(&shared.holds) == 0 {
+            if shared.holds.none() {
                 // SAFETY: this thread's own window.
                 unsafe { ShutdownBlockReasonDestroy(window) };
             }
@@ -462,11 +499,10 @@ unsafe extern "system" fn answer(
         (WM_QUERYENDSESSION, _) => 1,
         (WM_ENDSESSION, Some(shared)) => {
             if wparam != 0 {
+                // The app takes its hold on the window's thread once it
+                // hears this: what it saves is waited for from then on.
                 shared.say(Event::ShuttingDown);
-                let holds = lock(&shared.holds);
-                let _ = shared
-                    .released
-                    .wait_timeout_while(holds, PATIENCE, |holds| *holds > 0);
+                shared.holds.wait();
             }
             0
         }
@@ -487,6 +523,7 @@ mod tests {
     use tokio::sync::mpsc;
 
     use super::*;
+    use crate::system::holds::{ACQUIRE_GRACE, PATIENCE};
 
     /// A listener of the test's own, and what it says.
     fn listening() -> (Windows, mpsc::UnboundedReceiver<Event>) {
@@ -591,7 +628,6 @@ mod tests {
             "the session may end"
         );
 
-        let hold = windows.hold_shutdown("Saving");
         let ending = std::thread::spawn(move || {
             let started = std::time::Instant::now();
             send(window, WM_ENDSESSION, 1);
@@ -604,15 +640,46 @@ mod tests {
             }
         };
         assert_eq!(said, Event::ShuttingDown);
-        std::thread::sleep(Duration::from_millis(100));
+        // Taken only once the end was heard, as the app's window does.
+        let hold = windows.hold_shutdown("Saving");
+        std::thread::sleep(ACQUIRE_GRACE + Duration::from_millis(100));
         assert!(!ending.is_finished(), "held while something is being saved");
         drop(hold);
         let held = ending.join().unwrap();
         assert!(held < PATIENCE, "only until it was saved: {held:?}");
 
-        // With nothing held, the end is not kept waiting at all.
+        // With nothing held, the end waits out the grace and no more.
         let started = std::time::Instant::now();
         send(window, WM_ENDSESSION, 1);
-        assert!(started.elapsed() < Duration::from_secs(1));
+        assert!(started.elapsed() < Duration::from_secs(2));
+    }
+
+    #[test]
+    fn unattended_automatic_resume_is_ignored_while_user_wake_and_display_and_lock_events_fire() {
+        use windows_sys::Win32::UI::WindowsAndMessaging::PBT_APMRESUMEAUTOMATIC;
+
+        let (windows, mut heard) = listening();
+        let window = windows.window.expect("a window");
+
+        send(window, WM_POWERBROADCAST, PBT_APMSUSPEND as WPARAM);
+        assert_eq!(heard.try_recv().ok(), Some(Event::Sleeping));
+
+        send(window, WM_POWERBROADCAST, PBT_APMRESUMEAUTOMATIC as WPARAM);
+        assert!(
+            heard.try_recv().is_err(),
+            "unattended Modern Standby wake does not trigger user wake recovery"
+        );
+
+        send(window, WM_POWERBROADCAST, PBT_APMRESUMESUSPEND as WPARAM);
+        assert!(matches!(heard.try_recv().ok(), Some(Event::Woke { .. })));
+
+        send(window, WM_DISPLAYCHANGE, 0);
+        assert_eq!(heard.try_recv().ok(), Some(Event::DisplaysChanged));
+
+        send(window, WM_WTSSESSION_CHANGE, WTS_SESSION_LOCK as WPARAM);
+        assert_eq!(heard.try_recv().ok(), Some(Event::Locked(true)));
+
+        send(window, WM_WTSSESSION_CHANGE, WTS_SESSION_UNLOCK as WPARAM);
+        assert_eq!(heard.try_recv().ok(), Some(Event::Locked(false)));
     }
 }

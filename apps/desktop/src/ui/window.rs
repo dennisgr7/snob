@@ -11,7 +11,7 @@ use std::sync::Arc;
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyWindowHandle, App, Bounds, Entity, Result, TitlebarOptions, Window, WindowBounds,
+    AnyWindowHandle, App, Bounds, Entity, Global, Result, TitlebarOptions, Window, WindowBounds,
     WindowDecorations, WindowOptions, point, px, size,
 };
 
@@ -44,14 +44,24 @@ pub fn init(system: &dyn System, chosen: Appearance, testing: bool, cx: &mut App
     super::look::wear(Look::chosen(system.settings(), chosen, testing), cx);
 }
 
-/// Where the window opens: where it was, when that is still on a display,
-/// and otherwise in the middle of the main one.
+/// Whether this process runs under a Linux Wayland compositor, where the
+/// compositor owns global window coordinates.
+fn is_wayland() -> bool {
+    cfg!(target_os = "linux")
+        && (std::env::var_os("WAYLAND_DISPLAY").is_some_and(|v| !v.is_empty())
+            || std::env::var("XDG_SESSION_TYPE")
+                .is_ok_and(|kind| kind.eq_ignore_ascii_case("wayland")))
+}
+
+/// Where the window opens: where it was, when that is still on a display's
+/// visible work area (excluding taskbar, menu bar, and Dock), and otherwise in
+/// the middle of the main one.
 fn bounds(placement: Option<Placement>, cx: &App) -> WindowBounds {
     let screens: Vec<(f32, f32, f32, f32)> = cx
         .displays()
         .iter()
         .map(|display| {
-            let bounds = display.bounds();
+            let bounds = display.visible_bounds();
             (
                 bounds.origin.x.into(),
                 bounds.origin.y.into(),
@@ -60,7 +70,15 @@ fn bounds(placement: Option<Placement>, cx: &App) -> WindowBounds {
             )
         })
         .collect();
-    match placement.and_then(|placement| placement.usable_on(&screens)) {
+    let wayland = is_wayland();
+    let usable = placement.and_then(|placement| {
+        if wayland {
+            placement.usable_on_wayland(&screens)
+        } else {
+            placement.usable_on(&screens)
+        }
+    });
+    match usable {
         Some(placement) => {
             let bounds = Bounds {
                 origin: point(px(placement.x), px(placement.y)),
@@ -80,6 +98,27 @@ fn bounds(placement: Option<Placement>, cx: &App) -> WindowBounds {
     }
 }
 
+/// Shrinks a windowed window if its display's visible area became smaller than
+/// it after a resolution, scaling, or monitor change.
+pub fn clamp_to_display(window: &mut Window, cx: &App) {
+    if window.is_maximized() || window.is_fullscreen() {
+        return;
+    }
+    let Some(display) = window.display(cx) else {
+        return;
+    };
+    let visible = display.visible_bounds();
+    let current = window.viewport_size();
+    if let Some((w, h)) = crate::state::prefs::clamped_size_for_display(
+        current.width.into(),
+        current.height.into(),
+        visible.size.width.into(),
+        visible.size.height.into(),
+    ) {
+        window.resize(size(px(w), px(h)));
+    }
+}
+
 /// Where the window is now, to open there the next time.
 pub fn placement(window: &Window) -> Placement {
     let (bounds, maximized) = match window.window_bounds() {
@@ -93,6 +132,17 @@ pub fn placement(window: &Window) -> Placement {
         height: bounds.size.height.into(),
         maximized,
     }
+}
+
+/// The window [`open`] opened last.
+struct Opened(AnyWindowHandle);
+
+impl Global for Opened {}
+
+/// Where the window is now, when one is open: asked with no view to ask.
+pub fn placement_now(cx: &mut App) -> Option<Placement> {
+    let opened = cx.try_global::<Opened>()?.0;
+    opened.update(cx, |_, window, _| placement(window)).ok()
 }
 
 /// Opens the window on the app.
@@ -133,5 +183,6 @@ pub fn open(
     })?;
     // Its first frame is drawn by now: showing it is what activating does.
     handle.update(cx, |_, window, cx| shows.put(window, at, cx))?;
+    cx.set_global(Opened(handle));
     Ok((handle, shell))
 }

@@ -124,8 +124,9 @@ impl Autostart {
 
     #[cfg(not(windows))]
     fn read(&self) -> std::io::Result<bool> {
-        match std::fs::read_to_string(self.file()?) {
-            Ok(text) => Ok(is_enabled(&text)),
+        let file = self.file()?;
+        match std::fs::read_to_string(&file) {
+            Ok(text) => Ok(is_enabled(&text, &file)),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
             Err(e) => Err(e),
         }
@@ -136,6 +137,8 @@ impl Autostart {
         let file = self.file()?;
         let text = entry(&self.exe)?;
         if std::fs::read_to_string(&file).is_ok_and(|was| was == text) {
+            #[cfg(target_os = "macos")]
+            macos_enable_if_disabled(&file);
             return Ok(());
         }
         if let Some(dir) = file.parent() {
@@ -145,7 +148,10 @@ impl Autostart {
         // half an entry.
         let partial = file.with_extension("partial");
         std::fs::write(&partial, text)?;
-        std::fs::rename(&partial, &file)
+        std::fs::rename(&partial, &file)?;
+        #[cfg(target_os = "macos")]
+        macos_enable_if_disabled(&file);
+        Ok(())
     }
 
     #[cfg(not(windows))]
@@ -200,20 +206,68 @@ fn entry(exe: &Path) -> std::io::Result<String> {
     }
 }
 
+/// Whether macOS `launchd` currently marks this launch agent as disabled
+/// (for example after the user toggled it off in System Settings -> Login Items).
+/// Only queries `launchctl` for the real `LaunchAgents` directory so unit tests
+/// writing into a temporary folder are unaffected by the developer's Login Items.
+#[cfg(target_os = "macos")]
+fn macos_disabled_in_launchd(file: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt as _;
+
+    if entry_dir().as_deref() != file.parent() {
+        return false;
+    }
+    let Ok(uid) = std::fs::metadata(file).map(|m| m.uid()) else {
+        return false;
+    };
+    let Ok(output) = std::process::Command::new("/bin/launchctl")
+        .args(["print-disabled", &format!("gui/{uid}")])
+        .output()
+    else {
+        return false;
+    };
+    if !output.status.success() {
+        return false;
+    }
+    super::parse::launchd_disabled(&String::from_utf8_lossy(&output.stdout), NAME)
+}
+
+/// Re-enables the launch agent in `launchd` if the user had disabled it in
+/// Login Items and is now explicitly turning autostart back on inside snob.
+#[cfg(target_os = "macos")]
+fn macos_enable_if_disabled(file: &Path) {
+    use std::os::unix::fs::MetadataExt as _;
+
+    if !macos_disabled_in_launchd(file) {
+        return;
+    }
+    let Ok(uid) = std::fs::metadata(file).map(|m| m.uid()) else {
+        return;
+    };
+    let _ = std::process::Command::new("/bin/launchctl")
+        .args(["enable", &format!("gui/{uid}/{NAME}")])
+        .status();
+}
+
 /// Whether an entry this app wrote is in force. A desktop entry a person
 /// turned off in their desktop's settings says so with `Hidden=true` or
-/// `X-GNOME-Autostart-enabled=false`; a launch agent is turned off in
-/// Login Items by the system, out of the file's sight, so its file alone
-/// counts as on.
+/// `X-GNOME-Autostart-enabled=false`; on macOS, `launchctl print-disabled`
+/// reflects whether Login Items disabled the launch agent.
 #[cfg(not(windows))]
-fn is_enabled(text: &str) -> bool {
-    if cfg!(target_os = "macos") {
-        return true;
+fn is_enabled(text: &str, file: &Path) -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        let _ = text;
+        !macos_disabled_in_launchd(file)
     }
-    !text.lines().map(str::trim).any(|line| {
-        line.eq_ignore_ascii_case("Hidden=true")
-            || line.eq_ignore_ascii_case("X-GNOME-Autostart-enabled=false")
-    })
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = file;
+        !text.lines().map(str::trim).any(|line| {
+            line.eq_ignore_ascii_case("Hidden=true")
+                || line.eq_ignore_ascii_case("X-GNOME-Autostart-enabled=false")
+        })
+    }
 }
 
 /// A path no entry can hold: a line break ends a desktop entry's value and

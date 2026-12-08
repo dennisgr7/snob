@@ -46,11 +46,12 @@ pub const FIRST_WIDTH: f32 = 1100.0;
 pub const FIRST_HEIGHT: f32 = 760.0;
 
 impl Placement {
-    /// This placement if it can be used on a display of `screens`, each
-    /// `(x, y, width, height)`: no smaller than the least the app is used
-    /// in, and with enough of its top band on one display to be dragged
-    /// back. A display unplugged since must not leave the window out of
-    /// reach.
+    /// This placement clamped into a display of `screens`, each
+    /// `(x, y, width, height)` of visible work area: no smaller than the least
+    /// the app is used in, and with enough of its top band on one display to
+    /// be dragged back. A display unplugged since must not leave the window
+    /// out of reach, and a resolution shrink or taskbar change clamps the size
+    /// and origin cleanly into that display's visible area.
     pub fn usable_on(self, screens: &[(f32, f32, f32, f32)]) -> Option<Self> {
         let sane = [self.x, self.y, self.width, self.height]
             .iter()
@@ -60,14 +61,85 @@ impl Placement {
         }
         // The band's middle third, 20 px down.
         let (grab_x, grab_y) = (self.x + self.width / 2.0, self.y + 20.0);
-        let reachable = screens.iter().any(|(x, y, width, height)| {
-            (grab_x - self.width / 6.0) >= *x
-                && (grab_x + self.width / 6.0) <= x + width
-                && grab_y >= *y
-                && grab_y <= y + height
-        });
-        reachable.then_some(self)
+        let (center_x, center_y) = (self.x + self.width / 2.0, self.y + self.height / 2.0);
+        let screen = screens.iter().copied().find(|&(sx, sy, sw, sh)| {
+            if !sw.is_finite() || !sh.is_finite() || sw <= 0.0 || sh <= 0.0 {
+                return false;
+            }
+            let band_fits = (grab_x - self.width / 6.0) >= sx
+                && (grab_x + self.width / 6.0) <= sx + sw
+                && grab_y >= sy
+                && grab_y <= sy + sh;
+            let maximized_on = self.maximized
+                && center_x >= sx
+                && center_x <= sx + sw
+                && center_y >= sy
+                && center_y <= sy + sh;
+            band_fits || maximized_on
+        })?;
+        Some(self.clamped_to(screen))
     }
+
+    /// Wayland compositors own global window coordinates and do not report
+    /// reliable `(x, y)` origins: preserve size and maximized state, clamped
+    /// and centered inside the first available display's visible area.
+    pub fn usable_on_wayland(self, screens: &[(f32, f32, f32, f32)]) -> Option<Self> {
+        if !self.width.is_finite()
+            || !self.height.is_finite()
+            || self.width < MIN_WIDTH
+            || self.height < MIN_HEIGHT
+        {
+            return None;
+        }
+        let (sx, sy, sw, sh) = screens
+            .iter()
+            .copied()
+            .find(|&(_, _, sw, sh)| sw.is_finite() && sh.is_finite() && sw > 0.0 && sh > 0.0)?;
+        let width = self.width.min(sw).max(MIN_WIDTH.min(sw));
+        let height = self.height.min(sh).max(MIN_HEIGHT.min(sh));
+        let x = sx + ((sw - width) / 2.0).max(0.0);
+        let y = sy + ((sh - height) / 2.0).max(0.0);
+        Some(Self {
+            x,
+            y,
+            width,
+            height,
+            maximized: self.maximized,
+        })
+    }
+
+    fn clamped_to(self, (sx, sy, sw, sh): (f32, f32, f32, f32)) -> Self {
+        let width = self.width.min(sw).max(MIN_WIDTH.min(sw));
+        let height = self.height.min(sh).max(MIN_HEIGHT.min(sh));
+        let max_x = (sx + sw - width).max(sx);
+        let max_y = (sy + sh - height).max(sy);
+        Self {
+            x: self.x.clamp(sx, max_x),
+            y: self.y.clamp(sy, max_y),
+            width,
+            height,
+            maximized: self.maximized,
+        }
+    }
+}
+
+/// If an open window's size `(width, height)` overflows its display's visible
+/// work area `(vis_w, vis_h)`, returns the clamped size; otherwise `None`.
+pub fn clamped_size_for_display(
+    width: f32,
+    height: f32,
+    vis_w: f32,
+    vis_h: f32,
+) -> Option<(f32, f32)> {
+    if ![width, height, vis_w, vis_h]
+        .iter()
+        .all(|v| v.is_finite() && *v > 0.0)
+    {
+        return None;
+    }
+    let next_w = width.min(vis_w).max(MIN_WIDTH.min(vis_w));
+    let next_h = height.min(vis_h).max(MIN_HEIGHT.min(vis_h));
+    ((next_w - width).abs() > 0.5 || (next_h - height).abs() > 0.5).then_some((next_w, next_h))
 }
 
 /// The theme chosen: the system's, or one of the two whatever the system
@@ -422,5 +494,87 @@ mod tests {
             None
         );
         assert_eq!(good.usable_on(&[]), None);
+    }
+
+    #[test]
+    fn a_window_is_clamped_into_shrunk_or_inset_visible_bounds() {
+        // Monitor shrunk and acquired a top panel + bottom taskbar.
+        let work = [(0.0, 40.0, 1280.0, 680.0)];
+        let oversized = placed(100.0, 80.0, 1400.0, 900.0);
+        assert_eq!(
+            oversized.usable_on(&work),
+            Some(placed(0.0, 40.0, 1280.0, 680.0))
+        );
+
+        // Window bottom would sit under a taller taskbar: lifted into visible work area.
+        let low = placed(100.0, 300.0, 1100.0, 760.0);
+        assert_eq!(
+            low.usable_on(&[(0.0, 0.0, 1920.0, 1000.0)]),
+            Some(placed(100.0, 240.0, 1100.0, 760.0))
+        );
+
+        // Maximized window saved at (0, 0) stays maximized on a display with a top menu bar.
+        let max = Placement {
+            x: 0.0,
+            y: 0.0,
+            width: 1440.0,
+            height: 900.0,
+            maximized: true,
+        };
+        assert_eq!(
+            max.usable_on(&[(0.0, 32.0, 1440.0, 820.0)]),
+            Some(Placement {
+                x: 0.0,
+                y: 32.0,
+                width: 1440.0,
+                height: 820.0,
+                maximized: true,
+            })
+        );
+    }
+
+    #[test]
+    fn wayland_placement_ignores_saved_origin_and_clamps_size() {
+        let off = Placement {
+            x: -5000.0,
+            y: -5000.0,
+            width: 1600.0,
+            height: 900.0,
+            maximized: true,
+        };
+        assert_eq!(
+            off.usable_on_wayland(&[(0.0, 32.0, 1280.0, 720.0)]),
+            Some(Placement {
+                x: 0.0,
+                y: 32.0,
+                width: 1280.0,
+                height: 720.0,
+                maximized: true,
+            })
+        );
+        assert_eq!(
+            placed(0.0, 0.0, 1000.0, 700.0).usable_on_wayland(&[(0.0, 0.0, 1920.0, 1080.0)]),
+            Some(placed(460.0, 190.0, 1000.0, 700.0))
+        );
+        assert_eq!(
+            placed(0.0, 0.0, 400.0, 300.0).usable_on_wayland(&ONE_SCREEN),
+            None
+        );
+    }
+
+    #[test]
+    fn open_window_size_clamps_only_when_exceeding_visible_display() {
+        assert_eq!(
+            clamped_size_for_display(1100.0, 760.0, 1920.0, 1040.0),
+            None
+        );
+        assert_eq!(
+            clamped_size_for_display(1600.0, 900.0, 1280.0, 720.0),
+            Some((1280.0, 720.0))
+        );
+        assert_eq!(
+            clamped_size_for_display(1100.0, 900.0, 1920.0, 760.0),
+            Some((1100.0, 760.0))
+        );
     }
 }

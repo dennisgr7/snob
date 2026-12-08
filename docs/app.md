@@ -488,9 +488,42 @@ with what the app shows instead:
   and clearing it removes the cache alone (`snob_engine::local::storage`), never a
   session, a list or a log.
 - **A view never calls an operating system** (`system/`): it reads `Settings` and takes
-  `Event`s from one trait, which GPUI and Windows answer (`native.rs`, `windows.rs`) and
-  a test speaks for (`simulated.rs`). One listener at a time: a window opened again takes
-  over.
+  `Event`s from one trait, which GPUI and the platform listeners answer (`native.rs`,
+  `windows.rs`, `macos.rs`, `linux.rs`) and a test speaks for (`simulated.rs`). One
+  listener at a time: a window opened again takes over.
+  - **Settings parity**: contrast, reduced motion, reduced transparency, battery saver,
+    and text size are read and live-observed on Windows (Win32 / Registry), macOS
+    (`NSWorkspace` accessibility + `NSProcessInfo` Low Power Mode), and Linux
+    (`org.freedesktop.portal.Settings` + `PowerProfiles` over D-Bus).
+  - **OS-only online/offline**: Windows (`GetNetworkConnectivityHint`), macOS
+    (`Network.framework` `NWPathMonitor`), and Linux (`org.freedesktop.portal.NetworkMonitor`
+    with `NetworkManager` fallback) report OS reachability without sending network probes,
+    keeping proxy-safe semantics where local/limited access is not forced offline.
+  - **Graceful shutdown & wake**: the end of a session (Windows `WM_ENDSESSION`, macOS
+    `NSWorkspaceWillPowerOffNotification`, Linux logind `PrepareForShutdown(true)`) is
+    said to the app itself as well as to the window, so it is heard with the window
+    closed into the tray (`System::sessions_ending`, `background::follow_sessions_ending`).
+    The app takes `System::hold_shutdown` (Windows `ShutdownBlockReasonCreate`, macOS
+    sudden/automatic termination disabled, Linux logind's `"delay"` inhibitor) and saves
+    what must not be lost, `SAVED_WITHIN` (3.5 s) at most: the window's placement when
+    one is open, what the browsers kept of each session (`owner::write_back`) and what is
+    recorded of its use (`telemetry::flush`). The window pauses Reels. **Nothing is
+    closed**: a sign-out can still be canceled, and the app goes on as it was; saving
+    again on a later end is safe. The engine is closed and the end of the app recorded
+    only on `on_app_quit`. Windows and Linux wait `holds::ACQUIRE_GRACE` (500 ms) for the
+    hold to be taken on the window's thread, then for it to be let go, `holds::PATIENCE`
+    (4.5 s) at most. On Windows, wake recovery follows user-present
+    `PBT_APMRESUMESUSPEND` rather than unattended Modern Standby `PBT_APMRESUMEAUTOMATIC`.
+  - **Work-area aware window placement**: saved window bounds are validated and clamped
+    against each display's `visible_bounds()` (excluding taskbar, menu bar, and Dock),
+    preserving size without global `(x, y)` origins on Wayland; open windows re-clamp
+    when displays shrink, and detached lists open on the main window's display.
+  - **Single-instance focus handoff**: on Windows, the second start grants
+    `AllowSetForegroundWindow(pid)` to the running instance before activation; on Linux,
+    it sends its `XDG_ACTIVATION_TOKEN` along, but the running instance does not use it
+    yet (GPUI takes a token only for a process's first window), so a Wayland compositor
+    may mark the window as asking for attention instead of focusing it. Non-testing Windows runs bind an
+    explicit AppUserModelID (`dev.dennisgr7.snob`) early in `main`.
 - **A pasted session is sent as the browser it was copied from**, named under the field
   when several are installed. The engine keeps that name with the session and follows
   the browser's later versions (`browser::refresh_user_agent`). The marks beside the
@@ -508,16 +541,21 @@ with what the app shows instead:
   notification area on Windows, the menu bar on macOS, a StatusNotifierItem over D-Bus
   on Linux, no GTK): a click opens the window, its menu opens it or quits. **Closing the
   window leaves the app there** while "Keep running when the window closes" is on and
-  the icon can be seen (`background::when_closed`); on Linux without a
-  StatusNotifierItem host (GNOME without its AppIndicator extension) closing quits, as
-  it does with the setting off, but on macOS, where the app stays in the Dock. Without a
-  window, a macOS app leaves the Dock (`ActivationPolicy::Accessory`). A second start,
-  or the icon, opens the window again. A test build puts up no icon.
+  the icon can be seen (`background::when_closed`); on Linux, a background D-Bus watcher
+  tracks `org.kde.StatusNotifierWatcher` asynchronously so closing never stalls the UI
+  thread and late-starting panels are detected live (without one, e.g. GNOME without its
+  AppIndicator extension, closing quits, as it does with the setting off, except on
+  macOS where the app stays in the Dock). On Windows, the tray icon reloads at the
+  primary monitor's live DPI (`GetDpiForMonitor` / `GetSystemMetricsForDpi`) when
+  displays or scaling change. Without a window, a macOS app leaves the Dock
+  (`ActivationPolicy::Accessory`). A second start, or the icon, opens the window again.
+  A test build puts up no icon.
 - **"Start with the system"** (`system::autostart`): the `Run` value of the person's
   own hive on Windows, read with its `StartupApproved` mark (an entry the person turned
   off in Task Manager reads as off, and is never turned back on behind them), a launch
-  agent in `~/Library/LaunchAgents` on macOS (`SMAppService` needs a bundle: Snob.app is
-  one, and the app does not use it yet), an XDG autostart entry on Linux. Each starts the app with
+  agent in `~/Library/LaunchAgents` on macOS (checked against `launchctl print-disabled`
+  so an item turned off in Login Items reads as off and re-enables when turned back on
+  in snob), an XDG autostart entry on Linux. Each starts the app with
   `--background`: the icon, no window. Whether it is on is read from the system every
   time; an entry naming another copy of the app is written again at the start. A test
   build writes none (`Autostart::simulated`). The Windows installer's uninstaller

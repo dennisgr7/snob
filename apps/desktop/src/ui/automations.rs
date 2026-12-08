@@ -545,6 +545,18 @@ impl AutomationsPage {
         .detach();
     }
 
+    /// Refreshes the list and any open automation page from local files alone
+    /// (zero Instagram requests), for example after waking from sleep or
+    /// reconnecting to the network.
+    pub(crate) fn refresh_from_files(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.load_the_automations(window, cx);
+        if let Some(open) = &self.open {
+            let id = open.id.clone();
+            let automation = self.automations.iter().find(|one| one.id == id).cloned();
+            self.read_the_history(id, automation, window, cx);
+        }
+    }
+
     /// Opens a result of the open automation's library in the system's
     /// viewer, or with `folder` the folder that holds it.
     pub(crate) fn open_a_result(

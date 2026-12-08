@@ -2,10 +2,11 @@
 //!
 //! **Keeping the machine awake while a walk sends requests** ([`KeepAwake`]).
 //!
-//! - **Windows**: a power request (`PowerSetRequest`, `SystemRequired`), whose
-//!   reason `powercfg /requests` shows.
-//! - **macOS**: `caffeinate -i -w <pid>`, the system's own tool, which holds
-//!   off idle sleep only, and ends by itself if snob dies without letting go.
+//! - **Windows**: a power request (`PowerSetRequest`, `SystemRequired` and
+//!   `ExecutionRequired` where offered), whose reason `powercfg /requests` shows.
+//! - **macOS**: an IOKit power assertion (`IOPMAssertionCreateWithName`,
+//!   `PreventUserIdleSystemSleep`), which holds off idle sleep without a child
+//!   process and ends automatically if snob exits without letting go.
 //! - **Linux**: an `idle` inhibitor from logind, in `block` mode.
 
 pub mod battery;

@@ -19,6 +19,8 @@ struct State {
     settings: Settings,
     online: Option<bool>,
     events: Option<mpsc::UnboundedSender<Event>>,
+    /// The app's own listener to the end of a session.
+    ending: Option<mpsc::UnboundedSender<()>>,
     /// What happened before anybody listened, handed over when they do.
     early: Vec<Event>,
     notified: Vec<Notification>,
@@ -97,6 +99,11 @@ impl Simulated {
         match &event {
             Event::Settings(settings) => state.settings = settings.clone(),
             Event::Online(online) => state.online = Some(*online),
+            Event::ShuttingDown => {
+                if let Some(ending) = &state.ending {
+                    let _ = ending.send(());
+                }
+            }
             _ => {}
         }
         match &state.events {
@@ -238,6 +245,12 @@ impl System for Simulated {
             let _ = said.send(event);
         }
         state.events = Some(said);
+        heard
+    }
+
+    fn sessions_ending(&self) -> mpsc::UnboundedReceiver<()> {
+        let (said, heard) = mpsc::unbounded_channel();
+        self.state().ending = Some(said);
         heard
     }
 

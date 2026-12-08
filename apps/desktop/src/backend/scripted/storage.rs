@@ -210,4 +210,20 @@ impl StorageBackend for Scripted {
         state.asked.push(Asked::CrashShown);
         state.crash = None;
     }
+
+    fn save_before_shutdown(&self, placement: Option<Placement>) -> Answer<()> {
+        if placement.is_some() {
+            self.state().placed = placement;
+        }
+        self.answer(
+            Asked::SaveBeforeShutdown {
+                window: placement.is_some(),
+            },
+            |_| (),
+        )
+    }
+
+    fn prepare_shutdown(&self) -> Answer<()> {
+        self.answer(Asked::PrepareShutdown, |_| ())
+    }
 }

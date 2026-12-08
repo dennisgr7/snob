@@ -339,6 +339,9 @@ pub struct Shell {
     reels_visit: u64,
     /// Remembered mute state for Reels (`state::prefs::Prefs::reels_muted`).
     reels_muted: bool,
+    /// Whether the startup update check was skipped because the system was
+    /// offline and should run once when connectivity returns.
+    update_check_deferred: bool,
     /// Whether the window is currently visible (`system::Event::Visible`).
     window_visible: bool,
     /// What hears the keys typed, for how a control was reached.
@@ -376,10 +379,11 @@ impl Shell {
 
         // The check starts under the splash, so a method chosen later finds
         // it answered. **No network is said, no check is made.**
-        if system.online() == Some(false) {
+        let update_check_deferred = system.online() == Some(false);
+        if update_check_deferred {
             tracing::info!(why = "offline", "the update check was skipped");
         }
-        let checking = (system.online() != Some(false)).then(|| backend.check_for_update());
+        let checking = (!update_check_deferred).then(|| backend.check_for_update());
         cx.spawn_in(window, async move |this, cx| {
             let update = match checking {
                 Some(checking) => checking.await.unwrap_or(Update::None),
@@ -548,6 +552,7 @@ impl Shell {
             _reels_obs: None,
             reels_visit: 0,
             reels_muted: true,
+            update_check_deferred,
             window_visible: true,
             _keys: super::input::keys(cx),
         }
@@ -2400,9 +2405,13 @@ impl Shell {
                 }
                 self.check_the_session(window, cx);
                 self.read_the_scan_anew(window, cx);
+                if let Some(page) = self.automations.clone() {
+                    page.update(cx, |page, cx| page.refresh_from_files(window, cx));
+                }
             }
+            // What must not be lost is saved by the app, window or not
+            // (`background::follow_sessions_ending`).
             system::Event::ShuttingDown => {
-                tracing::info!("the session is ending");
                 self.pause_reels(crate::state::reels::PauseCause::ShuttingDown, cx);
             }
             system::Event::Online(online) => {
@@ -2410,6 +2419,22 @@ impl Shell {
                 if online {
                     self.quiet(Band::clear_offline, cx);
                     self.check_the_session(window, cx);
+                    self.read_the_scan_anew(window, cx);
+                    if let Some(page) = self.automations.clone() {
+                        page.update(cx, |page, cx| page.refresh_from_files(window, cx));
+                    }
+                    if std::mem::take(&mut self.update_check_deferred) {
+                        let checking = self.backend.check_for_update();
+                        cx.spawn_in(window, async move |this, cx| {
+                            let update = checking.await.unwrap_or(Update::None);
+                            this.update_in(cx, |this, window, cx| {
+                                tracing::info!(?update, "deferred update check answered");
+                                this.happened(Event::Checked(update), window, cx);
+                            })
+                            .ok();
+                        })
+                        .detach();
+                    }
                 } else {
                     self.say(Status::Offline, cx);
                 }
@@ -2427,6 +2452,19 @@ impl Shell {
             system::Event::Visible(visible) => {
                 tracing::info!(visible, "the window's visibility changed");
                 self.reels_window_visible(visible, cx);
+            }
+            system::Event::DisplaysChanged => {
+                tracing::debug!("displays or DPI changed");
+                self.system.displays_changed();
+                if self.system.shows_windows() {
+                    super::window::clamp_to_display(window, cx);
+                }
+            }
+            system::Event::Locked(locked) => {
+                tracing::debug!(locked, "the desktop session lock changed");
+                if locked {
+                    self.pause_reels(crate::state::reels::PauseCause::WindowHidden, cx);
+                }
             }
         }
         cx.notify();

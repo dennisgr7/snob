@@ -77,9 +77,12 @@ pub(crate) fn builder(
         // reqwest drops an idle connection at 90 s (measured: 89 s reuses it,
         // 95 s opens a new one), and the budget's waits can pass a minute.
         // Five minutes is Chromium's own idle-socket timeout. The keepalive
-        // lets the kernel notice a connection a NAT dropped silently.
+        // with bounded probes lets the kernel drop a socket lost across a NAT
+        // or a sleep within ~90 s instead of waiting minutes for OS defaults.
         .pool_idle_timeout(Duration::from_secs(300))
-        .tcp_keepalive(Duration::from_secs(60));
+        .tcp_keepalive(Duration::from_secs(60))
+        .tcp_keepalive_interval(Duration::from_secs(10))
+        .tcp_keepalive_retries(3);
 
     let Trust::Narrow { extra } = trust else {
         return Ok(built);

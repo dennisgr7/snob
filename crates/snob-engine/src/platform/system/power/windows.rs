@@ -2,7 +2,8 @@
 
 use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, INVALID_HANDLE_VALUE};
 use windows_sys::Win32::System::Power::{
-    PowerClearRequest, PowerCreateRequest, PowerRequestSystemRequired, PowerSetRequest,
+    PowerClearRequest, PowerCreateRequest, PowerRequestExecutionRequired,
+    PowerRequestSystemRequired, PowerSetRequest,
 };
 use windows_sys::Win32::System::Threading::{
     POWER_REQUEST_CONTEXT_SIMPLE_STRING, REASON_CONTEXT, REASON_CONTEXT_0,
@@ -13,7 +14,12 @@ use windows_sys::Win32::System::Threading::{
 const POWER_REQUEST_CONTEXT_VERSION: u32 = 0;
 
 /// A power request this process made and has set: cleared and closed on drop.
-pub(super) struct Request(HANDLE);
+pub(super) struct Request {
+    handle: HANDLE,
+    /// Set where Windows accepts `PowerRequestExecutionRequired` so Modern
+    /// Standby does not suspend active walks in the background.
+    execution: bool,
+}
 
 // SAFETY: a power request handle is a kernel object handle, usable from any
 // thread of the process that owns it; nothing here is tied to the thread that
@@ -43,7 +49,16 @@ pub(super) fn request(reason: &'static str) -> Option<Request> {
         unsafe { CloseHandle(handle) };
         return None;
     }
-    Some(Request(handle))
+    // SAFETY: `handle` is valid; failure leaves `PowerRequestSystemRequired`
+    // in place on systems that do not support execution requests.
+    let execution = unsafe { PowerSetRequest(handle, PowerRequestExecutionRequired) } != 0;
+    if !execution {
+        tracing::debug!(
+            error = %std::io::Error::last_os_error(),
+            "execution power request was not set; keeping system-required"
+        );
+    }
+    Some(Request { handle, execution })
 }
 
 impl Drop for Request {
@@ -51,8 +66,23 @@ impl Drop for Request {
         // SAFETY: the handle is the request set in `request`, owned by this
         // value and closed exactly once, here.
         unsafe {
-            PowerClearRequest(self.0, PowerRequestSystemRequired);
-            CloseHandle(self.0);
+            if self.execution {
+                PowerClearRequest(self.handle, PowerRequestExecutionRequired);
+            }
+            PowerClearRequest(self.handle, PowerRequestSystemRequired);
+            CloseHandle(self.handle);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_windows_power_request_is_created_and_released_cleanly() {
+        let held = request("snob unit test");
+        assert!(held.is_some());
+        drop(held);
     }
 }
