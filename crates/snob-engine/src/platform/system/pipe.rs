@@ -17,6 +17,9 @@
 //! browser the job ends loses the cookies it had not yet committed to its
 //! profile, about its last half minute; the profile goes on from what it last
 //! committed.
+//!
+//! **What locks its profile stays locked until the last of it is gone**
+//! ([`BrowserProcess::hand_down`]), this process gone first or not.
 
 use std::io::{Read, Write};
 use std::path::Path;
@@ -200,6 +203,9 @@ pub struct BrowserProcess {
     /// Set once none of its group is left.
     #[cfg(unix)]
     group_gone: bool,
+    /// What keeps its profile locked past this process ([`Self::hand_down`]).
+    #[cfg(unix)]
+    keeper: Option<keeper::Keeper>,
 }
 
 impl BrowserProcess {
@@ -260,8 +266,43 @@ impl BrowserProcess {
                 self.group_gone = asked != 0
                     && std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH);
             }
+            if self.group_gone
+                && let Some(keeper) = self.keeper.take()
+            {
+                keeper.dismiss();
+            }
             self.group_gone
         }
+    }
+
+    /// Keeps `held`, a lock on the profile the browser runs on, locked until
+    /// no process of the browser is left, **this process gone first
+    /// included**: killed, crashed, or its terminal closed.
+    ///
+    /// **On Linux and macOS a keeper does it**, a process forked for this
+    /// alone that holds the lock and nothing else. The browser outlives this
+    /// process there: it closes itself once its pipe is closed, writing into
+    /// its profile as it goes, while a lock this process held goes with it at
+    /// once. Measured on Linux with Chrome 158 in December 2026: the last
+    /// process left 97 to 117 ms after the pipe closed and the profile was
+    /// written until 72 to 84 ms after it. The keeper then gives the browser
+    /// what [`crate::browser::cdp::Cdp::close`] would have, five seconds to
+    /// leave, the kill and five more, so no profile is held for good; it is
+    /// let go of here once this process has seen the browser gone.
+    ///
+    /// **On Windows nothing is needed**: the job ends the browser with this
+    /// process, and a process ended writes nothing more.
+    pub fn hand_down(&mut self, held: &std::fs::File) {
+        #[cfg(unix)]
+        match keeper::start(self.group(), held) {
+            Ok(keeper) => self.keeper = Some(keeper),
+            Err(e) => tracing::warn!(
+                error = %e,
+                "nothing keeps the browser's profile locked should this process end first"
+            ),
+        }
+        #[cfg(not(unix))]
+        let _ = held;
     }
 
     /// Moves it, with every process it started, to `mode` (`power::qos`): its
@@ -301,6 +342,10 @@ impl BrowserProcess {
             // Reaped as well: std does not wait on drop, and the process that
             // closes a browser, the owner or the monitor, can live for weeks.
             let _ = self.inner.wait();
+            // A process sent the kill writes nothing more.
+            if let Some(keeper) = self.keeper.take() {
+                keeper.dismiss();
+            }
         }
     }
 }
@@ -951,9 +996,261 @@ mod unix_impl {
             super::BrowserProcess {
                 inner: child,
                 group_gone: false,
+                keeper: None,
             },
             super::pump(reader, writer),
         ))
+    }
+}
+
+/// The process that keeps a browser's profile locked past this one
+/// ([`BrowserProcess::hand_down`]).
+#[cfg(unix)]
+mod keeper {
+    use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+    use std::time::Duration;
+
+    /// How long the browser is given to leave once this process is gone, and
+    /// to die once killed: what `Cdp::close` gives it.
+    const LEAVING: Duration = Duration::from_secs(5);
+
+    /// How often the keeper looks for what is left of the browser once this
+    /// process is gone: well under the 100 ms a sign-out looks again in
+    /// (`owner::let_go_of`).
+    const LOOK: Duration = Duration::from_millis(10);
+
+    /// Where descriptors are closed one by one, the most there are: what
+    /// `sysconf` says, up to this.
+    const AT_MOST_CLOSED: libc::c_long = 1 << 16;
+
+    /// A keeper this process started, and the one end of a pipe it waits on:
+    /// open in this process alone, so it reads the end of the pipe once this
+    /// process is gone, however it went.
+    pub(super) struct Keeper {
+        pid: libc::pid_t,
+        _alive: OwnedFd,
+    }
+
+    impl Keeper {
+        /// Ends it: the browser is gone, or sent the kill.
+        pub(super) fn dismiss(self) {
+            // SAFETY: a child of this process, not yet waited for, so its
+            // number names it and nobody else.
+            unsafe {
+                libc::kill(self.pid, libc::SIGKILL);
+                libc::waitpid(self.pid, std::ptr::null_mut(), 0);
+            }
+        }
+    }
+
+    /// Forks a keeper of `held` for the browser whose process group is
+    /// `group`.
+    pub(super) fn start(group: libc::pid_t, held: &std::fs::File) -> std::io::Result<Keeper> {
+        let (alive_read, alive_write) =
+            super::unix_impl::pipe().map_err(|e| std::io::Error::other(format!("{e:#}")))?;
+        let kept = held.as_raw_fd();
+        // SAFETY: asks a number of the system, before the fork.
+        let highest = unsafe { libc::sysconf(libc::_SC_OPEN_MAX) };
+        let highest = if highest <= 0 {
+            AT_MOST_CLOSED
+        } else {
+            highest.min(AT_MOST_CLOSED)
+        } as libc::c_int;
+        // SAFETY: the child calls only what is safe after a fork from a
+        // process with threads: system calls, no allocation, no lock.
+        let pid = unsafe { libc::fork() };
+        match pid {
+            -1 => {
+                let failure = std::io::Error::last_os_error();
+                // SAFETY: both opened above, and closed once.
+                unsafe {
+                    libc::close(alive_read);
+                    libc::close(alive_write);
+                }
+                Err(failure)
+            }
+            // SAFETY: in the forked child, which never returns.
+            0 => unsafe { keep(kept, alive_read, group, highest) },
+            pid => {
+                // SAFETY: opened above, and the child holds its own copy.
+                unsafe { libc::close(alive_read) };
+                Ok(Keeper {
+                    pid,
+                    // SAFETY: opened above, owned from here on.
+                    _alive: unsafe { OwnedFd::from_raw_fd(alive_write) },
+                })
+            }
+        }
+    }
+
+    /// The keeper's whole life.
+    ///
+    /// # Safety
+    ///
+    /// Called in the child of a fork, with `kept` and `alive` open.
+    unsafe fn keep(
+        kept: libc::c_int,
+        alive: libc::c_int,
+        group: libc::pid_t,
+        highest: libc::c_int,
+    ) -> ! {
+        // SAFETY: each a system call on what this process holds.
+        unsafe {
+            // A session of its own: no terminal's hangup or Ctrl+C reaches it.
+            libc::setsid();
+            close_all_but(kept, alive, highest);
+            let mut byte = 0u8;
+            loop {
+                let read = libc::read(alive, (&raw mut byte).cast(), 1);
+                if read >= 0 {
+                    break;
+                }
+                // Never taken for this process's end: the browser is not
+                // killed on a guess.
+                if errno() != libc::EINTR {
+                    libc::_exit(0);
+                }
+            }
+            if !left_within(group, LEAVING) {
+                libc::killpg(group, libc::SIGKILL);
+                left_within(group, LEAVING);
+            }
+            libc::_exit(0)
+        }
+    }
+
+    /// Closes every descriptor but `kept` and `alive`, the terminal's and
+    /// the browser's pipe among them.
+    ///
+    /// # Safety
+    ///
+    /// Called in the keeper only.
+    unsafe fn close_all_but(kept: libc::c_int, alive: libc::c_int, highest: libc::c_int) {
+        let (low, high) = (kept.min(alive), kept.max(alive));
+        #[cfg(target_os = "linux")]
+        {
+            let range = |from: libc::c_int, to: libc::c_uint| {
+                // SAFETY: closes descriptors of this process only.
+                unsafe { libc::syscall(libc::SYS_close_range, from as libc::c_uint, to, 0) == 0 }
+            };
+            let whole = (low == 0 || range(0, (low - 1) as libc::c_uint))
+                && (high - low <= 1 || range(low + 1, (high - 1) as libc::c_uint))
+                && range(high + 1, libc::c_uint::MAX);
+            if whole {
+                return;
+            }
+        }
+        for fd in 0..highest {
+            if fd != low && fd != high {
+                // SAFETY: closes a descriptor of this process, open or not.
+                unsafe { libc::close(fd) };
+            }
+        }
+    }
+
+    /// Whether no process of `group` is left within `patience`.
+    ///
+    /// # Safety
+    ///
+    /// Called in the keeper only.
+    unsafe fn left_within(group: libc::pid_t, patience: Duration) -> bool {
+        let pause = libc::timespec {
+            tv_sec: 0,
+            tv_nsec: LOOK.as_nanos() as libc::c_long,
+        };
+        for _ in 0..=patience.as_millis() / LOOK.as_millis() {
+            // SAFETY: signal 0 sends nothing; it asks whether any process of
+            // the group is left, which a group's number names while it lasts.
+            if unsafe { libc::kill(-group, 0) } != 0 && errno() == libc::ESRCH {
+                return true;
+            }
+            // SAFETY: a pause, its length read from a value on the stack.
+            unsafe { libc::nanosleep(&pause, std::ptr::null_mut()) };
+        }
+        false
+    }
+
+    fn errno() -> libc::c_int {
+        std::io::Error::last_os_error().raw_os_error().unwrap_or(0)
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        /// A process group standing in for a browser: a shell, the group's
+        /// leader, that leaves after `seconds`.
+        fn group_leaving_after(seconds: &str) -> std::process::Child {
+            use std::os::unix::process::CommandExt;
+            let mut command = std::process::Command::new("/bin/sh");
+            command
+                .args(["-c", &format!("exec sleep {seconds}")])
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null());
+            // SAFETY: `setpgid` is async-signal-safe.
+            unsafe {
+                command.pre_exec(|| {
+                    if libc::setpgid(0, 0) != 0 {
+                        return Err(std::io::Error::last_os_error());
+                    }
+                    Ok(())
+                });
+            }
+            command.spawn().unwrap()
+        }
+
+        /// The lock is held while the browser lives, past the end of what
+        /// started it (its end of the pipe closed and its lock let go, as
+        /// when it dies), and let go of once nothing of the browser is left.
+        #[test]
+        fn a_profile_stays_locked_until_the_browser_is_gone_after_its_starter() {
+            let tmp = tempfile::tempdir().unwrap();
+            let lock = tmp.path().join("snob-browser.lock");
+            let held = crate::store::fs_security::try_lock_file(&lock)
+                .unwrap()
+                .expect("nobody holds it yet");
+            let mut browser = group_leaving_after("1");
+            let keeper = start(browser.id() as libc::pid_t, &held).unwrap();
+            let pid = keeper.pid;
+
+            // What dying does to this process's part.
+            drop(held);
+            drop(keeper);
+            let is_held = || crate::store::fs_security::lock_is_held(&lock).unwrap();
+            assert_eq!(is_held(), Some(true), "let go of with the browser running");
+
+            browser.wait().unwrap();
+            let deadline = std::time::Instant::now() + Duration::from_secs(5);
+            while is_held() == Some(true) {
+                assert!(
+                    std::time::Instant::now() < deadline,
+                    "held after the browser"
+                );
+                std::thread::sleep(LOOK);
+            }
+            // SAFETY: the keeper is this test's child, and has left.
+            assert_eq!(unsafe { libc::waitpid(pid, std::ptr::null_mut(), 0) }, pid);
+        }
+
+        /// A keeper dismissed leaves at once, and the lock is what this
+        /// process holds of it.
+        #[test]
+        fn a_keeper_dismissed_leaves_the_lock_to_this_process() {
+            let tmp = tempfile::tempdir().unwrap();
+            let lock = tmp.path().join("snob-browser.lock");
+            let held = crate::store::fs_security::try_lock_file(&lock)
+                .unwrap()
+                .expect("nobody holds it yet");
+            let mut browser = group_leaving_after("30");
+            start(browser.id() as libc::pid_t, &held).unwrap().dismiss();
+            drop(held);
+            assert_eq!(
+                crate::store::fs_security::lock_is_held(&lock).unwrap(),
+                Some(false)
+            );
+            browser.kill().unwrap();
+            browser.wait().unwrap();
+        }
     }
 }
 
