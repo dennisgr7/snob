@@ -54,8 +54,9 @@ const ALLOWANCE: Duration = Duration::from_secs(120);
 const LEAVING: Duration = Duration::from_secs(30);
 
 /// How often a command that runs its browsers itself looks whether an account
-/// it sent as was signed out of ([`sign_out`]), to close that account's
-/// browser: nobody else can reach it to.
+/// it sent as was signed out of ([`sign_out`]), or a login is moving its
+/// profile ([`make_way`]), to close that account's browser: nobody else can
+/// reach it to.
 const SIGN_OUT_LOOK: Duration = Duration::from_secs(2);
 
 /// How long a push-back the owner told of stops this command's requests as
@@ -242,6 +243,10 @@ pub fn signed_out(paths: &AppPaths, session: &Session) -> bool {
 /// browser is gone, not when Chromium lets go of its own lock
 /// (`profile::BROWSER_LOCK`). Whether every one was let go of in time.
 pub async fn let_go_of(profiles: &[PathBuf]) -> bool {
+    let_go_of_within(profiles, LEAVING).await
+}
+
+async fn let_go_of_within(profiles: &[PathBuf], patience: Duration) -> bool {
     use crate::browser::headless::profile::in_use;
     let held = |path: &PathBuf| {
         in_use(path)
@@ -251,7 +256,7 @@ pub async fn let_go_of(profiles: &[PathBuf]) -> bool {
                     .any(|entry| entry.path().is_dir() && in_use(&entry.path()))
             })
     };
-    let deadline = tokio::time::Instant::now() + LEAVING;
+    let deadline = tokio::time::Instant::now() + patience;
     while profiles.iter().any(held) {
         if tokio::time::Instant::now() >= deadline {
             tracing::debug!("a browser another snob runs itself still holds a profile going");
@@ -260,6 +265,56 @@ pub async fn let_go_of(profiles: &[PathBuf]) -> bool {
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
     true
+}
+
+/// Closes every browser on the profiles a login is about to move, for good
+/// until the claims this returns are dropped: no browser starts on them
+/// meanwhile (`profile::Claim`), the owner's are closed as [`release`] closes
+/// them, and one another snob runs itself is closed within [`SIGN_OUT_LOOK`]
+/// and the request it has in flight, as a signed-out account's is. Waits up to
+/// [`LEAVING`], for another login's claim and for the browsers; past it, says
+/// which profile was not let go of.
+pub(crate) async fn make_way(
+    paths: &AppPaths,
+    profiles: &[PathBuf],
+    accounts: &[Pk],
+) -> Result<Vec<crate::browser::headless::profile::Claim>> {
+    use crate::browser::headless::profile::Claim;
+    let deadline = tokio::time::Instant::now() + LEAVING;
+    let mut claims = Vec::with_capacity(profiles.len());
+    for profile in profiles {
+        loop {
+            if let Some(claim) = Claim::take(profile)
+                .with_context(|| format!("could not claim {}", profile.display()))?
+            {
+                claims.push(claim);
+                break;
+            }
+            if tokio::time::Instant::now() >= deadline {
+                bail!(
+                    "another login is moving the browser profile at {}",
+                    profile.display()
+                );
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    }
+    for pk in accounts {
+        release(paths, Some(*pk)).await;
+    }
+    let left = deadline.saturating_duration_since(tokio::time::Instant::now());
+    if !let_go_of_within(profiles, left).await {
+        bail!(
+            "a browser another snob runs on {} did not close within {} seconds",
+            profiles
+                .iter()
+                .map(|p| p.display().to_string())
+                .collect::<Vec<_>>()
+                .join(" or "),
+            LEAVING.as_secs()
+        );
+    }
+    Ok(claims)
 }
 
 /// Closes every browser the owner runs, of whichever build, and has it leave,
@@ -350,9 +405,10 @@ impl Remote {
 
     /// Notes that this command sends as `session` from a browser of its own,
     /// and looks, every [`SIGN_OUT_LOOK`] until it leaves, whether the account
-    /// was signed out of since ([`sign_out`]): if so the browser is closed at
-    /// once, rather than at this command's next request, which a walk resting
-    /// between sittings sends a quarter of an hour later.
+    /// was signed out of since ([`sign_out`]) or a login is moving its profile
+    /// ([`make_way`]): if so the browser is closed at once, rather than at this
+    /// command's next request, which a walk resting between sittings sends a
+    /// quarter of an hour later.
     fn mind(&self, session: &Session) {
         lock(&self.own).insert(session.ds_user_id, session.created_at);
         self.minding.notify_one();
@@ -383,6 +439,21 @@ impl Remote {
                 for pk in gone {
                     lock(&own).remove(&pk);
                     tracing::debug!(account = %pk, "the account was signed out of; closing its browser");
+                    crate::browser::headless::release_own(Some(pk)).await;
+                }
+                // Still sent as: its next request starts the browser again,
+                // on the profile the login put in place ([`make_way`]).
+                let moving: Vec<Pk> = lock(&own)
+                    .keys()
+                    .filter(|pk| {
+                        crate::browser::headless::profile::is_claimed(
+                            &paths.browser_profile_for(**pk),
+                        )
+                    })
+                    .copied()
+                    .collect();
+                for pk in moving {
+                    tracing::debug!(account = %pk, "a login is moving the account's profile; closing its browser");
                     crate::browser::headless::release_own(Some(pk)).await;
                 }
             }

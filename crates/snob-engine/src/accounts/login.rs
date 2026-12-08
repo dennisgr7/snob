@@ -303,20 +303,34 @@ pub async fn by_browser_with(
         ));
     }
 
-    // A browser the owner started on the account's profile since this login
-    // began, for another run, is closed before the profile is replaced.
-    owner::release(paths, Some(session.ds_user_id)).await;
+    // A browser started on the account's profile since this login began, for
+    // another run, the owner's or one a walk runs itself, is closed, and none
+    // starts there, while the profile is replaced: never two browsers on one
+    // profile, nor one left on a profile moved from under it.
+    let mut accounts = vec![session.ds_user_id];
     if let Some(previous) = &renewing
         && previous.pk != session.ds_user_id
     {
-        owner::release(paths, Some(previous.pk)).await;
+        accounts.push(previous.pk);
     }
+    let target = paths.browser_profile_for(session.ds_user_id);
+    let moved = if profile == target {
+        Vec::new()
+    } else {
+        vec![target, profile.clone()]
+    };
 
     // The login happened in this profile, so it is the device Instagram just
     // saw sign in, and it becomes the account's before anything is sent: the
     // check below goes out from the account's profile.
-    let swap = match ProfileSwap::replace(paths, &profile, session.ds_user_id) {
-        Ok(swap) => Some(swap),
+    let swapped = match owner::make_way(paths, &moved, &accounts).await {
+        Ok(claims) => {
+            ProfileSwap::replace(paths, &profile, session.ds_user_id).map(|swap| (swap, claims))
+        }
+        Err(e) => Err(e),
+    };
+    let (swap, claims) = match swapped {
+        Ok((swap, claims)) => (Some(swap), claims),
         Err(e) => {
             notices.warn(&format!(
                 "{e:#}\n\
@@ -325,7 +339,7 @@ pub async fn by_browser_with(
                  removes it.",
                 profile.display()
             ));
-            None
+            (None, Vec::new())
         }
     };
     let made_it = swap
@@ -334,6 +348,9 @@ pub async fn by_browser_with(
     // The profile made this session, and is the browser's to keep current from
     // now on: the next run must not write the stored copy back over it.
     ProfileMark::after_login(made_it, browser, &session);
+    // Only now: a browser started there sooner, for a walk still holding the
+    // session this login replaces, would write that one in (`sync_cookies`).
+    drop(claims);
     let finished = finish_with(
         session,
         store,

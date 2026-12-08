@@ -3334,12 +3334,13 @@ async fn a_page_load_efficient_against_normal() {
 
 /// The fake's login page for `login --remote`: a field and a button that
 /// signs in as whatever was typed into the field, placed where the test
-/// clicks.
+/// clicks, with a `sessionid` kept for a year as Instagram's is, so the
+/// profile still holds it once the login's browser is closed.
 const RELAYED_LOGIN_PAGE: &str = r#"<!doctype html>
 <html><body style="margin:0">
 <input id="field" style="position:absolute;left:0;top:0;width:400px;height:100px">
 <button id="go" style="position:absolute;left:0;top:200px;width:400px;height:100px"
-  onclick="document.cookie='sessionid='+document.getElementById('field').value+'; path=/';
+  onclick="document.cookie='sessionid='+document.getElementById('field').value+'; path=/; max-age=31536000';
            document.cookie='ds_user_id=42; path=/'">Log in</button>
 </body></html>"#;
 
@@ -3379,32 +3380,30 @@ async fn through_the_relay(far_end: &str, request: &str) -> String {
     String::from_utf8_lossy(&answer).into_owned()
 }
 
-/// `login --remote`, end to end: the binary prints a tunnel and a link, the
-/// test is the browser at the other end of the tunnel — it opens the link,
-/// reads frames off the event stream, and clicks and types into the fake's
-/// login page through the relay — and the session that page sets is the one
-/// stored. What reaches the relay's page is pictures; what comes back is the
-/// person's input, and the cookie is read off snob's own browser. The
-/// relay hands the page a key in the fragment of its address, never a
-/// cookie, and takes nothing but that key.
-#[tokio::test]
-async fn a_login_through_the_relay_is_stored() {
+/// `snob login` with `args` (`--remote` among them) and `envs`, done end to
+/// end as the person at the far end of the tunnel does it: the link opened,
+/// frames read off the event stream, and `42%3Aremote%3A17` typed into the
+/// fake's login page through the relay (`RELAYED_LOGIN_PAGE`, mounted here),
+/// once `before_typing` is done. What the command printed and said, how it
+/// ended, and the relay's far end.
+async fn logged_in_through_the_relay(
+    root: &Path,
+    instagram: &MockServer,
+    args: &[&str],
+    envs: &[(&str, &str)],
+    before_typing: impl AsyncFnOnce(),
+) -> (Output, String, String) {
     use std::io::BufRead;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
-    let Some(_alone) = a_browser_alone().await else {
-        return;
-    };
-    let tmp = tempfile::tempdir().unwrap();
-    let (_world, instagram) = fake_instagram().await;
     Mock::given(method("GET"))
         .and(url_path("/accounts/login/"))
         .respond_with(ResponseTemplate::new(200).set_body_raw(RELAYED_LOGIN_PAGE, "text/html"))
         .with_priority(1)
-        .mount(&instagram)
+        .mount(instagram)
         .await;
 
-    let mut child = snob_started(tmp.path(), &instagram, &["login", "--remote"], None, &[]);
+    let mut child = snob_started(root, instagram, args, None, envs);
     let stderr = child.stderr.take().expect("stderr was piped");
     let (lines, said) = std::sync::mpsc::channel::<String>();
     let reader = std::thread::spawn(move || {
@@ -3520,6 +3519,7 @@ async fn a_login_through_the_relay_is_stored() {
     // The page has painted; give its script a moment past that.
     tokio::time::sleep(std::time::Duration::from_millis(500)).await;
 
+    before_typing().await;
     let click = |x: u32, y: u32| {
         format!(
             r#"{{"t":"mouse","kind":"move","x":{x},"y":{y}}},
@@ -3552,6 +3552,33 @@ async fn a_login_through_the_relay_is_stored() {
     reader.join().unwrap();
     let rest: Vec<String> = said.try_iter().collect();
     let logged = format!("{}\n{}", printed.join("\n"), rest.join("\n"));
+    (out, logged, far_end.to_string())
+}
+
+/// `login --remote`, end to end: the binary prints a tunnel and a link, the
+/// test is the browser at the other end of the tunnel — it opens the link,
+/// reads frames off the event stream, and clicks and types into the fake's
+/// login page through the relay — and the session that page sets is the one
+/// stored. What reaches the relay's page is pictures; what comes back is the
+/// person's input, and the cookie is read off snob's own browser. The
+/// relay hands the page a key in the fragment of its address, never a
+/// cookie, and takes nothing but that key.
+#[tokio::test]
+async fn a_login_through_the_relay_is_stored() {
+    let Some(_alone) = a_browser_alone().await else {
+        return;
+    };
+    let tmp = tempfile::tempdir().unwrap();
+    let (_world, instagram) = fake_instagram().await;
+
+    let (out, logged, far_end) = logged_in_through_the_relay(
+        tmp.path(),
+        &instagram,
+        &["login", "--remote"],
+        &[],
+        async || {},
+    )
+    .await;
     assert!(
         out.status.success(),
         "{logged}\n{}",
@@ -3564,9 +3591,11 @@ async fn a_login_through_the_relay_is_stored() {
     );
     #[cfg(unix)]
     assert!(
-        !std::path::Path::new(far_end).exists(),
+        !std::path::Path::new(&far_end).exists(),
         "the relay's socket goes with it"
     );
+    #[cfg(not(unix))]
+    let _ = far_end;
 
     let whoami = snob(tmp.path(), &instagram, &["whoami", "--json"], None);
     assert!(whoami.status.success(), "{}", told(tmp.path(), &whoami));
@@ -3604,6 +3633,84 @@ async fn a_login_through_the_relay_is_stored() {
             "{name} at the login and after it"
         );
     }
+}
+
+/// A login of an account whose profile a walk's own browser
+/// (`SNOB_NO_OWNER`) has open has that walk close it, waits for it, and only
+/// then puts the profile the login happened in in its place: no second
+/// profile is left beside the account's, and the walk goes on from the
+/// login's, as the session the login made.
+#[tokio::test]
+async fn a_login_waits_for_a_walks_own_browser_before_replacing_the_profile() {
+    let Some(_alone) = a_browser_alone().await else {
+        return;
+    };
+    let tmp = tempfile::tempdir().unwrap();
+    let (world, instagram) = fake_instagram().await;
+    Mock::given(method("GET"))
+        .and(path_regex(
+            r"^/api/v1/friendships/42/(followers|following)/$",
+        ))
+        .respond_with(Held(world.lists()))
+        .with_priority(1)
+        // The first, for the login to end during; the rest answered at once.
+        .up_to_n_times(1)
+        .mount(&instagram)
+        .await;
+    logged_in(tmp.path(), &instagram, SESSIONID, "");
+    let paths = AppPaths::rooted_at(tmp.path());
+    owner_gone(&paths).await;
+
+    let mut walk = None;
+    let (out, logged, _) = logged_in_through_the_relay(
+        tmp.path(),
+        &instagram,
+        &["login", "--remote", "--add"],
+        &[],
+        async || {
+            let since = requests_so_far(&instagram).await;
+            walk = Some(snob_started(
+                tmp.path(),
+                &instagram,
+                CROSSING_42,
+                None,
+                &[("SNOB_NO_OWNER", "1")],
+            ));
+            a_list_of_42_asked_for(&instagram, since).await;
+        },
+    )
+    .await;
+    let walk = walk.expect("the walk was started");
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(out.status.success(), "{logged}\n{stdout}");
+    assert!(stdout.contains("Session stored"), "{logged}\n{stdout}");
+    assert!(
+        !logged.contains("The profile the login happened in stays at"),
+        "{logged}"
+    );
+
+    let walked = walk.wait_with_output().unwrap();
+    assert!(walked.status.success(), "{}", told(tmp.path(), &walked));
+    let profiles: Vec<String> = std::fs::read_dir(paths.browser_profile())
+        .unwrap()
+        .flatten()
+        .filter(|entry| entry.path().is_dir())
+        .map(|entry| entry.file_name().to_string_lossy().into_owned())
+        .collect();
+    assert_eq!(profiles, ["42"], "a profile was left beside the account's");
+    assert!(
+        !paths.browser_profile().join("42.claimed").exists(),
+        "the login's claim was left"
+    );
+    let last_list = snobs_requests(&instagram)
+        .await
+        .into_iter()
+        .rfind(|r| r.url.path().starts_with("/api/v1/friendships/42/"))
+        .expect("the walk asked for its lists");
+    assert!(
+        header(&last_list, "cookie").is_some_and(|c| c.contains("sessionid=42%3Aremote%3A17")),
+        "the walk went on from a profile the login did not make"
+    );
 }
 
 /// One `snob mcp` over its standard input and output, through the browser,
