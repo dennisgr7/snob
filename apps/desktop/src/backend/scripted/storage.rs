@@ -210,4 +210,8 @@ impl StorageBackend for Scripted {
         state.asked.push(Asked::CrashShown);
         state.crash = None;
     }
+
+    fn prepare_shutdown(&self) -> Answer<()> {
+        self.answer(Asked::PrepareShutdown, |_| ())
+    }
 }

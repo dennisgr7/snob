@@ -22,7 +22,18 @@ pub mod audio;
 pub mod autostart;
 #[cfg(all(feature = "testing", windows))]
 pub mod hidden;
+#[cfg(any(
+    target_os = "linux",
+    target_os = "dragonfly",
+    target_os = "freebsd",
+    target_os = "netbsd",
+    target_os = "openbsd"
+))]
+mod linux;
+#[cfg(target_os = "macos")]
+mod macos;
 pub mod native;
+pub(crate) mod parse;
 #[cfg(feature = "testing")]
 pub mod simulated;
 pub mod tray;
@@ -32,6 +43,16 @@ pub mod unconstrained;
 mod windows;
 #[cfg(windows)]
 mod windows_autostart;
+
+/// Sets the process's explicit desktop application identity where the OS uses
+/// one (Windows `SetCurrentProcessExplicitAppUserModelID`, so taskbar grouping
+/// and toast notifications bind cleanly to snob).
+pub fn set_app_id(id: &str) {
+    #[cfg(windows)]
+    windows::set_app_id(id);
+    #[cfg(not(windows))]
+    let _ = id;
+}
 
 /// How the person set the system up, as far as the app follows it.
 #[derive(Debug, Clone, PartialEq)]
@@ -104,6 +125,10 @@ pub enum Event {
     Opened(Notice),
     /// The window became visible or hidden (minimized, occluded, or off-screen).
     Visible(bool),
+    /// A display was connected, unplugged, resized, or changed scale.
+    DisplaysChanged,
+    /// The desktop session was locked or unlocked.
+    Locked(bool),
 }
 
 /// What a notification is about, and so which screen a click on it opens.
@@ -214,6 +239,10 @@ pub trait System {
     /// Sound output for the Reels player (`audio::Audio`), handed to its
     /// pacing thread.
     fn audio(&self) -> Arc<dyn audio::Audio>;
+
+    /// Refreshes OS-owned visuals (such as the Windows tray icon's DPI-sized
+    /// `HICON`) after displays or scale factors change.
+    fn displays_changed(&self) {}
 }
 
 /// Where Instagram shows `username`'s profile: none for what cannot be a

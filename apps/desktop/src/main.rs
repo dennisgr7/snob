@@ -16,8 +16,8 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui_kit::QuitMode;
-use snob_desktop::backend::AutomationsBackend as _;
 use snob_desktop::backend::engine::EngineBackend;
+use snob_desktop::backend::{AutomationsBackend as _, StorageBackend as _};
 use snob_desktop::background::{self, Asks, Closed};
 use snob_desktop::instance::{self, Instance};
 use snob_desktop::runtime::Runtime;
@@ -270,6 +270,9 @@ fn main() -> anyhow::Result<()> {
         testing,
     } = wiring(&args)?;
     paths.ensure_dirs()?;
+    if !testing {
+        snob_desktop::system::set_app_id(ui::window::APP_ID);
+    }
     // Started with the system (`system::autostart`): no window, the icon
     // alone. A test build always opens its window.
     let hidden = !testing && autostart::starts_hidden(&args);
@@ -412,7 +415,10 @@ fn main() -> anyhow::Result<()> {
         };
         let backend = Arc::new(backend);
         let ticking = Arc::clone(&backend);
+        let leaving_backend = Arc::clone(&backend);
         let real_system = native.is_some();
+        let tray_host = native.clone();
+        let woke = native.as_ref().map(|native| native.woke());
         let open = {
             move |placement: Option<Placement>, cx: &mut gpui_kit::App| {
                 let opened = ui::window::open(backend.clone(), system.clone(), placement, cx);
@@ -457,11 +463,15 @@ fn main() -> anyhow::Result<()> {
                 .inspect_err(|e| tracing::warn!(error = %e, "no icon next to the clock"))
                 .ok()
         });
-        // Up for as long as the process: it is dropped by leaving.
-        let tray_up = tray
-            .flatten()
-            .map(|tray| Box::leak(Box::new(tray)))
-            .is_some();
+        // Up for as long as the process, held on `Native` so DPI/display
+        // changes can refresh the icon on Windows.
+        let tray_up = match (tray.flatten(), tray_host) {
+            (Some(tray), Some(host)) => {
+                host.set_tray(tray);
+                true
+            }
+            _ => false,
+        };
         if hidden {
             tracing::info!(tray_up, "started with the system: no window until asked");
             in_the_background(cx);
@@ -523,7 +533,9 @@ fn main() -> anyhow::Result<()> {
             }
         })
         .detach();
-        // The schedules, run whether a window is open or not.
+        // The schedules, run whether a window is open or not, and poked
+        // immediately on wake so overdue schedules do not wait out a minute.
+        let sched_runtime = Arc::clone(&runtime);
         cx.spawn(async move |cx| {
             cx.background_executor()
                 .timer(background::FIRST_ASK_AFTER)
@@ -533,31 +545,42 @@ fn main() -> anyhow::Result<()> {
                 if asks.due(std::time::SystemTime::now()) {
                     ticking.run_due_automations();
                 }
-                cx.background_executor()
-                    .timer(background::LOOKED_EVERY)
-                    .await;
+                let tick = cx.background_executor().timer(background::LOOKED_EVERY);
+                match &woke {
+                    Some(woke) => {
+                        let woke = Arc::clone(woke);
+                        let (done_tx, done_rx) = tokio::sync::oneshot::channel::<()>();
+                        let waiter = sched_runtime.handle().spawn(async move {
+                            woke.notified().await;
+                            let _ = done_tx.send(());
+                        });
+                        let mut tick = std::pin::pin!(tick);
+                        let mut done_rx = std::pin::pin!(done_rx);
+                        std::future::poll_fn(|cx| {
+                            if tick.as_mut().poll(cx).is_ready()
+                                || done_rx.as_mut().poll(cx).is_ready()
+                            {
+                                std::task::Poll::Ready(())
+                            } else {
+                                std::task::Poll::Pending
+                            }
+                        })
+                        .await;
+                        waiter.abort();
+                    }
+                    None => tick.await,
+                }
             }
         })
         .detach();
         // The browsers kept each session current while the app ran: the stored
         // copy learns what they kept before the process goes
         // (`headless::write_back`), and what still runs on the engine stops.
-        let leaving = (Arc::clone(&runtime), engine.clone());
+        // Shares the same once-only teardown as `Event::ShuttingDown`.
         cx.on_app_quit(move |_| {
-            let (runtime, engine) = leaving.clone();
+            let shutting_down = leaving_backend.prepare_shutdown();
             async move {
-                let finished = runtime.handle().spawn(async move { engine.close().await });
-                let _ = finished.await;
-                // What was recorded is written as it leaves, half a second
-                // at most, off the window's thread.
-                let written = runtime.handle().spawn_blocking(|| {
-                    snob_engine::telemetry::record(snob_core::telemetry::Event::Window {
-                        what: snob_core::telemetry::WindowEvent::Closed,
-                    });
-                    snob_engine::telemetry::finish(snob_core::outcome::Outcome::Ok);
-                });
-                let _ = written.await;
-                tracing::info!("the app stopped");
+                let _ = shutting_down.await;
             }
         })
         .detach();

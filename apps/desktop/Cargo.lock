@@ -7531,8 +7531,10 @@ name = "snob-desktop"
 version = "0.0.0"
 dependencies = [
  "anyhow",
+ "block2 0.6.2",
  "cpal",
  "directories",
+ "dispatch2",
  "embed-resource",
  "fluent-bundle",
  "gpui-kit",
@@ -7540,6 +7542,8 @@ dependencies = [
  "jiff",
  "memchr",
  "objc2 0.6.5",
+ "objc2-app-kit 0.3.2",
+ "objc2-foundation 0.3.2",
  "proptest",
  "raw-window-handle",
  "serde",

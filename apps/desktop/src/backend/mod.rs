@@ -532,6 +532,10 @@ pub trait StorageBackend: Send + Sync + 'static {
 
     /// Marks the crash report [`Loaded::crash`] carried as shown.
     fn crash_shown(&self);
+
+    /// Idempotently closes the engine (writing back rotated cookies) and
+    /// flushes telemetry once across `Event::ShuttingDown` and `on_app_quit`.
+    fn prepare_shutdown(&self) -> Answer<()>;
 }
 
 /// The Reels section and its persisted preferences.

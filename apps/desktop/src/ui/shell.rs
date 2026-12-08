@@ -339,6 +339,9 @@ pub struct Shell {
     reels_visit: u64,
     /// Remembered mute state for Reels (`state::prefs::Prefs::reels_muted`).
     reels_muted: bool,
+    /// Whether the startup update check was skipped because the system was
+    /// offline and should run once when connectivity returns.
+    update_check_deferred: bool,
     /// Whether the window is currently visible (`system::Event::Visible`).
     window_visible: bool,
     /// What hears the keys typed, for how a control was reached.
@@ -376,10 +379,11 @@ impl Shell {
 
         // The check starts under the splash, so a method chosen later finds
         // it answered. **No network is said, no check is made.**
-        if system.online() == Some(false) {
+        let update_check_deferred = system.online() == Some(false);
+        if update_check_deferred {
             tracing::info!(why = "offline", "the update check was skipped");
         }
-        let checking = (system.online() != Some(false)).then(|| backend.check_for_update());
+        let checking = (!update_check_deferred).then(|| backend.check_for_update());
         cx.spawn_in(window, async move |this, cx| {
             let update = match checking {
                 Some(checking) => checking.await.unwrap_or(Update::None),
@@ -548,6 +552,7 @@ impl Shell {
             _reels_obs: None,
             reels_visit: 0,
             reels_muted: true,
+            update_check_deferred,
             window_visible: true,
             _keys: super::input::keys(cx),
         }
@@ -2400,16 +2405,47 @@ impl Shell {
                 }
                 self.check_the_session(window, cx);
                 self.read_the_scan_anew(window, cx);
+                if let Some(page) = self.automations.clone() {
+                    page.update(cx, |page, cx| page.refresh_from_files(window, cx));
+                }
             }
             system::Event::ShuttingDown => {
                 tracing::info!("the session is ending");
+                let hold = self.system.hold_shutdown("Saving snob state");
                 self.pause_reels(crate::state::reels::PauseCause::ShuttingDown, cx);
+                self.backend
+                    .remember_window(super::window::placement(window));
+                let closing = self.backend.prepare_shutdown();
+                cx.spawn_in(window, async move |_, cx| {
+                    // Release the shutdown hold as soon as teardown finishes,
+                    // bounded well inside the OS patience window (4.5-5 s).
+                    let deadline = cx.background_executor().timer(Duration::from_millis(3_500));
+                    futures_race_or_finish(closing, deadline).await;
+                    drop(hold);
+                })
+                .detach();
             }
             system::Event::Online(online) => {
                 tracing::info!(online, "the network changed");
                 if online {
                     self.quiet(Band::clear_offline, cx);
                     self.check_the_session(window, cx);
+                    self.read_the_scan_anew(window, cx);
+                    if let Some(page) = self.automations.clone() {
+                        page.update(cx, |page, cx| page.refresh_from_files(window, cx));
+                    }
+                    if std::mem::take(&mut self.update_check_deferred) {
+                        let checking = self.backend.check_for_update();
+                        cx.spawn_in(window, async move |this, cx| {
+                            let update = checking.await.unwrap_or(Update::None);
+                            this.update_in(cx, |this, window, cx| {
+                                tracing::info!(?update, "deferred update check answered");
+                                this.happened(Event::Checked(update), window, cx);
+                            })
+                            .ok();
+                        })
+                        .detach();
+                    }
                 } else {
                     self.say(Status::Offline, cx);
                 }
@@ -2428,9 +2464,41 @@ impl Shell {
                 tracing::info!(visible, "the window's visibility changed");
                 self.reels_window_visible(visible, cx);
             }
+            system::Event::DisplaysChanged => {
+                tracing::debug!("displays or DPI changed");
+                self.system.displays_changed();
+                if self.system.shows_windows() {
+                    super::window::clamp_to_display(window, cx);
+                }
+            }
+            system::Event::Locked(locked) => {
+                tracing::debug!(locked, "the desktop session lock changed");
+                if locked {
+                    self.pause_reels(crate::state::reels::PauseCause::WindowHidden, cx);
+                }
+            }
         }
         cx.notify();
     }
+}
+
+/// Awaits `closing` until it finishes or `deadline` fires, using `std::future::poll_fn`
+/// so no extra async utility crate is needed.
+async fn futures_race_or_finish<A, B>(closing: A, deadline: B)
+where
+    A: std::future::Future,
+    B: std::future::Future,
+{
+    let mut closing = std::pin::pin!(closing);
+    let mut deadline = std::pin::pin!(deadline);
+    std::future::poll_fn(|cx| {
+        if closing.as_mut().poll(cx).is_ready() || deadline.as_mut().poll(cx).is_ready() {
+            std::task::Poll::Ready(())
+        } else {
+            std::task::Poll::Pending
+        }
+    })
+    .await;
 }
 
 /// Records the window opened, the displays it is shown on and the GPU it

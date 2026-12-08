@@ -1,20 +1,21 @@
-//! The system the app runs on, asked through GPUI: the theme, sleep and
-//! wake, notifications, the clipboard, the file manager.
+//! The system the app runs on, asked through GPUI and each platform's own
+//! listeners: theme, accessibility (contrast, motion, transparency, text size),
+//! battery saver, sleep and wake, graceful shutdown, OS-only network state,
+//! notifications, clipboard, and the file manager.
 //!
-//! What GPUI does not say needs a call of the platform's own: more
-//! contrast, less motion and transparency, the text size, whether there is
-//! a network, the session ending. **Windows is asked (`windows.rs`); on
-//! macOS and Linux these stay at their defaults**, and the app behaves as
-//! on a system that set none.
+//! Windows is asked through `windows.rs`, macOS through `macos.rs`, and Linux
+//! and the BSDs through `linux.rs`.
 
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
+#[cfg(not(windows))]
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
+#[cfg(not(windows))]
 use std::time::{Duration, SystemTime};
 
-use gpui_kit::{App, ClipboardItem, Subscription, SystemNotification, WindowAppearance};
+use gpui_kit::{App, ClipboardItem, PowerMode, Subscription, SystemNotification, WindowAppearance};
 use snob_engine::platform::system::sync::lock;
 use tokio::sync::mpsc;
 
@@ -54,11 +55,26 @@ pub struct Native {
     visible: AtomicBool,
     /// What was said before anybody listened, kept for the first who does.
     first: RefCell<Option<mpsc::UnboundedReceiver<Event>>>,
+    /// The system tray icon when shown, kept here so display/DPI changes can
+    /// refresh it on the window's thread without leaking its handle.
+    tray: RefCell<Option<super::tray::Tray>>,
+    /// Wakes the background automations scheduler immediately on system wake.
+    woke: Arc<tokio::sync::Notify>,
     _listening: Vec<Subscription>,
     /// What is told whether somebody waits on the app.
     engine: snob_engine::Engine,
     #[cfg(windows)]
     windows: super::windows::Windows,
+    #[cfg(target_os = "macos")]
+    macos: super::macos::Macos,
+    #[cfg(any(
+        target_os = "linux",
+        target_os = "dragonfly",
+        target_os = "freebsd",
+        target_os = "netbsd",
+        target_os = "openbsd"
+    ))]
+    linux: super::linux::Linux,
 }
 
 /// What says an event to whoever listens now, from any thread: the system's
@@ -83,40 +99,75 @@ impl Says {
 
 impl Native {
     pub fn new(engine: snob_engine::Engine, cx: &mut App) -> Self {
+        let low_power = cx.power_mode() == PowerMode::LowPower;
         let settings = Arc::new(Mutex::new(Settings {
             dark: is_dark(cx.window_appearance()),
+            saving_battery: low_power,
+            reduce_transparency: low_power,
             locale: locale(),
             ..Settings::default()
         }));
         let (said, heard) = mpsc::unbounded_channel();
         let says = Says(Arc::new(Mutex::new(said)));
+        let woke = Arc::new(tokio::sync::Notify::new());
         #[cfg(windows)]
         let windows = {
+            let (says, woke) = (says.clone(), Arc::clone(&woke));
+            super::windows::Windows::listen(Arc::clone(&settings), move |event| {
+                if matches!(event, Event::Woke { .. }) {
+                    woke.notify_one();
+                }
+                says.say(event);
+            })
+        };
+        #[cfg(target_os = "macos")]
+        let macos = {
             let says = says.clone();
-            super::windows::Windows::listen(Arc::clone(&settings), move |event| says.say(event))
+            super::macos::Macos::listen(Arc::clone(&settings), move |event| says.say(event))
+        };
+        #[cfg(any(
+            target_os = "linux",
+            target_os = "dragonfly",
+            target_os = "freebsd",
+            target_os = "netbsd",
+            target_os = "openbsd"
+        ))]
+        let linux = {
+            let says = says.clone();
+            super::linux::Linux::listen(Arc::clone(&settings), move |event| says.say(event))
         };
 
-        let slept_at = Rc::new(RefCell::new(None::<SystemTime>));
-        let sleeping = {
-            let (says, slept_at) = (says.clone(), Rc::clone(&slept_at));
-            cx.on_system_sleep(move |_| {
-                *slept_at.borrow_mut() = Some(SystemTime::now());
-                says.say(Event::Sleeping);
-            })
-        };
-        let waking = {
-            let says = says.clone();
-            cx.on_system_wake(move |_| {
-                // By the wall clock: the one that went on while the machine
-                // did not.
-                let slept = slept_at
-                    .borrow_mut()
-                    .take()
-                    .and_then(|at| at.elapsed().ok())
-                    .unwrap_or(Duration::ZERO);
-                says.say(Event::Woke { slept });
-            })
-        };
+        #[cfg_attr(windows, allow(unused_mut))]
+        let mut listening = Vec::new();
+        // On Windows, `windows.rs` listens directly to `PBT_APMSUSPEND` and
+        // `PBT_APMRESUMESUSPEND` so unattended Modern Standby wakes
+        // (`PBT_APMRESUMEAUTOMATIC` alone) do not trigger user-wake recovery.
+        #[cfg(not(windows))]
+        {
+            let slept_at = Rc::new(RefCell::new(None::<SystemTime>));
+            let sleeping = {
+                let (says, slept_at) = (says.clone(), Rc::clone(&slept_at));
+                cx.on_system_sleep(move |_| {
+                    *slept_at.borrow_mut() = Some(SystemTime::now());
+                    says.say(Event::Sleeping);
+                })
+            };
+            let waking = {
+                let (says, woke) = (says.clone(), Arc::clone(&woke));
+                cx.on_system_wake(move |_| {
+                    // By the wall clock: the one that went on while the machine
+                    // did not.
+                    let slept = slept_at
+                        .borrow_mut()
+                        .take()
+                        .and_then(|at| at.elapsed().ok())
+                        .unwrap_or(Duration::ZERO);
+                    woke.notify_one();
+                    says.say(Event::Woke { slept });
+                })
+            };
+            listening.extend([sleeping, waking]);
+        }
         {
             let says = says.clone();
             cx.on_system_notification_response(move |response, _| {
@@ -131,11 +182,35 @@ impl Native {
             says,
             visible: AtomicBool::new(true),
             first: RefCell::new(Some(heard)),
-            _listening: vec![sleeping, waking],
+            tray: RefCell::new(None),
+            woke,
+            _listening: listening,
             engine,
             #[cfg(windows)]
             windows,
+            #[cfg(target_os = "macos")]
+            macos,
+            #[cfg(any(
+                target_os = "linux",
+                target_os = "dragonfly",
+                target_os = "freebsd",
+                target_os = "netbsd",
+                target_os = "openbsd"
+            ))]
+            linux,
         }
+    }
+
+    /// Keeps the tray icon alive on the window's thread so display changes can
+    /// refresh it.
+    pub fn set_tray(&self, tray: super::tray::Tray) {
+        *self.tray.borrow_mut() = Some(tray);
+    }
+
+    /// Signaled whenever the system wakes from sleep so background schedule
+    /// checks re-evaluate immediately without waiting out `LOOKED_EVERY`.
+    pub fn woke(&self) -> Arc<tokio::sync::Notify> {
+        Arc::clone(&self.woke)
     }
 
     /// What says an event from another thread.
@@ -173,7 +248,25 @@ impl System for Native {
     fn online(&self) -> Option<bool> {
         #[cfg(windows)]
         return self.windows.online();
-        #[cfg(not(windows))]
+        #[cfg(target_os = "macos")]
+        return self.macos.online();
+        #[cfg(any(
+            target_os = "linux",
+            target_os = "dragonfly",
+            target_os = "freebsd",
+            target_os = "netbsd",
+            target_os = "openbsd"
+        ))]
+        return self.linux.online();
+        #[cfg(not(any(
+            windows,
+            target_os = "macos",
+            target_os = "linux",
+            target_os = "dragonfly",
+            target_os = "freebsd",
+            target_os = "netbsd",
+            target_os = "openbsd"
+        )))]
         None
     }
 
@@ -201,7 +294,25 @@ impl System for Native {
     fn hold_shutdown(&self, why: &str) -> Box<dyn Send> {
         #[cfg(windows)]
         return self.windows.hold_shutdown(why);
-        #[cfg(not(windows))]
+        #[cfg(target_os = "macos")]
+        return self.macos.hold_shutdown(why);
+        #[cfg(any(
+            target_os = "linux",
+            target_os = "dragonfly",
+            target_os = "freebsd",
+            target_os = "netbsd",
+            target_os = "openbsd"
+        ))]
+        return self.linux.hold_shutdown(why);
+        #[cfg(not(any(
+            windows,
+            target_os = "macos",
+            target_os = "linux",
+            target_os = "dragonfly",
+            target_os = "freebsd",
+            target_os = "netbsd",
+            target_os = "openbsd"
+        )))]
         {
             let _ = why;
             Box::new(())
@@ -277,6 +388,12 @@ impl System for Native {
 
     fn audio(&self) -> Arc<dyn super::audio::Audio> {
         Arc::new(super::audio::NativeAudio)
+    }
+
+    fn displays_changed(&self) {
+        if let Some(tray) = self.tray.borrow().as_ref() {
+            tray.refresh_icon();
+        }
     }
 }
 

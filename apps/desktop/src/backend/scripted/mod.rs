@@ -111,6 +111,7 @@ pub enum Asked {
     OfferDue,
     OfferShown,
     OfferDismissed,
+    PrepareShutdown,
 }
 
 type Held = Box<dyn FnOnce() + Send>;
