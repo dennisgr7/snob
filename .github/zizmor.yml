@@ -14,3 +14,5 @@ rules:
       # to install: it is what fetches and verifies the pnpm the lockfile
       # names, so it cannot come from the lockfile.
       - web.yml:45
+      # The same line, for the job that reads the website's advisories.
+      - supply-chain.yml:91
