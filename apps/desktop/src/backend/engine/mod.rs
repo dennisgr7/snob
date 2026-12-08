@@ -85,9 +85,11 @@ pub struct EngineBackend {
     /// Where the app is started with the system from: none where the
     /// system has no place for it, and a test build's never written.
     autostart: Option<crate::system::autostart::Autostart>,
-    /// Ensures engine teardown and telemetry flush run at most once across
-    /// `Event::ShuttingDown` and `on_app_quit`.
+    /// Ensures engine teardown and telemetry finish run at most once.
     shutdown: Arc<tokio::sync::OnceCell<()>>,
+    /// One save before a shutdown at a time: one asked again waits for the
+    /// one before.
+    saving: Arc<tokio::sync::Mutex<()>>,
     /// How many browsers are listed, whichever machine a test's pictures
     /// are taken on.
     #[cfg(feature = "testing")]
@@ -131,6 +133,7 @@ impl EngineBackend {
                 crate::system::autostart::Autostart::of_this_program()
             },
             shutdown: Arc::new(tokio::sync::OnceCell::new()),
+            saving: Arc::default(),
             #[cfg(feature = "testing")]
             listed: None,
             #[cfg(feature = "testing")]

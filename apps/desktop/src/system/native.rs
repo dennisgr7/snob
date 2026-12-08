@@ -80,19 +80,42 @@ pub struct Native {
 /// What says an event to whoever listens now, from any thread: the system's
 /// own callbacks, and a second start of the app handing over. **One listener
 /// at a time**: a window opened again takes over from the one that closed.
+/// The end of a session is also said to the app itself, window or not.
 #[derive(Clone)]
-pub struct Says(Arc<Mutex<mpsc::UnboundedSender<Event>>>);
+pub struct Says {
+    window: Arc<Mutex<mpsc::UnboundedSender<Event>>>,
+    app: Arc<Mutex<Option<mpsc::UnboundedSender<()>>>>,
+}
 
 impl Says {
+    fn new(window: mpsc::UnboundedSender<Event>) -> Self {
+        Self {
+            window: Arc::new(Mutex::new(window)),
+            app: Arc::default(),
+        }
+    }
+
     pub fn say(&self, event: Event) {
+        if event == Event::ShuttingDown
+            && let Some(app) = &*lock(&self.app)
+        {
+            let _ = app.send(());
+        }
         // Nobody listening is a window closed, or the app on its way out.
-        let _ = lock(&self.0).send(event);
+        let _ = lock(&self.window).send(event);
     }
 
     /// A listener of its own, in place of whoever listened before.
     fn listen(&self) -> mpsc::UnboundedReceiver<Event> {
         let (said, heard) = mpsc::unbounded_channel();
-        *lock(&self.0) = said;
+        *lock(&self.window) = said;
+        heard
+    }
+
+    /// The app's own listener to the end of a session.
+    fn listen_for_the_end(&self) -> mpsc::UnboundedReceiver<()> {
+        let (said, heard) = mpsc::unbounded_channel();
+        *lock(&self.app) = Some(said);
         heard
     }
 }
@@ -108,7 +131,7 @@ impl Native {
             ..Settings::default()
         }));
         let (said, heard) = mpsc::unbounded_channel();
-        let says = Says(Arc::new(Mutex::new(said)));
+        let says = Says::new(said);
         let woke = Arc::new(tokio::sync::Notify::new());
         #[cfg(windows)]
         let windows = {
@@ -247,9 +270,13 @@ impl System for Native {
 
     fn online(&self) -> Option<bool> {
         #[cfg(windows)]
-        return self.windows.online();
+        {
+            self.windows.online()
+        }
         #[cfg(target_os = "macos")]
-        return self.macos.online();
+        {
+            self.macos.online()
+        }
         #[cfg(any(
             target_os = "linux",
             target_os = "dragonfly",
@@ -257,7 +284,9 @@ impl System for Native {
             target_os = "netbsd",
             target_os = "openbsd"
         ))]
-        return self.linux.online();
+        {
+            self.linux.online()
+        }
         #[cfg(not(any(
             windows,
             target_os = "macos",
@@ -267,7 +296,9 @@ impl System for Native {
             target_os = "netbsd",
             target_os = "openbsd"
         )))]
-        None
+        {
+            None
+        }
     }
 
     fn notify(&self, notification: Notification, cx: &mut App) {
@@ -293,9 +324,13 @@ impl System for Native {
 
     fn hold_shutdown(&self, why: &str) -> Box<dyn Send> {
         #[cfg(windows)]
-        return self.windows.hold_shutdown(why);
+        {
+            self.windows.hold_shutdown(why)
+        }
         #[cfg(target_os = "macos")]
-        return self.macos.hold_shutdown(why);
+        {
+            self.macos.hold_shutdown(why)
+        }
         #[cfg(any(
             target_os = "linux",
             target_os = "dragonfly",
@@ -303,7 +338,9 @@ impl System for Native {
             target_os = "netbsd",
             target_os = "openbsd"
         ))]
-        return self.linux.hold_shutdown(why);
+        {
+            self.linux.hold_shutdown(why)
+        }
         #[cfg(not(any(
             windows,
             target_os = "macos",
@@ -339,6 +376,10 @@ impl System for Native {
             .borrow_mut()
             .take()
             .unwrap_or_else(|| self.says.listen())
+    }
+
+    fn sessions_ending(&self) -> mpsc::UnboundedReceiver<()> {
+        self.says.listen_for_the_end()
     }
 
     fn copy_image(&self, bytes: Vec<u8>, cx: &mut App) {
@@ -404,7 +445,7 @@ mod tests {
     #[test]
     fn what_is_said_goes_to_whoever_listens_now() {
         let (said, mut first) = mpsc::unbounded_channel();
-        let says = Says(Arc::new(Mutex::new(said)));
+        let says = Says::new(said);
         says.say(Event::Sleeping);
         assert_eq!(first.try_recv().ok(), Some(Event::Sleeping));
 
@@ -412,6 +453,19 @@ mod tests {
         says.say(Event::Activate);
         assert_eq!(second.try_recv().ok(), Some(Event::Activate));
         assert!(first.try_recv().is_err(), "the one before hears no more");
+    }
+
+    #[test]
+    fn the_end_of_a_session_is_also_said_to_the_app_with_no_window_listening() {
+        let (said, window) = mpsc::unbounded_channel();
+        let says = Says::new(said);
+        let mut app = says.listen_for_the_end();
+        drop(window);
+
+        says.say(Event::Sleeping);
+        says.say(Event::ShuttingDown);
+        assert_eq!(app.try_recv().ok(), Some(()));
+        assert!(app.try_recv().is_err(), "said once, and nothing else");
     }
 
     #[test]

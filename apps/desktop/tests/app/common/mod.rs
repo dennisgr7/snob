@@ -42,6 +42,11 @@ pub fn open_with(cx: &mut TestAppContext, backend: Scripted, settings: Settings)
 pub fn open_on(cx: &mut TestAppContext, backend: Scripted, system: Simulated) -> App {
     let (window, shell) = cx.update(|cx| {
         ui::window::init(&system, Default::default(), true, cx);
+        snob_desktop::background::follow_sessions_ending(
+            Rc::new(system.clone()),
+            Arc::new(backend.clone()),
+            cx,
+        );
         ui::window::open(Arc::new(backend.clone()), Rc::new(system.clone()), None, cx)
             .expect("the window opens")
     });

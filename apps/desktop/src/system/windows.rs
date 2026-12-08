@@ -11,7 +11,7 @@
 //! what Windows says it is**: nothing is sent to find out.
 
 use std::sync::atomic::{AtomicU8, Ordering};
-use std::sync::{Arc, Condvar, Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, SystemTime};
 
 use snob_engine::platform::system::sync::lock;
@@ -46,12 +46,9 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     WM_WTSSESSION_CHANGE, WNDCLASSW, WS_OVERLAPPED, WTS_SESSION_LOCK, WTS_SESSION_UNLOCK,
 };
 
+use super::holds::Holds;
 use super::parse::{NOT_SAID, OFFLINE, ONLINE, online_from};
 use super::{Event, Settings};
-
-/// How long the end of a session waits for what holds it: inside the five
-/// seconds or so Windows waits for an answer.
-const PATIENCE: Duration = Duration::from_millis(4_500);
 
 const CLASS: &str = "snob-desktop-system";
 
@@ -202,9 +199,8 @@ struct Shared {
     network: AtomicU8,
     /// When the machine last suspended, by the wall clock.
     slept_at: Mutex<Option<SystemTime>>,
-    /// How many things ask the end of the session to wait.
-    holds: Mutex<usize>,
-    released: Condvar,
+    /// What asks the end of the session to wait.
+    holds: Holds,
 }
 
 impl Shared {
@@ -255,8 +251,7 @@ impl Windows {
             said: Box::new(said),
             network: AtomicU8::new(NOT_SAID),
             slept_at: Mutex::new(None),
-            holds: Mutex::new(0),
-            released: Condvar::new(),
+            holds: Holds::default(),
         });
 
         let mut hint = NL_NETWORK_CONNECTIVITY_HINT::default();
@@ -293,10 +288,10 @@ impl Windows {
     }
 
     /// Asks the end of a session to wait until the guard is dropped, for
-    /// `PATIENCE` at most; `why` is what Windows shows if it is kept
+    /// `holds::PATIENCE` at most; `why` is what Windows shows if it is kept
     /// waiting longer than it likes.
     pub(super) fn hold_shutdown(&self, why: &str) -> Box<dyn Send> {
-        *lock(&self.shared.holds) += 1;
+        self.shared.holds.take();
         if let Some(window) = self.window {
             let reason = Box::into_raw(Box::new(wide(why)));
             // SAFETY: a window of this process; the reason is handed over to
@@ -321,11 +316,7 @@ struct Hold {
 
 impl Drop for Hold {
     fn drop(&mut self) {
-        {
-            let mut holds = lock(&self.shared.holds);
-            *holds = holds.saturating_sub(1);
-        }
-        self.shared.released.notify_all();
+        self.shared.holds.release();
         if let Some(window) = self.window {
             // SAFETY: a window of this process, sent a message with no
             // pointer in it.
@@ -497,7 +488,7 @@ unsafe extern "system" fn answer(
             0
         }
         (RELEASE, Some(shared)) => {
-            if *lock(&shared.holds) == 0 {
+            if shared.holds.none() {
                 // SAFETY: this thread's own window.
                 unsafe { ShutdownBlockReasonDestroy(window) };
             }
@@ -508,11 +499,10 @@ unsafe extern "system" fn answer(
         (WM_QUERYENDSESSION, _) => 1,
         (WM_ENDSESSION, Some(shared)) => {
             if wparam != 0 {
+                // The app takes its hold on the window's thread once it
+                // hears this: what it saves is waited for from then on.
                 shared.say(Event::ShuttingDown);
-                let holds = lock(&shared.holds);
-                let _ = shared
-                    .released
-                    .wait_timeout_while(holds, PATIENCE, |holds| *holds > 0);
+                shared.holds.wait();
             }
             0
         }
@@ -533,6 +523,7 @@ mod tests {
     use tokio::sync::mpsc;
 
     use super::*;
+    use crate::system::holds::{ACQUIRE_GRACE, PATIENCE};
 
     /// A listener of the test's own, and what it says.
     fn listening() -> (Windows, mpsc::UnboundedReceiver<Event>) {
@@ -637,7 +628,6 @@ mod tests {
             "the session may end"
         );
 
-        let hold = windows.hold_shutdown("Saving");
         let ending = std::thread::spawn(move || {
             let started = std::time::Instant::now();
             send(window, WM_ENDSESSION, 1);
@@ -650,16 +640,18 @@ mod tests {
             }
         };
         assert_eq!(said, Event::ShuttingDown);
-        std::thread::sleep(Duration::from_millis(100));
+        // Taken only once the end was heard, as the app's window does.
+        let hold = windows.hold_shutdown("Saving");
+        std::thread::sleep(ACQUIRE_GRACE + Duration::from_millis(100));
         assert!(!ending.is_finished(), "held while something is being saved");
         drop(hold);
         let held = ending.join().unwrap();
         assert!(held < PATIENCE, "only until it was saved: {held:?}");
 
-        // With nothing held, the end is not kept waiting at all.
+        // With nothing held, the end waits out the grace and no more.
         let started = std::time::Instant::now();
         send(window, WM_ENDSESSION, 1);
-        assert!(started.elapsed() < Duration::from_secs(1));
+        assert!(started.elapsed() < Duration::from_secs(2));
     }
 
     #[test]

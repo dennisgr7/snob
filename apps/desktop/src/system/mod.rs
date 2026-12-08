@@ -23,6 +23,15 @@ pub mod autostart;
 #[cfg(all(feature = "testing", windows))]
 pub mod hidden;
 #[cfg(any(
+    windows,
+    target_os = "linux",
+    target_os = "dragonfly",
+    target_os = "freebsd",
+    target_os = "netbsd",
+    target_os = "openbsd"
+))]
+mod holds;
+#[cfg(any(
     target_os = "linux",
     target_os = "dragonfly",
     target_os = "freebsd",
@@ -190,6 +199,11 @@ pub trait System {
     /// Everything the system says from now on, to one listener: asked again,
     /// by a window opened again, the new one takes over.
     fn events(&self) -> mpsc::UnboundedReceiver<Event>;
+
+    /// Each end of a session the system says from now on
+    /// ([`Event::ShuttingDown`]), to the app itself rather than a window:
+    /// heard with no window open. Asked again, the new listener takes over.
+    fn sessions_ending(&self) -> mpsc::UnboundedReceiver<()>;
 
     /// Puts a picture on the clipboard: `bytes` of a PNG, a JPEG or a WebP.
     fn copy_image(&self, bytes: Vec<u8>, cx: &mut App);

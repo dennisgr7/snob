@@ -11,7 +11,7 @@ use std::sync::Arc;
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyWindowHandle, App, Bounds, Entity, Result, TitlebarOptions, Window, WindowBounds,
+    AnyWindowHandle, App, Bounds, Entity, Global, Result, TitlebarOptions, Window, WindowBounds,
     WindowDecorations, WindowOptions, point, px, size,
 };
 
@@ -134,6 +134,17 @@ pub fn placement(window: &Window) -> Placement {
     }
 }
 
+/// The window [`open`] opened last.
+struct Opened(AnyWindowHandle);
+
+impl Global for Opened {}
+
+/// Where the window is now, when one is open: asked with no view to ask.
+pub fn placement_now(cx: &mut App) -> Option<Placement> {
+    let opened = cx.try_global::<Opened>()?.0;
+    opened.update(cx, |_, window, _| placement(window)).ok()
+}
+
 /// Opens the window on the app.
 pub fn open(
     backend: Arc<dyn Backend>,
@@ -172,5 +183,6 @@ pub fn open(
     })?;
     // Its first frame is drawn by now: showing it is what activating does.
     handle.update(cx, |_, window, cx| shows.put(window, at, cx))?;
+    cx.set_global(Opened(handle));
     Ok((handle, shell))
 }

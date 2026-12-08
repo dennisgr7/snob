@@ -239,6 +239,23 @@ impl StorageBackend for EngineBackend {
         }));
     }
 
+    fn save_before_shutdown(&self, placement: Option<Placement>) -> Answer<()> {
+        let (paths, secrets) = (self.paths.clone(), self.secrets.clone());
+        let (runtime, saving) = (Arc::clone(&self.runtime), Arc::clone(&self.saving));
+        self.runtime.run(move || async move {
+            let _one_at_a_time = saving.lock().await;
+            if let Some(placement) = placement {
+                Prefs::change(&paths, |prefs| prefs.window = Some(placement));
+            }
+            snob_engine::browser::owner::write_back(&secrets, &paths).await;
+            let written = runtime.handle().spawn_blocking(|| {
+                snob_engine::telemetry::flush(snob_engine::telemetry::FINISH_WAIT);
+            });
+            let _ = written.await;
+            tracing::info!("saved before the session ends");
+        })
+    }
+
     fn prepare_shutdown(&self) -> Answer<()> {
         let (engine, runtime, shutdown) = (
             self.engine.clone(),

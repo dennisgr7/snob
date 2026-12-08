@@ -533,8 +533,15 @@ pub trait StorageBackend: Send + Sync + 'static {
     /// Marks the crash report [`Loaded::crash`] carried as shown.
     fn crash_shown(&self);
 
-    /// Idempotently closes the engine (writing back rotated cookies) and
-    /// flushes telemetry once across `Event::ShuttingDown` and `on_app_quit`.
+    /// Saves what a session ending must not lose, the app staying as it
+    /// is: where the window is when one is open, what the browsers kept of
+    /// each session, and what is recorded of the app's use. Safe to ask
+    /// again, since an end of a session can be called off and come back.
+    fn save_before_shutdown(&self, placement: Option<Placement>) -> Answer<()>;
+
+    /// Closes the engine (writing back rotated cookies) and records the
+    /// end of the app, once, as the app leaves: nothing runs on the engine
+    /// after it.
     fn prepare_shutdown(&self) -> Answer<()>;
 }
 

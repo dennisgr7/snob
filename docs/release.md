@@ -29,7 +29,7 @@ Platform code compiles only on that OS's CI job. The engine's is under
 | `platform/system/crash/` | `SetUnhandledExceptionFilter`, the image from `GetModuleHandleW` and `K32GetModuleInformation` | `sigaction` on an alternate stack, the faulting instruction from `ucontext_t` (x86-64 and ARM64), the image from `dl_iterate_phdr` (Linux) or `dladdr` and the Mach-O header (macOS) |
 | `browser/headless/`, `browser/cdp/` | | `kill(pid, 0)`, `gethostname`, refusing root |
 | `accounts/relay/`, `snob-mcp`'s `http/socket.rs` | | `peer_cred` against `geteuid` |
-| `platform/system/power/` | power requests, EcoQoS | logind inhibitor, `SCHED_BATCH` (Linux); `caffeinate` (macOS) |
+| `platform/system/power/` | power requests, EcoQoS | logind inhibitor, `SCHED_BATCH` (Linux); an IOKit power assertion (macOS) |
 | `store/paths.rs`, `store/fs_security.rs` | the data directory's DACL | scratch root opened with `O_NOFOLLOW`, `0700` |
 | `store/disk.rs` | `GetDiskFreeSpaceExW` | `statvfs` |
 | `snob_ig::awake` | `QueryUnbiasedInterruptTime` | |

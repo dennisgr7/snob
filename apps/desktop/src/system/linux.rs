@@ -8,12 +8,14 @@
 //!
 //! **Nothing is sent over the network, and nothing blocks the UI thread**:
 //! initial reads and live signal listeners run on two dedicated background
-//! threads using `zbus::blocking`.
+//! threads using `zbus::blocking`. Each thread listens on one connection and
+//! asks on another: a connection's queue is bounded and its reader waits
+//! while one is full, so a reply asked for on the connection being listened
+//! to could wait forever behind signals not read yet.
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
-use std::sync::{Arc, Condvar, Mutex};
-use std::time::{Duration, Instant};
+use std::sync::{Arc, Mutex};
 
 use snob_engine::platform::system::sync::lock;
 use zbus::MatchRule;
@@ -21,19 +23,12 @@ use zbus::blocking::fdo::DBusProxy;
 use zbus::blocking::{Connection, MessageIterator};
 use zbus::zvariant::{OwnedFd, OwnedValue, Value};
 
+use super::holds::Holds;
 use super::parse::{
     NOT_SAID, OFFLINE, nm_state, online_from, portal_connectivity, portal_text_scale,
     power_profile_saving_battery,
 };
 use super::{Event, Settings};
-
-/// Maximum time a `"delay"` shutdown inhibitor is held while flushing:
-/// comfortably inside systemd-logind's default 5 s `InhibitDelayMaxSec`.
-const PATIENCE: Duration = Duration::from_millis(4_500);
-
-/// Grace window for the UI thread to receive `Event::ShuttingDown` and
-/// acquire `hold_shutdown` before logind's delay inhibitor is released.
-const ACQUIRE_GRACE: Duration = Duration::from_millis(150);
 
 const POWER_PROFILES: [(&str, &str); 2] = [
     (
@@ -79,8 +74,7 @@ struct Shared {
     /// Set once `org.freedesktop.portal.NetworkMonitor` answered, so the
     /// `NetworkManager` fallback does not fight it.
     portal_network: AtomicBool,
-    holds: Mutex<usize>,
-    released: Condvar,
+    holds: Holds,
     /// Held `"delay"` shutdown inhibitor FD from systemd-logind.
     inhibitor: Mutex<Option<OwnedFd>>,
 }
@@ -132,8 +126,7 @@ impl Linux {
             said: Box::new(said),
             network: AtomicU8::new(NOT_SAID),
             portal_network: AtomicBool::new(false),
-            holds: Mutex::new(0),
-            released: Condvar::new(),
+            holds: Holds::default(),
             inhibitor: Mutex::new(None),
         });
 
@@ -155,8 +148,7 @@ impl Linux {
     }
 
     pub(super) fn hold_shutdown(&self, _why: &str) -> Box<dyn Send> {
-        *lock(&self.shared.holds) += 1;
-        self.shared.released.notify_all();
+        self.shared.holds.take();
         Box::new(Hold {
             shared: Arc::clone(&self.shared),
         })
@@ -169,11 +161,7 @@ struct Hold {
 
 impl Drop for Hold {
     fn drop(&mut self) {
-        {
-            let mut holds = lock(&self.shared.holds);
-            *holds = holds.saturating_sub(1);
-        }
-        self.shared.released.notify_all();
+        self.shared.holds.release();
     }
 }
 
@@ -267,7 +255,7 @@ fn read_portal_network(bus: &Connection) -> Option<u8> {
 }
 
 fn session_loop(shared: Arc<Shared>) {
-    let Ok(bus) = Connection::session() else {
+    let (Ok(bus), Ok(listened)) = (Connection::session(), Connection::session()) else {
         tracing::debug!("no session D-Bus for portal settings or network monitor");
         return;
     };
@@ -300,7 +288,7 @@ fn session_loop(shared: Arc<Shared>) {
         shared.network.store(net, Ordering::Relaxed);
     }
 
-    if let Ok(dbus) = DBusProxy::new(&bus) {
+    if let Ok(dbus) = DBusProxy::new(&listened) {
         for (iface, member) in [
             ("org.freedesktop.portal.Settings", "SettingChanged"),
             ("org.freedesktop.portal.NetworkMonitor", "changed"),
@@ -316,8 +304,7 @@ fn session_loop(shared: Arc<Shared>) {
         }
     }
 
-    let messages = MessageIterator::from(bus.clone());
-    for message in messages.flatten() {
+    for message in MessageIterator::from(listened).flatten() {
         let header = message.header();
         let iface = header.interface().map(|i| i.as_str());
         let member = header.member().map(|m| m.as_str());
@@ -398,7 +385,7 @@ fn acquire_shutdown_inhibitor(bus: &Connection) -> Option<OwnedFd> {
 }
 
 fn system_loop(shared: Arc<Shared>) {
-    let Ok(bus) = Connection::system() else {
+    let (Ok(bus), Ok(listened)) = (Connection::system(), Connection::system()) else {
         tracing::debug!("no system D-Bus for logind, power profiles, or NetworkManager");
         return;
     };
@@ -415,7 +402,7 @@ fn system_loop(shared: Arc<Shared>) {
 
     *lock(&shared.inhibitor) = acquire_shutdown_inhibitor(&bus);
 
-    if let Ok(dbus) = DBusProxy::new(&bus) {
+    if let Ok(dbus) = DBusProxy::new(&listened) {
         let rules = [
             (
                 "org.freedesktop.login1.Manager",
@@ -451,54 +438,27 @@ fn system_loop(shared: Arc<Shared>) {
         }
     }
 
-    let messages = MessageIterator::from(bus.clone());
-    for message in messages.flatten() {
+    for message in MessageIterator::from(listened).flatten() {
         let header = message.header();
         let iface = header.interface().map(|i| i.as_str());
         let member = header.member().map(|m| m.as_str());
         match (iface, member) {
             (Some("org.freedesktop.login1.Manager"), Some("PrepareForShutdown")) => {
-                if let Ok(going_down) = message.body().deserialize::<bool>() {
-                    if going_down {
+                match message.body().deserialize::<bool>() {
+                    Ok(true) => {
                         shared.say(Event::ShuttingDown);
-                        // Give the UI thread a brief grace window to acquire
-                        // `hold_shutdown`, then hold logind's delay inhibitor
-                        // until all holds release or `PATIENCE` expires.
-                        let deadline = Instant::now() + PATIENCE;
-                        let grace_until = Instant::now() + ACQUIRE_GRACE;
-                        let mut holds = lock(&shared.holds);
-                        while *holds == 0 {
-                            let left = grace_until.saturating_duration_since(Instant::now());
-                            if left.is_zero() {
-                                break;
-                            }
-                            let (guard, _) = shared
-                                .released
-                                .wait_timeout(holds, left.min(Duration::from_millis(20)))
-                                .unwrap_or_else(std::sync::PoisonError::into_inner);
-                            holds = guard;
-                        }
-                        while *holds > 0 {
-                            let left = deadline.saturating_duration_since(Instant::now());
-                            if left.is_zero() {
-                                break;
-                            }
-                            let (guard, _) = shared
-                                .released
-                                .wait_timeout(holds, left)
-                                .unwrap_or_else(std::sync::PoisonError::into_inner);
-                            holds = guard;
-                        }
-                        drop(holds);
-                        // Releasing the inhibitor FD lets logind proceed.
+                        shared.holds.wait();
+                        // Letting the inhibitor go lets logind go on.
                         *lock(&shared.inhibitor) = None;
-                    } else {
-                        // Shutdown was canceled: re-arm the delay inhibitor.
-                        let mut guard = lock(&shared.inhibitor);
-                        if guard.is_none() {
-                            *guard = acquire_shutdown_inhibitor(&bus);
+                    }
+                    // The shutdown was called off: the next one waits too.
+                    Ok(false) => {
+                        let mut inhibitor = lock(&shared.inhibitor);
+                        if inhibitor.is_none() {
+                            *inhibitor = acquire_shutdown_inhibitor(&bus);
                         }
                     }
+                    Err(_) => {}
                 }
             }
             (Some("org.freedesktop.DBus.Properties"), Some("PropertiesChanged")) => {

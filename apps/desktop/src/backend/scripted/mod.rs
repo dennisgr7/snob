@@ -111,6 +111,11 @@ pub enum Asked {
     OfferDue,
     OfferShown,
     OfferDismissed,
+    /// Saved before a session ends, with where the window was when one was
+    /// open.
+    SaveBeforeShutdown {
+        window: bool,
+    },
     PrepareShutdown,
 }
 

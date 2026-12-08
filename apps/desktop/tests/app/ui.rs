@@ -969,7 +969,7 @@ async fn a_system_without_the_material_keeps_the_window_opaque(cx: &mut TestAppC
 }
 
 #[gpui_kit::test]
-async fn shutting_down_acquires_a_shutdown_hold_flushes_and_releases_it(cx: &mut TestAppContext) {
+async fn shutting_down_acquires_a_shutdown_hold_saves_and_releases_it(cx: &mut TestAppContext) {
     use snob_desktop::backend::scripted::Asked;
 
     let app = open(cx, Scripted::with(vec![account(42, "me", true)]));
@@ -984,13 +984,60 @@ async fn shutting_down_acquires_a_shutdown_hold_flushes_and_releases_it(cx: &mut
     assert_eq!(reasons, vec!["Saving snob state".to_string()]);
     assert_eq!(active, 1);
     let asked = app.backend.asked();
-    assert!(asked.contains(&Asked::RememberWindow));
-    assert!(asked.contains(&Asked::PrepareShutdown));
+    assert!(asked.contains(&Asked::SaveBeforeShutdown { window: true }));
+    assert!(
+        app.backend.window().is_some(),
+        "where the window is was kept"
+    );
 
     app.backend.release();
     let system = app.system.clone();
     app.until(cx, move |_, _| system.holds().1 == 0).await;
     assert_eq!(app.system.holds().1, 0);
+
+    // Called off and back: saved again, and the engine never closed.
+    app.system.say(Event::ShuttingDown);
+    let backend = app.backend.clone();
+    app.until(cx, move |_, _| {
+        backend
+            .asked()
+            .iter()
+            .filter(|asked| matches!(asked, Asked::SaveBeforeShutdown { .. }))
+            .count()
+            == 2
+    })
+    .await;
+    let system = app.system.clone();
+    app.until(cx, move |_, _| system.holds().1 == 0).await;
+    assert!(!app.backend.asked().contains(&Asked::PrepareShutdown));
+    let shell = app.shell.clone();
+    let home = app.in_window(cx, move |_, cx| *shell.read(cx).shown() == Screen::Home);
+    assert!(home, "the app goes on as it was");
+}
+
+#[gpui_kit::test]
+async fn shutting_down_with_the_window_closed_still_holds_and_saves(cx: &mut TestAppContext) {
+    use snob_desktop::backend::scripted::Asked;
+
+    let app = open(cx, Scripted::with(vec![account(42, "me", true)]));
+    app.until_screen(cx, |screen| *screen == Screen::Home).await;
+    app.in_window(cx, |window, _| window.remove_window());
+    cx.run_until_parked();
+
+    app.system.say(Event::ShuttingDown);
+    cx.run_until_parked();
+
+    assert_eq!(
+        app.system.holds(),
+        (vec!["Saving snob state".to_string()], 0),
+        "held, and let go once saved"
+    );
+    assert!(
+        app.backend
+            .asked()
+            .contains(&Asked::SaveBeforeShutdown { window: false })
+    );
+    assert!(!app.backend.asked().contains(&Asked::PrepareShutdown));
 }
 
 #[gpui_kit::test]

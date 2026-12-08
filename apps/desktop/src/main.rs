@@ -416,6 +416,7 @@ fn main() -> anyhow::Result<()> {
         let backend = Arc::new(backend);
         let ticking = Arc::clone(&backend);
         let leaving_backend = Arc::clone(&backend);
+        background::follow_sessions_ending(Rc::clone(&system), backend.clone(), cx);
         let real_system = native.is_some();
         let tray_host = native.clone();
         let woke = native.as_ref().map(|native| native.woke());
@@ -576,7 +577,6 @@ fn main() -> anyhow::Result<()> {
         // The browsers kept each session current while the app ran: the stored
         // copy learns what they kept before the process goes
         // (`headless::write_back`), and what still runs on the engine stops.
-        // Shares the same once-only teardown as `Event::ShuttingDown`.
         cx.on_app_quit(move |_| {
             let shutting_down = leaving_backend.prepare_shutdown();
             async move {

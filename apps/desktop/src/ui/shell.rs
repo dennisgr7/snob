@@ -2409,21 +2409,10 @@ impl Shell {
                     page.update(cx, |page, cx| page.refresh_from_files(window, cx));
                 }
             }
+            // What must not be lost is saved by the app, window or not
+            // (`background::follow_sessions_ending`).
             system::Event::ShuttingDown => {
-                tracing::info!("the session is ending");
-                let hold = self.system.hold_shutdown("Saving snob state");
                 self.pause_reels(crate::state::reels::PauseCause::ShuttingDown, cx);
-                self.backend
-                    .remember_window(super::window::placement(window));
-                let closing = self.backend.prepare_shutdown();
-                cx.spawn_in(window, async move |_, cx| {
-                    // Release the shutdown hold as soon as teardown finishes,
-                    // bounded well inside the OS patience window (4.5-5 s).
-                    let deadline = cx.background_executor().timer(Duration::from_millis(3_500));
-                    futures_race_or_finish(closing, deadline).await;
-                    drop(hold);
-                })
-                .detach();
             }
             system::Event::Online(online) => {
                 tracing::info!(online, "the network changed");
@@ -2480,25 +2469,6 @@ impl Shell {
         }
         cx.notify();
     }
-}
-
-/// Awaits `closing` until it finishes or `deadline` fires, using `std::future::poll_fn`
-/// so no extra async utility crate is needed.
-async fn futures_race_or_finish<A, B>(closing: A, deadline: B)
-where
-    A: std::future::Future,
-    B: std::future::Future,
-{
-    let mut closing = std::pin::pin!(closing);
-    let mut deadline = std::pin::pin!(deadline);
-    std::future::poll_fn(|cx| {
-        if closing.as_mut().poll(cx).is_ready() || deadline.as_mut().poll(cx).is_ready() {
-            std::task::Poll::Ready(())
-        } else {
-            std::task::Poll::Pending
-        }
-    })
-    .await;
 }
 
 /// Records the window opened, the displays it is shown on and the GPU it

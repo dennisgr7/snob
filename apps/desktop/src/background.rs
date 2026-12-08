@@ -1,13 +1,18 @@
-//! The app with its window closed: what closing it does, and the timer
-//! that runs the automations' schedules, which lives as long as the app
-//! and not as long as a window.
+//! The app with its window closed: what closing it does, the timer that
+//! runs the automations' schedules, and what an end of the session saves,
+//! all of which live as long as the app and not as long as a window.
 //!
 //! **Closing the window leaves the app running next to the clock** while
 //! its icon is there to be found (`system::tray`) and the person did not
 //! turn that off; otherwise closing is leaving, as before, but on macOS,
 //! where an app stays in the Dock.
 
+use std::rc::Rc;
+use std::sync::Arc;
 use std::time::{Duration, SystemTime};
+
+use crate::backend::Backend;
+use crate::system::System;
 
 /// How often what is due is run: as often as the system timers `snob watch
 /// unit` writes ask.
@@ -71,6 +76,52 @@ pub fn when_closed(seen: bool, keeps: bool, macos: bool) -> Closed {
         (false, true) => Closed::InDock,
         (false, false) => Closed::Quit,
     }
+}
+
+/// How long the end of a session is held for what it saves at most: inside
+/// what each system waits for an app (`system::holds::PATIENCE`, 4.5 s).
+pub const SAVED_WITHIN: Duration = Duration::from_millis(3_500);
+
+/// Follows each end of the session the system says, window open or not:
+/// holds it while where the window is, what the browsers kept of each
+/// session and what is recorded are saved, `SAVED_WITHIN` at most, and lets
+/// it go. **Nothing is closed**: an end of a session can be called off (a
+/// sign-out canceled, a shutdown an app refused), and the app goes on as
+/// it was; it closes the engine only when it quits.
+pub fn follow_sessions_ending(
+    system: Rc<dyn System>,
+    backend: Arc<dyn Backend>,
+    cx: &mut gpui_kit::App,
+) {
+    let mut heard = system.sessions_ending();
+    cx.spawn(async move |cx| {
+        while heard.recv().await.is_some() {
+            let (hold, saving) = cx.update(|cx| {
+                tracing::info!("the session is ending");
+                let hold = system.hold_shutdown("Saving snob state");
+                let placement = crate::ui::window::placement_now(cx);
+                (hold, backend.save_before_shutdown(placement))
+            });
+            let deadline = cx.background_executor().timer(SAVED_WITHIN);
+            first_of(saving, deadline).await;
+            drop(hold);
+        }
+    })
+    .detach();
+}
+
+/// Waits for whichever of `one` and `other` finishes first.
+async fn first_of(one: impl Future, other: impl Future) {
+    let mut one = std::pin::pin!(one);
+    let mut other = std::pin::pin!(other);
+    std::future::poll_fn(|cx| {
+        if one.as_mut().poll(cx).is_ready() || other.as_mut().poll(cx).is_ready() {
+            std::task::Poll::Ready(())
+        } else {
+            std::task::Poll::Pending
+        }
+    })
+    .await;
 }
 
 #[cfg(test)]
