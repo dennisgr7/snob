@@ -475,7 +475,7 @@ fn system_loop(shared: Arc<Shared>) {
                             let (guard, _) = shared
                                 .released
                                 .wait_timeout(holds, left.min(Duration::from_millis(20)))
-                                .unwrap_or_else(|e| (e.into_inner().0, e.into_inner().1));
+                                .unwrap_or_else(std::sync::PoisonError::into_inner);
                             holds = guard;
                         }
                         while *holds > 0 {
@@ -486,7 +486,7 @@ fn system_loop(shared: Arc<Shared>) {
                             let (guard, _) = shared
                                 .released
                                 .wait_timeout(holds, left)
-                                .unwrap_or_else(|e| (e.into_inner().0, e.into_inner().1));
+                                .unwrap_or_else(std::sync::PoisonError::into_inner);
                             holds = guard;
                         }
                         drop(holds);

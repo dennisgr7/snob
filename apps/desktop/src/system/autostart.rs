@@ -258,7 +258,7 @@ fn is_enabled(text: &str, file: &Path) -> bool {
     #[cfg(target_os = "macos")]
     {
         let _ = text;
-        return !macos_disabled_in_launchd(file);
+        !macos_disabled_in_launchd(file)
     }
     #[cfg(not(target_os = "macos"))]
     {
