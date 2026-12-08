@@ -334,7 +334,11 @@ impl Reads {
 pub async fn read(app: &Acting, typed: &str, reads: Reads, known: Option<Pk>) -> Result<Profile> {
     let name = target::clean(typed);
     let info = match app.profile_named(name, known).await {
-        Err(missing @ IgError::NotFound { what: Some(_) }) => {
+        // A name that is no username was refused before anything was sent,
+        // and no look can say more of it.
+        Err(missing @ IgError::NotFound { what: Some(_) })
+            if snob_ig::allowlist::profile_name(name) =>
+        {
             return Err(not_shown(app, name, missing).await);
         }
         read => read?,
@@ -375,7 +379,14 @@ async fn not_shown(app: &Acting, name: &str, missing: IgError) -> anyhow::Error 
         )
         .with_reason("no_such_account")
         .into(),
-        Err(IgError::Canceled) => IgError::Canceled.into(),
+        // Not Instagram's answer about the name: said as it is, never as a
+        // name nobody owns.
+        Err(
+            e @ (IgError::Canceled
+            | IgError::InCooldown { .. }
+            | IgError::Budget(_)
+            | IgError::WaitTooLong { .. }),
+        ) => e.into(),
         Err(IgError::BrowserOnly { .. }) => missing.into(),
         told => {
             if let Err(e) = &told {

@@ -71,6 +71,9 @@ pub(super) struct Live {
     /// Whether Instagram refused a signed-out page: then none is loaded
     /// again while this browser runs (`signed_out`).
     pub(super) signed_out_held: bool,
+    /// A signed-out look's context not closed yet: a look canceled midway
+    /// leaves it, and the next look closes it first (`signed_out`).
+    pub(super) signed_out_context: Option<String>,
 }
 
 /// The Reels section's tab: a second target of the account's browser, with

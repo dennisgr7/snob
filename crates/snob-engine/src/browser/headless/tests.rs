@@ -3323,11 +3323,15 @@ async fn a_signed_out_look_loads_the_document_alone() {
 
     let server = site(None).await;
     let script = r#"<script>fetch("/ran/"); new Image().src = "/ran.png";</script>"#;
+    let route = r#"<script type="application/json">{"canonicalRouteName":"comet.igweb.PolarisLoggedOutDesktopWWWProfileRoute"}</script>"#;
     Mock::given(method("GET"))
         .and(path("/someone/"))
         .respond_with(
             ResponseTemplate::new(200)
-                .set_body_raw(profile_document(Some(9001), None) + script, "text/html")
+                .set_body_raw(
+                    format!("{route}{}{script}", profile_document(Some(9001), None)),
+                    "text/html",
+                )
                 .insert_header("Set-Cookie", "handed=1; Path=/"),
         )
         .mount(&server)

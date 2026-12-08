@@ -4,12 +4,18 @@
 use crate::client::page::PageResponse;
 use crate::model::web::{RouteAnswer, document_is_the_error_page, document_pk};
 
-/// The account a document served for `path`, `/<name>/`, names: its pk when
-/// its route props carry one, none when it is a 404 or Instagram's error
-/// page, and nothing anybody can read from a redirect (a login wall, a
-/// challenge), a refusal or any other page. Signed out, the web served a
-/// public profile's document with its pk in its route props (capture of
-/// 2026-12-07).
+/// The route a profile's document is served on to nobody signed in
+/// (capture of 2026-12-07).
+pub const SIGNED_OUT_PROFILE_ROUTE: &str = "PolarisLoggedOutDesktopWWWProfileRoute";
+
+/// The account a document served for `path`, `/<name>/`, names: none when
+/// it is a 404 or Instagram's error page, its pk when it is the signed-out
+/// profile route and its route props carry one, and nothing anybody can read
+/// from a redirect (a login wall, a challenge), a refusal or any other page.
+/// Signed out, the web served a public profile's document on
+/// [`SIGNED_OUT_PROFILE_ROUTE`] with its pk in its route props (capture of
+/// 2026-12-07). A pk on any other page is not read as a profile: telling the
+/// user an account blocks them on a guess is worse than not telling.
 pub fn signed_out_verdict(answer: &PageResponse, path: &str) -> RouteAnswer {
     let landed = url::Url::parse(&answer.url)
         .map_or_else(|_| answer.url.clone(), |url| url.path().to_string());
@@ -18,11 +24,10 @@ pub fn signed_out_verdict(answer: &PageResponse, path: &str) -> RouteAnswer {
     }
     match answer.status {
         404 => RouteAnswer::NoProfile,
-        200..=299 => match document_pk(&answer.body) {
-            Some(pk) => RouteAnswer::Pk(pk),
-            None if document_is_the_error_page(&answer.body) => RouteAnswer::NoProfile,
-            None => RouteAnswer::Error,
-        },
+        200..=299 if document_is_the_error_page(&answer.body) => RouteAnswer::NoProfile,
+        200..=299 if answer.body.contains(SIGNED_OUT_PROFILE_ROUTE) => {
+            document_pk(&answer.body).map_or(RouteAnswer::Error, RouteAnswer::Pk)
+        }
         _ => RouteAnswer::Error,
     }
 }
@@ -44,7 +49,8 @@ mod tests {
         }
     }
 
-    const PROFILE: &str =
+    const PROFILE: &str = r#"<script type="application/json">{"canonicalRouteName":"comet.igweb.PolarisLoggedOutDesktopWWWProfileRoute"}</script><script type="application/json">{"props":{"id":"1000000001"}}</script>"#;
+    const ELSEWHERE: &str =
         r#"<script type="application/json">{"props":{"id":"1000000001"}}</script>"#;
     const ERROR_PAGE: &str = r#"<script type="application/json">{"canonicalRouteName":"comet.igweb.PolarisErrorRoute"}</script>"#;
 
@@ -60,6 +66,9 @@ mod tests {
             RouteAnswer::Pk(Pk::new(1_000_000_001))
         );
         assert_eq!(verdict(200, at, false, ERROR_PAGE), RouteAnswer::NoProfile);
+        assert_eq!(verdict(200, at, false, ELSEWHERE), RouteAnswer::Error);
+        let both = format!("{ERROR_PAGE}{ELSEWHERE}");
+        assert_eq!(verdict(200, at, false, &both), RouteAnswer::NoProfile);
         assert_eq!(verdict(404, at, false, ""), RouteAnswer::NoProfile);
         assert_eq!(verdict(200, at, false, "<html></html>"), RouteAnswer::Error);
         assert_eq!(verdict(429, at, false, PROFILE), RouteAnswer::Error);

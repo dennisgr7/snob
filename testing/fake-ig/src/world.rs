@@ -1048,7 +1048,7 @@ impl State {
             let between = match self.named(name) {
                 _ if name.is_empty() => String::new(),
                 Some(person) => format!(
-                    r#"<script type="application/json">{{"require":[["RouteProps",null,null,[{{"props":{{"id":"{}"}}}}]]]}}</script>"#,
+                    r#"<script type="application/json">{{"require":[["RouteDefinition",null,null,[{{"canonicalRouteName":"comet.igweb.PolarisLoggedOutDesktopWWWProfileRoute"}}]]]}}</script><script type="application/json">{{"require":[["RouteProps",null,null,[{{"props":{{"id":"{}"}}}}]]]}}</script>"#,
                     person.pk
                 ),
                 None => ERROR_PAGE.to_string(),

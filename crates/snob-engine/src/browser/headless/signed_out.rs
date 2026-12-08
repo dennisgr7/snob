@@ -47,6 +47,9 @@ pub(super) async fn signed_out(
         timeout_ms: call.timeout_ms,
     };
     refuse_from(Tab::Account, &request, &Rediscovered::default())?;
+    if let Some(left) = live.signed_out_context.take() {
+        dispose(live, &left).await;
+    }
     let context = live
         .cdp
         .browser_call("Target.createBrowserContext", json!({}))
@@ -56,17 +59,10 @@ pub(super) async fn signed_out(
         .and_then(Value::as_str)
         .map(str::to_string)
         .ok_or_else(|| PageError::Browser("the browser made no context of its own".into()))?;
+    live.signed_out_context = Some(context.clone());
     let read = loaded(live, &context, &url).await;
-    if let Err(e) = live
-        .cdp
-        .browser_call(
-            "Target.disposeBrowserContext",
-            json!({ "browserContextId": context }),
-        )
-        .await
-    {
-        tracing::debug!(error = %e, "the signed-out context would not close");
-    }
+    live.signed_out_context = None;
+    dispose(live, &context).await;
     let mut answer = read?;
     let pk = signed_out_verdict(&answer, &path);
     if pk == RouteAnswer::Error && (answer.status == 429 || answer.redirected) {
@@ -79,6 +75,20 @@ pub(super) async fn signed_out(
     }
     answer.body.clear();
     Ok(Told::Pk { answer, pk })
+}
+
+/// Closes `context` and its tab.
+async fn dispose(live: &Live, context: &str) {
+    if let Err(e) = live
+        .cdp
+        .browser_call(
+            "Target.disposeBrowserContext",
+            json!({ "browserContextId": context }),
+        )
+        .await
+    {
+        tracing::debug!(error = %e, "the signed-out context would not close");
+    }
 }
 
 /// `url`, loaded in a new tab of `context` with the account tab's identity
