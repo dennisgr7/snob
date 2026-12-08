@@ -443,6 +443,12 @@ What Instagram does that snob can only report:
   truncation and freshness cannot be judged (`report::counters_unknowable`).
 - **Private accounts the viewer does not follow**: refused before any walk;
   their grid is not asked for.
+- **A name nobody owns, a deactivated account's and one that blocks the
+  viewer look alike** to a signed-in viewer: the route definitions answer
+  each with a bare `{"error": true}` and the profile document is a 200 served
+  as `PolarisErrorRoute` (capture of 2026-12-07). snob says not found for all
+  three (`model::web::route_answer`, `document_is_the_error_page`); any other
+  error in either stops the read.
 - **A collaboration accepted later** keeps its old `taken_at`: the monitor does
   not report it. **More new posts between two runs than three pages hold** are
   reported as far as three pages go, and said incomplete

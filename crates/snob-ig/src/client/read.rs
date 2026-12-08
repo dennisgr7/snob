@@ -187,10 +187,9 @@ impl IgClient {
         match self.pk_of(name).await {
             Ok(RouteAnswer::Pk(pk)) => Ok(pk),
             Ok(RouteAnswer::NoProfile) | Err(IgError::NotFound { .. }) => Err(missing()),
-            Ok(RouteAnswer::Error) => Err(IgError::Unexpected {
-                status: 0,
-                body: "looking the name up named no account".into(),
-            }),
+            Ok(RouteAnswer::Error) => Err(IgError::Decode(format!(
+                "the answer to looking up {name} said nothing about the name"
+            ))),
             Err(e) => Err(e),
         }
     }

@@ -820,8 +820,9 @@ async fn with_a_page_a_logged_out_document_is_an_expired_session() {
 }
 
 /// A fake Instagram behind a page that builds each ask as the tab does:
-/// the route definitions know `routes`, a name, its pk; `broken` is
-/// answered with an error; the profile query and the hover card know
+/// the route definitions know `routes`, a name, its pk, and answer any
+/// other name with a bare error, as Instagram does; `broken` is answered
+/// with an error of another shape; the profile query and the hover card know
 /// `profiles`, a pk, its name, and describe 42 as the viewer's own.
 fn building_instagram(
     routes: &'static [(&'static str, u64)],
@@ -858,7 +859,7 @@ fn instagram_answer(
                 Some((_, pk)) => format!(
                     r#"{{"error":false,"result":{{"type":"route_definition","exports":{{"hostableView":{{"props":{{"id":"{pk}"}}}}}}}}}}"#
                 ),
-                None => r#"{"error":false,"result":{"type":"route_redirect"}}"#.to_string(),
+                None => r#"{"error":true}"#.to_string(),
             };
             return Ok(page_said(
                 200,
@@ -1397,7 +1398,8 @@ async fn a_name_that_is_nobodys_is_not_found_and_an_error_is_not_that() {
     assert_eq!(budget.reserved(), (1, 0));
 
     let error = client.profile_named("broken", None).await.unwrap_err();
-    assert!(matches!(error, IgError::Unexpected { .. }), "{error:?}");
+    assert!(matches!(error, IgError::Decode(_)), "{error:?}");
+    assert!(!error.to_string().contains("answered"), "{error}");
 
     let asked = page.asks().len();
     let error = client.profile_named("not/a name", None).await.unwrap_err();

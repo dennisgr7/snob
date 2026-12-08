@@ -2133,6 +2133,16 @@ async fn a_name_is_read_from_its_profile_document() {
         ))
         .mount(&server)
         .await;
+    // Instagram's error page, a 200, for a name the viewer may see no
+    // profile at: one that blocks the viewer, or nobody's.
+    Mock::given(method("GET"))
+        .and(path("/hidden/"))
+        .respond_with(html(format!(
+            r#"{}<script type="application/json">{{"canonicalRouteName":"comet.igweb.PolarisErrorRoute"}}</script>"#,
+            shaped(42, "some.viewer", 1_790_000_004, "relay:four", "")
+        )))
+        .mount(&server)
+        .await;
     answer_the_app(&server).await;
     let tmp = tempfile::tempdir().unwrap();
     let headless = Headless::new(never_signed_out(tmp.path()));
@@ -2169,6 +2179,15 @@ async fn a_name_is_read_from_its_profile_document() {
     };
     assert_eq!(answer.status, 404);
     assert_eq!(pk, RouteAnswer::Error);
+    assert!(waited.elapsed() < APP_CALLS_PATIENCE);
+
+    // Instagram's error page names no profile, with no wait either.
+    let waited = std::time::Instant::now();
+    let told = pk_of("hidden").await.unwrap();
+    let Told::Pk { pk, .. } = told else {
+        panic!("a name is answered with a pk: {told:?}");
+    };
+    assert_eq!(pk, RouteAnswer::NoProfile);
     assert!(waited.elapsed() < APP_CALLS_PATIENCE);
 
     // Back on a profile whose app sent its query, snob's copies it.

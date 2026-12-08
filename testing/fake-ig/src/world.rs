@@ -2999,10 +2999,8 @@ impl Respond for Routes {
                     "exports": { "hostableView": { "props": { "id": person.pk.to_string() } } },
                 }})
             } else {
-                json!({ "error": false, "result": {
-                    "type": "route_redirect",
-                    "redirect_result": { "url": "/explore/search/keyword/" },
-                }})
+                // A name nobody owns, as Instagram answered one on 2026-12-07.
+                json!({ "error": true })
             };
             payloads.insert(route.clone(), entry);
         }
