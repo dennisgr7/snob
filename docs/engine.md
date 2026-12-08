@@ -439,6 +439,17 @@ directory that takes a file. A browser login and a paste check the directory aga
 a window opens or the session is sent, so nobody finishes a two-factor login with nowhere
 to keep it.
 
+**A browser login's profile takes the account's place only once nothing runs on it**
+(`browser::owner::make_way`, then `headless::profile::ProfileSwap`): the login claims
+both profiles with a file beside each (`profile::Claim`), so no browser starts on them;
+the owner closes its own, and a command running its browsers itself (`SNOB_NO_OWNER`)
+closes the account's within two seconds and the request it has in flight, as it does for
+a sign-out, or at its next request, whichever comes first, and starts it again on the new
+profile. The claims go once the profile is marked as the login's, so a browser started
+for a walk still holding the older session keeps the login's (`sync_cookies`). The login
+waits up to thirty seconds, as a sign-out does; past them it keeps the session, leaves
+the profile it happened in where it is and says so, and moves nothing.
+
 ### Signing out
 
 `logout`, `purge` and an agent's `snob_logout` are one sequence
@@ -463,7 +474,11 @@ which the yes is bound (docs/mcp.md, "Accounts and hints").
    finished writing the profile, so the snob process that started a browser holds
    `snob-browser.lock` in the profile until every process of that browser is gone
    (`headless::profile::BROWSER_LOCK`), and a browser is not started on a profile while
-   another snob holds it.
+   another snob holds it. **The lock outlives a snob that dies first**: on Linux and
+   macOS its browser closes itself once its pipe is gone, writing the profile for about
+   a tenth of a second, so a keeper forked with it holds the lock until the last of
+   them is gone, giving it five seconds and the kill (`pipe::BrowserProcess::hand_down`);
+   on Windows the job ends the browser with it.
 
 - **A sign-out holds through any later login**, which admits its own session only
   (`AccountPaths::admit_session`). A stored session signed out of is refused by every

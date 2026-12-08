@@ -613,6 +613,14 @@ impl Headless {
                 }
                 return Err(PageError::SignedOutHere);
             }
+            if slot.is_some()
+                && profile::is_claimed(&self.paths.browser_profile_for(session.ds_user_id))
+            {
+                // A login is moving the profile (`owner::make_way`): the
+                // browser goes, and the next starts on the login's.
+                tracing::debug!(account = %session.ds_user_id, "a login is moving the account's profile; closing its browser");
+                account.close(&mut slot).await;
+            }
             if slot.is_none() {
                 let started = self.start_when_free(session, &account).await?;
                 starts += 1;

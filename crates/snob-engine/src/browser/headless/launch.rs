@@ -51,10 +51,10 @@ pub(super) async fn for_requests(
     account: &Account,
 ) -> Result<Live> {
     let (profile, _) = profile::for_account(paths, session.ds_user_id)?;
-    let mut mark = ProfileMark::read(&profile);
+    let made_by = ProfileMark::read(&profile).browser;
     // The browser that made the profile, while it is still installed; then
     // the one the session names; then the first found.
-    let made_it = mark.browser.as_deref().and_then(|path| {
+    let made_it = made_by.as_deref().and_then(|path| {
         crate::browser::detect_all()
             .into_iter()
             .find(|b| b.path == path)
@@ -78,10 +78,6 @@ pub(super) async fn for_requests(
             )
         })?;
     refuse_root()?;
-    // A profile nothing has claimed yet, or whose browser is gone: from
-    // here on it is this one's.
-    let claim = mark.browser.as_deref() != Some(browser.path.as_path());
-    mark.browser = Some(browser.path.clone());
     // The User-Agent of the binary being started, never the one stored with
     // the session, pinned at login or not.
     let user_agent = browser.user_agent();
@@ -96,7 +92,13 @@ pub(super) async fn for_requests(
     let launched = crate::browser::cdp::launch_headless(&browser, &profile, &flags)
         .with_context(|| format!("could not start {} without a window", browser.name))?;
     let cdp = Cdp::connect(launched, &cancel).await?;
-    if claim {
+    // Read once the profile is this browser's: a login may have put its own
+    // in place while this one waited for it (`owner::make_way`).
+    let mut mark = ProfileMark::read(&profile);
+    // A profile nothing has claimed yet, or whose browser is gone: from
+    // here on it is this one's.
+    if mark.browser.as_deref() != Some(browser.path.as_path()) {
+        mark.browser = Some(browser.path.clone());
         mark.write(&profile);
     }
 
