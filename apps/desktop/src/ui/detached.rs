@@ -110,8 +110,12 @@ pub fn open(
         let read = list.read(cx);
         people::list_title(read, true, &look)
     };
+    let display_id = main
+        .update(cx, |_, window, cx| window.display(cx).map(|d| d.id()))
+        .ok()
+        .flatten();
     let at = WindowBounds::Windowed(Bounds::centered(
-        None,
+        display_id,
         size(gpui_kit::px(WIDTH), gpui_kit::px(HEIGHT)),
         cx,
     ));
