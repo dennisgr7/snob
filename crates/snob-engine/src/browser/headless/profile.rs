@@ -429,7 +429,8 @@ fn holds_account_profiles(dir: &Path) -> bool {
 }
 
 /// The file the snob process that started a browser on a profile keeps locked
-/// until that browser, and every process it started, is gone ([`hold`]).
+/// until that browser, and every process it started, is gone ([`hold`]): **past
+/// that snob too**, should it end first (`pipe::BrowserProcess::hand_down`).
 ///
 /// **Chromium lets go of its own lock before it is done with the profile**: on
 /// Linux and macOS `SingletonLock` is removed as the browser starts to leave,
@@ -443,9 +444,68 @@ pub(crate) const BROWSER_LOCK: &str = "snob-browser.lock";
 
 /// Takes [`BROWSER_LOCK`] of `profile` for a browser about to start on it,
 /// held until the file is dropped: `None` when another holds it, a browser of
-/// another snob's still running on the profile or still leaving it.
+/// another snob's still running on the profile or still leaving it, or a
+/// login is putting its own profile in this one's place ([`Claim`]).
 pub(crate) fn hold(profile: &Path) -> std::io::Result<Option<std::fs::File>> {
-    crate::store::fs_security::try_lock_file(&profile.join(BROWSER_LOCK))
+    let Some(held) = crate::store::fs_security::try_lock_file(&profile.join(BROWSER_LOCK))? else {
+        return Ok(None);
+    };
+    // Looked at once the lock is held, as a login looks at this lock once its
+    // claim is: one of the two always sees the other.
+    if is_claimed(profile) {
+        return Ok(None);
+    }
+    Ok(Some(held))
+}
+
+/// Whether a login is putting its own profile in the place of the one at
+/// `profile` ([`Claim`]).
+pub(crate) fn is_claimed(profile: &Path) -> bool {
+    crate::store::fs_security::lock_is_held(&Claim::file_of(profile))
+        .is_ok_and(|held| held == Some(true))
+}
+
+/// A login's hold on a profile it is about to move: no browser starts on it
+/// ([`hold`]), and one a snob runs itself there is closed
+/// (`owner::make_way`), until this is dropped.
+///
+/// A file beside the profile rather than in it: Windows does not rename a
+/// directory with a file open inside.
+pub(crate) struct Claim {
+    path: PathBuf,
+    _file: std::fs::File,
+}
+
+impl Claim {
+    /// After a profile's name, in the name of its claim's file.
+    const AFTER: &str = ".claimed";
+
+    fn file_of(profile: &Path) -> PathBuf {
+        let mut name = profile.file_name().unwrap_or_default().to_os_string();
+        name.push(Self::AFTER);
+        profile.with_file_name(name)
+    }
+
+    /// The claim on `profile`, or `None` while another login holds it.
+    pub(crate) fn take(profile: &Path) -> std::io::Result<Option<Self>> {
+        let path = Self::file_of(profile);
+        let Some(file) = crate::store::fs_security::try_lock_file(&path)? else {
+            return Ok(None);
+        };
+        // A claim is removed as it is let go of, so one taken on the file
+        // that went claims nothing anybody looks at.
+        if !is_claimed(profile) {
+            return Ok(None);
+        }
+        Ok(Some(Self { path, _file: file }))
+    }
+}
+
+impl Drop for Claim {
+    fn drop(&mut self) {
+        // Still held, so nobody takes it before it goes.
+        let _ = std::fs::remove_file(&self.path);
+    }
 }
 
 /// Whether a browser on this machine has the profile at `dir` open, or one of

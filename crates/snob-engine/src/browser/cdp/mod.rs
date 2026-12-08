@@ -221,8 +221,9 @@ fn launch_in(
 
     // Chrome narrates to standard error: GCM registration failures, a
     // TensorFlow notice.
-    let (process, transport) = crate::platform::system::pipe::spawn(&browser.path, &arguments)
+    let (mut process, transport) = crate::platform::system::pipe::spawn(&browser.path, &arguments)
         .with_context(|| format!("could not start {}", browser.name))?;
+    process.hand_down(&held);
 
     Ok(Launched {
         process,
