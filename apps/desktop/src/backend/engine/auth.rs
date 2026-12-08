@@ -134,6 +134,7 @@ fn signed_out(
 impl AuthBackend for EngineBackend {
     fn load(&self) -> Answer<Loaded> {
         let paths = self.paths.clone();
+        let engine = self.engine.clone();
         self.runtime.run(move || async move {
             let accounts = signed_in(&paths);
             let prefs = Prefs::load(&paths);
@@ -166,6 +167,7 @@ impl AuthBackend for EngineBackend {
                 introduced: prefs.introduced,
                 filters_open: prefs.filters_open,
                 reels_muted: prefs.reels_muted,
+                flags: engine.read_flags_again(),
             }
         })
     }

@@ -1,6 +1,6 @@
 # AGENTS.md
 
-Docs, read the one your change touches before you start: [engine](docs/engine.md) (any action or rule, the door, use cases, the fronts' exceptions, the crates and the engine's parts, storage, secrets, the monitor, automations, updates, telemetry) · [instagram](docs/instagram.md) (anything sent to Instagram: transport, allowlist, pace, push-back, consent, the writes, stored lists, known walls, open questions) · [cli](docs/cli.md) (commands, the output contract, exit codes, the terminal views, the hidden workers) · [mcp](docs/mcp.md) (protocol revisions, tools, settings, the yes, the card, limits, jobs and tasks, HTTP) · [app](docs/app.md) (`apps/desktop`: its screens, how it is put together, its harness) · [icons](docs/icons.md) (the app icon, and what each system does with it) · [web](docs/web.md) (`web/`) · [testing](docs/testing.md) (the flows, setting up a checkout, CI, the guards, the rules every test keeps) · [release](docs/release.md) (platforms, packaging, releasing, git, comments and language).
+Docs, read the one your change touches before you start: [engine](docs/engine.md) (any action or rule, the door, use cases, the fronts' exceptions, the crates and the engine's parts, storage, secrets, the monitor, automations, updates, telemetry, development flags) · [instagram](docs/instagram.md) (anything sent to Instagram: transport, allowlist, pace, push-back, consent, the writes, stored lists, known walls, open questions) · [cli](docs/cli.md) (commands, the output contract, exit codes, the terminal views, the hidden workers) · [mcp](docs/mcp.md) (protocol revisions, tools, settings, the yes, the card, limits, jobs and tasks, HTTP) · [app](docs/app.md) (`apps/desktop`: its screens, how it is put together, its harness) · [icons](docs/icons.md) (the app icon, and what each system does with it) · [web](docs/web.md) (`web/`) · [testing](docs/testing.md) (the flows, setting up a checkout, CI, the guards, the rules every test keeps) · [release](docs/release.md) (platforms, packaging, releasing, git, comments and language).
 
 `CLAUDE.md` points here. What a module does, and why, is in that module: **read a file's
 `//!` header before changing it.** A comment that cites a section by name ("Known walls",
@@ -113,7 +113,7 @@ workspace of its own with its own `Cargo.lock`, links `snob-engine` and `snob-co
   <!-- api::entries() -->
   `accounts::{Accounts, Purge, SignOut, Status, Storage, UseAccount, Whoami}`,
   `automations::{AutomationLibrary, AutomationStart, AutomationsList}`,
-  `content::{Likers, Post, Posts, Profile, ProfilePage}`,
+  `content::{Likers, Post, Posts, Profile, ProfilePage}`, `flags::{FlagChange, Flags}`,
   `history::{Changes, Scans, Snapshots}`, `jobs::{JobCancel, JobList, JobShow}`,
   `lists::{DryRun, List, Scan, StoredList, StoredScan}`,
   `mcp::{ClientConfig, Key, KeyChange, Settings}`,

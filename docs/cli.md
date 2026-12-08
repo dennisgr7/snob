@@ -52,7 +52,8 @@ says so with `UseCase::who`; docs/engine.md, "A use case").
   another account or call), `no_helper` (no `snob` to start), `engine_open` (the engine
   of this process was opened another way), `account_moved` (the account changed between
   the question and the read), `not_all_saved` (a `-d --json` with a file that failed,
-  its document printed first) and `not_a_username`.
+  its document printed first), `not_a_username` and `flags_fixed` (a change of a
+  development flag in a released build).
 
 | Exit | Token | Means |
 |---|---|---|
@@ -105,6 +106,16 @@ process after it, so the command that forgot leaves nothing behind.
 - Every run records what it is (`snob_cli::telemetry::process`), the command and flags
   typed (`Used`), and how it ended. A command needs its `CliCommand` token
   (`every_command_has_its_telemetry_name`).
+
+## Development flags
+
+`snob flags` lists each flag (its id, on or off, where that came from, what it shows) and
+says whether the build's flags are fixed; `snob flags on <id>...`, `off <id>...` and
+`reset [<id>...]` (every flag when none is named) change what is kept. Each takes
+`--json` (the document `flags`) and runs `api::flags` (docs/engine.md, "Flags"). An id
+this build does not know is a bad command line (exit 2), and nothing is written. In a
+released build the listing says the flags are fixed and a change fails (exit 1,
+`flags_fixed`).
 
 ## Terminal UI
 

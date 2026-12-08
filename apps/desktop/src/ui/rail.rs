@@ -52,7 +52,7 @@ pub(crate) fn render(now: &FrameNow, look: &Look, cx: &mut Context<Shell>) -> Op
     let palette = look.palette;
     let contrast = look.settings.more_contrast;
     let inset = (frame::RAIL - frame::RAIL_BUTTON) / 2.0;
-    let row = frame_shape::rail_top;
+    let row = |at: f32| frame_shape::rail_top(at, now.places);
 
     // Behind the buttons, so a press reaches the button over it.
     let pill = now.pill.map(|pill| {
@@ -80,7 +80,7 @@ pub(crate) fn render(now: &FrameNow, look: &Look, cx: &mut Context<Shell>) -> Op
             )
     });
 
-    let buttons = Place::SHOWN.iter().copied().enumerate().map(|(at, place)| {
+    let buttons = now.places.iter().copied().enumerate().map(|(at, place)| {
         let icon = now.icons[at];
         let chosen = now.selected == Some(at);
         let name = super::screens::section_title(place, look);
@@ -119,14 +119,15 @@ pub(crate) fn render(now: &FrameNow, look: &Look, cx: &mut Context<Shell>) -> Op
 
     // In the line's own color, the contrast's included, and there as the
     // section under it is.
-    let apart = Place::SHOWN
+    let apart = now
+        .places
         .iter()
         .position(|place| *place == frame_shape::SET_APART)
         .and_then(|at| now.icons.get(at))
         .map(|icon| {
             div()
                 .absolute()
-                .top(px(frame_shape::rail_line_top()))
+                .top(px(frame_shape::rail_line_top(now.places)))
                 .left(px((frame::RAIL - frame::RAIL_LINE) / 2.0))
                 .w(px(frame::RAIL_LINE))
                 .h(px(1.))

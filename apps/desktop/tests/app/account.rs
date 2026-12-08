@@ -14,6 +14,7 @@ use gpui_kit::{
     px, size,
 };
 use snob_core::Pk;
+use snob_core::flags::{self, Build, Env, Flag, Flags, Stored};
 use snob_desktop::backend::scripted::{Asked, Scripted, account};
 use snob_desktop::state::flow::{Screen, Update};
 use snob_desktop::state::prefs::{Appearance, ThemeChoice};
@@ -1935,6 +1936,77 @@ fn look_away_and_back(app: &App, cx: &mut TestAppContext) {
     VisualTestContext::from_window(app.window, cx).deactivate_window();
     app.in_window(cx, |window, _| window.activate_window());
     cx.run_until_parked();
+}
+
+/// The engine's flags of a development build with Search kept `on`.
+fn search_kept(on: bool) -> Flags {
+    let mut stored = Stored::default();
+    stored.turn(Flag::Search, on);
+    flags::resolve(Build::Development, &stored, &Env::default())
+}
+
+/// Whether the rail has a Search button, and the palette a Search command.
+fn search_offered(app: &App, cx: &mut TestAppContext) -> (bool, bool) {
+    let rail = shown(app, cx, "rail-search");
+    app.press(cx, snob_desktop::ui::keys::PALETTE.binding);
+    let palette = listed(app, cx).0.iter().any(|name| name == "Search");
+    app.press(cx, "escape");
+    assert!(!shown(app, cx, "palette"));
+    (rail, palette)
+}
+
+#[gpui_kit::test]
+async fn search_is_not_offered_with_the_flags_as_they_ship(cx: &mut TestAppContext) {
+    let app = at_home(cx, Scripted::with(vec![account(42, "me", true)])).await;
+    assert_eq!(search_offered(&app, cx), (false, false));
+}
+
+#[gpui_kit::test]
+async fn with_its_flag_on_search_is_on_the_rail_in_the_palette_and_reached(
+    cx: &mut TestAppContext,
+) {
+    let backend = Scripted::with(vec![account(42, "me", true)]);
+    backend.script(|script| {
+        script.flags(search_kept(true));
+    });
+    let app = at_home(cx, backend).await;
+    assert_eq!(search_offered(&app, cx), (true, true));
+    app.in_window(cx, |window, _| {
+        let tops: Vec<_> = ["rail-home", "rail-search", "rail-reels"]
+            .map(|id| window.find(id).bounds().top())
+            .to_vec();
+        assert!(tops.is_sorted(), "in the rail's order: {tops:?}");
+    });
+    app.click(cx, "rail-search");
+    app.until_screen(cx, |screen| *screen == Screen::Search)
+        .await;
+    assert_eq!(app.title(cx), ("Search".to_string(), true));
+}
+
+#[gpui_kit::test]
+async fn a_flag_changed_meanwhile_is_followed_when_the_window_is_looked_at_again(
+    cx: &mut TestAppContext,
+) {
+    let backend = Scripted::with(vec![account(42, "me", true)]);
+    let app = at_home(cx, backend.clone()).await;
+    assert_eq!(search_offered(&app, cx), (false, false));
+
+    backend.script(|script| {
+        script.flags(search_kept(true));
+    });
+    look_away_and_back(&app, cx);
+    assert_eq!(search_offered(&app, cx), (true, true));
+    app.click(cx, "rail-search");
+    app.until_screen(cx, |screen| *screen == Screen::Search)
+        .await;
+
+    // Turned off while it is shown: home, and nothing left to go back to.
+    backend.script(|script| {
+        script.flags(search_kept(false));
+    });
+    look_away_and_back(&app, cx);
+    app.until_screen(cx, |screen| *screen == Screen::Home).await;
+    assert_eq!(search_offered(&app, cx), (false, false));
 }
 
 #[gpui_kit::test]

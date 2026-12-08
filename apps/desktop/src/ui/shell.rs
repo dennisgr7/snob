@@ -89,6 +89,9 @@ impl Phase {
 pub(crate) struct FrameNow {
     pub openness: f32,
     pub icons: [Icon; SECTIONS],
+    /// The sections on the rail, in its order: the first `places.len()` of
+    /// `icons` are theirs.
+    pub places: &'static [Place],
     pub pill: Option<Pill>,
     /// The section the app is in, whose button is the one chosen.
     pub selected: Option<usize>,
@@ -570,10 +573,11 @@ impl Shell {
         let now = cx.background_executor().now();
         let reduce = Look::now(cx).settings.reduce_motion;
         let elapsed = now.saturating_duration_since(self.frame_since);
+        let places = self.flow.offered();
         let selected = self
             .flow
             .section()
-            .and_then(|place| Place::SHOWN.iter().position(|each| *each == place));
+            .and_then(|place| places.iter().position(|each| *each == place));
         if selected != self.pill.1 {
             self.pill = (self.pill.1, selected, now);
         }
@@ -581,12 +585,13 @@ impl Shell {
         let sliding = now.saturating_duration_since(since);
         let pill = shape::pill(from, to, sliding, reduce);
         let settled = shape::pill(from, to, motion::INTERACTION, reduce);
-        if self.frame.moving(elapsed) || pill != settled {
+        if self.frame.moving(elapsed, places.len()) || pill != settled {
             crate::ui::frames::ask(window);
         }
         FrameNow {
             openness: self.frame.openness(elapsed),
             icons: std::array::from_fn(|at| self.frame.icon(at, elapsed)),
+            places,
             pill,
             selected,
         }
@@ -985,7 +990,7 @@ impl Shell {
             .filter(|account| !account.active)
             .map(|account| account.named.pk)
             .collect();
-        let offered = commands::offered(self.flow.screen(), &others)
+        let offered = commands::offered(self.flow.screen(), &others, self.flow.offered())
             .into_iter()
             .map(|command| super::palette::Listed {
                 command,
@@ -1021,7 +1026,7 @@ impl Shell {
             || asking
             || self.automations_ask(cx)
             || self.a_page_overlay_is_open(cx)
-            || commands::offered(self.flow.screen(), &[]).is_empty()
+            || commands::offered(self.flow.screen(), &[], self.flow.offered()).is_empty()
         {
             return;
         }
@@ -1585,6 +1590,7 @@ impl Shell {
     }
 
     fn loaded(&mut self, loaded: Loaded, window: &mut Window, cx: &mut Context<Self>) {
+        self.flow.follow_flags(loaded.flags);
         self.introduced.merge(&loaded.introduced);
         self.pages.filters_open.set(loaded.filters_open);
         self.reels_muted = loaded.reels_muted;
@@ -1635,6 +1641,10 @@ impl Shell {
     /// What a second look found: another account in use, nobody left, or
     /// somebody signed in from the command line.
     fn found_again(&mut self, loaded: Loaded, window: &mut Window, cx: &mut Context<Self>) {
+        if self.flow.follow_flags(loaded.flags) {
+            self.follow(window, cx);
+        }
+        cx.notify();
         let waiting = matches!(self.flow.screen(), Screen::Start { back: false, .. });
         self.introduced.merge(&loaded.introduced);
         match (self.is_signed_in(), loaded.found) {

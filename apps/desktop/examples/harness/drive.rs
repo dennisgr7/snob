@@ -112,6 +112,7 @@ pub fn spawn(exe: &Path, root: &Path, start: &Start) -> anyhow::Result<Child> {
         .env_remove("SNOB_LOG")
         .env_remove("SNOB_TELEMETRY")
         .env_remove("DO_NOT_TRACK")
+        .env_remove("SNOB_FLAGS")
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());

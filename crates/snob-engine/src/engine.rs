@@ -10,6 +10,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex, OnceLock};
 
 use snob_core::Pk;
+use snob_core::flags::Flags;
 use snob_ig::pace::CancelToken;
 
 use crate::foundations::exit::{ExitError, Failure};
@@ -215,6 +216,8 @@ struct Inner {
     /// What the use cases keep between this engine's calls, one value of
     /// each type ([`Engine::kept`]).
     kept: Mutex<HashMap<TypeId, Arc<dyn Any + Send + Sync>>>,
+    /// The development flags, as last read ([`Engine::flags`]).
+    flags: Mutex<Flags>,
 }
 
 /// What an open is held to by the first one in the same process: the
@@ -398,6 +401,7 @@ impl Engine {
             }
             Layout::Settle | Layout::LeaveAsIs => None,
         };
+        let flags = Mutex::new(crate::local::flags::read(&paths));
         Ok(Opened {
             engine: Self(Arc::new(Inner {
                 paths,
@@ -408,6 +412,7 @@ impl Engine {
                 writes_a_day,
                 stop,
                 kept: Mutex::default(),
+                flags,
             })),
             settled,
         })
@@ -453,6 +458,20 @@ impl Engine {
 
     pub fn secrets(&self) -> &SecretStore {
         &self.0.secrets
+    }
+
+    /// The development flags, as read at the open or last read again: what
+    /// a front offers, and how it shows it. A front resolves none itself.
+    pub fn flags(&self) -> Flags {
+        *crate::platform::system::sync::lock(&self.0.flags)
+    }
+
+    /// The flags read again from the file and the environment, as a front
+    /// reads its files again when its window is looked at again.
+    pub fn read_flags_again(&self) -> Flags {
+        let flags = crate::local::flags::read(&self.0.paths);
+        *crate::platform::system::sync::lock(&self.0.flags) = flags;
+        flags
     }
 
     pub fn limits(&self) -> OpenConfig {
@@ -730,6 +749,7 @@ mod tests {
             writes_a_day: crate::agents::mcp_acts::WRITES_A_DAY,
             stop: CancelToken::default(),
             kept: Mutex::default(),
+            flags: Mutex::new(snob_core::flags::Flags::shipped(crate::local::flags::BUILD)),
         }));
         (engine, me)
     }

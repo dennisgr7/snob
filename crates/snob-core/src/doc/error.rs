@@ -44,6 +44,8 @@ pub enum Reason {
     NotAllSaved,
     /// A target that cannot be an Instagram username.
     NotAUsername,
+    /// A change of a development flag, in a build whose flags are fixed.
+    FlagsFixed,
 }
 
 impl Reason {
@@ -73,6 +75,7 @@ impl Reason {
         Self::AccountMoved,
         Self::NotAllSaved,
         Self::NotAUsername,
+        Self::FlagsFixed,
     ];
 
     /// The token, as the JSON failure's `reason` writes it.
@@ -103,6 +106,7 @@ impl Reason {
             Self::AccountMoved => "account_moved",
             Self::NotAllSaved => "not_all_saved",
             Self::NotAUsername => "not_a_username",
+            Self::FlagsFixed => "flags_fixed",
         }
     }
 

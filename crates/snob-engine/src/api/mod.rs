@@ -11,6 +11,7 @@ pub mod automations;
 pub mod content;
 mod cx;
 mod entries;
+pub mod flags;
 pub mod history;
 pub mod jobs;
 pub mod lists;

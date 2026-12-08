@@ -9,6 +9,7 @@ use std::time::Duration;
 
 use snob_engine::accounts::login::Failure;
 
+use snob_core::flags::{Build, Flag, Flags};
 use snob_core::sets::ScanSet;
 
 use super::profile::Side;
@@ -181,11 +182,6 @@ pub fn onboarding(screen: &Screen, first: bool, notice_due: bool) -> Option<Prog
     Some(Progress { step, at, of, done })
 }
 
-/// Whether the Search section is offered: its rail button, its command in
-/// the palette, and a `Go` to it. Off, its screen, its look and its approved
-/// pictures stay in place, so turning it back on is this line alone.
-pub const SEARCH_SHOWN: bool = false;
-
 /// A section of the app, which the rail goes to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Place {
@@ -199,13 +195,16 @@ impl Place {
     /// Every section, in the rail's order, shown or not.
     pub const ALL: [Self; 4] = [Self::Home, Self::Search, Self::Reels, Self::Automations];
 
-    /// The sections the app offers, in the rail's order: the rail's buttons,
-    /// the palette's commands, and what `Go` takes the app to.
-    pub const SHOWN: &'static [Self] = if SEARCH_SHOWN {
-        &Self::ALL
-    } else {
-        &[Self::Home, Self::Reels, Self::Automations]
-    };
+    /// The sections `flags` offer, in the rail's order: the rail's buttons,
+    /// the palette's commands, and what `Go` takes the app to. Search only
+    /// where its flag is on; off, its screen and its look stay in place.
+    pub fn shown(flags: &Flags) -> &'static [Self] {
+        if flags.on(Flag::Search) {
+            &Self::ALL
+        } else {
+            &[Self::Home, Self::Reels, Self::Automations]
+        }
+    }
 
     /// The screen of this section.
     pub fn screen(self) -> Screen {
@@ -319,6 +318,8 @@ pub struct Flow {
     /// Forgotten when the frame closes (an account added, signed out, or
     /// its session gone).
     trail: Vec<Screen>,
+    /// The engine's flags, which decide the sections offered.
+    flags: Flags,
     /// Whether the way in walked now is a first one: nobody was found signed
     /// in, or the last account was signed out. Not an account added beside
     /// another, and not a session that stopped working.
@@ -332,6 +333,8 @@ impl Default for Flow {
             update: Update::Unknown,
             signed_in: false,
             trail: Vec::new(),
+            // What the registry ships, until the engine's are followed.
+            flags: Flags::shipped(Build::Released),
             first: false,
         }
     }
@@ -379,6 +382,31 @@ impl Flow {
     /// The screens gone through to the one shown, the newest last.
     pub fn trail(&self) -> &[Screen] {
         &self.trail
+    }
+
+    /// The sections offered, in the rail's order.
+    pub fn offered(&self) -> &'static [Place] {
+        Place::shown(&self.flags)
+    }
+
+    /// Follows the engine's `flags`: a section no longer offered leaves the
+    /// way back, and when it is the screen shown, home is shown in its
+    /// place. Whether the screen shown changed.
+    pub fn follow_flags(&mut self, flags: Flags) -> bool {
+        self.flags = flags;
+        let offered = self.offered();
+        let hidden =
+            |screen: &Screen| Place::of(screen).is_some_and(|place| !offered.contains(&place));
+        self.trail.retain(|screen| !hidden(screen));
+        self.trail.dedup();
+        let away = hidden(&self.screen);
+        if away {
+            self.screen = Screen::Home;
+        }
+        while self.trail.last() == Some(&self.screen) {
+            self.trail.pop();
+        }
+        away
     }
 
     /// Shows `set` of the scan's results shown in its place, **with no
@@ -597,7 +625,7 @@ impl Flow {
                 None => return Vec::new(),
             },
 
-            (screen, Event::Go(place)) if screen.signed_in() && Place::SHOWN.contains(&place) => {
+            (screen, Event::Go(place)) if screen.signed_in() && self.offered().contains(&place) => {
                 match self.stepped(place.screen()) {
                     Some(stepped) => stepped,
                     None => return Vec::new(),
@@ -971,13 +999,44 @@ mod tests {
         assert_eq!(flow.screen(), &start());
     }
 
+    /// The flags of a development build with `on` kept for Search.
+    fn search(on: bool) -> Flags {
+        let mut stored = snob_core::flags::Stored::default();
+        stored.turn(Flag::Search, on);
+        snob_core::flags::resolve(Build::Development, &stored, &Default::default())
+    }
+
     #[test]
-    fn search_is_reached_only_while_it_is_shown() {
+    fn search_is_reached_only_where_its_flag_is_on() {
         let (mut flow, _) = after([loaded(Found::SignedIn(me()))]);
-        assert_eq!(Place::SHOWN.contains(&Place::Search), SEARCH_SHOWN);
+        assert!(!flow.offered().contains(&Place::Search), "what ships");
         flow.on(Event::Go(Place::Search));
-        assert_eq!(flow.screen() == &Screen::Search, SEARCH_SHOWN);
-        assert_eq!(flow.screen() == &Screen::Home, !SEARCH_SHOWN);
+        assert_eq!(flow.screen(), &Screen::Home);
+
+        assert!(!flow.follow_flags(search(true)));
+        assert_eq!(flow.offered(), Place::ALL);
+        flow.on(Event::Go(Place::Search));
+        assert_eq!(flow.screen(), &Screen::Search);
+    }
+
+    #[test]
+    fn a_section_turned_off_is_left_for_home_and_forgotten_on_the_way_back() {
+        let (mut flow, _) = after([loaded(Found::SignedIn(me()))]);
+        flow.follow_flags(search(true));
+        flow.on(Event::Go(Place::Reels));
+        flow.on(Event::Go(Place::Search));
+        flow.on(Event::Go(Place::Home));
+        flow.on(Event::Go(Place::Search));
+        assert_eq!(
+            flow.trail(),
+            [Screen::Home, Screen::Reels, Screen::Search, Screen::Home]
+        );
+
+        assert!(flow.follow_flags(search(false)));
+        assert_eq!(flow.screen(), &Screen::Home);
+        assert_eq!(flow.trail(), [Screen::Home, Screen::Reels]);
+        assert!(!flow.offered().contains(&Place::Search));
+        assert!(!flow.follow_flags(search(false)), "nothing more to leave");
     }
 
     #[test]

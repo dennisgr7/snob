@@ -8,6 +8,7 @@ pub mod changes;
 pub mod common;
 pub mod dry_run;
 pub mod fetch;
+pub mod flags;
 pub mod follow;
 pub mod highlights;
 pub mod import;

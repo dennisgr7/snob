@@ -46,6 +46,8 @@ Case
   telemetry_export
   automation_library
   mcp_key_change
+  flags
+  flag_change
 Op
   profile_page
   hover_card
@@ -191,6 +193,10 @@ CliCommand
   telemetry_forget
   telemetry_export
   watch_library
+  flags
+  flags_on
+  flags_off
+  flags_reset
 CliFlag
   json
   format
