@@ -240,8 +240,8 @@ pub fn signed_out(paths: &AppPaths, session: &Session) -> bool {
 /// it has in flight, and a browser closing writes into its profile, which would
 /// make a removed one again: a profile is free once the last process of its
 /// browser is gone, not when Chromium lets go of its own lock
-/// (`profile::BROWSER_LOCK`).
-pub async fn let_go_of(profiles: &[PathBuf]) {
+/// (`profile::BROWSER_LOCK`). Whether every one was let go of in time.
+pub async fn let_go_of(profiles: &[PathBuf]) -> bool {
     use crate::browser::headless::profile::in_use;
     let held = |path: &PathBuf| {
         in_use(path)
@@ -255,10 +255,11 @@ pub async fn let_go_of(profiles: &[PathBuf]) {
     while profiles.iter().any(held) {
         if tokio::time::Instant::now() >= deadline {
             tracing::debug!("a browser another snob runs itself still holds a profile going");
-            return;
+            return false;
         }
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
+    true
 }
 
 /// Closes every browser the owner runs, of whichever build, and has it leave,

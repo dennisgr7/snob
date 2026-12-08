@@ -429,7 +429,8 @@ fn holds_account_profiles(dir: &Path) -> bool {
 }
 
 /// The file the snob process that started a browser on a profile keeps locked
-/// until that browser, and every process it started, is gone ([`hold`]).
+/// until that browser, and every process it started, is gone ([`hold`]): **past
+/// that snob too**, should it end first (`pipe::BrowserProcess::hand_down`).
 ///
 /// **Chromium lets go of its own lock before it is done with the profile**: on
 /// Linux and macOS `SingletonLock` is removed as the browser starts to leave,

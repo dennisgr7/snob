@@ -2573,6 +2573,84 @@ async fn a_walk_running_when_its_account_is_logged_out_of_sends_nothing_more() {
     }
 }
 
+/// A walk running its own browser (`SNOB_NO_OWNER`) that is killed rather
+/// than left leaves a browser still closing on its profile, and a profile
+/// removed once it is let go of stays removed: it is let go of with the last
+/// of that browser, not with the walk (`pipe::BrowserProcess::hand_down`).
+/// Removed the moment Chromium lets go of its own lock, as a logout's last
+/// step would (`owner::let_go_of`), then by a purge and a logout themselves,
+/// which take longer than the browser to get there.
+#[tokio::test]
+async fn a_walk_killed_under_its_browser_leaves_its_profile_gone_after_a_logout_or_purge() {
+    let Some(_alone) = a_browser_alone().await else {
+        return;
+    };
+    let tmp = tempfile::tempdir().unwrap();
+    let (world, instagram) = fake_instagram().await;
+    Mock::given(method("GET"))
+        .and(path_regex(
+            r"^/api/v1/friendships/42/(followers|following)/$",
+        ))
+        .respond_with(Held(world.lists()))
+        .with_priority(1)
+        .mount(&instagram)
+        .await;
+    let profile = AppPaths::rooted_at(tmp.path()).browser_profile_for(snob_core::Pk::new(42));
+
+    let purge: &[&str] = &["purge", "--account", "42", "--yes"];
+    let afterwards: [&[&str]; 3] = [&[], purge, &["logout"]];
+    for args in afterwards {
+        logged_in(tmp.path(), &instagram, SESSIONID, &format!("{args:?}: "));
+        owner_gone(&AppPaths::rooted_at(tmp.path())).await;
+        let since = requests_so_far(&instagram).await;
+        let mut walk = snob_started(
+            tmp.path(),
+            &instagram,
+            CROSSING_42,
+            None,
+            &[("SNOB_NO_OWNER", "1")],
+        );
+        a_list_of_42_asked_for(&instagram, since).await;
+        walk.kill().unwrap();
+        walk.wait().unwrap();
+        if args.is_empty() {
+            // The worst moment: Chromium has let go of its own lock, and
+            // still writes into the profile on Linux and macOS.
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+            while ["SingletonLock", "lockfile"]
+                .iter()
+                .any(|lock| std::fs::symlink_metadata(profile.join(lock)).is_ok())
+            {
+                assert!(
+                    std::time::Instant::now() < deadline,
+                    "Chromium kept its lock"
+                );
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
+            assert!(
+                browser::owner::let_go_of(std::slice::from_ref(&profile)).await,
+                "the profile was let go of"
+            );
+            remove_tree_patiently(&profile).unwrap();
+        } else {
+            let out = snob(tmp.path(), &instagram, args, None);
+            assert!(out.status.success(), "{args:?}: {}", told(tmp.path(), &out));
+        }
+        assert!(!profile.exists(), "{args:?}: the profile was removed");
+        // Twenty times what a browser takes to leave once its pipe is closed.
+        tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+        assert!(
+            !profile.exists(),
+            "{args:?}: the walk's browser made the profile again as it closed"
+        );
+        // A walk killed keeps the account's walk of its lists taken.
+        if args != purge {
+            let out = snob(tmp.path(), &instagram, purge, None);
+            assert!(out.status.success(), "{}", told(tmp.path(), &out));
+        }
+    }
+}
+
 /// With no owner to share a browser through, a command on an account whose
 /// profile another browser holds waits for it, says so once, and goes on when
 /// it is free.

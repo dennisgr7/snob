@@ -463,7 +463,11 @@ which the yes is bound (docs/mcp.md, "Accounts and hints").
    finished writing the profile, so the snob process that started a browser holds
    `snob-browser.lock` in the profile until every process of that browser is gone
    (`headless::profile::BROWSER_LOCK`), and a browser is not started on a profile while
-   another snob holds it.
+   another snob holds it. **The lock outlives a snob that dies first**: on Linux and
+   macOS its browser closes itself once its pipe is gone, writing the profile for about
+   a tenth of a second, so a keeper forked with it holds the lock until the last of
+   them is gone, giving it five seconds and the kill (`pipe::BrowserProcess::hand_down`);
+   on Windows the job ends the browser with it.
 
 - **A sign-out holds through any later login**, which admits its own session only
   (`AccountPaths::admit_session`). A stored session signed out of is refused by every
