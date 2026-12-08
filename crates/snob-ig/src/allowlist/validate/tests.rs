@@ -323,6 +323,9 @@ fn an_ask_is_held_to_the_registry() {
         Ask::Document {
             path: "/some.one_else/".into(),
         },
+        Ask::SignedOut {
+            name: "some.one_else".into(),
+        },
         Ask::Query {
             operation: Operation::ProfilePage,
             variables: "{}".into(),
@@ -421,6 +424,22 @@ fn an_ask_is_held_to_the_registry() {
                 path: "/stories/".into(),
             },
             "a navigation to /stories/",
+        ),
+        (
+            Ask::SignedOut {
+                name: "stories".into(),
+            },
+            "a signed-out navigation to /stories/",
+        ),
+        (
+            Ask::SignedOut {
+                name: "someone/followers".into(),
+            },
+            "a signed-out navigation to /someone/followers/",
+        ),
+        (
+            Ask::SignedOut { name: "".into() },
+            "a signed-out navigation to //",
         ),
         (
             Ask::Document {

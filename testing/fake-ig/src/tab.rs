@@ -196,6 +196,20 @@ impl TestTab {
                     bundles: Vec::new(),
                 })
             }
+            // Rendered for nobody signed in; the tab stays where it was.
+            Ask::SignedOut { name } => {
+                let path = format!("/{name}/");
+                let rendered = self.world.render(None, &path, "");
+                let mut answer = PageResponse {
+                    status: rendered.status,
+                    url: format!("{}{path}", call.origin),
+                    body: rendered.html,
+                    ..Default::default()
+                };
+                let pk = snob_ig::web::signed_out_verdict(&answer, &path);
+                answer.body.clear();
+                Ok(Told::Pk { answer, pk })
+            }
             Ask::Pk { name } => {
                 self.signed_in()?;
                 let route = format!("/{name}/");

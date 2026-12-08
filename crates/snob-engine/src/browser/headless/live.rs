@@ -68,6 +68,9 @@ pub(super) struct Live {
     pub(super) dress: Vec<(&'static str, serde_json::Value)>,
     /// The Reels section's tab, once the section has asked for something.
     pub(super) reels: Option<ReelsTab>,
+    /// Whether Instagram refused a signed-out page: then none is loaded
+    /// again while this browser runs (`signed_out`).
+    pub(super) signed_out_held: bool,
 }
 
 /// The Reels section's tab: a second target of the account's browser, with

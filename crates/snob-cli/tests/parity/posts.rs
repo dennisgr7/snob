@@ -364,7 +364,7 @@ async fn a_grid_of_no_posts_is_one_document_on_both_fronts() {
 /// Whether a browser will start headless on this machine, asked once a
 /// process; where `SNOB_TEST_REQUIRE_BROWSER` is set, one that will not is a
 /// failure rather than a skip (`headless.rs`'s `a_browser_starts`).
-fn a_browser_starts() -> bool {
+pub(crate) fn a_browser_starts() -> bool {
     static STARTS: std::sync::OnceLock<Result<(), String>> = std::sync::OnceLock::new();
     let answer = STARTS.get_or_init(|| {
         std::thread::spawn(|| {
@@ -410,7 +410,7 @@ async fn probe() -> Result<(), String> {
 
 /// The binary at `args`, its requests sent from the browser, with `typed` on
 /// its standard input.
-fn through_the_browser(
+pub(crate) fn through_the_browser(
     root: &Path,
     instagram: &MockServer,
     args: &[&str],

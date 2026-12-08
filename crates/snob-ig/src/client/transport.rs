@@ -468,7 +468,7 @@ impl IgClient {
 
     /// Pays for hops a navigation already followed, stopping at the first
     /// charge refused.
-    async fn pay_for_hops(&self, hops: u32) -> Result<(), IgError> {
+    pub(super) async fn pay_for_hops(&self, hops: u32) -> Result<(), IgError> {
         for _ in 0..hops {
             self.pacer.pay_for_sent().await?;
         }

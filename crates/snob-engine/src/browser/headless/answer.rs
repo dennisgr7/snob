@@ -33,7 +33,11 @@ use crate::platform::system::sync::lock;
 /// number the app was seen to send it under (`found`) as well as under the
 /// registry's: then nothing is sent, and it is said as the defect of snob's
 /// it is.
-fn refuse_from(tab: Tab, request: &PageRequest, found: &Rediscovered) -> Result<(), PageError> {
+pub(super) fn refuse_from(
+    tab: Tab,
+    request: &PageRequest,
+    found: &Rediscovered,
+) -> Result<(), PageError> {
     match snob_ig::allowlist::refused_from(tab, request, found) {
         Some(what) => {
             tracing::error!(request = %what, "refused a call snob may not send");
@@ -52,6 +56,7 @@ pub(super) async fn answer_on(
     call: &Call,
 ) -> Result<Told, PageError> {
     match &call.ask {
+        Ask::SignedOut { name } => super::signed_out::signed_out(live, call, name).await,
         Ask::Viewer => signed_in(live, Tab::Account, session)
             .await
             .map(Told::Viewer),

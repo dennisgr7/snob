@@ -105,3 +105,63 @@ async fn the_cli_and_mcp_take_one_reason_from_one_error() {
         one_reading(what, &cli, &agent);
     }
 }
+
+/// A name the viewer is shown no profile at, read through the browser, is
+/// looked at as anybody signed out is shown it: an account shown there
+/// blocks the viewer, and a name shown to nobody is no account. Each front
+/// says so, as the one reading of the error.
+#[tokio::test]
+async fn an_account_that_blocks_the_viewer_is_said_to_on_both_fronts() {
+    use snob_fake_ig::world::{self as ig, World};
+
+    use crate::client::SESSIONID;
+    use crate::posts::{a_browser_starts, through_the_browser};
+
+    if !a_browser_starts() {
+        return;
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    let world = World::new();
+    world.blocks_the_viewer(ig::SOMEONE);
+    let instagram = world.serve_web().await;
+    let login = through_the_browser(
+        tmp.path(),
+        &instagram,
+        &["login", "--paste"],
+        Some(&format!(
+            "{SESSIONID}
+"
+        )),
+    );
+    assert!(login.status.success(), "{}", stderr(&login));
+    let (root, base) = (tmp.path().to_str().unwrap(), instagram.uri());
+    let mut client = McpClient::start(
+        tmp.path(),
+        &instagram,
+        &[
+            "--sandbox-root",
+            root,
+            "--ig-base-url",
+            &base,
+            "--through-the-browser",
+        ],
+    )
+    .await;
+    for (name, reason) in [
+        ("someone", "blocks_viewer"),
+        ("nobody.at.all", "no_such_account"),
+    ] {
+        let out = through_the_browser(
+            tmp.path(),
+            &instagram,
+            &["profile", name, "--format", "json", "--no-interactive"],
+            None,
+        );
+        let cli = printed(&out);
+        assert_eq!(cli["error"]["reason"], reason, "{name}: {cli}");
+        let agent = client
+            .call("snob_profile", json!({ "account": name }))
+            .await;
+        one_reading(name, &cli, &agent);
+    }
+}

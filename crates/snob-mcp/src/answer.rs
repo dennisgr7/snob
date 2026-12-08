@@ -127,6 +127,11 @@ fn agent_hint(reason: &str) -> Option<&'static str> {
             "the request budget has no room within the wait this server allows: call it again \
              later; snob_status says when the budget has room"
         }
+        "blocks_viewer" => {
+            "the account exists, and Instagram shows its profile to anybody signed out but \
+             nothing of it to this account, which it blocks: no read of it will answer; do not \
+             call this again for it"
+        }
         LIMITED => LIMITED_HINT,
         _ => return None,
     })

@@ -106,6 +106,7 @@ pub fn unread_words(why: &Unread, look: &Look) -> String {
         Unread::Paused(None) => look.tr("error-paused"),
         Unread::NoSession => look.tr("profile-no-session"),
         Unread::Nobody => look.tr("profile-nobody"),
+        Unread::BlocksYou => look.tr("profile-blocks-you"),
         Unread::Failed(_) => look.tr("profile-failed"),
     }
 }
@@ -2463,6 +2464,7 @@ mod tests {
             Unread::Paused(Some(snob_core::Epoch::new(1_800_000_000))),
             Unread::NoSession,
             Unread::Nobody,
+            Unread::BlocksYou,
             Unread::Failed("error".into()),
         ] {
             let said = unread_words(&why, &look);

@@ -464,6 +464,9 @@ pub fn refused_ask(ask: &Ask) -> Option<String> {
         }
         Ask::Document { path } => (path.contains('?') || !document_of(ask.tab(), path))
             .then(|| format!("a navigation to {}", path.escape_debug())),
+        // A profile's document alone: never the home page, a screen or a reel.
+        Ask::SignedOut { name } => (!profile_name(name) || !document(&format!("/{name}/")))
+            .then(|| format!("a signed-out navigation to /{}/", name.escape_debug())),
         Ask::Rest { read, query } => {
             let keys = read.keys();
             let held = query.iter().all(|(name, value)| {
