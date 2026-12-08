@@ -135,8 +135,11 @@ SNOB_TEST_REQUIRE_FFMPEG=1 dbus-run-session -- bash -c '
   sources licenses`, never a bare `cargo deny check` (`bans` is off on purpose), on the
   root workspace (`deny.toml`) and, in a job of its own, on the app's
   (`--manifest-path apps/desktop/Cargo.toml`, `apps/desktop/deny.toml`: the same policy,
-  the app's targets). Every `ignore` in either says why and when it goes. `fuzz/` is
-  covered by Dependabot alone. A third job runs `zizmor` over `.github/workflows/`
+  the app's targets). Every `ignore` in either says why and when it goes. A job each
+  reads the fuzzers' lockfile (`--manifest-path fuzz/Cargo.toml`, `advisories sources`:
+  `snob-fuzz` is never published and declares no license) and the website's (`pnpm
+  audit` in `web/`, which installs nothing). Another runs `zizmor` over
+  `.github/workflows/`
   (the action and its version pinned, no code scanning): a finding fails it, and what is
   accepted is in `.github/zizmor.yml`, each with its reason. Locally,
   `zizmor .github/workflows/`; its prebuilt binary is on the project's releases page.
