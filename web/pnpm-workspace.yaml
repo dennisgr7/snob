@@ -40,3 +40,8 @@ engineStrict: true
 # `@emnapi/core` 2.0 is released and the peer resolves to a matching pair.
 overrides:
   '@emnapi/runtime': 1.11.3
+  # `miniflare`, which Wrangler runs the site on locally, pins `ws` to exactly
+  # 8.21.0, and every `ws` from 8.0.0 up to 8.23.0 answers pings without a bound
+  # and can be made to run out of memory (GHSA-37g9-w4hg-h9qr, December 2026).
+  # Remove this once `miniflare` asks for a `ws` at or past 8.23.0.
+  ws: 8.23.1
