@@ -116,6 +116,7 @@ closed! {
         PlayReport = "play_report",
         Graphql = "graphql",
         Other = "other",
+        SignedOutProfile = "signed_out_profile",
     }
 }
 

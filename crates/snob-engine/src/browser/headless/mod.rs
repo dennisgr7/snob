@@ -38,6 +38,9 @@
 //! asks for something, with the first one's identity, guard and listener:
 //! its calls go out from it alone, entering as a person clicks in from home
 //! (`answer`), and the account's tab sends none of them.
+//! **`signed_out` loads a profile's document for nobody signed in**: in a
+//! tab of a browser context of its own, no cookie and no script, closed once
+//! read.
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -59,6 +62,7 @@ pub(crate) mod launch;
 mod listen;
 mod live;
 pub mod profile;
+mod signed_out;
 mod site;
 mod tab;
 pub(crate) mod write_back;

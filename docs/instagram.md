@@ -61,6 +61,13 @@ documented reason in the same place.
   reel's own document, `/reels/<code>/`, in the same tab, which ends any
   visit of the feed there. **Neither has a path without a browser**:
   under `SNOB_NO_BROWSER` the like refuses with nothing sent.
+- **A profile not shown to the account is looked at signed out**
+  (`Ask::SignedOut`, `headless::signed_out`): its document alone, in a tab of
+  a browser context of its own with no cookie and scripts off, so the app never
+  starts and sends nothing; dressed and guarded as the account's tab is, and
+  closed with its context once read, so no look keeps anything for the next.
+  Only `snob profile` and the app's profile page ask it, once a name answers no
+  profile (`actions::profile::not_shown`); paid as one read.
 - **Every browser snob starts cannot resolve Instagram's realtime hosts**,
   the login window included: `edge-chat` and `gateway.instagram.com`, whose
   sockets the guard cannot see (`cdp::REALTIME_HOSTS`, one
@@ -252,6 +259,11 @@ cooldown and stops the section**: the feed and its comments send nothing
 more, the files of a reel included, each waiting on the person's pace.
 A play report's push-back inside a 200 (a Comet error, `model/comet.rs`)
 is classified as any answer is.
+**The one exception is a signed-out look** (`Ask::SignedOut`), the owner's
+choice: what anybody signed out is served is no answer to the account, so a
+429 or a login or challenge page there is a look nobody can read, never a
+cooldown; the browser then loads no other signed-out page while it runs
+(`Live::signed_out_held`), and nothing is sent again.
 
 **Retries.** `IgError::reaction` is the single authority; never write a retry
 loop of your own against Instagram.
@@ -443,6 +455,18 @@ What Instagram does that snob can only report:
   truncation and freshness cannot be judged (`report::counters_unknowable`).
 - **Private accounts the viewer does not follow**: refused before any walk;
   their grid is not asked for.
+- **A name nobody owns, a deactivated account's and one that blocks the
+  viewer look alike** to a signed-in viewer: the route definitions answer
+  each with a bare `{"error": true}` and the profile document is a 200 served
+  as `PolarisErrorRoute` (capture of 2026-12-07). Signed out, the one that
+  blocks was served its profile's document, its pk in its route props; a name
+  nobody owns and a deactivated one were not (taken as given). So a profile
+  read looks at the name signed out once it answers no profile
+  (`actions::profile::not_shown`): shown there, it is `blocks_viewer`; shown
+  to nobody, `no_such_account`; a look nobody can read (a login wall, a
+  push-back, no browser) leaves it `no_such_account` and says so. Any other
+  error in the signed-in answers stops the read
+  (`model::web::route_answer`, `document_is_the_error_page`).
 - **A collaboration accepted later** keeps its old `taken_at`: the monitor does
   not report it. **More new posts between two runs than three pages hold** are
   reported as far as three pages go, and said incomplete

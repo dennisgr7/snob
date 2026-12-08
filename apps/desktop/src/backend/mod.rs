@@ -1035,6 +1035,8 @@ pub enum Unread {
     NoSession,
     /// The account answers to nobody by that name.
     Nobody,
+    /// The account blocks the viewer: anybody signed out is shown it.
+    BlocksYou,
     /// Anything else, under the code it was logged as.
     Failed(String),
 }

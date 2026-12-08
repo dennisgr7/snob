@@ -97,6 +97,7 @@ Op
   play_report
   graphql
   other
+  signed_out_profile
 ErrorClass
   session_expired
   signed_out_here

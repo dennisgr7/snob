@@ -283,6 +283,9 @@ struct State {
     repeat_every: Option<usize>,
     refused: HashSet<String>,
     route_errors: HashSet<String>,
+    /// The accounts that block the viewer, by pk: shown to it as nobody's,
+    /// and to anybody signed out as they are.
+    blocking: HashSet<u64>,
     device_cookie: Option<String>,
     app_calls_missing: bool,
     profile_queries: Vec<String>,
@@ -388,6 +391,7 @@ impl World {
             repeat_every: None,
             refused: HashSet::new(),
             route_errors: HashSet::new(),
+            blocking: HashSet::new(),
             device_cookie: Some(DEVICE.into()),
             app_calls_missing: false,
             profile_queries: Vec::new(),
@@ -673,6 +677,14 @@ impl World {
     /// A name whose route definition answers with an error.
     pub fn route_error(&self, name: &str) {
         self.state().route_errors.insert(name.to_ascii_lowercase());
+    }
+
+    /// An account that blocks the viewer: signed in, its route definition is
+    /// a bare `{"error": true}` and its document Instagram's error page, as
+    /// a name nobody owns is served (capture of 2026-12-07); signed out, its
+    /// document is its profile's.
+    pub fn blocks_the_viewer(&self, pk: u64) {
+        self.state().blocking.insert(pk);
     }
 
     /// The device cookie a document load sets, or none.
@@ -1030,9 +1042,20 @@ impl State {
         let n = self.loads.len() as u64 + 1;
         let spin_t = 1_790_000_000 + n;
         let Some(viewer) = viewer else {
+            // A profile's document names it to anybody signed out, as the
+            // web's did (2026-12-07), and a name nobody owns is the error page.
+            let name = path.trim_matches('/');
+            let between = match self.named(name) {
+                _ if name.is_empty() => String::new(),
+                Some(person) => format!(
+                    r#"<script type="application/json">{{"require":[["RouteDefinition",null,null,[{{"canonicalRouteName":"comet.igweb.PolarisLoggedOutDesktopWWWProfileRoute"}}]]]}}</script><script type="application/json">{{"require":[["RouteProps",null,null,[{{"props":{{"id":"{}"}}}}]]]}}</script>"#,
+                    person.pk
+                ),
+                None => ERROR_PAGE.to_string(),
+            };
             return Rendered {
                 status: 200,
-                html: shaped(None, spin_t, "", extra_script),
+                html: shaped(None, spin_t, &between, extra_script),
                 forms: Vec::new(),
             };
         };
@@ -1045,7 +1068,11 @@ impl State {
         let load = self.loads.last().expect("just pushed").clone();
         let name = path.trim_matches('/');
         let reels = crate::clips::document(path, |n| self.clip_item(n));
-        let profile = (!name.is_empty() && reels.is_none()).then(|| self.named(name).map(|p| p.pk));
+        let profile = (!name.is_empty() && reels.is_none()).then(|| {
+            self.named(name)
+                .map(|p| p.pk)
+                .filter(|pk| !self.blocking.contains(pk))
+        });
         let hover = Operation::HoverCard;
         let mut forms = vec![
             (
@@ -1168,6 +1195,7 @@ impl State {
                     r#"<script type="application/json">{{"require":[["RouteProps",null,null,[{{"props":{{"id":"{pk}"}}}}]]]}}</script>"#
                 );
             }
+            Some(None) if self.named(name).is_some() => extra_json = ERROR_PAGE.to_string(),
             Some(None) => status = 404,
         }
         let boot = boot_script(viewer, &load.session, &forms);
@@ -1188,6 +1216,10 @@ impl State {
         }
     }
 }
+
+/// Instagram's error page, where a profile's document would be: what a name
+/// nobody owns and one that blocks the viewer were served (2026-12-07).
+const ERROR_PAGE: &str = r#"<script type="application/json">{"require":[["RouteDefinition",null,null,[{"canonicalRouteName":"comet.igweb.PolarisErrorRoute"}]]]}</script>"#;
 
 /// A document shaped like the web app's: the modules the page values are
 /// read from, `between` (the preloads and the app's boot), then
@@ -2991,18 +3023,21 @@ impl Respond for Routes {
         let mut payloads = serde_json::Map::new();
         for (_, route) in form.iter().filter(|(n, _)| n.starts_with("route_urls[")) {
             let name = route.trim_matches('/');
+            let blocked = state
+                .named(name)
+                .is_some_and(|person| state.blocking.contains(&person.pk));
             let entry = if state.route_errors.contains(&name.to_ascii_lowercase()) {
                 json!({ "error": { "code": 1_357_004, "summary": "an invented error" } })
+            } else if blocked {
+                json!({ "error": true })
             } else if let Some(person) = state.named(name) {
                 json!({ "error": false, "result": {
                     "type": "route_definition",
                     "exports": { "hostableView": { "props": { "id": person.pk.to_string() } } },
                 }})
             } else {
-                json!({ "error": false, "result": {
-                    "type": "route_redirect",
-                    "redirect_result": { "url": "/explore/search/keyword/" },
-                }})
+                // A name nobody owns, as Instagram answered one on 2026-12-07.
+                json!({ "error": true })
             };
             payloads.insert(route.clone(), entry);
         }

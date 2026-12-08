@@ -21,7 +21,7 @@ use snob_core::session::Session;
 use snob_ig::allowlist::{Operation, REELS, Rediscovered};
 use snob_ig::client::page::{Method, PageError, PageRequest, PageResponse, Tab};
 use snob_ig::model::clips::{Seed, preloaded};
-use snob_ig::model::web::{RouteAnswer, document_pk, route_answer};
+use snob_ig::model::web::{RouteAnswer, document_is_the_error_page, document_pk, route_answer};
 use snob_ig::web::{Ask, Call, CommentsRead, ReelsAsk, Told};
 
 use super::live::{Entered, Live};
@@ -33,7 +33,11 @@ use crate::platform::system::sync::lock;
 /// number the app was seen to send it under (`found`) as well as under the
 /// registry's: then nothing is sent, and it is said as the defect of snob's
 /// it is.
-fn refuse_from(tab: Tab, request: &PageRequest, found: &Rediscovered) -> Result<(), PageError> {
+pub(super) fn refuse_from(
+    tab: Tab,
+    request: &PageRequest,
+    found: &Rediscovered,
+) -> Result<(), PageError> {
     match snob_ig::allowlist::refused_from(tab, request, found) {
         Some(what) => {
             tracing::error!(request = %what, "refused a call snob may not send");
@@ -52,6 +56,7 @@ pub(super) async fn answer_on(
     call: &Call,
 ) -> Result<Told, PageError> {
     match &call.ask {
+        Ask::SignedOut { name } => super::signed_out::signed_out(live, call, name).await,
         Ask::Viewer => signed_in(live, Tab::Account, session)
             .await
             .map(Told::Viewer),
@@ -491,6 +496,7 @@ async fn loaded_from(
 async fn pk_of_the_document(live: &mut Live, call: &Call, route: &str) -> Result<Told, PageError> {
     let mut answer = loaded(live, call, route).await?;
     let from_the_document = document_pk(&answer.body);
+    let the_error_page = from_the_document.is_none() && document_is_the_error_page(&answer.body);
     answer.body.clear();
     if !(200..300).contains(&answer.status) {
         tracing::debug!(
@@ -500,6 +506,13 @@ async fn pk_of_the_document(live: &mut Live, call: &Call, route: &str) -> Result
         return Ok(Told::Pk {
             answer,
             pk: RouteAnswer::Error,
+        });
+    }
+    if the_error_page {
+        tracing::debug!("the profile document is Instagram's error page: no profile by the name");
+        return Ok(Told::Pk {
+            answer,
+            pk: RouteAnswer::NoProfile,
         });
     }
     let loader = live.account.loader();

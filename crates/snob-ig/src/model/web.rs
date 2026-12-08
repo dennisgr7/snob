@@ -389,8 +389,9 @@ impl StandalonePage {
 pub enum RouteAnswer {
     /// A profile's route, and the user's pk.
     Pk(Pk),
-    /// The route is not a profile's: a redirect, or an entry whose props
-    /// carry no numeric `id`. No account goes by the name.
+    /// The route is not a profile's: a redirect, an entry whose props carry
+    /// no numeric `id`, or an entry that is a bare `{"error": true}`. No
+    /// account goes by the name that the viewer may see.
     NoProfile,
     /// The answer says nothing about the route: an error, a body that is not
     /// the envelope, or no entry for it. Not a missing account.
@@ -405,9 +406,14 @@ pub enum RouteAnswer {
 /// route under `payload.payloads`. Only that route's entry is read, and a
 /// `props` with a numeric `id` is taken wherever the entry nests it,
 /// searched key by key in the order the keys sort, not the order they were
-/// written. A profile's route carries one, the user's pk. An envelope or an
-/// entry carrying an `error` is an [`RouteAnswer::Error`], never a missing
-/// account: what the error means is not known here.
+/// written. A profile's route carries one, the user's pk.
+///
+/// An entry that is `{"error": true}` and nothing else is how Instagram
+/// answered a name nobody owns, a deactivated account's and the name of one
+/// that blocks the viewer, all three alike (capture of 2026-12-07): no
+/// profile. Any other `error`, on the envelope or the entry, is an
+/// [`RouteAnswer::Error`], never a missing account: what it means is not
+/// known here.
 pub fn route_answer(body: &str, route_url: &str) -> RouteAnswer {
     let json = body.trim_start().strip_prefix("for (;;);").unwrap_or(body);
     let Ok(answer) = serde_json::from_str::<Value>(json) else {
@@ -420,7 +426,16 @@ pub fn route_answer(body: &str, route_url: &str) -> RouteAnswer {
     else {
         return RouteAnswer::Error;
     };
-    if erred(&answer) || erred(route) {
+    if erred(&answer) {
+        return RouteAnswer::Error;
+    }
+    if route
+        .as_object()
+        .is_some_and(|entry| entry.len() == 1 && entry.get("error") == Some(&Value::Bool(true)))
+    {
+        return RouteAnswer::NoProfile;
+    }
+    if erred(route) {
         return RouteAnswer::Error;
     }
     let redirect = route
@@ -475,6 +490,14 @@ pub fn document_pk(html: &str) -> Option<Pk> {
         rest = &body[close + CLOSE.len()..];
     }
     None
+}
+
+/// Whether a document was served as Instagram's error page: a profile's
+/// path that the viewer may see no profile at. A name nobody owns and the
+/// name of an account that blocks the viewer were both served this way, a
+/// 200 whose route is `PolarisErrorRoute` (capture of 2026-12-07).
+pub fn document_is_the_error_page(html: &str) -> bool {
+    html.contains(r#""canonicalRouteName":"comet.igweb.PolarisErrorRoute""#)
 }
 
 /// The reels the story gallery opens over, read off a stories tray: the ids
@@ -826,6 +849,28 @@ mod tests {
         let entry = r#"for (;;);{"payload":{"payloads":{"/someone/":{"error":true,
             "result":{"exports":{"hostableView":{"props":{"id":"1000000001"}}}}}}}}"#;
         assert_eq!(route_answer(entry, "/someone/"), RouteAnswer::Error);
+        let coded = r#"for (;;);{"payload":{"payloads":{"/someone/":{"error":{"code":1}}}}}"#;
+        assert_eq!(route_answer(coded, "/someone/"), RouteAnswer::Error);
+    }
+
+    /// A bare `{"error": true}` entry, as Instagram answered a name nobody
+    /// owns and one that blocks the viewer, is no profile.
+    #[test]
+    fn a_bare_error_entry_is_no_profile() {
+        let bare = r#"for (;;);{"__ar":1,"payload":{"payloads":{"/someone/":{"error":true}}}}"#;
+        assert_eq!(route_answer(bare, "/someone/"), RouteAnswer::NoProfile);
+        let enveloped =
+            r#"for (;;);{"error":1357004,"payload":{"payloads":{"/someone/":{"error":true}}}}"#;
+        assert_eq!(route_answer(enveloped, "/someone/"), RouteAnswer::Error);
+    }
+
+    /// Instagram's error page, told from a profile's document.
+    #[test]
+    fn the_error_page_is_told_from_a_profile() {
+        let error = r#"<script type="application/json">{"prefetchable":true,"canonicalRouteName":"comet.igweb.PolarisErrorRoute","hostableView":{}}</script>"#;
+        assert!(document_is_the_error_page(error));
+        let profile = r#"<script type="application/json">{"canonicalRouteName":"comet.igweb.PolarisProfilePostsTabRoute"}</script>"#;
+        assert!(!document_is_the_error_page(profile));
     }
 
     /// The route props a profile document embeds, in an invented document.

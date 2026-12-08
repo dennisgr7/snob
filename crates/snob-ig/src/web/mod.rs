@@ -23,6 +23,7 @@ mod comments;
 mod play;
 mod reels;
 mod relay;
+mod signed_out;
 mod vars;
 
 pub use ask::{Ask, ReelsAsk};
@@ -36,6 +37,7 @@ pub use reels::{
     reels_address, reels_navigation,
 };
 pub use relay::{AppCalls, Context, FEED_ROUTE, SentToken, route_of};
+pub use signed_out::signed_out_verdict;
 pub use vars::{
     keys_each_lacks, likers_variables, posts_page_variables, posts_variables, profile_variables,
     reel_variables, reels_page_variables, reels_variables, reposts_page_variables,
@@ -145,7 +147,7 @@ pub fn build_call(
     viewer_of(page, account)?;
     if matches!(
         call.ask,
-        Ask::Viewer | Ask::Tray | Ask::Document { .. } | Ask::Asset { .. }
+        Ask::Viewer | Ask::Tray | Ask::Document { .. } | Ask::Asset { .. } | Ask::SignedOut { .. }
     ) {
         return Err(Unbuilt::NotAllowed(ANSWERED_BY_THE_TAB.into()));
     }

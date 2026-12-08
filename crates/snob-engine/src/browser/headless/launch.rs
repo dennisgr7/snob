@@ -178,6 +178,8 @@ pub(super) async fn for_requests(
         mode: None,
         dress,
         reels: None,
+        signed_out_held: false,
+        signed_out_context: None,
     })
 }
 

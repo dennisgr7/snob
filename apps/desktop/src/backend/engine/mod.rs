@@ -436,6 +436,7 @@ fn said_as(paths: &AppPaths, viewer: Pk, doc: &ErrorDoc, error: &anyhow::Error) 
         // A name that now answers to another account is nobody by that name,
         // as the view words it.
         (_, Some(Reason::NoSuchAccount | Reason::AccountMoved)) => Unread::Nobody,
+        (_, Some(Reason::BlocksViewer)) => Unread::BlocksYou,
         (Outcome::NoSession, _) => Unread::NoSession,
         (Outcome::RateLimited | Outcome::Challenge, _) => {
             Unread::Paused(doc.cooldown_until.or_else(|| paused(paths, viewer)))
