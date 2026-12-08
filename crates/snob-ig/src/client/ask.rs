@@ -47,6 +47,7 @@ impl IgClient {
             return Err(cause.into());
         }
         let write = matches!(ask, Ask::Write { .. });
+        let signed_out = matches!(ask, Ask::SignedOut { .. });
         // Before anything is paid, as `post` refuses.
         if write && !self.can_write() {
             return Err(IgError::NoCsrfToken);
@@ -91,7 +92,11 @@ impl IgClient {
         let timed = !write
             && !matches!(
                 ask,
-                Ask::Document { .. } | Ask::Asset { .. } | Ask::Reels(_) | Ask::Played(_)
+                Ask::Document { .. }
+                    | Ask::Asset { .. }
+                    | Ask::Reels(_)
+                    | Ask::Played(_)
+                    | Ask::SignedOut { .. }
             );
         tracing::debug!(url = %asked, ask = name, "asked of the page");
         let cap = match ask {
@@ -142,6 +147,20 @@ impl IgClient {
             Told::Viewer(_) | Told::Tray(_) => None,
         };
         let read = match told {
+            // Judged where it was loaded, into a verdict alone: what a
+            // document served to nobody says is never the account's
+            // push-back (docs/instagram.md, "Push-back and retries"). Its
+            // hops went out, and are paid.
+            Told::Pk { answer, pk } if signed_out => {
+                let hops = if answer.redirected {
+                    answer.hops.max(1)
+                } else {
+                    0
+                };
+                self.pay_for_hops(hops)
+                    .await
+                    .map(|()| Told::Pk { answer, pk })
+            }
             Told::Answer(answer) => self
                 .read_told(&asked, answer, write)
                 .await
@@ -231,6 +250,21 @@ impl IgClient {
                 Ok(pk)
             }
             _ => Err(told_otherwise("a name")),
+        }
+    }
+
+    /// Whether anybody signed out is shown `name`: its profile document as
+    /// it is served with no cookies. [`RouteAnswer::Pk`] when it names the
+    /// account, [`RouteAnswer::NoProfile`] when it is Instagram's error page
+    /// or a 404, [`RouteAnswer::Error`] when it said neither (a login wall, a
+    /// push-back, a status nobody expects): not known. One read.
+    pub async fn signed_out(&self, name: &str) -> Result<RouteAnswer, IgError> {
+        match self
+            .ask_page(Ask::SignedOut { name: name.into() }, "/")
+            .await?
+        {
+            Told::Pk { pk, .. } => Ok(pk),
+            _ => Err(told_otherwise("a signed-out profile")),
         }
     }
 
@@ -688,6 +722,7 @@ fn ask_name(ask: &Ask) -> &'static str {
         Ask::Reels(ReelsAsk::Info(_)) => "media_info",
         Ask::Reels(ReelsAsk::Comments(comments)) => comments.operation().friendly_name(),
         Ask::Played(_) => "play_report",
+        Ask::SignedOut { .. } => "signed_out",
     }
 }
 
@@ -750,6 +785,49 @@ mod tests {
         let error = client.ask_page(Ask::Tray, "/").await.unwrap_err();
         assert!(matches!(error, IgError::InCooldown { .. }), "{error:?}");
         assert_eq!(page.asks().len(), 1, "nothing asked in a cooldown");
+    }
+
+    /// A signed-out look is one read, its hops paid, and what it was
+    /// answered (a 429, a redirect to the challenge page) is the verdict the
+    /// tab gave, never the account's push-back: no cooldown comes of it.
+    #[tokio::test]
+    async fn a_signed_out_look_is_one_read_and_never_a_push_back() {
+        let page = Scripted::telling(|call| {
+            let mut answer = page_said(429, "");
+            if let Ask::SignedOut { name } = &call.ask
+                && name == "walled"
+            {
+                answer = page_said(200, "");
+                answer.redirected = true;
+                answer.hops = 1;
+                answer.url = "http://127.0.0.1:9/challenge/?next=/walled/".into();
+            }
+            Ok(Told::Pk {
+                answer,
+                pk: RouteAnswer::Error,
+            })
+        });
+        let (client, budget) = spending_client(page.clone());
+        assert_eq!(
+            client.signed_out("someone").await.unwrap(),
+            RouteAnswer::Error
+        );
+        assert_eq!(budget.reserved(), (1, 0));
+        assert_eq!(
+            client.signed_out("walled").await.unwrap(),
+            RouteAnswer::Error
+        );
+        assert_eq!(budget.reserved(), (3, 0), "two reads and the hop");
+        assert!(
+            client.ask_page(Ask::Viewer, "/").await.is_ok(),
+            "no cooldown was started"
+        );
+        assert_eq!(
+            page.asks()[0].ask,
+            Ask::SignedOut {
+                name: "someone".into()
+            }
+        );
     }
 
     /// A read is one read, and a Ctrl+C gives it up.

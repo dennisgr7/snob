@@ -46,6 +46,9 @@ pub enum Reason {
     NotAUsername,
     /// A change of a development flag, in a build whose flags are fixed.
     FlagsFixed,
+    /// An account shown to anybody signed out and to nobody signed in as
+    /// the viewer: it blocks the viewer.
+    BlocksViewer,
 }
 
 impl Reason {
@@ -76,6 +79,7 @@ impl Reason {
         Self::NotAllSaved,
         Self::NotAUsername,
         Self::FlagsFixed,
+        Self::BlocksViewer,
     ];
 
     /// The token, as the JSON failure's `reason` writes it.
@@ -107,6 +111,7 @@ impl Reason {
             Self::NotAllSaved => "not_all_saved",
             Self::NotAUsername => "not_a_username",
             Self::FlagsFixed => "flags_fixed",
+            Self::BlocksViewer => "blocks_viewer",
         }
     }
 

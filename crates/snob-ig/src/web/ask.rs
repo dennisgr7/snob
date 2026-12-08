@@ -67,6 +67,11 @@ pub enum Ask {
     /// playing ([`super::played`]): from the reels tab alone, armed as a write is,
     /// and paid as the person's pace.
     Played(Played),
+    /// A profile's document, `/<name>/`, as it is served to nobody signed
+    /// in: loaded in a tab of its own, in a browser context with no cookies
+    /// and no scripts, closed once read. Answered with the pk the document
+    /// names, if any ([`super::Told::Pk`]); sends nothing else.
+    SignedOut { name: String },
 }
 
 /// The Reels section's calls (`crate::client::page::Tab::Reels`).
@@ -108,6 +113,7 @@ impl Ask {
             Self::Reels(ReelsAsk::Info(info)) => Rest::MediaInfo(info.pk()).path(),
             Self::Reels(ReelsAsk::Comments(comments)) => comments.operation().path().into(),
             Self::Played(_) => UNIFIED_CVC.into(),
+            Self::SignedOut { name } => format!("/{name}/"),
         }
     }
 

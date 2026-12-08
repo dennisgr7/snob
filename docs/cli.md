@@ -52,8 +52,9 @@ says so with `UseCase::who`; docs/engine.md, "A use case").
   another account or call), `no_helper` (no `snob` to start), `engine_open` (the engine
   of this process was opened another way), `account_moved` (the account changed between
   the question and the read), `not_all_saved` (a `-d --json` with a file that failed,
-  its document printed first), `not_a_username` and `flags_fixed` (a change of a
-  development flag in a released build).
+  its document printed first), `not_a_username`, `flags_fixed` (a change of a development
+  flag in a released build) and `blocks_viewer` (a profile shown to anybody signed out
+  and to nobody signed in as the account: it blocks the account).
 
 | Exit | Token | Means |
 |---|---|---|

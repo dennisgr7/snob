@@ -405,7 +405,11 @@ impl<'a> Context<'a> {
                 self.relay(comments.operation(), &variables, route, referrer, None)
             }
             Ask::Played(played) => self.report(played, referrer),
-            Ask::Viewer | Ask::Tray | Ask::Document { .. } | Ask::Asset { .. } => {
+            Ask::Viewer
+            | Ask::Tray
+            | Ask::Document { .. }
+            | Ask::Asset { .. }
+            | Ask::SignedOut { .. } => {
                 return Err(Unbuilt::NotAllowed(ANSWERED_BY_THE_TAB.into()));
             }
         };

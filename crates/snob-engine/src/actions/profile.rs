@@ -21,7 +21,10 @@ use anyhow::{Result, anyhow};
 use serde::Serialize;
 use snob_core::doc::{self, Document};
 use snob_core::model::{User, printable};
+use snob_core::outcome::Outcome;
 use snob_core::{Epoch, Pk};
+use snob_ig::error::IgError;
+use snob_ig::model::web::RouteAnswer;
 use snob_ig::model::{Via, WebProfileInfo};
 use snob_ig::pace::Pace;
 
@@ -29,6 +32,7 @@ use crate::actions::highlights::{self, Highlight};
 use crate::actions::lists::target;
 use crate::actions::media::{self, Story};
 use crate::actions::stories;
+use crate::foundations::exit::ExitError;
 use crate::session::app::Acting;
 use crate::session::cache::Drawing;
 
@@ -328,7 +332,17 @@ impl Reads {
 /// The profile named `typed`, read through `app`, which keeps what the
 /// profile answered in the account's cache (`Acting::profile_named`).
 pub async fn read(app: &Acting, typed: &str, reads: Reads, known: Option<Pk>) -> Result<Profile> {
-    let info = app.profile_named(target::clean(typed), known).await?;
+    let name = target::clean(typed);
+    let info = match app.profile_named(name, known).await {
+        // A name that is no username was refused before anything was sent,
+        // and no look can say more of it.
+        Err(missing @ IgError::NotFound { what: Some(_) })
+            if snob_ig::allowlist::profile_name(name) =>
+        {
+            return Err(not_shown(app, name, missing).await);
+        }
+        read => read?,
+    };
     let profile = of(app, info, app.viewer().pk, reads).await?;
     // The tray this read asked for, or knew it had none of: kept for a view
     // to show at once next time (`cache`).
@@ -336,6 +350,60 @@ pub async fn read(app: &Acting, typed: &str, reads: Reads, known: Option<Pk>) ->
         keeper.tray(profile.pk, &profile.highlights);
     }
     Ok(profile)
+}
+
+/// Why the viewer is shown no profile at `name`, asked of the document
+/// anybody signed out is served there (docs/instagram.md, "Known walls"):
+/// shown to them, the account blocks the viewer; shown to nobody, it does not
+/// exist or is deactivated. One read more, never a profile: a look that
+/// tells neither leaves the account not found, and says so. With no browser
+/// nothing is looked at, and `missing` stands.
+async fn not_shown(app: &Acting, name: &str, missing: IgError) -> anyhow::Error {
+    let shown = printable(name);
+    match app.client().signed_out(name).await {
+        Ok(RouteAnswer::Pk(_)) => ExitError::new(
+            Outcome::Error,
+            format!(
+                "the account \"{shown}\" blocks you: Instagram shows its profile to anybody \
+                 signed out, and nothing of it to you"
+            ),
+        )
+        .with_reason("blocks_viewer")
+        .into(),
+        Ok(RouteAnswer::NoProfile) => ExitError::new(
+            Outcome::Error,
+            format!(
+                "the account \"{shown}\" does not exist, or is deactivated: nobody signed out \
+                 is shown it either"
+            ),
+        )
+        .with_reason("no_such_account")
+        .into(),
+        // Not Instagram's answer about the name: said as it is, never as a
+        // name nobody owns.
+        Err(
+            e @ (IgError::Canceled
+            | IgError::InCooldown { .. }
+            | IgError::Budget(_)
+            | IgError::WaitTooLong { .. }),
+        ) => e.into(),
+        Err(IgError::BrowserOnly { .. }) => missing.into(),
+        told => {
+            if let Err(e) = &told {
+                tracing::debug!(error = %e, "the signed-out look failed");
+            }
+            ExitError::new(
+                Outcome::Error,
+                format!("the account \"{shown}\" does not exist, or is not shown to you"),
+            )
+            .with_hint(
+                "whether it blocks you could not be told: Instagram showed nothing to read to \
+                 anybody signed out",
+            )
+            .with_reason("no_such_account")
+            .into()
+        }
+    }
 }
 
 /// [`read`] without writing the account's cache: for a test against a mock
@@ -840,6 +908,51 @@ pub fn populated_picture() -> Pictured {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A name the viewer is shown no profile at is looked at as anybody
+    /// signed out is shown it: there, an account that blocks the viewer is
+    /// shown, and a name nobody owns is not. Each is said for what it is,
+    /// and neither is read as a profile.
+    #[cfg(feature = "testing")]
+    #[tokio::test]
+    async fn a_profile_not_shown_is_looked_at_signed_out() {
+        use snob_core::doc::error::Reason;
+        use snob_core::session::{Session, SessionOrigin};
+        use snob_fake_ig::world::{ME, SOMEONE, World};
+
+        let world = World::new();
+        world.blocks_the_viewer(SOMEONE);
+        let server = world.serve_web().await;
+        let session = Session::from_sessionid(
+            &format!("{ME}%3Ablocks%3A20"),
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36              (KHTML, like Gecko) Chrome/138.0.0.0 Safari/537.36",
+            SessionOrigin::Paste,
+        )
+        .unwrap();
+        let tab = snob_fake_ig::tab::TestTab::new(&world, &session);
+        let client = snob_ig::client::IgClient::new(session, snob_ig::pace::Pacer::unlimited())
+            .unwrap()
+            .with_base_url(server.uri().parse().unwrap())
+            .with_page(std::sync::Arc::new(tab));
+        let app = Acting::for_test(
+            client,
+            crate::store::db::Store::in_memory().unwrap(),
+            crate::session::app::Viewer {
+                pk: Pk::new(ME),
+                username: Some("me".into()),
+            },
+        );
+        let reads = Reads::all(MutualPolicy::Defer);
+        let reason = |error: &anyhow::Error| crate::foundations::exit::Failure::read(error).reason;
+
+        let blocked = read(&app, "someone", reads, None).await.unwrap_err();
+        assert_eq!(reason(&blocked), Some(Reason::BlocksViewer), "{blocked:#}");
+        assert!(blocked.to_string().contains("blocks you"), "{blocked:#}");
+
+        let nobody = read(&app, "nobody.at.all", reads, None).await.unwrap_err();
+        assert_eq!(reason(&nobody), Some(Reason::NoSuchAccount), "{nobody:#}");
+        assert!(nobody.to_string().contains("deactivated"), "{nobody:#}");
+    }
 
     /// The engine's value prints the profile document, and nothing of what
     /// it carries besides: its pk, its pictures' addresses, its stories.

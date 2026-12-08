@@ -99,6 +99,7 @@ pub fn op_of(ask: &Ask) -> Op {
         Ask::Reels(ReelsAsk::Info(_)) => Op::MediaInfo,
         Ask::Reels(ReelsAsk::Comments(comments)) => op_of_operation(comments.operation()),
         Ask::Played(_) => Op::PlayReport,
+        Ask::SignedOut { .. } => Op::SignedOutProfile,
     }
 }
 
@@ -221,6 +222,7 @@ mod tests {
             Ask::Statuses { pks: Vec::new() },
             Ask::Asset { url: "x".into() },
             Ask::Reels(ReelsAsk::Navigation),
+            Ask::SignedOut { name: "x".into() },
         ] {
             let op = op_of(&ask);
             assert!(named.insert(op), "{ask:?} shares {op:?}");

@@ -570,6 +570,7 @@ profile-private = Esta cuenta es privada.
 profile-private-note = Sus publicaciones y sus listas solo las ven las cuentas que ha aceptado.
 profile-no-session = No hay ninguna cuenta con la sesión iniciada. Vuelve a iniciar sesión para ver este perfil.
 profile-nobody = Ninguna cuenta se llama así.
+profile-blocks-you = Esta cuenta te ha bloqueado. Instagram se la muestra a cualquiera sin sesión, y a ti nada.
 profile-failed = No se ha podido leer el perfil. Inténtalo más tarde.
 profile-posts-failed = No se han podido leer las publicaciones. Inténtalo más tarde.
 profile-no-posts = Aún no hay publicaciones

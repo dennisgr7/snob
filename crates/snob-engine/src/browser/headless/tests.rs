@@ -2133,6 +2133,16 @@ async fn a_name_is_read_from_its_profile_document() {
         ))
         .mount(&server)
         .await;
+    // Instagram's error page, a 200, for a name the viewer may see no
+    // profile at: one that blocks the viewer, or nobody's.
+    Mock::given(method("GET"))
+        .and(path("/hidden/"))
+        .respond_with(html(format!(
+            r#"{}<script type="application/json">{{"canonicalRouteName":"comet.igweb.PolarisErrorRoute"}}</script>"#,
+            shaped(42, "some.viewer", 1_790_000_004, "relay:four", "")
+        )))
+        .mount(&server)
+        .await;
     answer_the_app(&server).await;
     let tmp = tempfile::tempdir().unwrap();
     let headless = Headless::new(never_signed_out(tmp.path()));
@@ -2169,6 +2179,15 @@ async fn a_name_is_read_from_its_profile_document() {
     };
     assert_eq!(answer.status, 404);
     assert_eq!(pk, RouteAnswer::Error);
+    assert!(waited.elapsed() < APP_CALLS_PATIENCE);
+
+    // Instagram's error page names no profile, with no wait either.
+    let waited = std::time::Instant::now();
+    let told = pk_of("hidden").await.unwrap();
+    let Told::Pk { pk, .. } = told else {
+        panic!("a name is answered with a pk: {told:?}");
+    };
+    assert_eq!(pk, RouteAnswer::NoProfile);
     assert!(waited.elapsed() < APP_CALLS_PATIENCE);
 
     // Back on a profile whose app sent its query, snob's copies it.
@@ -3289,6 +3308,88 @@ async fn a_page_whose_document_was_let_go_of_starts_the_visit_over() {
             (false, "page", format!("{origin}{from}")),
             (false, "container", format!("{origin}/")),
         ]
+    );
+    headless.release(None).await;
+}
+
+/// A signed-out look loads the profile's document in a context of its own:
+/// with none of the account's cookies, with its scripts never run, and with
+/// nothing a look was handed kept for the next. The pk its route props name
+/// is the answer, a 404 none, and the HTML stays in the browser.
+#[tokio::test]
+async fn a_signed_out_look_loads_the_document_alone() {
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, ResponseTemplate};
+
+    let server = site(None).await;
+    let script = r#"<script>fetch("/ran/"); new Image().src = "/ran.png";</script>"#;
+    let route = r#"<script type="application/json">{"canonicalRouteName":"comet.igweb.PolarisLoggedOutDesktopWWWProfileRoute"}</script>"#;
+    Mock::given(method("GET"))
+        .and(path("/someone/"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_raw(
+                    format!("{route}{}{script}", profile_document(Some(9001), None)),
+                    "text/html",
+                )
+                .insert_header("Set-Cookie", "handed=1; Path=/"),
+        )
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/nobody/"))
+        .respond_with(ResponseTemplate::new(404).set_body_raw("<html></html>", "text/html"))
+        .mount(&server)
+        .await;
+    let tmp = tempfile::tempdir().unwrap();
+    let headless = Headless::new(never_signed_out(tmp.path()));
+    let session = made("42%3Asignedout%3A1", 1_000);
+    if !started(&headless, &session, answer(&server)).await {
+        return;
+    }
+    let look = |name: &str| {
+        headless.ask_as(
+            &session,
+            intent(
+                &server,
+                Ask::SignedOut {
+                    name: name.to_string(),
+                },
+                "/",
+            ),
+        )
+    };
+    for (name, expected) in [
+        ("someone", RouteAnswer::Pk(Pk::new(9001))),
+        ("nobody", RouteAnswer::NoProfile),
+        ("someone", RouteAnswer::Pk(Pk::new(9001))),
+    ] {
+        let told = look(name).await.unwrap();
+        let Told::Pk { answer, pk } = told else {
+            panic!("a signed-out look is answered with a pk: {told:?}");
+        };
+        assert_eq!(pk, expected, "{name}");
+        assert!(answer.body.is_empty(), "the HTML stays in the browser");
+    }
+
+    let received = server.received_requests().await.unwrap_or_default();
+    let looks: Vec<_> = received
+        .iter()
+        .filter(|r| r.url.path() == "/someone/")
+        .collect();
+    assert_eq!(looks.len(), 2, "one document a look");
+    for look in looks {
+        let cookie = look
+            .headers
+            .get("cookie")
+            .and_then(|c| c.to_str().ok())
+            .unwrap_or_default();
+        assert!(!cookie.contains("sessionid"), "{cookie}");
+        assert!(!cookie.contains("handed"), "a look keeps nothing: {cookie}");
+    }
+    assert!(
+        received.iter().all(|r| !r.url.path().starts_with("/ran")),
+        "the document's scripts never ran"
     );
     headless.release(None).await;
 }
