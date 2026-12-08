@@ -458,7 +458,12 @@ which the yes is bound (docs/mcp.md, "Accounts and hints").
    removed. A walk, the monitor or an agent still holding the session is refused its next
    request with exit 3, `IgError::SignedOutHere` ("signed out on this computer", never
    "expired").
-3. Release the browsers; remove the profiles once nothing uses them.
+3. Release the browsers; remove the profiles once nothing uses them: no browser runs on
+   one and none is still leaving it. Chromium lets go of its own lock before it has
+   finished writing the profile, so the snob process that started a browser holds
+   `snob-browser.lock` in the profile until every process of that browser is gone
+   (`headless::profile::BROWSER_LOCK`), and a browser is not started on a profile while
+   another snob holds it.
 
 - **A sign-out holds through any later login**, which admits its own session only
   (`AccountPaths::admit_session`). A stored session signed out of is refused by every

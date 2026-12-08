@@ -20,7 +20,7 @@ use crate::platform::system::sync::lock;
 
 mod connection;
 
-pub use connection::{CallError, Connection, Event, Observer, OnAttach, PauseRule, Paused};
+pub use connection::{CallError, Connection, Event, OnAttach, PauseRule, Paused};
 
 /// How long to wait for the browser to answer its first command.
 const STARTUP_TIMEOUT: Duration = Duration::from_secs(30);
@@ -87,6 +87,9 @@ pub struct Launched {
     /// Started without a window, to send requests from rather than to log in
     /// with. Only to word that same message: there is no window to close.
     windowless: bool,
+    /// The profile's [`BROWSER_LOCK`](crate::browser::headless::profile::BROWSER_LOCK),
+    /// handed to the [`Cdp`].
+    held: std::fs::File,
 }
 
 /// Starts the browser against one of our own profiles with debugging
@@ -148,6 +151,24 @@ fn launch_in(
     // has to be the owner's alone.
     crate::store::fs_security::create_private_dir(profile)
         .with_context(|| format!("could not create {}", profile.display()))?;
+    let Some(held) = crate::browser::headless::profile::hold(profile).with_context(|| {
+        format!(
+            "could not lock the browser profile at {}",
+            profile.display()
+        )
+    })?
+    else {
+        let said = if windowless {
+            windowless_died_early(Some(PROFILE_IN_USE), profile)
+        } else {
+            died_early(Some(PROFILE_IN_USE), profile)
+        };
+        return Err(ProfileInUse {
+            said,
+            handed_over: false,
+        }
+        .into());
+    };
     #[cfg(unix)]
     clear_a_lock_left_by_another_host(profile);
 
@@ -208,6 +229,7 @@ fn launch_in(
         transport,
         profile: profile.to_path_buf(),
         windowless,
+        held,
     })
 }
 
@@ -394,6 +416,9 @@ pub struct Cdp {
     profile: PathBuf,
     /// Only to word that same message: there is no window to close.
     windowless: bool,
+    /// The profile's [`BROWSER_LOCK`](crate::browser::headless::profile::BROWSER_LOCK),
+    /// let go of once the browser and every process it started are gone.
+    held: std::fs::File,
 }
 
 impl Cdp {
@@ -409,12 +434,14 @@ impl Cdp {
             transport,
             profile,
             windowless,
+            held,
         } = launched;
         let cdp = Self {
             connection: Connection::start(transport),
             process: std::sync::Mutex::new(process),
             profile,
             windowless,
+            held,
         };
         cdp.wait_until_ready(cancel).await?;
         Ok(cdp)
@@ -504,12 +531,14 @@ impl Cdp {
             .call(None, "Browser.close", json!({}), CALL_TIMEOUT)
             .await;
         // It was asked to leave; this makes sure it did, and that its files
-        // in the profile are let go of by the time this returns.
+        // in the profile are let go of by the time this returns, when the
+        // profile is free to every other snob (`profile::in_use`).
         let mut process = self.process.into_inner().unwrap_or_else(|e| e.into_inner());
         if process.wait_up_to(Duration::from_secs(5)).await.is_none() {
             process.kill();
             process.wait_up_to(Duration::from_secs(5)).await;
         }
+        drop(self.held);
     }
 
     /// The connection itself, for what the façade does not cover: events,
@@ -682,6 +711,32 @@ pub async fn wait_for_login(cdp: &Cdp, cancel: &CancelToken) -> Result<BrowserCo
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// No browser is started on a profile another snob holds, its browser
+    /// still running there or still leaving: the start is refused as the
+    /// profile in use, which a caller waits out, before anything runs.
+    #[test]
+    fn a_profile_another_snob_holds_is_not_started_on() {
+        let tmp = tempfile::tempdir().unwrap();
+        let profile = tmp.path().join("42");
+        std::fs::create_dir_all(&profile).unwrap();
+        let _held = crate::browser::headless::profile::hold(&profile)
+            .unwrap()
+            .expect("nobody holds it yet");
+        let nowhere = Browser::at(&tmp.path().join("no-browser").to_string_lossy(), "158.0");
+
+        let refused = launch_headless(&nowhere, &profile, &[])
+            .err()
+            .expect("refused");
+        let in_use = refused
+            .downcast_ref::<ProfileInUse>()
+            .expect("the profile in use");
+        assert!(!in_use.handed_over());
+        assert!(
+            !profile.join("Default").exists(),
+            "the profile was prepared"
+        );
+    }
 
     /// A fresh profile gets both preferences off; one that has preferences
     /// keeps them, with the two turned off; one already off is not written

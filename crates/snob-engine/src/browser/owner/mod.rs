@@ -238,7 +238,9 @@ pub fn signed_out(paths: &AppPaths, session: &Session) -> bool {
 /// profiles to close, before they are removed: told their account was signed
 /// out, such a process closes its own within [`SIGN_OUT_LOOK`] and the request
 /// it has in flight, and a browser closing writes into its profile, which would
-/// make a removed one again.
+/// make a removed one again: a profile is free once the last process of its
+/// browser is gone, not when Chromium lets go of its own lock
+/// (`profile::BROWSER_LOCK`).
 pub async fn let_go_of(profiles: &[PathBuf]) {
     use crate::browser::headless::profile::in_use;
     let held = |path: &PathBuf| {
