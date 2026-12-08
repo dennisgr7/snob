@@ -38,6 +38,7 @@ impl Holds {
         self.released.notify_all();
     }
 
+    #[cfg(any(windows, test))]
     pub(super) fn none(&self) -> bool {
         *lock(&self.held) == 0
     }
