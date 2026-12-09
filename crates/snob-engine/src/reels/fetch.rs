@@ -1,14 +1,16 @@
 //! A reel's files for the player: the tracks it plays, chosen for the size
-//! it is drawn at ([`tracks`], [`Settling`]), and fetched whole from the CDN
-//! into the session's scratch directory ([`Fetcher`]).
+//! it is drawn at ([`tracks`]), and fetched whole from the CDN into the
+//! session's scratch directory ([`Fetcher`]).
 //!
 //! - **The smallest video track at least as large as the decode size, else
 //!   the largest**, then decoded at its own size and scaled up; and the one
 //!   sound track. The decode size is the size shown, in physical pixels (the
 //!   owner's full resolution).
-//! - **Chosen again once a changed decode size has held [`SETTLE`]**, and
-//!   only for a larger track ([`chosen_again`]): a smaller column keeps the
-//!   track on disk and decodes it down.
+//! - **A track in a codec the shipped ffmpeg decodes, where the manifest has
+//!   one** ([`plays`]): another is chosen only when it is all there is.
+//! - **Chosen again for a larger track alone** ([`chosen_again`]), once the
+//!   player says the column has grown: a smaller column keeps the track on
+//!   disk and decodes it down.
 //! - **Each file is preceded by the person's pace**
 //!   (`Pacer::clear_for_the_person`): the CDN client has no pacer, and this
 //!   is what stops the bytes in a cooldown or after a cancel.
@@ -22,7 +24,7 @@
 //! video address the page would load (`guard::video_patterns`).
 
 use std::path::PathBuf;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use anyhow::{Context, Result, anyhow};
 use snob_core::EpochMs;
@@ -33,9 +35,6 @@ use snob_ig::shortcode::MediaPk;
 use super::reel::Reel;
 use crate::actions::posts::MAX_POST_BYTES;
 use crate::session::app::Acting;
-
-/// How long a changed decode size holds before the tracks are chosen again.
-pub const SETTLE: Duration = Duration::from_millis(500);
 
 /// How old a reel's addresses may be before they are read again: the
 /// progressive file and the sound track lapsed 32.1 hours after the answer
@@ -63,17 +62,33 @@ pub struct Chosen {
     pub duration_ms: Option<u64>,
 }
 
-/// The tracks `reel` plays at `decode`: the smallest video track at least
-/// as large in both directions, else the largest, the lower bandwidth
-/// between two of one size, and the sound. `None` when its manifest reads
-/// as no video track with a size.
+/// Whether the ffmpeg snob ships decodes `track`: VP9 and H.264 are all it
+/// is built with (`packaging/ffmpeg/build.sh`), and all the web's manifests
+/// held (369 and 8 of 377 video tracks, the recording of 2026-11-22). A
+/// track that names no codec is taken as one of them.
+fn plays(track: &Track) -> bool {
+    track.codecs.as_deref().is_none_or(|codecs| {
+        ["vp09", "vp9", "avc1", "avc3"]
+            .iter()
+            .any(|known| codecs.starts_with(known))
+    })
+}
+
+/// The tracks `reel` plays at `decode`: among those the shipped ffmpeg
+/// decodes ([`plays`]; all of them when none is), the smallest video track
+/// at least as large in both directions, else the largest, the lower
+/// bandwidth between two of one size, and the sound. `None` when its
+/// manifest reads as no video track with a size.
 pub fn tracks(reel: &Reel, decode: Size) -> Option<Chosen> {
     let manifest = dash::manifest(reel.media().video_dash_manifest.as_deref()?)?;
-    let sized: Vec<&Representation> = manifest
+    let mut sized: Vec<&Representation> = manifest
         .videos
         .iter()
         .filter(|video| video.track.width.is_some() && video.track.height.is_some())
         .collect();
+    if sized.iter().any(|video| plays(&video.track)) {
+        sized.retain(|video| plays(&video.track));
+    }
     let fits = |video: &&Representation| {
         video.track.width.unwrap_or(0) >= decode.width
             && video.track.height.unwrap_or(0) >= decode.height
@@ -103,43 +118,6 @@ pub fn chosen_again(reel: &Reel, chosen: &Chosen, decode: Size) -> Option<Chosen
 
 fn area(track: &Track) -> u64 {
     u64::from(track.width.unwrap_or(0)) * u64::from(track.height.unwrap_or(0))
-}
-
-/// The decode size, told as it changes, said once a change has held
-/// [`SETTLE`]: a window being resized is not chosen for at every step.
-#[derive(Debug, Clone)]
-pub struct Settling {
-    shown: Size,
-    changed: Option<(Size, Instant)>,
-}
-
-impl Settling {
-    pub fn new(shown: Size) -> Self {
-        Self {
-            shown,
-            changed: None,
-        }
-    }
-
-    /// The size the column is now, at `now`.
-    pub fn saw(&mut self, size: Size, now: Instant) {
-        if size == self.shown {
-            self.changed = None;
-        } else if self.changed.map(|(changed, _)| changed) != Some(size) {
-            self.changed = Some((size, now));
-        }
-    }
-
-    /// The new size, once it has held [`SETTLE`] at `now`, said once.
-    pub fn settled(&mut self, now: Instant) -> Option<Size> {
-        let (size, since) = self.changed?;
-        if now.saturating_duration_since(since) < SETTLE {
-            return None;
-        }
-        self.shown = size;
-        self.changed = None;
-        Some(size)
-    }
 }
 
 /// Whether `reel`'s addresses are older than [`REFRESH_AFTER`] at `now`, by
@@ -277,6 +255,7 @@ impl Drop for Fetcher {
 mod tests {
     use std::sync::Arc;
     use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::time::Instant;
 
     use serde_json::json;
     use snob_core::EpochMs;
@@ -327,30 +306,15 @@ mod tests {
         assert_eq!(chosen.frame_rate, Some(30.0));
     }
 
-    /// A column that grew is chosen for again once it has held half a
-    /// second, and only when a larger track now fits; one that shrank keeps
-    /// the track on disk.
+    /// A column that grew is chosen for again only when a larger track now
+    /// fits; one that shrank keeps the track on disk.
     #[test]
-    fn a_larger_track_is_chosen_once_the_column_has_grown_for_half_a_second() {
+    fn a_larger_track_is_chosen_for_a_column_that_grew_and_none_for_one_that_shrank() {
         let reel = reel(4, "https://scontent.cdninstagram.com");
         let small = size(270, 480);
         let chosen = tracks(&reel, small).unwrap();
-        let start = Instant::now();
-        let mut settling = Settling::new(small);
 
-        settling.saw(size(700, 1200), start);
-        assert_eq!(settling.settled(start + SETTLE / 2), None, "still moving");
-        settling.saw(size(1000, 1800), start + SETTLE / 2);
-        assert_eq!(
-            settling.settled(start + SETTLE),
-            None,
-            "changed again since"
-        );
-        let grown = settling.settled(start + SETTLE / 2 + SETTLE).unwrap();
-        assert_eq!(grown, size(1000, 1800));
-        assert_eq!(settling.settled(start + SETTLE * 4), None, "said once");
-
-        let again = chosen_again(&reel, &chosen, grown).expect("a larger track");
+        let again = chosen_again(&reel, &chosen, size(1000, 1800)).expect("a larger track");
         assert_eq!(again.video.width, Some(1080));
         assert_eq!(
             chosen_again(&reel, &again, small),
@@ -362,13 +326,61 @@ mod tests {
             None,
             "none larger"
         );
+    }
 
-        settling.saw(size(1000, 1800), start + SETTLE * 5);
-        assert_eq!(
-            settling.settled(start + SETTLE * 9),
-            None,
-            "back to the size shown"
-        );
+    /// A reel whose manifest is `manifest`.
+    fn reel_of(manifest: &str) -> Reel {
+        let answer = json!({ "data": { Operation::ClipsHome.root_field(): {
+            "edges": [{ "node": { "media": {
+                "pk": "7",
+                "product_type": "clips",
+                "media_type": 2,
+                "video_dash_manifest": manifest,
+            }}}],
+            "page_info": { "end_cursor": "c", "has_next_page": true },
+        }}});
+        let page = Connection::of(&answer).unwrap();
+        Reel::new(page.items.into_iter().next().unwrap(), 1)
+    }
+
+    fn video(codecs: &str, width: u32, bandwidth: u32) -> String {
+        format!(
+            concat!(
+                r#"<Representation id="{codecs}{width}" mimeType="video/mp4" codecs="{codecs}" "#,
+                r#"width="{width}" height="{height}" bandwidth="{bandwidth}" frameRate="30">"#,
+                r#"<BaseURL>https://scontent.cdninstagram.com/{codecs}-{width}.mp4</BaseURL>"#,
+                r#"</Representation>"#
+            ),
+            codecs = codecs,
+            width = width,
+            height = width * 16 / 9,
+            bandwidth = bandwidth,
+        )
+    }
+
+    /// A track the shipped ffmpeg cannot decode is passed over, lighter or
+    /// larger as it may be, while another can be played; alone, it is what
+    /// there is.
+    #[test]
+    fn a_track_in_a_codec_the_shipped_ffmpeg_decodes_is_chosen_over_one_it_does_not() {
+        let mixed = reel_of(&format!(
+            "<MPD><Period><AdaptationSet>{}{}{}{}</AdaptationSet></Period></MPD>",
+            video("av01.0.08M.08", 720, 500_000),
+            video("vp09.00.31.08", 720, 900_000),
+            video("avc1.64001f", 360, 300_000),
+            video("hvc1.1.6.L120.90", 1080, 2_000_000),
+        ));
+        let pick = |w, h| tracks(&mixed, size(w, h)).unwrap().video.codecs.unwrap();
+        assert_eq!(pick(700, 1200), "vp09.00.31.08", "not the lighter AV1");
+        assert_eq!(pick(300, 500), "avc1.64001f");
+        assert_eq!(pick(1080, 1920), "vp09.00.31.08", "not the larger HEVC");
+
+        let alone = reel_of(&format!(
+            "<MPD><Period><AdaptationSet>{}</AdaptationSet></Period></MPD>",
+            video("av01.0.08M.08", 720, 500_000),
+        ));
+        let chosen = tracks(&alone, size(700, 1200)).unwrap();
+        assert_eq!(chosen.video.codecs.as_deref(), Some("av01.0.08M.08"));
     }
 
     /// A budget whose account stands in a cooldown, or not.
