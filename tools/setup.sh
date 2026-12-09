@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Gets a checkout ready to program in: the pinned compiler, the test runner,
-# and every dependency of both workspaces fetched. Safe to run again; a second
+# every dependency of both workspaces fetched, and the skills of .agents/skills
+# linked where Claude Code reads them. Safe to run again; a second
 # run only checks. It never uses sudo unless given --apt, never opens a window,
 # never touches a browser or the keyring, and never exports RUSTFLAGS.
 #
@@ -312,6 +313,37 @@ if (( WEB )); then
       skip "Playwright's browser is never fetched here: pnpm exec playwright install chromium"
     fi
   fi
+fi
+
+# 7. The skills of .agents/skills, linked where Claude Code looks for them.
+# .claude/ is ignored, so each checkout links its own. A Windows junction holds
+# an absolute path: one left pointing at a checkout that moved is linked again.
+step "Skills for Claude Code (.claude/skills)"
+if [[ ! -d .agents/skills ]]; then
+  skip "no .agents/skills"
+else
+  for skill in .agents/skills/*/; do
+    name="$(basename "$skill")"
+    link=".claude/skills/$name"
+    if [[ -f "$link/SKILL.md" ]]; then
+      ok "$name"
+    elif (( CHECK )); then
+      skip "$name is not linked; --check links nothing"
+    else
+      mkdir -p .claude/skills
+      case "$os" in
+        MINGW*|MSYS*|CYGWIN*)
+          # rmdir takes a junction away and never what it points at.
+          if [[ -e "$link" || -L "$link" ]]; then
+            cmd //c rmdir "$(cygpath -w "$link")" >/dev/null
+          fi
+          cmd //c mklink //J "$(cygpath -w "$link")" "$(cygpath -w "$root/.agents/skills/$name")" >/dev/null
+          ;;
+        *) ln -sfn "../../.agents/skills/$name" "$link" ;;
+      esac
+      did "$name"
+    fi
+  done
 fi
 
 printf '\n'
