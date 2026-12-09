@@ -6,7 +6,7 @@ use std::time::Duration;
 use serde::Serialize;
 use snob_core::doc::jobs::Shown;
 
-use crate::api::{Cx, Fronts, Offer, Run, Sends, Spec, UseCase, WhenHeld};
+use crate::api::{Cx, Fronts, Run, Sends, Spec, UseCase, WhenHeld};
 use crate::jobs::{self, Status, show};
 
 pub struct JobCancel;
@@ -24,11 +24,7 @@ impl UseCase for JobCancel {
         name: "job_cancel",
         sends: Sends::Nothing,
         held: WhenHeld::Answer,
-        fronts: Fronts {
-            cli: Offer::Yes,
-            mcp: Offer::Yes,
-            app: super::NOT_IN_THE_APP,
-        },
+        fronts: Fronts::ALL,
     };
     type Request = Request;
     type Out = Shown;

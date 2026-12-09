@@ -38,6 +38,11 @@ impl Status {
         Self::Canceled,
         Self::Stopped,
     ];
+
+    /// Whether the job is over and will not change again.
+    pub const fn is_over(self) -> bool {
+        !matches!(self, Self::Queued | Self::Running)
+    }
 }
 
 /// Whether a job left whatever started it, and so outlives it.
@@ -136,6 +141,8 @@ pub struct Shown {
     pub ended: Option<String>,
     /// Whether this call asked it to stop.
     pub asked: bool,
+    /// Every `served` progress line written so far, while running or ended.
+    pub served: Vec<Value>,
 }
 
 impl Document for Shown {
@@ -150,6 +157,8 @@ impl Document for Shown {
 pub struct Listing {
     pub jobs: Jobs,
     pub lines: Vec<String>,
+    /// Resolved target pk for each running job row, parallel to `jobs.jobs`.
+    pub target_pks: Vec<Option<crate::Pk>>,
 }
 
 impl Document for Listing {
@@ -341,6 +350,7 @@ pub fn shown() -> Shown {
         line: "j01M8J0B0C1D2E3F4G5H6J7K8M9  succeeded  your fans, since 2026-03-15 10:00".into(),
         ended: Some("It exited ok, with 1 account.".into()),
         asked: false,
+        served: Vec::new(),
     }
 }
 
@@ -356,6 +366,7 @@ pub fn samples() -> Vec<super::Sample> {
     let listing = Listing {
         jobs: listed(),
         lines: Vec::new(),
+        target_pks: Vec::new(),
     };
     vec![
         (Job::NAME, json(&ended())),

@@ -3,6 +3,8 @@
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
+use snob_core::doc::error::Reason;
+use snob_core::doc::jobs::Detached;
 use snob_core::doc::lists::ListAsk;
 use snob_core::{Epoch, Pk};
 use snob_engine::actions::lists::cross;
@@ -11,7 +13,7 @@ use snob_engine::actions::lists::scan::Scan as StoredScan;
 use snob_engine::api::CancelToken;
 use snob_engine::api::{self, By, Call, WhenHeld, Who, Yes};
 use snob_engine::foundations::host;
-use snob_engine::local::paths::{AccountPaths, AppPaths, JobId};
+use snob_engine::local::paths::AppPaths;
 use snob_engine::platform::log;
 use snob_engine::platform::system::sync::lock;
 use snob_engine::session::account;
@@ -229,17 +231,6 @@ fn named_of(
         pk,
         username: username.map(|name| snob_core::model::printable(&name)),
     })
-}
-
-/// Whether the job `id` of `account`'s ends when the app closes: Windows kept
-/// it in the app's job object.
-fn ends_with_the_app(account: &AccountPaths, id: &JobId) -> bool {
-    use snob_engine::jobs;
-    jobs::look(account, id, snob_core::clock::now_ms().get())
-        .ok()
-        .flatten()
-        .and_then(|seen| seen.job?.detached)
-        == Some(jobs::Detached::InClientJob)
 }
 
 /// What a start's refusal is said as, the other walk named when it is one.
@@ -639,23 +630,43 @@ impl ScansBackend for Engine {
 
     fn scan_going(&self, viewer: Pk) -> Answer<Going> {
         let paths = self.paths.clone();
+        let engine = self.engine.clone();
         self.runtime.run(move || async move {
-            use snob_engine::jobs::scan;
             let Some(viewer) = acting_as(&paths, viewer) else {
                 return Going::Nothing;
             };
-            let account = paths.account(viewer);
-            match scan::going(&account) {
-                Ok(Some(scan::Going::Scan {
-                    id,
-                    target,
-                    target_pk,
-                })) => match named_of(&paths, viewer, target, target_pk) {
+            let listed = match engine
+                .run::<api::jobs::JobList>(
+                    Call::quiet(Who::Pk(viewer)),
+                    api::jobs::list::Request { all: false },
+                )
+                .await
+            {
+                Ok(listed) => listed,
+                Err(failure) => {
+                    tracing::debug!(error = %failure.error(), "the account's jobs were not read");
+                    return Going::Nothing;
+                }
+            };
+            let Some((row, target_pk)) = listed
+                .jobs
+                .jobs
+                .into_iter()
+                .zip(listed.target_pks)
+                .find(|(row, _)| !row.status.is_over())
+            else {
+                return Going::Nothing;
+            };
+            let Some(command) = row.command.as_deref() else {
+                return Going::Nothing;
+            };
+            if command == "scan" {
+                match named_of(&paths, viewer, row.account, target_pk) {
                     Some(owner) => Going::Scan(Scanning {
-                        id: id.to_string(),
+                        id: row.job_id,
                         viewer,
                         owner,
-                        ends_with_the_app: ends_with_the_app(&account, &id),
+                        ends_with_the_app: row.detached == Some(Detached::InClientJob),
                     }),
                     // Of an account this one has no pk of: it holds both
                     // lists of whoever it is.
@@ -663,40 +674,42 @@ impl ScansBackend for Engine {
                         owner_pk: None,
                         sides: vec![Side::Followers, Side::Following],
                     },
-                },
-                Ok(Some(scan::Going::Walk {
-                    target_pk, kinds, ..
-                })) => Going::Walk {
+                }
+            } else {
+                Going::Walk {
                     owner_pk: target_pk,
-                    sides: kinds.iter().copied().map(side_of).collect(),
-                },
-                Ok(None) => Going::Nothing,
-                Err(e) => {
-                    tracing::debug!(error = %e, "the account's jobs were not read");
-                    Going::Nothing
+                    sides: snob_engine::jobs::scan::command_kinds(command)
+                        .iter()
+                        .copied()
+                        .map(side_of)
+                        .collect(),
                 }
             }
         })
     }
 
     fn scan_progress(&self, scan: Scanning) -> Answer<Result<Option<ScanProgress>, Unread>> {
-        let paths = self.paths.clone();
+        let engine = self.engine.clone();
         // A test build told one moment says a scan's rests against it, so
         // a picture of one is the same whenever it is taken.
         let fixed = self.fixed_scan();
         self.runtime.run(move || async move {
-            let account = paths.account(scan.viewer);
-            let Some(id) = JobId::parse(&scan.id) else {
-                return Ok(None);
+            let request = api::jobs::show::Request {
+                id: scan.id,
+                wait: std::time::Duration::ZERO,
             };
-            let look = match snob_engine::jobs::scan::look(&account, &id) {
-                Ok(Some(look)) => look,
-                Ok(None) => return Ok(None),
-                Err(e) => {
-                    tracing::debug!(error = %e, "a scan's job was not read");
+            let shown = match engine
+                .run::<api::jobs::JobShow>(Call::quiet(Who::Pk(scan.viewer)), request)
+                .await
+            {
+                Ok(shown) => shown,
+                Err(failure) if failure.reason() == Some(Reason::NoSuchJob) => return Ok(None),
+                Err(failure) => {
+                    tracing::debug!(error = %failure.error(), "a scan's job was not read");
                     return Err(Unread::Failed("scan_unread".into()));
                 }
             };
+            let look = snob_engine::jobs::scan::Look::from_shown(&shown);
             let mut progress = progress_of(&look, fixed.unwrap_or_else(snob_core::clock::now));
             // How long is left depends on the machine's clock: not said in
             // a picture.
@@ -708,19 +721,27 @@ impl ScansBackend for Engine {
     }
 
     fn stop_scan(&self, scan: Scanning) -> Answer<bool> {
-        let paths = self.paths.clone();
+        let engine = self.engine.clone();
         self.runtime.run(move || async move {
-            let account = paths.account(scan.viewer);
-            let Some(id) = JobId::parse(&scan.id) else {
-                return false;
+            let request = api::jobs::cancel::Request {
+                id: scan.id,
+                wait: std::time::Duration::ZERO,
             };
-            match snob_engine::jobs::scan::stop(&account, &id) {
-                Ok(stopped) => {
-                    tracing::info!(stopped, "a scan was asked to stop");
-                    stopped
+            match engine
+                .run::<api::jobs::JobCancel>(Call::quiet(Who::Pk(scan.viewer)), request)
+                .await
+            {
+                Ok(shown) => {
+                    tracing::info!(stopped = shown.asked, "a scan was asked to stop");
+                    shown.asked
                 }
-                Err(e) => {
-                    log::failed(&e.context("a scan could not be asked to stop"));
+                Err(failure) if failure.reason() == Some(Reason::NoSuchJob) => false,
+                Err(failure) => {
+                    log::failed(
+                        &failure
+                            .into_error()
+                            .context("a scan could not be asked to stop"),
+                    );
                     false
                 }
             }
@@ -838,7 +859,7 @@ impl ScansBackend for Engine {
     }
 
     fn has_snob(&self) -> bool {
-        snob_engine::platform::system::exe::was_named()
+        self.engine.has_helper()
     }
 
     fn scans(&self, viewer: Pk) -> Answer<Vec<ScanRow>> {
