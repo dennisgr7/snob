@@ -26,6 +26,26 @@ Homebrew, Scoop and WinGet install from; five places build it independently
 (`package.sh`, `platform::update::edition`, `render.sh`, `install.sh`/`install.ps1`, the
 image's `Dockerfile`), and changing one breaks self-update.
 
+### WinGet
+
+**Two packages, one per edition**: `dennisgr7.snob`, the cli edition's zip with its
+portable `snob.exe`, and `dennisgr7.snob.Desktop`, the Windows installer, per user, found
+installed by its entry `dev.dennisgr7.snob_is1` however it got there. The cli edition keeps
+the name `snob` on every channel, and the desktop edition is `snob-desktop`.
+
+- **The first version of each goes by hand**: a pull request to `microsoft/winget-pkgs`
+  with what `packaging/winget/<identifier>/` holds, checked first with `winget validate
+  --manifest packaging/winget/<identifier>`, and the CLA signed.
+- **Every later one is sent by `release.yml`'s job `winget`**, after `publish`, with
+  Komac (pinned in `packaging/windows/komac.env`): one pull request per package, from the
+  account whose token is the secret `WINGET_TOKEN` of the environment `winget-pkgs`. That
+  token is a classic one with the `public_repo` scope alone, of an account kept for this
+  (Komac forks winget-pkgs into it); fine-grained tokens cannot open the pull request. A
+  package not in winget-pkgs yet is skipped, and without the secret nothing is sent.
+- **snob and WinGet update the same install**: the installer's copy replaces itself
+  ("Updates", docs/engine.md), and `winget upgrade` runs the next installer over it. The
+  portable copy is upgraded by WinGet, which snob runs.
+
 ### The Windows installer
 
 The data directory and the automations' scheduled task stay on uninstall: they are the

@@ -664,6 +664,9 @@ jobs:
     # one publishes nothing. Past a skipped `desktop`, as `assemble` runs.
     if: ${{ !cancelled() && needs.assemble.result == 'success' && needs.check.outputs.rehearsal == 'false' }} # spelling-allow: GitHub's function
     runs-on: ubuntu-latest
+    # A person approves each release here, before anything is published
+    # (docs/release.md, "Release and packaging").
+    environment: release
     permissions:
       # The only writes this workflow needs anywhere.
       contents: write
@@ -847,3 +850,57 @@ jobs:
           subject-digest: ${{ steps.push.outputs.digest }}
           push-to-registry: true
 
+  # The WinGet packages' new version, sent to microsoft/winget-pkgs as one
+  # pull request each by Komac (`packaging/windows/komac.env`), from the
+  # account whose token is the environment `winget-pkgs`'s secret
+  # `WINGET_TOKEN` (docs/release.md, "WinGet"). A package not in winget-pkgs
+  # yet is skipped: its first version goes by hand. Without the secret,
+  # nothing is sent and the run says so.
+  winget:
+    name: Send the WinGet packages
+    needs: [check, publish]
+    if: ${{ !cancelled() && needs.publish.result == 'success' && needs.check.outputs.rehearsal == 'false' }} # spelling-allow: GitHub's function
+    runs-on: ubuntu-latest
+    environment: winget-pkgs
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Send
+        env:
+          GITHUB_TOKEN: ${{ secrets.WINGET_TOKEN }}
+          VERSION: ${{ needs.check.outputs.version }}
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          if [ -z "$GITHUB_TOKEN" ]; then
+            echo "::notice::no WINGET_TOKEN in the environment winget-pkgs: nothing sent to winget-pkgs"
+            exit 0
+          fi
+          # shellcheck disable=SC1091
+          . packaging/windows/komac.env
+          curl -fsSL -o "$RUNNER_TEMP/komac.tar.gz" "$KOMAC_URL"
+          echo "$KOMAC_SHA256  $RUNNER_TEMP/komac.tar.gz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/komac.tar.gz" -C "$RUNNER_TEMP" komac
+          komac="$RUNNER_TEMP/komac"
+
+          base="https://github.com/$REPOSITORY/releases/download/v$VERSION"
+          send() {
+            id="$1"
+            shift
+            if ! "$komac" list --count "$id" >/dev/null 2>&1; then
+              echo "::notice::$id is not in winget-pkgs yet: its first version goes by hand"
+              return 0
+            fi
+            "$komac" update "$id" --version "$VERSION" --urls "$@" \
+              --release-notes-url "https://github.com/$REPOSITORY/releases/tag/v$VERSION" --submit
+          }
+          send dennisgr7.snob \
+            "$base/snob-v$VERSION-x86_64-pc-windows-msvc.zip" \
+            "$base/snob-v$VERSION-aarch64-pc-windows-msvc.zip"
+          setup="snob-desktop-v$VERSION-x86_64-pc-windows-msvc-setup.exe"
+          if curl -fsSL "$base/SHA256SUMS" | grep -q " $setup\$"; then
+            send dennisgr7.snob.Desktop \
+              "$base/$setup" \
+              "$base/snob-desktop-v$VERSION-aarch64-pc-windows-msvc-setup.exe"
+          fi
