@@ -26,6 +26,7 @@ use snob_engine::api::CancelToken;
 use tokio::sync::watch;
 
 use super::look::{Backdrop, Look};
+use super::parts;
 use super::{frame, screens};
 use crate::backend::{Account, Backend, Loaded, SignIn};
 use crate::state::automations::Introduced;
@@ -986,24 +987,7 @@ impl Shell {
         else {
             return;
         };
-        // The tab order is the window's: walked until it is back inside.
-        let mut seen = Vec::new();
-        loop {
-            if forward {
-                window.focus_next(cx);
-            } else {
-                window.focus_prev(cx);
-            }
-            if inside.contains_focused(window, cx) {
-                break;
-            }
-            let focused = window.focused(cx);
-            if seen.contains(&focused) {
-                window.focus(&inside, cx);
-                break;
-            }
-            seen.push(focused);
-        }
+        parts::walk_focus(&inside, forward, window, cx);
     }
 
     /// The commands the palette lists: what the screen offers that answers

@@ -74,6 +74,29 @@ pub fn focus_ring(palette: &Palette) -> impl Fn(StyleRefinement) -> StyleRefinem
     }
 }
 
+/// Moves focus to the next control inside `inside`, or the one before, around
+/// its ends: what the arrows do in a menu.
+pub fn walk_focus(inside: &FocusHandle, forward: bool, window: &mut Window, cx: &mut App) {
+    // The tab order is the window's: walked until it is back inside.
+    let mut seen = Vec::new();
+    loop {
+        if forward {
+            window.focus_next(cx);
+        } else {
+            window.focus_prev(cx);
+        }
+        if inside.contains_focused(window, cx) {
+            break;
+        }
+        let focused = window.focused(cx);
+        if seen.contains(&focused) {
+            window.focus(inside, cx);
+            break;
+        }
+        seen.push(focused);
+    }
+}
+
 /// Room for a focus ring inside a box that clips what it holds: padding of
 /// [`shape::FOCUS_ROOM`] on every side, given back as a negative margin, so
 /// nothing in it moves and only the edge it clips at goes out, which leaves

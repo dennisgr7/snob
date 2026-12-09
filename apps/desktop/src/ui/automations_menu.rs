@@ -19,6 +19,7 @@ use snob_core::telemetry::AppAction;
 
 use super::automations::AutomationsPage;
 use super::look::Look;
+use super::parts;
 use super::shell::Shell;
 use crate::state::editing::Order;
 use crate::ui::input::act;
@@ -123,23 +124,7 @@ impl AutomationsPage {
         let Some(inside) = self.card_menu.as_ref().map(|menu| menu.focus.clone()) else {
             return;
         };
-        let mut seen = Vec::new();
-        loop {
-            if forward {
-                window.focus_next(cx);
-            } else {
-                window.focus_prev(cx);
-            }
-            if inside.contains_focused(window, cx) {
-                break;
-            }
-            let focused = window.focused(cx);
-            if seen.contains(&focused) {
-                window.focus(&inside, cx);
-                break;
-            }
-            seen.push(focused);
-        }
+        parts::walk_focus(&inside, forward, window, cx);
     }
 
     /// Focus to `back` when there is something to give it to, else to the
