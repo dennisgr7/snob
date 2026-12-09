@@ -165,20 +165,14 @@ impl StorageBackend for EngineBackend {
     }
 
     fn remember_window(&self, placement: Placement) {
-        let paths = self.paths.clone();
-        drop(self.runtime.run(move || async move {
-            Prefs::change(&paths, |prefs| prefs.window = Some(placement));
-        }));
+        self.remember(move |prefs| prefs.window = Some(placement));
     }
 
     fn remember_appearance(&self, appearance: Appearance) {
-        let paths = self.paths.clone();
-        drop(self.runtime.run(move || async move {
-            Prefs::change(&paths, |prefs| {
-                prefs.theme = appearance.theme;
-                prefs.language = appearance.language;
-            });
-        }));
+        self.remember(move |prefs| {
+            prefs.theme = appearance.theme;
+            prefs.language = appearance.language;
+        });
     }
 
     fn check_for_update(&self) -> Answer<Update> {

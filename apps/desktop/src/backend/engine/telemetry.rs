@@ -90,10 +90,7 @@ impl TelemetryBackend for EngineBackend {
     }
 
     fn remember_diagnostics_level(&self, depth: Depth) {
-        let paths = self.paths.clone();
-        drop(self.runtime.run(move || async move {
-            Prefs::change(&paths, |prefs| prefs.diagnostics = depth);
-        }));
+        self.remember(move |prefs| prefs.diagnostics = depth);
     }
 
     fn recorded(&self, last: u32) -> Answer<Option<Recorded>> {

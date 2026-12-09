@@ -449,16 +449,12 @@ impl AuthBackend for EngineBackend {
     }
 
     fn remember_method(&self, method: Option<Method>) {
-        let paths = self.paths.clone();
-        // A file replaced: off the window's thread, and nobody waits for it.
-        drop(self.runtime.run(move || async move {
-            Prefs::change(&paths, |prefs| {
-                prefs.resume = method.map(|method| Resume {
-                    method,
-                    at: snob_core::clock::now(),
-                });
+        self.remember(move |prefs| {
+            prefs.resume = method.map(|method| Resume {
+                method,
+                at: snob_core::clock::now(),
             });
-        }));
+        });
     }
 }
 

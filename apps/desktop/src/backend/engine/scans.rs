@@ -26,7 +26,6 @@ use crate::backend::{
     Walked,
 };
 use crate::state::flow::Named;
-use crate::state::prefs::Prefs;
 use crate::state::profile::Side;
 
 /// What a page shows of a list's account. **One that keeps Instagram's
@@ -880,9 +879,6 @@ impl ScansBackend for Engine {
     }
 
     fn remember_filters_open(&self, open: bool) {
-        let paths = self.paths.clone();
-        drop(self.runtime.run(move || async move {
-            Prefs::change(&paths, |prefs| prefs.filters_open = open);
-        }));
+        self.remember(move |prefs| prefs.filters_open = open);
     }
 }

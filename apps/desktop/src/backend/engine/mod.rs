@@ -53,6 +53,7 @@ use snob_engine::{EngineConfig, Helper, Layout, Transport};
 use super::{Account, Unread};
 use crate::runtime::Runtime;
 use crate::state::flow::Named;
+use crate::state::prefs::Prefs;
 
 mod auth;
 mod automations;
@@ -101,6 +102,15 @@ pub struct EngineBackend {
 }
 
 impl EngineBackend {
+    /// Changes what the app remembers between runs (`Prefs`): a small file
+    /// replaced off the window's thread, and nobody waits for it.
+    fn remember(&self, change: impl FnOnce(&mut Prefs) + Send + 'static) {
+        let paths = self.paths.clone();
+        drop(self.runtime.run(move || async move {
+            Prefs::change(&paths, change);
+        }));
+    }
+
     /// The backend on `engine`, which `runtime` runs.
     pub fn new(
         engine: snob_engine::Engine,

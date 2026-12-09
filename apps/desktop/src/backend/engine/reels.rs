@@ -39,7 +39,6 @@ use crate::player::{
     AudioStream, FfmpegReel, MediaOpener, OpenRequest, OpenedPair, OpenedVideo, ReelMeta,
 };
 use crate::runtime::Runtime;
-use crate::state::prefs::Prefs;
 
 /// Prepared playback source for one reel in this visit.
 #[derive(Clone)]
@@ -1091,10 +1090,7 @@ impl ReelsBackend for Engine {
     }
 
     fn remember_reels_muted(&self, muted: bool) {
-        let paths = self.paths.clone();
-        drop(self.runtime.run(move || async move {
-            Prefs::change(&paths, |prefs| prefs.reels_muted = muted);
-        }));
+        self.remember(move |prefs| prefs.reels_muted = muted);
     }
 }
 
