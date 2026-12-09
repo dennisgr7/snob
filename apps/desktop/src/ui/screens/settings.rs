@@ -1072,37 +1072,13 @@ fn write_switch(
 
 /// The switch of the detailed log: its track and thumb, its state said.
 fn switch(detailed: bool, page: Entity<SettingsPage>, look: &Look) -> Button {
-    let palette = look.palette;
-    Button::new("settings-detailed")
-        .role(Role::Switch)
-        .accessibility_label(look.tr("settings-detailed"))
-        .aria_toggled(if detailed {
-            Toggled::True
-        } else {
-            Toggled::False
-        })
-        .flex_none()
-        .w(px(46.))
-        .h(px(26.))
-        .p(px(2.))
-        .rounded_full()
-        .border_1()
-        .border_color(color(palette.control_line))
-        .bg(color(if detailed {
-            palette.accent
-        } else {
-            palette.panel
-        }))
-        .cursor_pointer()
-        .focus_visible(parts::focus_ring(&palette))
-        .justify_start()
-        .on_click(move |_, _, cx| page.update(cx, |page, cx| page.set_detailed(!detailed, cx)))
-        .child(Shift::new(
-            detailed,
-            color(palette.panel),
-            color(palette.accent),
-        ))
-        .child(Thumb::new(detailed, &palette))
+    toggle(
+        "settings-detailed",
+        look.tr("settings-detailed"),
+        detailed,
+        look,
+    )
+    .on_click(move |_, _, cx| page.update(cx, |page, cx| page.set_detailed(!detailed, cx)))
 }
 
 /// A switch named `label`, its state said; its press is the caller's.
