@@ -176,7 +176,9 @@ jobs:
             exit 1
           fi
           bash packaging/render.sh "$version" /tmp/SHA256SUMS
-          git diff --exit-code -- Formula bucket packaging/winget
+          # Untracked too: a package's directory the generator adds.
+          git status --porcelain -- Formula bucket packaging/winget | tee /tmp/rendered
+          test ! -s /tmp/rendered
 
   test:
     name: Test on ${{ matrix.os }}

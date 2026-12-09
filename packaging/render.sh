@@ -165,11 +165,22 @@ EOF
 # does not control. They are generated anyway so that the submission is a copy
 # rather than a retyping, and so a version bump cannot leave them behind.
 #
-# The archive holds the executable inside a directory, which is what makes this
-# a zip installer with a nested portable rather than a portable one. WinGet
-# wants its checksums in upper case.
-mkdir -p packaging/winget
-installer_manifest=packaging/winget/dennisgr7.snob.installer.yaml
+# Two packages, one per edition, each a pull request of its own:
+# `dennisgr7.snob` is the command line and the MCP server, the zip with a
+# nested portable `snob.exe` (the archive holds it inside a directory), and
+# `dennisgr7.snob.Desktop` is the desktop edition's installer, rendered only
+# when the release has one for both Windows targets. A directory each, named
+# by the identifier, since `winget validate` takes one package's directory
+# and refuses one holding another. WinGet wants its checksums in upper case.
+winget=packaging/winget
+cli_dir=$winget/dennisgr7.snob
+desktop_id=dennisgr7.snob.Desktop
+desktop_dir=$winget/$desktop_id
+schema=1.28.0
+mkdir -p "$cli_dir"
+installer_manifest=$cli_dir/dennisgr7.snob.installer.yaml
+
+upper() { echo "$1" | tr '[:lower:]' '[:upper:]'; }
 
 # The release date is an input, not "today".
 #
@@ -189,17 +200,68 @@ if [ -z "$release_date" ] &&
 fi
 [ -n "$release_date" ] || release_date=$(date -u +%F)
 
-cat > packaging/winget/dennisgr7.snob.yaml <<EOF
-# yaml-language-server: \$schema=https://aka.ms/winget-manifest.version.1.6.0.schema.json
-PackageIdentifier: dennisgr7.snob
+# The version manifest of package $1, in directory $2.
+version_manifest() {
+  cat > "$2/$1.yaml" <<EOF
+# yaml-language-server: \$schema=https://aka.ms/winget-manifest.version.$schema.schema.json
+PackageIdentifier: $1
 PackageVersion: $version
 DefaultLocale: en-US
 ManifestType: version
-ManifestVersion: 1.6.0
+ManifestVersion: $schema
 EOF
+}
+
+# The default locale of package $1, in directory $2: its name ($3), moniker
+# ($4), short description ($5) and tags (the rest).
+#
+# **The `Description` below makes a claim three other places make**, and
+# nothing generates them from one source: `crates/snob-cli/Cargo.toml` sends
+# the same paragraph to the Debian package, `crates/snob-ig/src/lib.rs` states
+# the rule for a reader of the code, and `README.md` says it in prose. A store
+# listing that asserts the opposite of what the binary does is the failure
+# this prevents: if one moves, all four move.
+locale_manifest() {
+  id="$1" dir="$2" package_name="$3" moniker="$4" short="$5"
+  shift 5
+  {
+    cat <<EOF
+# yaml-language-server: \$schema=https://aka.ms/winget-manifest.defaultLocale.$schema.schema.json
+PackageIdentifier: $id
+PackageVersion: $version
+PackageLocale: en-US
+Publisher: dennisgr7
+PublisherUrl: https://github.com/dennisgr7
+PackageName: $package_name
+PackageUrl: $repo
+License: MIT
+LicenseUrl: $repo/blob/main/LICENSE
+ShortDescription: "$short"
+Description: |-
+  Walks an Instagram account's followers and following, crosses them, and
+  reports who does not follow you back, who you never followed back, and who
+  you and somebody else both know. Almost all of it reads: it changes exactly
+  two things, one account per command and after asking, which are following an
+  account and unfollowing one. It never blocks, never removes a follower, and
+  never marks a story as seen.
+Moniker: $moniker
+Tags:
+EOF
+    for tag in "$@"; do
+      echo "  - $tag"
+    done
+    cat <<EOF
+ReleaseNotesUrl: $repo/releases/tag/v$version
+ManifestType: defaultLocale
+ManifestVersion: $schema
+EOF
+  } > "$dir/$id.locale.en-US.yaml"
+}
+
+version_manifest dennisgr7.snob "$cli_dir"
 
 cat > "$installer_manifest" <<EOF
-# yaml-language-server: \$schema=https://aka.ms/winget-manifest.installer.1.6.0.schema.json
+# yaml-language-server: \$schema=https://aka.ms/winget-manifest.installer.$schema.schema.json
 PackageIdentifier: dennisgr7.snob
 PackageVersion: $version
 InstallerType: zip
@@ -210,53 +272,69 @@ ReleaseDate: $release_date
 Installers:
   - Architecture: x64
     InstallerUrl: $base/snob-v$version-x86_64-pc-windows-msvc.zip
-    InstallerSha256: $(echo "$win_x86" | tr '[:lower:]' '[:upper:]')
+    InstallerSha256: $(upper "$win_x86")
     NestedInstallerFiles:
       - RelativeFilePath: snob-v$version-x86_64-pc-windows-msvc\\snob.exe
         PortableCommandAlias: snob
   - Architecture: arm64
     InstallerUrl: $base/snob-v$version-aarch64-pc-windows-msvc.zip
-    InstallerSha256: $(echo "$win_arm" | tr '[:lower:]' '[:upper:]')
+    InstallerSha256: $(upper "$win_arm")
     NestedInstallerFiles:
       - RelativeFilePath: snob-v$version-aarch64-pc-windows-msvc\\snob.exe
         PortableCommandAlias: snob
 ManifestType: installer
-ManifestVersion: 1.6.0
+ManifestVersion: $schema
 EOF
 
-# **The `Description` below makes a claim three other places make**, and nothing
-# generates them from one source: `crates/snob-cli/Cargo.toml` sends the same
-# paragraph to the Debian package, `crates/snob-ig/src/lib.rs` states the rule
-# for a reader of the code, and `README.md` says it in prose. A store listing
-# that asserts the opposite of what the binary does is the failure this
-# prevents: if one moves, all four move.
-cat > packaging/winget/dennisgr7.snob.locale.en-US.yaml <<EOF
-# yaml-language-server: \$schema=https://aka.ms/winget-manifest.defaultLocale.1.6.0.schema.json
-PackageIdentifier: dennisgr7.snob
+locale_manifest dennisgr7.snob "$cli_dir" snob snob \
+  "Instagram CLI client with extra utilities, media downloads and output ready for AI agents" \
+  instagram cli followers unfollowers
+
+# The desktop edition: the Inno Setup installer (docs/release.md, "The
+# Windows installer"), per user and silent with Inno's own switches, which
+# WinGet passes for `inno`. Its entry in the person's list of programs is
+# `<AppId>_is1` (`packaging/windows/snob.iss`), which is how WinGet finds it
+# installed, by this package or by the installer downloaded by hand.
+setup_x86=$(grep "snob-desktop-v$version-x86_64-pc-windows-msvc-setup.exe\$" "$sums" | awk '{print $1}') || true
+setup_arm=$(grep "snob-desktop-v$version-aarch64-pc-windows-msvc-setup.exe\$" "$sums" | awk '{print $1}') || true
+rm -rf "$desktop_dir"
+if [ -n "$setup_x86" ] && [ -n "$setup_arm" ]; then
+  mkdir -p "$desktop_dir"
+  version_manifest "$desktop_id" "$desktop_dir"
+  cat > "$desktop_dir/$desktop_id.installer.yaml" <<EOF
+# yaml-language-server: \$schema=https://aka.ms/winget-manifest.installer.$schema.schema.json
+PackageIdentifier: $desktop_id
 PackageVersion: $version
-PackageLocale: en-US
-Publisher: dennisgr7
-PublisherUrl: https://github.com/dennisgr7
-PackageName: snob
-PackageUrl: $repo
-License: MIT
-LicenseUrl: $repo/blob/main/LICENSE
-ShortDescription: "Instagram CLI client with extra utilities, media downloads and output ready for AI agents"
-Description: |-
-  Walks an Instagram account's followers and following, crosses them, and
-  reports who does not follow you back, who you never followed back, and who
-  you and somebody else both know. Almost all of it reads: it changes exactly
-  two things, one account per command and after asking, which are following an
-  account and unfollowing one. It never blocks, never removes a follower, and
-  never marks a story as seen.
-Tags:
-  - instagram
-  - cli
-  - followers
-  - unfollowers
-ReleaseNotesUrl: $repo/releases/tag/v$version
-ManifestType: defaultLocale
-ManifestVersion: 1.6.0
+InstallerType: inno
+Scope: user
+InstallModes:
+  - interactive
+  - silent
+  - silentWithProgress
+UpgradeBehavior: install
+Commands:
+  - snob
+ProductCode: dev.dennisgr7.snob_is1
+ReleaseDate: $release_date
+AppsAndFeaturesEntries:
+  - DisplayName: snob
+    Publisher: dennisgr7
+    ProductCode: dev.dennisgr7.snob_is1
+InstallationMetadata:
+  DefaultInstallLocation: '%LocalAppData%\\Programs\\snob'
+Installers:
+  - Architecture: x64
+    InstallerUrl: $base/snob-desktop-v$version-x86_64-pc-windows-msvc-setup.exe
+    InstallerSha256: $(upper "$setup_x86")
+  - Architecture: arm64
+    InstallerUrl: $base/snob-desktop-v$version-aarch64-pc-windows-msvc-setup.exe
+    InstallerSha256: $(upper "$setup_arm")
+ManifestType: installer
+ManifestVersion: $schema
 EOF
+  locale_manifest "$desktop_id" "$desktop_dir" "snob desktop" snob-desktop \
+    "A native Instagram client for the desktop, with the command line and the MCP server for AI agents" \
+    instagram desktop cli mcp followers
+fi
 
-echo "wrote Formula/snob.rb, bucket/snob.json and packaging/winget/ for $version"
+echo "wrote Formula/snob.rb, bucket/snob.json and $winget/ for $version"
