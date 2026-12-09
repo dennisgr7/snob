@@ -149,6 +149,9 @@ snob-core = { workspace = true, features = ["watch-config", "samples"] }
 insta.workspace = true
 # The fake Instagram a login is checked against (`tests/login.rs`).
 snob-fake-ig.workspace = true
+# What every test build asks of its dependencies, so this crate's tests and
+# the workspace's build them once.
+snob-test-features.workspace = true
 # Property tests for the tab's guard, which reads the forms a page posts.
 proptest.workspace = true
 

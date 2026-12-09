@@ -95,6 +95,9 @@ tracing-subscriber.workspace = true
 wiremock.workspace = true
 # Property tests for error classification, page value extraction and shortcodes.
 proptest.workspace = true
+# What every test build asks of its dependencies, so this crate's tests and
+# the workspace's build them once.
+snob-test-features.workspace = true
 
 [lints]
 workspace = true

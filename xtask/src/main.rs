@@ -6,6 +6,8 @@
 mod affected;
 mod args;
 mod ci;
+#[cfg(test)]
+mod features;
 mod git;
 mod parts;
 mod scan;

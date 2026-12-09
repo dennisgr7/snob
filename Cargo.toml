@@ -7,6 +7,7 @@ members = [
     "crates/snob-mcp",
     "crates/snob-cli",
     "testing/fake-ig",
+    "testing/test-features",
     "xtask",
 ]
 
@@ -28,6 +29,10 @@ snob-mcp = { path = "crates/snob-mcp" }
 # The fake Instagram the tests talk to: a dev-dependency only, wherever it
 # is named.
 snob-fake-ig = { path = "testing/fake-ig" }
+# The features a test build gives its dependencies, whichever crates it is
+# asked for: a dev-dependency only, wherever it is named. `cargo hakari
+# generate` writes it (`.config/hakari.toml`).
+snob-test-features = { path = "testing/test-features" }
 
 anyhow = "1"
 thiserror = "2"

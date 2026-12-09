@@ -18,7 +18,9 @@
 //!
 //! **And the fake Instagram stays out of what ships**: `snob-fake-ig`
 //! (`testing/fake-ig`) depends on nothing above `snob-ig`, and every crate
-//! that names it does so under `[dev-dependencies]`. The desktop app
+//! that names it does so under `[dev-dependencies]`; so does every crate that
+//! names `snob-test-features` (`testing/test-features`), the features a test
+//! build gives its dependencies. The desktop app
 //! (`apps/desktop`, a workspace of its own) is held to the engine's rule and to
 //! that one, and its version is 0.0.0 (not shipped) or the workspace's: the
 //! desktop edition's two binaries are one version
@@ -207,6 +209,10 @@ fn fronts_depend_only_on_the_engine_not_storage_or_protocol() {
 
 const FAKE: &str = "snob-fake-ig";
 
+/// The features every test build gives its dependencies
+/// (`testing/test-features`): a build that named it would ship them.
+const TEST_FEATURES: &str = "snob-test-features";
+
 /// The crates of snob above `snob-ig`: what the fake may not depend on.
 const ABOVE_IG: [&str; 3] = ["snob-engine", "snob-mcp", "snob-cli"];
 
@@ -218,9 +224,16 @@ fn fake_broken(fake: &Named, others: &[(&str, &Named)]) -> Vec<String> {
             broken.push(format!("{FAKE} depends on {name}"));
         }
     }
+    for name in &fake.build {
+        if name == TEST_FEATURES {
+            broken.push(format!("{FAKE} links {TEST_FEATURES} outside its tests"));
+        }
+    }
     for (krate, named) in others {
-        if named.build.iter().any(|name| name == FAKE) {
-            broken.push(format!("{krate} links {FAKE} outside its tests"));
+        for only in [FAKE, TEST_FEATURES] {
+            if named.build.iter().any(|name| name == only) {
+                broken.push(format!("{krate} links {only} outside its tests"));
+            }
         }
     }
     broken
@@ -315,6 +328,18 @@ fn a_fake_linked_into_a_build_is_caught() {
     assert_eq!(
         fake_broken(&of(&["snob-engine"], &[]), &[]),
         ["snob-fake-ig depends on snob-engine"]
+    );
+    let tested = of(&["snob-ig"], &[FAKE, TEST_FEATURES]);
+    assert!(fake_broken(&of(&[], &[TEST_FEATURES]), &[("snob-cli", &tested)]).is_empty());
+    assert_eq!(
+        fake_broken(
+            &of(&[TEST_FEATURES], &[]),
+            &[("snob-engine", &of(&[TEST_FEATURES], &[]))]
+        ),
+        [
+            "snob-fake-ig links snob-test-features outside its tests",
+            "snob-engine links snob-test-features outside its tests"
+        ]
     );
 
     assert!(app_broken(&of(&["snob-engine", "gpui-kit"], &[FAKE])).is_empty());

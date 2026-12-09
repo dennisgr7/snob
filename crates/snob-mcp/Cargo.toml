@@ -91,6 +91,9 @@ snob-core = { workspace = true, features = ["samples"] }
 reqwest.workspace = true
 # Snapshots of the MCP tool page envelope JSON contract.
 insta.workspace = true
+# What every test build asks of its dependencies, so this crate's tests and
+# the workspace's build them once.
+snob-test-features.workspace = true
 
 # Only for the test of `http::twin` against a wildcard held with exclusive
 # use (`SO_EXCLUSIVEADDRUSE`), which neither `std` nor tokio can set before a

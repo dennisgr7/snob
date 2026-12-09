@@ -1171,6 +1171,11 @@ mod tests {
             let text = fs::read_to_string(&manifest).unwrap();
             for line in text.lines() {
                 let key = line.split(['=', '.', ' ']).next().unwrap_or("");
+                // Named by the crates for their own tests, which the app
+                // never builds.
+                if key == "snob-test-features" {
+                    continue;
+                }
                 let Some(dir) = dir_of.get(key) else {
                     continue;
                 };
