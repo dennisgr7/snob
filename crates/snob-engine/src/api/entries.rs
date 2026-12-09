@@ -59,6 +59,7 @@ pub fn entries() -> Vec<Entry> {
         Entry::of::<jobs::JobList>(),
         Entry::of::<jobs::JobShow>(),
         Entry::of::<lists::DryRun>(),
+        Entry::of::<lists::ImportDyi>(),
         Entry::of::<lists::List>(),
         Entry::of::<lists::Scan>(),
         Entry::of::<lists::StoredList>(),

@@ -728,7 +728,7 @@ async fn dispatch(cli: Cli, store: SecretStore, paths: &AppPaths) -> anyhow::Res
             };
             boxed(|| commands::watch::run(args, store, paths, account)).await
         }
-        Command::Import(command) => commands::import::run(command),
+        Command::Import(command) => boxed(|| commands::import::run(command)).await,
         Command::Fetch(args) => boxed(|| commands::fetch::run(args)).await,
         Command::Telemetry(args) => boxed(|| commands::telemetry::run(args)).await,
         Command::Flags(args) => boxed(|| commands::flags::run(args)).await,
