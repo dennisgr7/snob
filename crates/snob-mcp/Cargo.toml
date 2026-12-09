@@ -89,8 +89,6 @@ snob-core = { workspace = true, features = ["samples"] }
 # The client the HTTP half's tests send with. Already in the tree through
 # snob-engine.
 reqwest.workspace = true
-# Property tests for MCP key parsing.
-proptest.workspace = true
 # Snapshots of the MCP tool page envelope JSON contract.
 insta.workspace = true
 

@@ -90,13 +90,6 @@ tracing-subscriber.workspace = true
 # So a typed sessionid does not sit in freed memory after the prompt that read
 # it.
 zeroize.workspace = true
-# Already in the tree through snob-engine, where it jitters the pace between
-# requests. Used here for the same reason at a larger scale: `snob watch` moves
-# each scheduled run a little later, so the walks do not start on the same
-# second every day. Not a security decision, so the fast generator is the right
-# one — but the roll is made here and handed to `schedule::wake_at`, which
-# reads no randomness of its own and can therefore be tested.
-fastrand.workspace = true
 # The monitor's webhook address as `watch setup` takes it, and the mock
 # servers the tests point clients at, are parsed as URLs, which is what tells
 # an IPv6 loopback from a domain.

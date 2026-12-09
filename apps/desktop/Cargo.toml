@@ -121,9 +121,6 @@ snob-fake-ig = { path = "../../testing/fake-ig" }
 # A page of the fake failing once (`tests/engine_reads.rs`), on the server
 # the fake already runs on: the version it locks here.
 wiremock = "0.6"
-# The harness compares a screenshot with the approved one, pixel by pixel:
-# PNG read and written, nothing else of it.
-image = { version = "0.25", default-features = false, features = ["png"] }
 # The harness looks for the test seams' words in the app's binary of some
 # 450 MB, which a window-by-window comparison took a minute over in a debug
 # build: the version GPUI already locks here.
