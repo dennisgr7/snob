@@ -35,7 +35,8 @@ use gpui_kit::{
 use snob_core::Epoch;
 
 use super::handle;
-use super::words::{self, Day};
+use super::scanning::scanned_words;
+use super::words;
 use crate::backend::{Crossable, Narrow, Person, Scan, ScanSet};
 use crate::state::filters::{self, Offered};
 use crate::state::flow::Named;
@@ -228,7 +229,7 @@ fn results_words(list: &PeopleList, results: &Results, now: Epoch, look: &Look) 
         ),
     }];
     match scan_state::line(kept) {
-        Line::Whole { at, .. } => said.push(scan_words(at, now, look)),
+        Line::Whole { at, .. } => said.push(scanned_words(at, now, look)),
         Line::WholeBefore { at, latest } => {
             said.push(look.tr_with(
                 "profile-scan-whole-before",
@@ -278,7 +279,7 @@ pub fn progress_words(list: &PeopleList, now: Epoch, look: &Look) -> String {
                     count,
                     &[("count", &grouped(count, language))],
                 ),
-                scan_words(answered.taken_at, now, look),
+                scanned_words(answered.taken_at, now, look),
             ];
             said.extend(not_whole_words(&answered, look));
             if let Some(going) = updating {
@@ -320,29 +321,6 @@ fn not_whole_words(answered: &people::Answered, look: &Look) -> Option<String> {
         None if !answered.whole => Some(look.tr("people-not-whole")),
         None => None,
     }
-}
-
-/// When a list was last scanned: its time alone today, yesterday's said so,
-/// and its day before that.
-fn scan_words(at: Epoch, now: Epoch, look: &Look) -> String {
-    let time = words::clock_words(at, look);
-    let hour = hour_written(&time);
-    match words::day_of(at, now) {
-        Day::Today => look.tr_count("people-scanned-today", hour, &[("time", &time)]),
-        Day::Yesterday => look.tr_count("people-scanned-yesterday", hour, &[("time", &time)]),
-        day => look.tr_count(
-            "people-scanned-on",
-            hour,
-            &[("time", &time), ("date", &words::day_words(&day, look))],
-        ),
-    }
-}
-
-/// The hour a time of day is written with, which some languages say in the
-/// singular at one.
-fn hour_written(time: &str) -> u64 {
-    let digits: String = time.chars().take_while(char::is_ascii_digit).collect();
-    digits.parse().unwrap_or(0)
 }
 
 /// The list shown in the panel.
@@ -1421,6 +1399,7 @@ fn row(
 
 #[cfg(test)]
 mod tests {
+    #[cfg(feature = "testing")]
     use super::*;
 
     #[cfg(feature = "testing")]
@@ -1444,49 +1423,6 @@ mod tests {
                 .unwrap()
                 .as_second(),
         )
-    }
-
-    #[cfg(feature = "testing")]
-    #[test]
-    fn a_scan_of_today_says_its_time_alone_and_one_of_another_day_its_day_too_in_both_languages() {
-        // A Thursday.
-        let now = at("2026-09-17 10:00");
-        let (en, es) = (speaking("en"), speaking("es"));
-        for (scanned, english, spanish) in [
-            (
-                "2026-09-17 15:05",
-                "Last scan at 15:05.",
-                "Último escaneo a las 15:05.", // i18n-allow
-            ),
-            (
-                "2026-09-17 01:05",
-                "Last scan at 01:05.",
-                "Último escaneo a la 01:05.", // i18n-allow
-            ),
-            (
-                "2026-09-16 01:05",
-                "Last scan yesterday at 01:05.",
-                "Último escaneo ayer a la 01:05.", // i18n-allow
-            ),
-            (
-                "2026-09-14 09:30",
-                "Last scan on Monday at 09:30.",
-                "Último escaneo el lunes a las 09:30.", // i18n-allow
-            ),
-            (
-                "2026-09-10 12:00",
-                "Last scan on September 10 at 12:00.",
-                "Último escaneo el 10 de septiembre a las 12:00.", // i18n-allow
-            ),
-            (
-                "2025-12-31 23:59",
-                "Last scan on December 31, 2025 at 23:59.",
-                "Último escaneo el 31 de diciembre de 2025 a las 23:59.", // i18n-allow
-            ),
-        ] {
-            assert_eq!(scan_words(at(scanned), now, &en), english);
-            assert_eq!(scan_words(at(scanned), now, &es), spanish);
-        }
     }
 
     #[cfg(feature = "testing")]
@@ -1540,13 +1476,5 @@ mod tests {
             Some("The list was not read to its end.")
         );
         assert_eq!(not_whole_words(&answered(true, None), &en), None);
-    }
-
-    #[test]
-    fn the_hour_is_the_digits_a_time_begins_with() {
-        assert_eq!(hour_written("01:05"), 1);
-        assert_eq!(hour_written("1:05 AM"), 1);
-        assert_eq!(hour_written("14:13"), 14);
-        assert_eq!(hour_written(""), 0);
     }
 }
