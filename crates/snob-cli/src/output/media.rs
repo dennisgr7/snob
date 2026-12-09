@@ -82,24 +82,6 @@ pub(crate) fn empty_document(
     output::write_rendered(&Rendered::Text(text), destination)
 }
 
-/// Turns a parsed selection into item numbers and refuses any the listing
-/// does not have -- before the first request, so `-d 3,9` against a listing
-/// of five downloads nothing rather than three items and an error.
-pub(crate) fn numbers_of(
-    selection: DownloadSelection,
-    len: usize,
-    no_such: impl Fn(usize) -> anyhow::Error,
-) -> Result<Vec<usize>> {
-    let numbers: Vec<usize> = match selection {
-        DownloadSelection::All => (1..=len).collect(),
-        DownloadSelection::These(numbers) => numbers,
-    };
-    match numbers.iter().find(|&&number| number > len) {
-        Some(&number) => Err(no_such(number)),
-        None => Ok(numbers),
-    }
-}
-
 /// The engine's [`Selection`] of what `-d` named.
 pub(crate) fn chosen(selection: DownloadSelection) -> Selection {
     match selection {

@@ -63,6 +63,16 @@ impl Grid {
         }
     }
 
+    /// What a selection of posts on this grid numbers, and the sentence for
+    /// one it does not hold.
+    pub fn holder(&self) -> crate::actions::media::Holder<'_> {
+        crate::actions::media::Holder::Grid {
+            username: &self.username,
+            posts: self.posts.len(),
+            more: self.next.is_some(),
+        }
+    }
+
     /// Where the page after the last one read starts: `None` when no page
     /// was read, the grid has ended, its account is not known by pk, or
     /// [`MOST_PAGES`] were read.

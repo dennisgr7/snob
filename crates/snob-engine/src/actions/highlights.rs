@@ -8,8 +8,6 @@
 //! never asked for ([`Fetched::Hidden`]). **On an empty tray a highlight's
 //! number is set aside** and the tray is the answer ([`Tray::shown`]).
 
-use std::path::Path;
-
 use anyhow::Result;
 use snob_core::doc::Document;
 use snob_core::doc::media as doc;
@@ -18,11 +16,8 @@ use snob_core::{Epoch, Pk};
 use snob_ig::model::WebProfileInfo;
 
 use crate::actions::lists::target;
-use crate::actions::media::{self, Holder, Story, story_from};
-use crate::foundations::exit::ExitError;
-use crate::foundations::host;
+use crate::actions::media::{Holder, Story, story_from};
 use crate::session::app::Acting;
-use snob_core::outcome::Outcome;
 
 /// One highlight as the tray lists it: the cover the profile shows, not yet
 /// its items.
@@ -340,85 +335,6 @@ pub fn titled(entry: &Highlight) -> String {
     } else {
         format!("(\"{}\") ", entry.title)
     }
-}
-
-/// Whole highlights of `tray`, by their numbers in it, each read and then
-/// saved as `stories -d all` saves a tray (`media::download_many`), into
-/// `destination`, said as each one starts.
-///
-/// **A step between two highlights**, as between the pages of a list: each
-/// is one request, and a download of every highlight is one action. **A hard
-/// stop on the first refusal** (`media::is_a_refusal`), the highlight's read
-/// or one of its files: a failure worth retrying fails its highlight and the
-/// next one is read, anything else ends the run and the highlights not tried
-/// are said, never asked for.
-pub async fn save_highlights(
-    app: &Acting,
-    tray: &Tray,
-    numbers: &[usize],
-    destination: Option<&Path>,
-) -> Result<Outcome> {
-    let mut failed: Vec<String> = Vec::new();
-    let mut not_tried: &[usize] = &[];
-    let mut stopped_by = None;
-    for (at, &number) in numbers.iter().enumerate() {
-        if app.cancel().is_canceled() {
-            return Err(ExitError::new(Outcome::Interrupted, "stopped").into());
-        }
-        if at > 0 && app.step_between().await {
-            return Err(ExitError::new(Outcome::Interrupted, "stopped").into());
-        }
-        let (_, entry) = tray.entry(number)?;
-        let saved = match items(app, tray, entry).await {
-            Ok(items) if items.is_empty() => {
-                host::info(&empty_highlight(tray, number));
-                continue;
-            }
-            Ok(items) => {
-                host::info(&format!(
-                    "Highlight {number} {}- {}",
-                    titled(entry),
-                    match items.len() {
-                        1 => "1 item".to_string(),
-                        n => format!("{n} items"),
-                    }
-                ));
-                let all: Vec<usize> = (1..=items.len()).collect();
-                media::download_many(
-                    app,
-                    stem_of(tray, number),
-                    items,
-                    all,
-                    destination,
-                    &media::Videos::Compat { say_how: false },
-                )
-                .await
-                .map(|_| ())
-            }
-            Err(e) => Err(e),
-        };
-        let Err(e) = saved else { continue };
-        // The person, not the server: stopped as the downloads stop.
-        if media::was_canceled(&e) {
-            return Err(e);
-        }
-        failed.push(format!("highlight {number}: {e}"));
-        // **Past a failure, not past a refusal**, whether the highlight's
-        // read or one of its files met it.
-        if media::is_a_refusal(&e) {
-            stopped_by = Some(crate::foundations::exit::exit_code_for(&e));
-            not_tried = &numbers[at + 1..];
-            break;
-        }
-    }
-    if failed.is_empty() {
-        return Ok(Outcome::Ok);
-    }
-    Err(ExitError::new(
-        stopped_by.unwrap_or(Outcome::Error),
-        media::not_saved(&failed, not_tried, numbers.len()),
-    )
-    .into())
 }
 
 /// The tray of the account `typed` names: its profile, then its tray.

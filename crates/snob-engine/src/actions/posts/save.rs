@@ -138,20 +138,55 @@ pub async fn save_told_with_mode(
         .collect();
     let report =
         crate::actions::media::keep_listed_with_mode(app, files, dir, mode, bounds).await?;
-    let about = post_document(post, None);
     Ok(saved::Saved {
         about: saved::About::Post {
-            post: saved::PostRef {
-                pk: about.pk,
-                code: about.code,
-                url: about.url,
-                owner: about.owner,
-                kind: about.kind,
-                taken_at: about.taken_at,
-            },
+            post: post_ref(post),
         },
         report,
     })
+}
+
+/// Saves every item of `posts` (from a grid or tab download) under `mode`.
+pub async fn save_batch_with_mode(
+    app: &Acting,
+    username: &str,
+    posts: &[&Post],
+    files: Vec<Named>,
+    dir: &Path,
+    mode: SaveMode,
+    bounds: Bounds,
+) -> Result<saved::SavedPostsBatch> {
+    let mut listed = Vec::with_capacity(files.len());
+    let mut items = posts.iter().flat_map(|post| post.items.iter());
+    for file in files {
+        let item = items.next();
+        listed.push(crate::actions::media::Listed {
+            tried: crate::actions::media::best_weight(&file),
+            pk: item.and_then(|item| item.pk.clone()),
+            kind: item.map(|item| item.kind.label().to_string()),
+            noted: true,
+            file,
+        });
+    }
+    let report =
+        crate::actions::media::keep_listed_with_mode(app, listed, dir, mode, bounds).await?;
+    Ok(saved::SavedPostsBatch {
+        username: username.to_string(),
+        posts: posts.iter().map(|post| post_ref(post)).collect(),
+        report,
+    })
+}
+
+fn post_ref(post: &Post) -> saved::PostRef {
+    let about = post_document(post, None);
+    saved::PostRef {
+        pk: about.pk,
+        code: about.code,
+        url: about.url,
+        owner: about.owner,
+        kind: about.kind,
+        taken_at: about.taken_at,
+    }
 }
 
 impl Post {

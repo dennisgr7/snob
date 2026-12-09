@@ -1,0 +1,41 @@
+---
+source: crates/snob-core/src/doc/saved.rs
+expression: "serde_json::to_string_pretty(&tray().to_json()).unwrap()"
+---
+{
+  "asked": 1,
+  "bytes": 512,
+  "directory": "/home/me/downloads",
+  "failed": [],
+  "highlights": [
+    {
+      "bytes": 512,
+      "directory": "/home/me/downloads",
+      "empty": false,
+      "failed": [],
+      "highlight": {
+        "id": "highlight:1",
+        "number": 1,
+        "title": "trip"
+      },
+      "left": [
+        {
+          "item": 2,
+          "why": "time"
+        }
+      ],
+      "saved": [
+        {
+          "already": false,
+          "bytes": 512,
+          "file": "someone-highlight-401.jpg",
+          "item": 1,
+          "kind": "photo",
+          "pk": "401"
+        }
+      ]
+    }
+  ],
+  "not_tried": [],
+  "username": "someone"
+}

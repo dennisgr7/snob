@@ -59,6 +59,8 @@ closed! {
         McpKeyChange = "mcp_key_change",
         Flags = "flags",
         FlagChange = "flag_change",
+        DownloadHighlightTray = "download_highlight_tray",
+        DownloadPosts = "download_posts",
     }
 }
 

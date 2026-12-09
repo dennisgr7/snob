@@ -1,0 +1,41 @@
+---
+source: crates/snob-core/src/doc/saved.rs
+expression: "serde_json::to_string_pretty(&posts_batch().to_json()).unwrap()"
+---
+{
+  "bytes": 1024,
+  "directory": "/home/me/downloads",
+  "failed": [],
+  "left": [],
+  "posts": [
+    {
+      "code": "ABC123",
+      "kind": "carousel",
+      "owner": "someone",
+      "pk": "3000000000000000001",
+      "taken_at": 1773576000,
+      "url": "https://www.instagram.com/p/ABC123/"
+    }
+  ],
+  "saved": [
+    {
+      "already": true,
+      "bytes": 1024,
+      "file": "someone-ABC123-1.jpg",
+      "item": 1,
+      "kind": "photo",
+      "note": null,
+      "pk": "501"
+    },
+    {
+      "already": false,
+      "bytes": 1024,
+      "file": "someone-ABC123-2.jpg",
+      "item": 2,
+      "kind": "video",
+      "note": "saved as the app's smaller file",
+      "pk": "502"
+    }
+  ],
+  "username": "someone"
+}

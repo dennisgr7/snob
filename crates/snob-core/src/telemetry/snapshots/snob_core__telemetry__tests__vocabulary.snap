@@ -48,6 +48,8 @@ Case
   mcp_key_change
   flags
   flag_change
+  download_highlight_tray
+  download_posts
 Op
   profile_page
   hover_card

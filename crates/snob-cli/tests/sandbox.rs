@@ -1875,15 +1875,15 @@ async fn a_whole_highlight_is_saved_by_its_tray_number() {
     );
     assert!(out.status.success(), "{}{}", stdout(&out), stderr(&out));
     assert_eq!(
-        std::fs::read(here.join("me-1-1.jpg")).expect("the photo"),
+        std::fs::read(here.join("me-highlight-1.jpg")).expect("the photo"),
         b"\xff\xd8\xff\xe0 a picture"
     );
     assert_eq!(
-        std::fs::read(here.join("me-1-2.mp4")).expect("the video"),
+        std::fs::read(here.join("me-highlight-2.mp4")).expect("the video"),
         b"\x00\x00\x00\x18ftypisom a clip"
     );
     assert!(
-        !here.join("me-2-1.jpg").exists(),
+        !here.join("me-highlight-3.jpg").exists(),
         "highlight 2 was not asked for and must not be fetched"
     );
 }
