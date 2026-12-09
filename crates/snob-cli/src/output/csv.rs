@@ -35,15 +35,7 @@ pub(crate) fn rows(users: &[User]) -> Result<String> {
 /// A header and one row, for the summary, which is counts rather than
 /// accounts.
 pub(crate) fn single_row(header: &[&str], row: &[String]) -> Result<String> {
-    let mut writer = csv::WriterBuilder::new().from_writer(Vec::new());
-    writer
-        .write_record(header)
-        .context("could not write the csv header")?;
-    let fields: Vec<String> = row.iter().map(|field| clean(field)).collect();
-    writer
-        .write_record(&fields)
-        .context("could not write the csv row")?;
-    finish(writer)
+    many_rows(header, &[row.to_vec()])
 }
 
 /// A header and any number of rows, for what is not accounts
