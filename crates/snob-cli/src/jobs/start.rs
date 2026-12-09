@@ -36,11 +36,6 @@ use crate::cli::{Cli, JobStartArgs};
 /// before it exits anyway; the job stops on its own either way.
 const STOPPED_WITHIN: Duration = Duration::from_secs(10);
 
-/// Re-exports [`argv::settings`] for the binary crate's `mcp_globals`.
-pub fn settings(cli: &Cli) -> std::io::Result<Vec<OsString>> {
-    argv::settings(cli)
-}
-
 /// What the jobs lock was taken for.
 enum Made {
     New(JobId),
