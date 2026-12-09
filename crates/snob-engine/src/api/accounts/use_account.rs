@@ -6,7 +6,7 @@
 use serde::Serialize;
 
 use crate::api::{
-    About, Ahead, AskAt, Before, Cx, Failure, Fronts, Offer, Question, Run, Sends, Spec, UseCase,
+    About, Ahead, AskAt, Before, Cx, Failure, Fronts, Question, Run, Sends, Spec, UseCase,
     WhenHeld, Who,
 };
 use crate::session::account;
@@ -26,14 +26,7 @@ impl UseCase for UseAccount {
         name: "use_account",
         sends: Sends::Nothing,
         held: WhenHeld::Answer,
-        fronts: Fronts {
-            cli: Offer::Yes,
-            mcp: Offer::Yes,
-            app: Offer::No(
-                "the app switches between the accounts its own screen lists, signed in here, \
-                 by their pk (`account::set_active`), and asks no name",
-            ),
-        },
+        fronts: Fronts::ALL,
     };
     type Request = Request;
     type Out = Used;

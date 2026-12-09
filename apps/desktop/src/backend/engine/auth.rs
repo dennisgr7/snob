@@ -323,11 +323,18 @@ impl AuthBackend for EngineBackend {
     fn switch_to(&self, pk: Pk) -> Answer<Vec<Account>> {
         lock(&self.cursors).let_go();
         self.reels.leave();
-        let paths = self.paths.clone();
+        let (paths, engine) = (self.paths.clone(), self.engine.clone());
         self.runtime.run(move || async move {
             tracing::info!("changing the account in use");
-            if let Err(e) = account::set_active(&paths, pk) {
-                log::failed(&anyhow::Error::new(e));
+            let request = api::accounts::use_account::Request {
+                target: pk.to_string(),
+            };
+            if let Err(failure) = engine
+                .run::<api::accounts::UseAccount>(Call::quiet(Who::Pk(pk)), request)
+                .await
+                && failure.reason() != Some(snob_core::doc::error::Reason::NoSuchAccount)
+            {
+                log::failed(&failure.into_error());
             }
             signed_in(&paths)
         })
