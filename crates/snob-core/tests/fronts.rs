@@ -32,7 +32,7 @@ const FRONTS: [&str; 3] = [
 /// A way to send, a pace of its own, a browser by hand, an account opened
 /// past the door, and the engine's start-up. `foundations::pace` holds the pace's
 /// numbers alone since the seal, so naming it is no longer counted.
-const NAMES: [&str; 17] = [
+const NAMES: [&str; 19] = [
     ".client()",
     "client_shared",
     "IgClient",
@@ -50,6 +50,8 @@ const NAMES: [&str; 17] = [
     "tls::use_trust",
     "tell_notices_to",
     "interrupt::install",
+    "like::Heart",
+    "like::send",
 ];
 
 /// A client, its pacer, a browser driven by hand, or a way to reach them:
@@ -554,6 +556,14 @@ mod tests {
         counted("crates/snob-mcp/src/answer.rs", json).get(JSON),
         None
     );
+
+    let like = "    let _ = like::send(&app, press).await;\n    let _: like::Heart;\n";
+    let in_elsewhere = counted("apps/desktop/src/backend/engine/profile.rs", like);
+    assert_eq!(in_elsewhere.get("like::send"), Some(&1));
+    assert_eq!(in_elsewhere.get("like::Heart"), Some(&1));
+    let in_reels = counted("apps/desktop/src/backend/engine/reels.rs", like);
+    assert_eq!(in_reels.get("like::send"), None);
+    assert_eq!(in_reels.get("like::Heart"), None);
 }
 
 #[test]
