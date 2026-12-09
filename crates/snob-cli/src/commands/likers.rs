@@ -11,7 +11,7 @@ use anyhow::Result;
 use snob_core::model::post::Likers;
 use snob_core::outcome::Outcome;
 use snob_engine::actions::posts;
-use snob_engine::api::{AgentYes, Call, Failure, Yes};
+use snob_engine::api::{AgentYes, Failure, Yes};
 use snob_engine::foundations::exit::ExitError;
 use snob_engine::foundations::sentences;
 use snob_engine::local::paths::AccountPaths;
@@ -28,16 +28,14 @@ pub async fn run(args: LikersArgs, paths: &AccountPaths) -> Result<Outcome> {
         link: args.link.clone(),
     };
     // No progress bar: two requests, the post and its likers.
-    let call = Call {
-        who: crate::front::who(),
-        front: crate::front::front(false),
-        yes: yes(&args, paths),
-        by: crate::front::by(),
-    };
-    let likers = crate::front::engine()
-        .run::<snob_engine::api::content::Likers>(call, request)
-        .await
-        .map_err(|failure| in_our_words(failure, &args.link))?;
+    let likers = crate::case::try_run_with::<snob_engine::api::content::Likers>(
+        crate::front::who(),
+        false,
+        yes(&args, paths),
+        request,
+    )
+    .await
+    .map_err(|failure| in_our_words(failure, &args.link))?;
     ui::info(&shown_line(&likers));
 
     let accounts: Vec<_> = likers

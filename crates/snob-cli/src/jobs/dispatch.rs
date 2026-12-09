@@ -8,7 +8,7 @@ use std::time::Duration;
 use anyhow::Result;
 use snob_core::doc::Document;
 use snob_core::outcome::Outcome;
-use snob_engine::api::{self, Call, Failure, UseCase};
+use snob_engine::api;
 use snob_engine::foundations::sentences;
 use snob_engine::jobs::supervise;
 use snob_engine::local::paths;
@@ -61,23 +61,9 @@ pub async fn dispatch(
     }
 }
 
-/// Runs `U` as this run's account, drawing nothing.
-async fn ran<U: UseCase>(request: U::Request) -> Result<U::Out> {
-    let call = Call {
-        who: crate::front::who(),
-        front: crate::front::front(false),
-        yes: None,
-        by: crate::front::by(),
-    };
-    crate::front::engine()
-        .run::<U>(call, request)
-        .await
-        .map_err(Failure::into_error)
-}
-
 /// `show <id>`: the job, and its result once it has one.
 pub async fn show(id: &str, wait: Duration, json: bool) -> Result<Outcome> {
-    let shown = ran::<api::jobs::JobShow>(api::jobs::show::Request {
+    let shown = crate::case::run_quiet::<api::jobs::JobShow>(api::jobs::show::Request {
         id: id.to_string(),
         wait,
     })
@@ -95,7 +81,8 @@ pub async fn show(id: &str, wait: Duration, json: bool) -> Result<Outcome> {
 
 /// `list`: the jobs not yet finished, or every one kept with `all`.
 pub async fn list(all: bool, json: bool) -> Result<Outcome> {
-    let listed = ran::<api::jobs::JobList>(api::jobs::list::Request { all }).await?;
+    let listed =
+        crate::case::run_quiet::<api::jobs::JobList>(api::jobs::list::Request { all }).await?;
     if json {
         crate::ui::say!("{}", serde_json::to_string(&listed.to_json())?);
     } else if listed.lines.is_empty() {
@@ -118,7 +105,7 @@ pub async fn list(all: bool, json: bool) -> Result<Outcome> {
 /// `cancel <id>`: asks the job to stop, as Ctrl+C stops a walk, keeping what
 /// it read, and waits at most `wait` for it to have.
 pub async fn cancel(id: &str, wait: Duration, json: bool) -> Result<Outcome> {
-    let shown = ran::<api::jobs::JobCancel>(api::jobs::cancel::Request {
+    let shown = crate::case::run_quiet::<api::jobs::JobCancel>(api::jobs::cancel::Request {
         id: id.to_string(),
         wait,
     })

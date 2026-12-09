@@ -9,7 +9,7 @@ use snob_core::filters::Filter;
 use snob_core::model::ListKind;
 use snob_core::outcome::Outcome;
 use snob_engine::actions::lists::{self as engine, ListOutcome, Read};
-use snob_engine::api::{self, Call, Document as _};
+use snob_engine::api::{self, Document as _};
 use snob_engine::local::paths::AccountPaths;
 use snob_engine::local::secrets::SecretStore;
 use snob_engine::session::app::{Acting, Viewer};
@@ -78,13 +78,9 @@ pub(crate) async fn listed(
         return view(args, store, paths, ask, filter, destination, summary).await;
     }
 
-    let call = Call {
-        who: crate::front::who(),
-        front: crate::front::front(common::shows_progress(&args.walk)),
-        yes: common::yes(&args.walk, &args.agent, paths.pk()),
-        by: crate::front::by(),
-    };
-    let engine = crate::front::engine();
+    let who = crate::front::who();
+    let progress = common::shows_progress(&args.walk);
+    let yes = common::yes(&args.walk, &args.agent, paths.pk());
     let read = if args.walk.offline {
         let request = api::lists::stored_list::Request {
             ask,
@@ -92,7 +88,7 @@ pub(crate) async fn listed(
             filter,
             is: None,
         };
-        engine.run::<api::lists::StoredList>(call, request).await
+        crate::case::try_run_with::<api::lists::StoredList>(who, progress, yes, request).await
     } else {
         let request = api::lists::list::Request {
             ask,
@@ -100,7 +96,7 @@ pub(crate) async fn listed(
             filter,
             is: None,
         };
-        engine.run::<api::lists::List>(call, request).await
+        crate::case::try_run_with::<api::lists::List>(who, progress, yes, request).await
     }
     .map_err(|failure| common::in_a_walks_words(failure, args.target.as_deref()))?;
 

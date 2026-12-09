@@ -7,31 +7,16 @@ use anyhow::Result;
 use snob_core::doc::Document;
 use snob_core::doc::automations::{Listed, When};
 use snob_core::outcome::Outcome;
-use snob_engine::api::{self, Call, Failure, UseCase, Who};
+use snob_engine::api::{self, Who};
 use snob_engine::foundations::sentences;
 use snob_engine::local::paths::{AccountPaths, AppPaths};
 
 use crate::cli::{Cli, WatchAutomationsArgs, WatchLibraryArgs, WatchStartArgs};
 use crate::ui;
 
-/// Runs `U` as `who`, drawing nothing.
-async fn ran<U: UseCase>(who: Who, request: U::Request) -> Result<U::Out> {
-    let call = Call {
-        who,
-        front: crate::front::front(false),
-        yes: None,
-        by: crate::front::by(),
-    };
-    crate::front::engine()
-        .run::<U>(call, request)
-        .await
-        .map_err(Failure::into_error)
-}
-
 /// Lists every automation, as no account when none is chosen.
 pub async fn automations(args: WatchAutomationsArgs, _paths: &AppPaths) -> Result<Outcome> {
-    let listed = ran::<api::automations::AutomationsList>(
-        crate::front::who(),
+    let listed = crate::case::run_quiet::<api::automations::AutomationsList>(
         api::automations::list::Request {},
     )
     .await?;
@@ -64,8 +49,10 @@ pub async fn start(
     account: Option<&AccountPaths>,
 ) -> Result<Outcome> {
     let who = account.map_or_else(crate::front::who, |account| Who::Pk(account.pk()));
-    let started = ran::<api::automations::AutomationStart>(
+    let started = crate::case::run_with::<api::automations::AutomationStart>(
         who,
+        false,
+        None,
         api::automations::start::Request {
             id: args.id.clone(),
             // The engine was handed none of this run's settings.
@@ -87,8 +74,7 @@ pub async fn start(
 /// Lists what the automation `args.id` kept, as no account when none is
 /// chosen.
 pub async fn library(args: WatchLibraryArgs) -> Result<Outcome> {
-    let library = ran::<api::automations::AutomationLibrary>(
-        crate::front::who(),
+    let library = crate::case::run_quiet::<api::automations::AutomationLibrary>(
         api::automations::library::Request { id: args.id },
     )
     .await?;

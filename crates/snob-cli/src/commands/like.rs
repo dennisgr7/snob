@@ -9,7 +9,7 @@
 
 use anyhow::Result;
 use snob_core::outcome::Outcome;
-use snob_engine::api::{Call, Document, Yes};
+use snob_engine::api::{Document, Yes};
 
 use crate::cli::LikeArgs;
 use crate::ui;
@@ -22,18 +22,16 @@ pub async fn run(args: LikeArgs, verb: Verb) -> Result<Outcome> {
         reel: args.target.clone(),
     };
     // No progress bar: two requests, the reel's page and the like.
-    let call = Call {
-        who: crate::front::who(),
-        front: crate::front::front(false),
-        yes: args.consent.yes.then_some(Yes::Person),
-        by: crate::front::by(),
-    };
-    let liked = crate::front::engine()
-        .run::<snob_engine::api::writes::Like>(call, request)
-        .await
-        .map_err(|failure| {
-            crate::commands::follow::in_advance(failure, &format!("{}d", verb.present()))
-        })?;
+    let liked = crate::case::try_run_with::<snob_engine::api::writes::Like>(
+        crate::front::who(),
+        false,
+        args.consent.yes.then_some(Yes::Person),
+        request,
+    )
+    .await
+    .map_err(|failure| {
+        crate::commands::follow::in_advance(failure, &format!("{}d", verb.present()))
+    })?;
     if args.output.json {
         crate::case::print_json(&liked)?;
     } else if let Some(sentence) = liked.outcome.sentence(verb, &liked.reel.code) {

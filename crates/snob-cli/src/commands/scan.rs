@@ -10,7 +10,7 @@ use snob_core::model::{ListKind, User};
 use snob_core::outcome::Outcome;
 use snob_engine::actions::lists::scan::{self as scanning, Scan};
 use snob_engine::actions::lists::{self as engine, ListOutcome, people};
-use snob_engine::api::{self, Call};
+use snob_engine::api;
 use snob_engine::foundations::sentences;
 use snob_engine::local::paths::AccountPaths;
 use snob_engine::local::secrets::SecretStore;
@@ -86,13 +86,9 @@ pub async fn run(args: ScanArgs, store: SecretStore, paths: &AccountPaths) -> Re
         return browse(app, scanned, &args, &filter, &store, paths).await;
     }
 
-    let call = Call {
-        who: crate::front::who(),
-        front: crate::front::front(common::shows_progress(&args.walk)),
-        yes: common::yes(&args.walk, &args.agent, paths.pk()),
-        by: crate::front::by(),
-    };
-    let engine = crate::front::engine();
+    let who = crate::front::who();
+    let progress = common::shows_progress(&args.walk);
+    let yes = common::yes(&args.walk, &args.agent, paths.pk());
     let scanned = if args.walk.offline {
         let request = api::lists::stored_scan::Request {
             target: args.target.clone(),
@@ -100,13 +96,13 @@ pub async fn run(args: ScanArgs, store: SecretStore, paths: &AccountPaths) -> Re
             max_age: args.walk.max_age,
             is: None,
         };
-        engine.run::<api::lists::StoredScan>(call, request).await
+        crate::case::try_run_with::<api::lists::StoredScan>(who, progress, yes, request).await
     } else {
         let request = api::lists::scan::Request {
             walk: common::walk_of(&args.target, &args.walk),
             filter,
         };
-        engine.run::<api::lists::Scan>(call, request).await
+        crate::case::try_run_with::<api::lists::Scan>(who, progress, yes, request).await
     }
     .map_err(|failure| common::in_a_walks_words(failure, args.target.as_deref()))?;
 

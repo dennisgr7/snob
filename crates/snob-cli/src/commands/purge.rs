@@ -6,7 +6,7 @@ use anyhow::Result;
 use snob_core::doc::purge::Purged;
 use snob_core::outcome::Outcome;
 use snob_engine::Engine;
-use snob_engine::api::{self, Call, Failure, Who, Yes};
+use snob_engine::api::{self, Who, Yes};
 use snob_engine::foundations::exit::ExitError;
 use snob_engine::foundations::sentences;
 use snob_engine::platform::system;
@@ -33,20 +33,18 @@ pub async fn run_on(
     // With no account named it acts as none: a list of accounts that is
     // gone or damaged must not keep it from removing everything.
     let who = only.map_or(Who::Nobody, |name| Who::Named(name.to_string()));
-    let call = |yes: Option<Yes>| Call {
-        who: who.clone(),
-        front: crate::front::front(false),
-        yes,
-        by: crate::front::by(),
-    };
     let request = |dry_run: bool| api::accounts::purge::Request {
         only: only.map(str::to_string),
         dry_run,
     };
-    let surveyed = engine
-        .run::<api::accounts::Purge>(call(None), request(true))
-        .await
-        .map_err(Failure::into_error)?;
+    let surveyed = crate::case::run_on::<api::accounts::Purge>(
+        engine,
+        who.clone(),
+        false,
+        None,
+        request(true),
+    )
+    .await?;
     if let (count @ 1.., Some(file)) = (surveyed.watched_as_viewer, &surveyed.watch_file) {
         ui::warn(&format!(
             "{count} of the accounts watch.toml watches name {} as their viewer; give them \
@@ -57,10 +55,14 @@ pub async fn run_on(
     if let Some(code) = ask(&args, &surveyed, someone_is_there)? {
         return Ok(code);
     }
-    let purged = engine
-        .run::<api::accounts::Purge>(call(Some(Yes::Person)), request(false))
-        .await
-        .map_err(Failure::into_error)?;
+    let purged = crate::case::run_on::<api::accounts::Purge>(
+        engine,
+        who,
+        false,
+        Some(Yes::Person),
+        request(false),
+    )
+    .await?;
     finish(&purged)
 }
 
