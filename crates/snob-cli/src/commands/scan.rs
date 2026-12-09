@@ -236,7 +236,10 @@ fn closing_line(scanned: &Scan, whom: Option<&Viewer>) {
     if let Some(whom) = whom {
         line.push_str(&format!(" as {}", whom.label()));
     }
-    line.push_str(&format!(" - {}", report::requests(scanned.requests())));
+    line.push_str(&format!(
+        " - {}",
+        report::count(scanned.requests(), "request")
+    ));
     if scanned.filtered {
         line.push_str(" - filters active: the counts reflect them");
     }

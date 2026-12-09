@@ -132,7 +132,7 @@ fn recorded_lines(recorded: &Recorded) -> Vec<String> {
                 line.push_str(&format!(
                     " and found {} change{}",
                     run.changes,
-                    plural(run.changes as usize)
+                    report::plural(run.changes as usize)
                 ));
             }
             lines.push(format!("{line}."));
@@ -278,7 +278,7 @@ fn watching_line(config: &WatchConfig) -> String {
         0 => {
             return format!(
                 "Watches {others} account{}, and not your own",
-                plural(others)
+                report::plural(others)
             );
         }
         1 => "your account".to_string(),
@@ -286,12 +286,8 @@ fn watching_line(config: &WatchConfig) -> String {
     };
     match others {
         0 => format!("Watches {yours}"),
-        n => format!("Watches {yours} and {n} other{}", plural(n)),
+        n => format!("Watches {yours} and {n} other{}", report::plural(n)),
     }
-}
-
-pub(super) fn plural(n: usize) -> &'static str {
-    if n == 1 { "" } else { "s" }
 }
 
 #[cfg(test)]

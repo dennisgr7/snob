@@ -67,7 +67,7 @@ pub async fn run(args: ProfileArgs, store: SecretStore, paths: &AccountPaths) ->
     let mut line = format!(
         "profile of @{} - {}",
         profile.username,
-        report::requests(read.requests)
+        report::count(read.requests, "request")
     );
     if let Some(mutual) = &profile.mutual
         && !mutual.complete
@@ -174,7 +174,7 @@ async fn browse(
             ui::info(&format!(
                 "profile of @{}{whom} - {}",
                 s.profile.username,
-                report::requests(spent)
+                report::count(spent, "request")
             ));
         },
     )

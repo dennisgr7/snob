@@ -247,7 +247,7 @@ mod tests {
 
         assert!(!line.contains("stored on"), "{line}");
         assert!(!line.contains("without touching the network"), "{line}");
-        assert!(line.contains(&report::requests(2)), "{line}");
+        assert!(line.contains(&report::count(2, "request")), "{line}");
     }
 
     /// The refusal of a crossing whose first list was not read whole has to

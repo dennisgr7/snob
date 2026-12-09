@@ -146,7 +146,7 @@ async fn browse(
             ui::info(&format!(
                 "profile picture of @{}{whom} - {}",
                 printable(&s.picture.username),
-                report::requests(spent)
+                report::count(spent, "request")
             ));
         },
     )

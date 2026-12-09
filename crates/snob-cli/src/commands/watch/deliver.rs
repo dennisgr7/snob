@@ -14,7 +14,7 @@ use snob_engine::local::watch_config;
 use snob_engine::platform::system::interrupt;
 
 use crate::cli::WatchDeliverArgs;
-use crate::ui;
+use crate::{report, ui};
 
 use super::webhook_given;
 use super::wire::deliver_json;
@@ -62,10 +62,13 @@ pub(super) async fn deliver(
     }
     ui::info(&match (tried, left.waiting) {
         (0, 0) => format!("Nothing is owed to {shown}."),
-        (tried, 0) => format!("{tried} owed report{} sent to {shown}.", plural(tried)),
+        (tried, 0) => format!(
+            "{tried} owed report{} sent to {shown}.",
+            report::plural(tried)
+        ),
         (tried, waiting) => format!(
             "{tried} owed report{} tried at {shown}; {waiting} still waiting{}.",
-            plural(tried),
+            report::plural(tried),
             if tried > 0 && !delivery.left_undelivered() {
                 ", run it again for the next ones"
             } else {
@@ -95,8 +98,4 @@ pub(super) async fn deliver(
         .into());
     }
     Ok(Outcome::Ok)
-}
-
-fn plural(n: usize) -> &'static str {
-    if n == 1 { "" } else { "s" }
 }

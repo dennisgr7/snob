@@ -119,7 +119,7 @@ impl Rewalk<'_> {
             "Walk {} as {}? (about {})",
             self.what,
             to.label(),
-            report::requests(self.requests)
+            report::count(self.requests, "request")
         )
     }
 }
@@ -820,7 +820,7 @@ fn title_of(shelf: &Shelf<'_>, state: &State) -> String {
                 format!("{heading} · {}", set.label)
             };
             if state.query.is_empty() {
-                format!("{title} · {}", report::accounts(set.people.len()))
+                format!("{title} · {}", report::count(set.people.len(), "account"))
             } else {
                 format!(
                     "{title} · {} of {} match \"{}\"",

@@ -280,7 +280,10 @@ fn summary_line(
         ));
         line.push_str(&report::spent(outcome.requests));
     } else {
-        line.push_str(&format!(" - {}", report::requests(outcome.requests)));
+        line.push_str(&format!(
+            " - {}",
+            report::count(outcome.requests, "request")
+        ));
         if let Some(why) = report::why_short(outcome) {
             line.push_str(&format!(" - INCOMPLETE: {why}"));
         }

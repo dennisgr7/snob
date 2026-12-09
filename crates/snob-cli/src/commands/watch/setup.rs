@@ -24,7 +24,8 @@ use crate::ui;
 
 use super::preflight::{baseline_now, describe_check, preflight};
 use super::schedule::{calendar_from, schedule_from};
-use super::status::{describe_config, plural};
+use super::status::describe_config;
+use crate::report::plural;
 
 /// Walks somebody through configuring the monitor.
 pub async fn setup(

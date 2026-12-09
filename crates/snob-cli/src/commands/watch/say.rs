@@ -229,7 +229,7 @@ pub(super) fn found_lines(found: &Found) -> Vec<String> {
     match &found.changes {
         Some(Changes::Baseline) => lines.push(format!(
             "{whose} {what}: {}{stored}, the baseline the next run compares against.",
-            accounts(found.accounts.len())
+            report::count(found.accounts.len(), "account")
         )),
         Some(Changes::Since {
             since,
@@ -248,20 +248,12 @@ pub(super) fn found_lines(found: &Found) -> Vec<String> {
         None => {
             lines.push(format!(
                 "{whose} {what}: {}{stored}.",
-                accounts(found.accounts.len())
+                report::count(found.accounts.len(), "account")
             ));
             named("", &found.accounts, &mut lines);
         }
     }
     lines
-}
-
-fn accounts(n: usize) -> String {
-    if n == 1 {
-        "1 account".to_string()
-    } else {
-        format!("{n} accounts")
-    }
 }
 
 /// When a run the schedule asked for was due, began and ended, and how late it
@@ -391,24 +383,16 @@ fn saved_lines(saved: &SavedPost) -> Vec<String> {
     if saved.failed > 0 {
         lines.push(format!(
             "    {} could not be saved; the next run tries again while the post is on the page",
-            plural_files(saved.failed)
+            report::count(saved.failed, "file")
         ));
     }
     if saved.left > 0 {
         lines.push(format!(
             "    {} left for the next run, past what one run saves",
-            plural_files(saved.left)
+            report::count(saved.left, "file")
         ));
     }
     lines
-}
-
-fn plural_files(n: usize) -> String {
-    if n == 1 {
-        "1 file".to_string()
-    } else {
-        format!("{n} files")
-    }
 }
 
 /// The lists' part of [`describe`].

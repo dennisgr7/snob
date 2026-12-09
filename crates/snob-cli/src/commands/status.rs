@@ -285,7 +285,7 @@ fn answers_text(day: &Answers) -> Vec<String> {
     };
     lines.push(row(
         "Last 24 hours",
-        &format!("{}{refused}", report::answers(day.count)),
+        &format!("{}{refused}", report::count(day.count, "answer")),
     ));
     if let (Some(median), Some(p95), Some(slowest)) = (day.median_ms, day.p95_ms, day.slowest_ms) {
         lines.push(row(

@@ -141,7 +141,7 @@ pub(super) async fn once(
     ui::info(&format!(
         "{} - {}",
         sentences::stored_on(snob_core::clock::now()),
-        report::requests(outcome.spent)
+        report::count(outcome.spent, "request")
     ));
 
     if let Some(e) = outcome.failed {
@@ -247,7 +247,7 @@ async fn by_id(
     ui::info(&format!(
         "{} - {}",
         sentences::stored_on(snob_core::clock::now()),
-        report::requests(summary.spent)
+        report::count(summary.spent, "request")
     ));
     if let Some(e) = summary.failed {
         return Err(e);
