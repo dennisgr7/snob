@@ -2,7 +2,8 @@
 //! takes ([`Stored`], kept in `mcp.json` in the configuration directory), the
 //! flags of its own command line added to them ([`resolve`]), the key its
 //! clients present over HTTP ([`key`]), the configuration a client is given
-//! ([`clients`]), and the times a call may take. **One home**: the command
+//! ([`clients`]), and what one call is held to: its times, and the most an
+//! agent asks of a grid, a download or a stored list. **One home**: the command
 //! line, the server and the app read and change them here, and no front keeps
 //! a copy.
 //!
@@ -45,6 +46,43 @@ pub const ANSWER_WITHIN: Duration = Duration::from_secs(10 * 60);
 
 /// The longest a call waits for a job to end before handing back its id.
 pub const MOST_WAIT_SECONDS: u64 = 50;
+
+/// The most pages of a grid one `snob_posts` call reads: three requests,
+/// 36 posts, which already take a few answer pages to hand back, and what
+/// a person scrolling a grid reads before they open a post.
+pub const MOST_GRID_PAGES: u64 = 3;
+
+/// The most posts one `snob_posts` call names in `until`: the newest two
+/// pages a reader has, which is far more than the one that stops a read,
+/// and leaves room for those pinned or deleted since.
+pub const MOST_UNTIL: usize = 24;
+
+/// The most bytes one `snob_post_download` call fetches before it starts no
+/// further file (`post --save-at-most`): 1 GiB, two of the largest videos a
+/// download saves at its best (`actions::media::MAX_BEST_BYTES`), and far past any
+/// carousel of photos.
+pub const SAVE_AT_MOST: u64 = 1 << 30;
+
+/// How long one `snob_post_download` call downloads before it starts no
+/// further file (`post --save-within`): two minutes, so a call with many
+/// files answers and is made again, rather than holding a client for as
+/// long as twenty videos take. A file already started is finished.
+pub const SAVE_WITHIN: Duration = Duration::from_secs(120);
+
+/// The most items one `snob_post_download` call names: what a carousel
+/// holds at most.
+pub const MOST_ITEMS: usize = 20;
+
+/// The most items one `snob_stories_download` or `snob_highlights_download`
+/// call names: far more than a tray holds up (a story lasts a day), and as
+/// many as the command line's `-d` takes in a list.
+pub const MOST_TRAY_ITEMS: usize = 100;
+
+/// How old a stored list an agent's `max_age` may take, at the least and at
+/// the most: under a minute is a walk on every call, which mode `refresh`
+/// asks for by name, and past a year is any list at all.
+pub const LEAST_MAX_AGE: Duration = Duration::from_secs(60);
+pub const MOST_MAX_AGE: Duration = Duration::from_secs(365 * 24 * 3600);
 
 /// The file the settings are kept in, in the configuration directory.
 const FILE: &str = "mcp.json";

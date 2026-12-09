@@ -1,46 +1,18 @@
 //! What `tools/list` says of the content, profile, media and download
 //! tools (`snob_profile`, `snob_posts`, `snob_post`, `snob_post_likers`,
 //! `snob_pfp`, `snob_post_download`, `snob_stories`, `snob_stories_download`,
-//! `snob_highlights`, `snob_highlights_download`, `snob_fetch`), and what one
-//! of their calls is held to. Each runs as a use case (`tools::cases`).
-
-use std::time::Duration;
+//! `snob_highlights`, `snob_highlights_download`, `snob_fetch`); what one
+//! of their calls is held to is the engine's (`agents::mcp_server`). Each runs
+//! as a use case (`tools::cases`).
 
 use serde_json::json;
 use snob_engine::actions::posts;
 
 use super::{Offer, Spec, confirmation, link_property, pictures_property};
 
-/// The most pages of a grid one `snob_posts` call reads: three requests,
-/// 36 posts, which already take a few answer pages to hand back, and what
-/// a person scrolling a grid reads before they open a post.
-pub const MOST_GRID_PAGES: u64 = 3;
-
-/// The most posts one `snob_posts` call names in `until`: the newest two
-/// pages a reader has, which is far more than the one that stops a read,
-/// and leaves room for those pinned or deleted since.
-pub const MOST_UNTIL: usize = 24;
-
-/// The most bytes one `snob_post_download` call fetches before it starts no
-/// further file (`post --save-at-most`): 1 GiB, two of the largest videos a
-/// download saves at its best (`media::MAX_BEST_BYTES`), and far past any
-/// carousel of photos.
-pub const SAVE_AT_MOST: u64 = 1 << 30;
-
-/// How long one `snob_post_download` call downloads before it starts no
-/// further file (`post --save-within`): two minutes, so a call with many
-/// files answers and is made again, rather than holding a client for as
-/// long as twenty videos take. A file already started is finished.
-pub const SAVE_WITHIN: Duration = Duration::from_secs(120);
-
-/// The most items one `snob_post_download` call names: what a carousel
-/// holds at most.
-pub const MOST_ITEMS: usize = 20;
-
-/// The most items one `snob_stories_download` or `snob_highlights_download`
-/// call names: far more than a tray holds up (a story lasts a day), and as
-/// many as the command line's `-d` takes in a list.
-pub const MOST_TRAY_ITEMS: usize = 100;
+pub use snob_engine::agents::mcp_server::{
+    MOST_GRID_PAGES, MOST_ITEMS, MOST_TRAY_ITEMS, MOST_UNTIL, SAVE_AT_MOST, SAVE_WITHIN,
+};
 
 pub fn specs(offer: Offer<'_>) -> Vec<Spec> {
     let mut specs = vec![
