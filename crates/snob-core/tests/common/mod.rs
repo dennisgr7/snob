@@ -438,6 +438,9 @@ fn the_walk_reaches_the_source_it_is_meant_to_read() {
         "crates/snob-mcp/src/lib.rs",
         "crates/snob-cli/src/main.rs",
         "crates/snob-ig/src/client/mod.rs",
+        // The app is a workspace of its own and the guards that read it, the
+        // seam's and the layers', are worth what this reaches.
+        "apps/desktop/src/main.rs",
     ] {
         assert!(
             found.iter().any(|f| f == anchor),
