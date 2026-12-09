@@ -33,8 +33,7 @@
 //! anything; Home's scans are `api::history::Scans`, the same pairs with the
 //! same counts.
 
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex};
 
 use snob_core::doc::error::{ErrorDoc, Reason};
 use snob_core::outcome::Outcome;
@@ -71,8 +70,6 @@ type Engine = EngineBackend;
 /// the runtime that engine runs on.
 pub struct EngineBackend {
     engine: snob_engine::Engine,
-    /// Which of `opened_here`'s entries is this backend's.
-    id: u64,
     runtime: Arc<Runtime>,
     paths: AppPaths,
     secrets: SecretStore,
@@ -119,13 +116,12 @@ impl EngineBackend {
         about: String,
     ) -> Self {
         let (paths, secrets) = (engine.paths().clone(), engine.secrets().clone());
-        let reels = Arc::new(reels::EngineReels::new(Arc::clone(&runtime), paths.clone()));
-        static NEXT: AtomicU64 = AtomicU64::new(0);
-        let id = NEXT.fetch_add(1, Ordering::Relaxed);
-        opened_here().push((id, engine.clone()));
+        let reels = Arc::new(reels::EngineReels::new(
+            Arc::clone(&runtime),
+            engine.clone(),
+        ));
         Self {
             engine,
-            id,
             runtime,
             paths,
             secrets,
@@ -159,7 +155,7 @@ impl EngineBackend {
     #[must_use]
     pub fn still_reels(mut self) -> Self {
         self.reels = Arc::new(
-            reels::EngineReels::new(Arc::clone(&self.runtime), self.paths.clone()).still_reels(),
+            reels::EngineReels::new(Arc::clone(&self.runtime), self.engine.clone()).still_reels(),
         );
         self
     }
@@ -290,28 +286,6 @@ fn say_settled(settled: &Settled) {
     }
 }
 
-/// The engines this process's backends act on: the app's one, or one per
-/// sandbox in a test.
-fn opened_here() -> MutexGuard<'static, Vec<(u64, snob_engine::Engine)>> {
-    static OPENED: Mutex<Vec<(u64, snob_engine::Engine)>> = Mutex::new(Vec::new());
-    OPENED.lock().unwrap_or_else(PoisonError::into_inner)
-}
-
-/// The engine a backend acts on for the data directory of `paths`.
-fn engine_of(paths: &AppPaths) -> Option<snob_engine::Engine> {
-    opened_here()
-        .iter()
-        .rev()
-        .find(|(_, engine)| engine.paths().data_dir() == paths.data_dir())
-        .map(|(_, engine)| engine.clone())
-}
-
-impl Drop for EngineBackend {
-    fn drop(&mut self) {
-        opened_here().retain(|(id, _)| *id != self.id);
-    }
-}
-
 /// What `U`, run as nobody, answered; `None` once its failure is logged
 /// with what `failed`.
 async fn answered<U: snob_engine::api::UseCase>(
@@ -412,27 +386,23 @@ fn acting_as(paths: &AppPaths, viewer: Pk) -> Option<Pk> {
 /// and in a pause, before anything is sent. There is no way to open it as
 /// whoever the account pointer names: a view always says whom it acts as.
 fn opened_as(
-    paths: &AppPaths,
+    engine: &snob_engine::Engine,
     viewer: Pk,
     stop: Option<CancelToken>,
     progress: Option<Arc<dyn host::Progress>>,
 ) -> Result<(Pk, Acting), Unread> {
-    let viewer = acting_as(paths, viewer).ok_or(Unread::NoSession)?;
-    open_as(paths, viewer, stop, progress)
+    let viewer = acting_as(engine.paths(), viewer).ok_or(Unread::NoSession)?;
+    open_as(engine, viewer, stop, progress)
 }
 
 /// [`opened_as`] once `viewer` was found to be the account in use.
 fn open_as(
-    paths: &AppPaths,
+    engine: &snob_engine::Engine,
     viewer: Pk,
     stop: Option<CancelToken>,
     progress: Option<Arc<dyn host::Progress>>,
 ) -> Result<(Pk, Acting), Unread> {
-    let engine = engine_of(paths).ok_or_else(|| {
-        Unread::Failed(log::failed(&anyhow::anyhow!(
-            "no engine was opened for this data directory"
-        )))
-    })?;
+    let paths = engine.paths();
     let quiet = host::Front::quiet();
     let front = host::Front {
         progress: progress.unwrap_or(quiet.progress),

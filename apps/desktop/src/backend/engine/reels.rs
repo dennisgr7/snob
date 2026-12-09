@@ -235,6 +235,7 @@ struct Hearted {
 #[derive(Clone)]
 pub(super) struct EngineReels {
     runtime: Arc<Runtime>,
+    engine: snob_engine::Engine,
     paths: AppPaths,
     visit: Arc<Mutex<Visit>>,
     /// The hearts of the visit's reels, by the account liking and the
@@ -251,12 +252,14 @@ pub(super) struct EngineReels {
 }
 
 impl EngineReels {
-    pub(super) fn new(runtime: Arc<Runtime>, paths: AppPaths) -> Self {
+    pub(super) fn new(runtime: Arc<Runtime>, engine: snob_engine::Engine) -> Self {
+        let paths = engine.paths().clone();
         let scratch_dir = paths
             .stories_root()
             .join(format!("reels-{}", std::process::id()));
         Self {
             runtime,
+            engine,
             paths,
             visit: Arc::new(Mutex::new(Visit::new(scratch_dir))),
             hearts: Arc::new(Mutex::new(HashMap::new())),
@@ -320,7 +323,7 @@ impl EngineReels {
             err
         };
         // No visit cancel token: leaving the screen never abandons a like.
-        let came = match opened_as(&self.paths, viewer, None, None) {
+        let came = match opened_as(&self.engine, viewer, None, None) {
             Ok((viewer, app)) => loop {
                 let said = match like::send(&app, press).await {
                     Ok(answer) => match answer.await {
@@ -533,7 +536,7 @@ impl Reels for EngineReels {
                 let _ = std::fs::remove_dir_all(&scratch_dir);
             }
             let (viewer, app) =
-                opened_as(&this.paths, viewer, Some(cancel), None).map_err(from_unread)?;
+                opened_as(&this.engine, viewer, Some(cancel), None).map_err(from_unread)?;
             {
                 let mut v = lock(&this.visit);
                 if v.era != era {
@@ -593,7 +596,7 @@ impl Reels for EngineReels {
             };
             let viewer = viewer.ok_or(ReelsError::NoSession)?;
             let (viewer, app) =
-                opened_as(&this.paths, viewer, Some(cancel), None).map_err(from_unread)?;
+                opened_as(&this.engine, viewer, Some(cancel), None).map_err(from_unread)?;
             loop {
                 let answer = want.send(&app).await;
                 let mut v = lock(&this.visit);
@@ -631,7 +634,7 @@ impl Reels for EngineReels {
             };
             let viewer = viewer.ok_or(ReelsError::NoSession)?;
             let (viewer, app) =
-                opened_as(&this.paths, viewer, Some(cancel), None).map_err(from_unread)?;
+                opened_as(&this.engine, viewer, Some(cancel), None).map_err(from_unread)?;
 
             // Refresh addresses older than REFRESH_AFTER before fetching.
             let age_ms = snob_core::clock::now_ms()
@@ -799,7 +802,7 @@ impl Reels for EngineReels {
         self.runtime.run(move || async move {
             let viewer = viewer.ok_or(ReelsError::NoSession)?;
             let (viewer, app) =
-                opened_as(&this.paths, viewer, Some(cancel), None).map_err(from_unread)?;
+                opened_as(&this.engine, viewer, Some(cancel), None).map_err(from_unread)?;
             let sent = play.send(&app).await;
             let mut v = lock(&this.visit);
             if v.era != era {
@@ -914,7 +917,7 @@ impl Reels for EngineReels {
             };
             let viewer = viewer.ok_or(ReelsError::NoSession)?;
             let (viewer, app) =
-                opened_as(&this.paths, viewer, Some(cancel), None).map_err(from_unread)?;
+                opened_as(&this.engine, viewer, Some(cancel), None).map_err(from_unread)?;
             let answer = want.send(&app).await;
             let mut v = lock(&this.visit);
             if v.era != era {
@@ -949,7 +952,7 @@ impl Reels for EngineReels {
             };
             let viewer = viewer.ok_or(ReelsError::NoSession)?;
             let (viewer, app) =
-                opened_as(&this.paths, viewer, Some(cancel), None).map_err(from_unread)?;
+                opened_as(&this.engine, viewer, Some(cancel), None).map_err(from_unread)?;
             let answer = want.send(&app).await;
             let mut v = lock(&this.visit);
             if v.era != era {
@@ -988,7 +991,7 @@ impl Reels for EngineReels {
             };
             let viewer = viewer.ok_or(ReelsError::NoSession)?;
             let (viewer, app) =
-                opened_as(&this.paths, viewer, Some(cancel), None).map_err(from_unread)?;
+                opened_as(&this.engine, viewer, Some(cancel), None).map_err(from_unread)?;
             let answer = want.send(&app).await;
             let mut v = lock(&this.visit);
             if v.era != era {
@@ -1035,7 +1038,7 @@ impl Reels for EngineReels {
             };
             let viewer = viewer.ok_or(ReelsError::NoSession)?;
             let (viewer, app) =
-                opened_as(&this.paths, viewer, Some(cancel), None).map_err(from_unread)?;
+                opened_as(&this.engine, viewer, Some(cancel), None).map_err(from_unread)?;
             match save::save(&app, &reel, &from, Arc::new(ffmpeg), &folder).await {
                 Ok(save::Outcome::Saved { path, .. }) => Ok(Saved::Saved {
                     name: file_name(&path),

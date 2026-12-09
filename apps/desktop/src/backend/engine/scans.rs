@@ -19,7 +19,7 @@ use snob_engine::platform::system::sync::lock;
 use snob_engine::session::account;
 use tokio::sync::watch;
 
-use super::{Engine, acting_as, engine_of, found_as, paused, said_as};
+use super::{Engine, acting_as, found_as, paused, said_as};
 use crate::backend::{
     Answer, Cost, Crossable, Fate, Going, ListCost, Listed, Mutuals, Narrow, NotStarted, Person,
     Scan, ScanEnd, ScanProgress, ScanRow, ScanSet, Scanning, ScansBackend, Short, Tally, Unread,
@@ -139,15 +139,6 @@ fn listed(
         taken_at: fixed.unwrap_or(outcome.taken_at),
         limited: outcome.limited.map(limited),
     }
-}
-
-/// The engine this backend acts on, or the failure a view is told.
-fn engine(paths: &AppPaths) -> Result<snob_engine::Engine, Unread> {
-    engine_of(paths).ok_or_else(|| {
-        Unread::Failed(log::failed(&anyhow::anyhow!(
-            "no engine was opened for this data directory"
-        )))
-    })
 }
 
 fn kind_of(side: Side) -> snob_core::model::ListKind {
@@ -532,10 +523,10 @@ fn scan_row(
 impl ScansBackend for Engine {
     fn list_kept(&self, owner: Named, side: Side, viewer: Pk) -> Answer<Option<Listed>> {
         let paths = self.paths.clone();
+        let engine = self.engine.clone();
         let fixed = self.fixed_scan();
         self.runtime.run(move || async move {
             let viewer = acting_as(&paths, viewer)?;
-            let engine = engine_of(&paths)?;
             let target = if owner.pk == viewer {
                 None
             } else {
@@ -572,13 +563,13 @@ impl ScansBackend for Engine {
         stop: CancelToken,
     ) -> Answer<Result<Listed, Unread>> {
         let paths = self.paths.clone();
+        let engine = self.engine.clone();
         let fixed = self.fixed_scan();
         self.runtime.run(move || async move {
             let kind = kind_of(side);
             let viewer = acting_as(&paths, viewer).ok_or(Unread::NoSession)?;
             let said =
                 |failure: api::Failure| said_as(&paths, viewer, &failure.doc, failure.error());
-            let engine = engine(&paths)?;
             // **In a pause the app walks nothing and shows no list as
             // read now**: refused before anything is opened, where the
             // list itself would serve what is stored.
@@ -632,6 +623,7 @@ impl ScansBackend for Engine {
 
     fn scan_cost(&self, owner: Named, viewer: Pk) -> Answer<Result<Cost, Unread>> {
         let paths = self.paths.clone();
+        let engine = self.engine.clone();
         self.runtime.run(move || async move {
             let viewer = acting_as(&paths, viewer).ok_or(Unread::NoSession)?;
             let target = scan_target(viewer, &owner).ok_or(Unread::Nobody)?;
@@ -641,7 +633,7 @@ impl ScansBackend for Engine {
                 walks: api::lists::dry_run::Walks::Scan,
                 walk: api::lists::Walk::of(target),
             };
-            let priced = engine(&paths)?
+            let priced = engine
                 .run::<api::lists::DryRun>(Call::quiet(Who::Pk(viewer)), request)
                 .await
                 .map_err(|failure| said_as(&paths, viewer, &failure.doc, failure.error()))?;
@@ -748,10 +740,10 @@ impl ScansBackend for Engine {
 
     fn scan_kept(&self, owner: Named, viewer: Pk) -> Answer<Option<Scan>> {
         let paths = self.paths.clone();
+        let engine = self.engine.clone();
         let fixed = self.fixed_scan();
         self.runtime.run(move || async move {
             let viewer = acting_as(&paths, viewer)?;
-            let engine = engine_of(&paths)?;
             let at = |when: Epoch| fixed.unwrap_or(when);
             // Home's row of it says what is stored: a pair, two lists apart,
             // or one list alone.
@@ -829,10 +821,10 @@ impl ScansBackend for Engine {
         viewer: Pk,
     ) -> Answer<Option<Listed>> {
         let paths = self.paths.clone();
+        let engine = self.engine.clone();
         let fixed = self.fixed_scan();
         self.runtime.run(move || async move {
             let viewer = acting_as(&paths, viewer)?;
-            let engine = engine_of(&paths)?;
             // The pair the engine holds, read again only once a new one is
             // stored, and always the pair it says it is.
             let scan = stored_scan(&engine, viewer, owner.pk, owner.username.clone()).await?;
@@ -862,12 +854,10 @@ impl ScansBackend for Engine {
 
     fn scans(&self, viewer: Pk) -> Answer<Vec<ScanRow>> {
         let paths = self.paths.clone();
+        let engine = self.engine.clone();
         let fixed = self.fixed_scan();
         self.runtime.run(move || async move {
             let Some(viewer) = acting_as(&paths, viewer) else {
-                return Vec::new();
-            };
-            let Some(engine) = engine_of(&paths) else {
                 return Vec::new();
             };
             stored_scans(&engine, viewer, None)

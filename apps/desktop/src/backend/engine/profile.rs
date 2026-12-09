@@ -272,10 +272,11 @@ impl ProfileBackend for Engine {
 
     fn tiles(&self, who: Named, tab: Tab, viewer: Pk) -> Answer<Result<Tiles, Unread>> {
         let paths = self.paths.clone();
+        let engine = self.engine.clone();
         let held = Arc::clone(&self.cursors);
         let era = lock(&held).era;
         self.runtime.run(move || async move {
-            let (viewer, app) = opened_as(&paths, viewer, None, None)?;
+            let (viewer, app) = opened_as(&engine, viewer, None, None)?;
             let username = who.username.clone().ok_or(Unread::Nobody)?;
             let grid =
                 snob_engine::actions::posts::first_page(&app, &username, who.pk, profile_tab(tab))
@@ -334,6 +335,7 @@ impl ProfileBackend for Engine {
         stop: CancelToken,
     ) -> Answer<Result<Tiles, Unread>> {
         let paths = self.paths.clone();
+        let engine = self.engine.clone();
         let held = Arc::clone(&self.cursors);
         self.runtime.run(move || async move {
             let whose = Whose {
@@ -348,7 +350,7 @@ impl ProfileBackend for Engine {
                 tracing::debug!("a page was asked from a cursor not held for it");
                 return Err(Unread::Failed(String::new()));
             };
-            let (viewer, app) = match opened_as(&paths, viewer, Some(stop.clone()), None) {
+            let (viewer, app) = match opened_as(&engine, viewer, Some(stop.clone()), None) {
                 Ok(opened) => opened,
                 Err(why) => {
                     lock(&held).put_back(era, after, whose, at);
@@ -452,6 +454,7 @@ impl ProfileBackend for Engine {
 
     fn full_picture(&self, who: Named, viewer: Pk) -> Answer<Option<PathBuf>> {
         let paths = self.paths.clone();
+        let engine = self.engine.clone();
         self.runtime.run(move || async move {
             let viewer = acting_as(&paths, viewer)?;
             if let Some(kept) = snob_engine::session::cache::drawing(
@@ -468,7 +471,7 @@ impl ProfileBackend for Engine {
             if snob_engine::session::cache::largest_at(&paths, viewer, who.pk).is_none() {
                 return small();
             }
-            let Ok((_, app)) = opened_as(&paths, viewer, None, None) else {
+            let Ok((_, app)) = opened_as(&engine, viewer, None, None) else {
                 return small();
             };
             // `snob pfp`'s own choice of picture.
