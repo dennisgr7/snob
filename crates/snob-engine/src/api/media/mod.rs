@@ -20,8 +20,23 @@ use std::path::Path;
 
 use snob_core::doc::saved::Saved;
 
-use crate::actions::media;
+use crate::actions::media::{self, SaveMode, Selection, VideosAsked};
 use crate::api::{By, Failure};
+
+/// Refuses an agent that asked for anything but a directory, and checks a
+/// stdout download before an account is opened.
+pub(super) fn check_mode(
+    by: By,
+    mode: SaveMode,
+    items: &Selection,
+    videos: &VideosAsked,
+) -> Result<(), Failure> {
+    if by == By::Agent && mode != SaveMode::Directory {
+        return Err(anyhow::anyhow!("an agent saves only into its downloads directory").into());
+    }
+    mode.check_ahead(items, videos)?;
+    Ok(())
+}
 
 /// A download saved into `dir`, as the caller is told it. **An agent is told
 /// no path on this computer**: a failure's sentence and the error a download

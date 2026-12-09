@@ -11,7 +11,7 @@ use snob_core::doc::saved;
 
 use super::{Post, post_document};
 pub use crate::actions::media::Videos;
-use crate::actions::media::{Bounds, Holder, Named, Saved, save_file_saying, save_named};
+use crate::actions::media::{Bounds, Holder, Named, SaveMode, Saved, save_file_saying, save_named};
 use crate::platform::files;
 use crate::session::app::Acting;
 
@@ -109,6 +109,18 @@ pub async fn save_told(
     dir: &Path,
     bounds: Bounds,
 ) -> Result<saved::Saved> {
+    save_told_with_mode(app, post, files, dir, SaveMode::Directory, bounds).await
+}
+
+/// [`save_told`], using `mode` for a single file to `-o FILE` or `-o -`.
+pub async fn save_told_with_mode(
+    app: &Acting,
+    post: &Post,
+    files: Vec<Named>,
+    dir: &Path,
+    mode: SaveMode,
+    bounds: Bounds,
+) -> Result<saved::Saved> {
     let files = files
         .into_iter()
         .map(|file| {
@@ -124,7 +136,8 @@ pub async fn save_told(
             }
         })
         .collect();
-    let report = crate::actions::media::keep_listed(app, files, dir, bounds).await?;
+    let report =
+        crate::actions::media::keep_listed_with_mode(app, files, dir, mode, bounds).await?;
     let about = post_document(post, None);
     Ok(saved::Saved {
         about: saved::About::Post {

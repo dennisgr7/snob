@@ -447,11 +447,21 @@ async fn save_file_saying_with(
 /// [`save_file`] into `path`, replacing it as `-o` does, but only with a
 /// file that arrived whole.
 pub async fn save_file_to(app: &Acting, file: &Named, path: &Path) -> Result<()> {
-    let client = app.client();
-    let (best, said) = joinable(file);
-    if let Some(said) = said {
+    if let Some(said) = save_file_to_saying(app, file, path).await? {
         host::warn(&said);
     }
+    Ok(())
+}
+
+/// [`save_file_to`], with any smaller-file notice handed back instead of
+/// printed directly.
+pub(crate) async fn save_file_to_saying(
+    app: &Acting,
+    file: &Named,
+    path: &Path,
+) -> Result<Option<String>> {
+    let client = app.client();
+    let (best, mut said) = joinable(file);
     if let Some(best) = best {
         let dir = path
             .parent()
@@ -468,13 +478,14 @@ pub async fn save_file_to(app: &Acting, file: &Named, path: &Path) -> Result<()>
         .await
         {
             Ok(part) => {
-                return std::fs::rename(&part, path).map_err(|e| {
+                std::fs::rename(&part, path).map_err(|e| {
                     let _ = std::fs::remove_file(&part);
                     anyhow::Error::new(e).context(format!("could not replace {}", path.display()))
-                });
+                })?;
+                return Ok(None);
             }
             Err(e) if stopped_the_run(&e) => return Err(e),
-            Err(e) => host::warn(&smaller(file, &format!("{e:#}"))),
+            Err(e) => said = Some(smaller(file, &format!("{e:#}"))),
         }
     }
     let url = file
@@ -483,21 +494,23 @@ pub async fn save_file_to(app: &Acting, file: &Named, path: &Path) -> Result<()>
         .ok_or_else(|| anyhow!("{} has no downloadable version", file.what))?;
     let mut out = files::Replacing::open(path)?;
     client.download_to(url, file.cap, out.file()).await?;
-    out.commit()
+    out.commit()?;
+    Ok(said)
 }
 
-/// Streams `file` into `sink` as it arrives, capped at `file.cap`.
+/// Streams `file` into `sink` as it arrives, capped at `file.cap`, returning
+/// the byte count streamed.
 pub async fn stream_file(
     app: &Acting,
     file: &Named,
     sink: &mut (impl std::io::Write + Send),
-) -> Result<()> {
+) -> Result<u64> {
     let url = file
         .url
         .as_deref()
         .ok_or_else(|| anyhow!("{} has no downloadable version", file.what))?;
-    app.client().download_to(url, file.cap, sink).await?;
-    Ok(())
+    let downloaded = app.client().download_to(url, file.cap, sink).await?;
+    Ok(downloaded.len)
 }
 
 /// The sentence for a video saved as the app's file because `why`.
@@ -860,6 +873,157 @@ pub(crate) struct Listed {
     pub(crate) noted: bool,
 }
 
+/// How a download uses its destination path (`into`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SaveMode {
+    /// Always a directory (created when missing); files go inside under their
+    /// stable names, never overwriting.
+    #[default]
+    Directory,
+    /// When one file is saved and `into` is not an existing directory, replace
+    /// `into` itself; otherwise treat `into` as a directory.
+    PathOrDir,
+    /// Stream one file directly to standard output (`-o -`).
+    Stdout,
+}
+
+impl SaveMode {
+    /// Refuses a download to standard output that the request already says
+    /// cannot go there: a terminal, several files named up front, or
+    /// `--quality best`, which joins two tracks once both are whole.
+    pub fn check_ahead(&self, items: &super::Selection, videos: &VideosAsked) -> Result<()> {
+        if *self != Self::Stdout {
+            return Ok(());
+        }
+        let count = match items {
+            super::Selection::These(numbers) => Some(numbers.len()),
+            super::Selection::All => None,
+        };
+        files::stdout_download_ahead(Some(Path::new("-")), count)?;
+        if videos.quality == Some(VideoQuality::Best) {
+            anyhow::bail!(
+                "-o - streams one file as it arrives, and a video at its best is two \
+                 joined once both are whole; save it to a file, or leave out --quality best"
+            );
+        }
+        Ok(())
+    }
+
+    /// Resolves `videos` for this mode: standard output streams the
+    /// progressive file without looking for ffmpeg.
+    pub fn resolve_videos(&self, videos: &VideosAsked) -> Result<Videos> {
+        if *self == Self::Stdout {
+            return Ok(Videos::Compat { say_how: false });
+        }
+        videos.resolve()
+    }
+}
+
+/// [`keep_listed`], handling a single file to standard output or to a named
+/// path when `mode` asks for it.
+pub(crate) async fn keep_listed_with_mode(
+    app: &Acting,
+    files: Vec<Listed>,
+    dir: &Path,
+    mode: SaveMode,
+    bounds: Bounds,
+) -> Result<Report> {
+    match mode {
+        SaveMode::Stdout => {
+            files::one_file_to_stdout(files.len())?;
+            let listed = &files[0];
+            if app.cancel().is_canceled() {
+                return Err(ExitError::new(Outcome::Interrupted, "stopped").into());
+            }
+            let mut sink = files::StdoutSink::default();
+            let streamed = stream_file(app, &listed.file, &mut sink).await;
+            let bytes = streamed.as_ref().copied().unwrap_or(0);
+            sink.finish(streamed)?;
+            Ok(Report {
+                directory: String::new(),
+                saved: vec![SavedFile {
+                    item: listed.file.number,
+                    pk: listed.pk.clone(),
+                    kind: listed.kind.clone(),
+                    file: None,
+                    bytes,
+                    already: false,
+                    note: None,
+                }],
+                failed: Vec::new(),
+                left: Vec::new(),
+                bytes,
+            })
+        }
+        SaveMode::PathOrDir if files.len() == 1 && !dir.is_dir() => {
+            let Listed {
+                file,
+                pk,
+                kind,
+                tried,
+                noted,
+            } = files.into_iter().next().expect("checked len == 1");
+            if app.cancel().is_canceled() {
+                return Err(ExitError::new(Outcome::Interrupted, "stopped").into());
+            }
+            let directory = dir
+                .parent()
+                .filter(|parent| !parent.as_os_str().is_empty())
+                .map(|parent| parent.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            let file_name = dir
+                .file_name()
+                .map(|name| name.to_string_lossy().into_owned());
+            match save_file_to_saying(app, &file, dir).await {
+                Ok(note) => {
+                    let bytes = std::fs::metadata(dir).map(|meta| meta.len()).unwrap_or(0);
+                    let fetched = if note.is_some() {
+                        bytes.saturating_add(tried)
+                    } else {
+                        bytes
+                    };
+                    let note = match note {
+                        Some(said) => Some(Some(without_addresses(&said))),
+                        None if noted => Some(None),
+                        None => None,
+                    };
+                    Ok(Report {
+                        directory,
+                        saved: vec![SavedFile {
+                            item: file.number,
+                            pk,
+                            kind,
+                            file: file_name,
+                            bytes,
+                            already: false,
+                            note,
+                        }],
+                        failed: Vec::new(),
+                        left: Vec::new(),
+                        bytes: fetched,
+                    })
+                }
+                Err(e) if was_canceled(&e) => {
+                    Err(ExitError::new(Outcome::Interrupted, "stopped").into())
+                }
+                Err(e) if stopped_the_run(&e) => Err(e),
+                Err(e) => Ok(Report {
+                    directory,
+                    saved: Vec::new(),
+                    failed: vec![FailedFile {
+                        item: file.number,
+                        why: without_addresses(&e.to_string()),
+                    }],
+                    left: Vec::new(),
+                    bytes: tried,
+                }),
+            }
+        }
+        SaveMode::Directory | SaveMode::PathOrDir => keep_listed(app, files, dir, bounds).await,
+    }
+}
+
 /// The loop [`save_told`] and a post's own telling share: each
 /// file in order, a rest of `bounds` stopping the ones after it, a push-back
 /// ending the run. A row carries `note` when [`Listed::noted`].
@@ -966,11 +1130,29 @@ pub async fn save_told(
     dir: &Path,
     bounds: Bounds,
 ) -> Result<saved::Saved> {
-    let report = told_report(app, files, dir, bounds).await?;
+    save_told_with_mode(app, about, files, dir, SaveMode::Directory, bounds).await
+}
+
+/// [`save_told`], using `mode` for a single file to `-o FILE` or `-o -`.
+pub async fn save_told_with_mode(
+    app: &Acting,
+    about: saved::About,
+    files: Vec<Told>,
+    dir: &Path,
+    mode: SaveMode,
+    bounds: Bounds,
+) -> Result<saved::Saved> {
+    let report = told_report(app, files, dir, mode, bounds).await?;
     Ok(saved::Saved { about, report })
 }
 
-async fn told_report(app: &Acting, files: Vec<Told>, dir: &Path, bounds: Bounds) -> Result<Report> {
+async fn told_report(
+    app: &Acting,
+    files: Vec<Told>,
+    dir: &Path,
+    mode: SaveMode,
+    bounds: Bounds,
+) -> Result<Report> {
     let files = files
         .into_iter()
         .map(|Told { file, pk, kind }| Listed {
@@ -983,7 +1165,7 @@ async fn told_report(app: &Acting, files: Vec<Told>, dir: &Path, bounds: Bounds)
             file,
         })
         .collect();
-    keep_listed(app, files, dir, bounds).await
+    keep_listed_with_mode(app, files, dir, mode, bounds).await
 }
 
 /// `bytes`, the profile picture of `username`, saved into `dir`, a directory

@@ -62,23 +62,42 @@ pub async fn run(
         args.list.format.is_some(),
         ui::a_human_would_watch_the_listing_scroll_by(),
     );
-    if args.tell.json
-        && let (Some(number), Some(selection)) = (args.highlight, args.action.selection())
-    {
+    if let (Some(number), Some(selection)) = (args.highlight, args.action.selection()) {
+        let destination = args.action.output.as_deref();
+        let (into, mode) = crate::output::media::save_target(destination, args.tell.json);
         let request = api::media::download_highlights::Request {
             target: args.target.clone(),
             highlight: number as usize,
             items: crate::output::media::chosen(selection),
-            into: args
-                .action
-                .output
-                .as_deref()
-                .unwrap_or(Path::new("."))
-                .to_path_buf(),
+            into,
             bounds: args.tell.bounds(),
+            mode,
         };
         return match crate::case::run::<api::media::DownloadHighlights>(request, None).await? {
-            SavedHighlight::Saved(saved) => crate::output::media::told(&saved),
+            SavedHighlight::Saved(saved) if args.tell.json => crate::output::media::told(&saved),
+            SavedHighlight::Saved(saved) => {
+                if saved.report.saved.is_empty()
+                    && saved.report.failed.is_empty()
+                    && saved.report.left.is_empty()
+                    && let snob_core::doc::saved::About::Highlight {
+                        username,
+                        highlight,
+                    } = &saved.about
+                {
+                    let title = if highlight.title.is_empty() {
+                        String::new()
+                    } else {
+                        format!("(\"{}\") ", highlight.title)
+                    };
+                    ui::info(&format!(
+                        "highlight {} of @{} {title}is empty.",
+                        highlight.number,
+                        printable(username)
+                    ));
+                    return Ok(Outcome::Ok);
+                }
+                crate::output::media::print_saved(&saved.report, destination, mode, "stories")
+            }
             SavedHighlight::NotShown(tray) => not_shown(&tray.username, &args),
         };
     }
@@ -153,10 +172,7 @@ pub async fn run(
         let start = args.highlight.map(|number| number as usize - 1);
         return browse(app, tray, start, &store, paths).await;
     }
-    match args.highlight {
-        None => at_the_tray(&app, &tray, &args).await,
-        Some(number) => inside_one(&app, &tray, number as usize, &args).await,
-    }
+    at_the_tray(&app, &tray, &args).await
 }
 
 /// The tray, as the account the command runs as and then as each account the
@@ -284,44 +300,6 @@ async fn at_the_tray(app: &Acting, tray: &Tray, args: &HighlightsArgs) -> Result
     }
 
     list_tray(tray, args.list.format, args.action.output.as_deref())
-}
-
-/// The commands that act inside one entry, named by its tray number, which
-/// `run` has checked against the tray.
-async fn inside_one(
-    app: &Acting,
-    tray: &Tray,
-    number: usize,
-    args: &HighlightsArgs,
-) -> Result<Outcome> {
-    let items = highlights::items(app, tray, &tray.entries[number - 1]).await?;
-    if app.cancel().is_canceled() {
-        return Ok(Outcome::Interrupted);
-    }
-    if items.is_empty() {
-        return nothing_inside(tray, number, &items, args);
-    }
-
-    if let Some(selection) = args.action.selection() {
-        return crate::output::media::download_selected(
-            app,
-            stem_of(tray, number),
-            &items,
-            selection,
-            args.action.output.as_deref(),
-            &media::Videos::Compat { say_how: false },
-            &tray.items_holder(number, &items),
-        )
-        .await;
-    }
-
-    list_items(
-        tray,
-        number,
-        &items,
-        args.list.format,
-        args.action.output.as_deref(),
-    )
 }
 
 /// `someone-2`, the stem every file of highlight 2 is named under

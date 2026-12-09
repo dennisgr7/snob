@@ -24,14 +24,15 @@ pub mod select;
 pub mod story;
 
 pub use save::{
-    Best, Bounds, MAX_BEST_BYTES, Named, Saved, Told, Videos, VideosAsked, bytes_of, default_name,
-    download_many, download_named, extension_of, keep_story, save_file, save_file_to, save_picture,
-    save_story, save_story_to, save_told, stable_stem, stopped_the_run, story_files, stream_file,
-    told_files, was_canceled, without_dir, without_dir_error,
+    Best, Bounds, MAX_BEST_BYTES, Named, SaveMode, Saved, Told, Videos, VideosAsked, bytes_of,
+    default_name, download_many, download_named, extension_of, keep_story, save_file, save_file_to,
+    save_picture, save_story, save_story_to, save_told, save_told_with_mode, stable_stem,
+    stopped_the_run, story_files, stream_file, told_files, was_canceled, without_dir,
+    without_dir_error,
 };
 pub(crate) use save::{
     Listed, already_saved, best_weight, ends_the_run, is_a_refusal, join_best, joinable,
-    keep_listed, not_saved, save_file_saying, save_named, smaller,
+    keep_listed_with_mode, not_saved, save_file_saying, save_named, smaller,
 };
 #[cfg(test)]
 use save::{joined, without_addresses};

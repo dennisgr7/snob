@@ -1,20 +1,16 @@
-//! How a listing of stories, highlights or posts is written, the downloads
-//! a person names by number, and a download told as a document (`-d
-//! --json`, the use cases `api::media::Download{Post,Stories,Highlights}`).
+//! How a listing of stories, highlights or posts is written, and how the
+//! download use cases (`api::media::Download{Post,Stories,Highlights}`) are
+//! called and reported, as JSON (`--json`) or as lines on standard error.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use anyhow::Result;
 use comfy_table::{ContentArrangement, Table, presets};
-use snob_core::doc::saved::Saved as Told;
+use snob_core::doc::saved::{Report, Saved as Told};
 use snob_core::outcome::Outcome;
-use snob_engine::actions::media::{
-    Holder, Saved, Selection, Story, Videos, VideosAsked, bytes_of, download_many, save_story,
-    save_story_to,
-};
+use snob_engine::actions::media::{SaveMode, Selection, VideosAsked};
 use snob_engine::foundations::exit::ExitError;
 use snob_engine::platform::files;
-use snob_engine::session::app::Acting;
 
 use crate::cli::{DownloadSelection, Format, VideoArgs};
 use crate::output::{self, Presentation, Rendered};
@@ -121,6 +117,21 @@ pub(crate) fn videos_asked(video: &VideoArgs) -> VideosAsked {
     }
 }
 
+/// Where `-o` points and how a download use case should use it.
+pub(crate) fn save_target(destination: Option<&Path>, json: bool) -> (PathBuf, SaveMode) {
+    if json {
+        return (
+            destination.unwrap_or(Path::new(".")).to_path_buf(),
+            SaveMode::Directory,
+        );
+    }
+    match destination {
+        Some(path) if files::is_stdout(path) => (PathBuf::new(), SaveMode::Stdout),
+        Some(path) => (path.to_path_buf(), SaveMode::PathOrDir),
+        None => (PathBuf::from("."), SaveMode::Directory),
+    }
+}
+
 /// `-d --json`: what became of each file printed as one document, and the
 /// run failed when any file did, the document kept either way.
 pub(crate) fn told(saved: &Told) -> Result<Outcome> {
@@ -133,54 +144,66 @@ pub(crate) fn told(saved: &Told) -> Result<Outcome> {
     }
 }
 
-/// Downloads items of one listing by the numbers it printed, each video as
-/// `videos` says.
-pub(crate) async fn download_selected(
-    app: &Acting,
-    stem_base: String,
-    items: &[Story],
-    selection: DownloadSelection,
+/// Prints a download report for a person on standard error, returning an
+/// error when any file failed.
+pub(crate) fn print_saved(
+    report: &Report,
     destination: Option<&Path>,
-    videos: &Videos,
-    holder: &Holder<'_>,
+    mode: SaveMode,
+    noun: &str,
 ) -> Result<Outcome> {
-    let numbers = chosen(selection).numbers(holder)?;
-    let to_stdout = destination.is_some_and(files::is_stdout);
-    if to_stdout {
-        files::one_file_to_stdout(numbers.len())?;
+    if mode == SaveMode::Stdout {
+        return Ok(Outcome::Ok);
     }
-    let [number] = numbers[..] else {
-        return download_many(app, stem_base, items.to_vec(), numbers, destination, videos).await;
-    };
-    // One-based because that is what the listing shows.
-    let story = number
-        .checked_sub(1)
-        .and_then(|i| items.get(i))
-        .ok_or_else(|| holder.no_such(number))?;
-    match destination {
-        // `-o -`: the file itself, and nothing said about where it went.
-        Some(_) if to_stdout => {
-            let bytes = bytes_of(app, story).await?;
-            files::write_bytes(&bytes, None)?;
+    let total = report.saved.len() + report.failed.len() + report.left.len();
+    let single_named =
+        mode == SaveMode::PathOrDir && total == 1 && destination.is_some_and(|path| !path.is_dir());
+    let dir = destination.unwrap_or(Path::new("."));
+    for row in &report.saved {
+        if let Some(Some(note)) = &row.note {
+            ui::warn(note);
         }
-        // A directory that is there already: the file goes into it under the
-        // listing's name, as several would.
-        Some(dir) if dir.is_dir() => {
-            match save_story(app, &stem_base, items, number, dir, videos).await? {
-                Saved::Now(path) => ui::info(&format!("Saved {}", path.display())),
-                Saved::Already(path) => ui::info(&format!("Already saved {}", path.display())),
+        let path = if single_named {
+            destination
+                .expect("checked single_named")
+                .display()
+                .to_string()
+        } else {
+            match &row.file {
+                Some(name) => dir.join(name).display().to_string(),
+                None => dir.display().to_string(),
             }
+        };
+        let verb = if row.already {
+            "Already saved"
+        } else {
+            "Saved"
+        };
+        if total == 1 {
+            ui::info(&format!("{verb} {path}"));
+        } else {
+            ui::info(&format!("{verb} {}: {path}", row.item));
         }
-        // The user named it, so replacing what is there is their call -- and so
-        // is downloading it again.
-        Some(path) => {
-            save_story_to(app, &stem_base, items, number, path, videos).await?;
-            ui::info(&format!("Saved {}", path.display()));
-        }
-        None => match save_story(app, &stem_base, items, number, Path::new("."), videos).await? {
-            Saved::Now(path) => ui::info(&format!("Saved {}", path.display())),
-            Saved::Already(path) => ui::info(&format!("Already saved {}", path.display())),
-        },
     }
-    Ok(Outcome::Ok)
+    if report.failed.is_empty() {
+        return Ok(Outcome::Ok);
+    }
+    if total == 1 {
+        return Err(ExitError::new(Outcome::Error, report.failed[0].why.clone()).into());
+    }
+    let mut failed = report.failed.clone();
+    failed.sort_by_key(|row| row.item);
+    let lines: Vec<String> = failed
+        .iter()
+        .map(|row| format!("{}: {}", row.item, row.why))
+        .collect();
+    Err(ExitError::new(
+        Outcome::Error,
+        format!(
+            "{} of {total} {noun} could not be downloaded:\n{}",
+            failed.len(),
+            lines.join("\n")
+        ),
+    )
+    .into())
 }

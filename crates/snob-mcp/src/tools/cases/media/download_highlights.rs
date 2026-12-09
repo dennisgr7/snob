@@ -42,6 +42,7 @@ fn planned(args: &Map<String, Value>, directory: &str) -> Result<Found, String> 
         items: super::items(args, MOST_TRAY_ITEMS)?,
         into: super::into(directory),
         bounds: super::bounds(),
+        mode: snob_engine::actions::media::SaveMode::Directory,
     };
     Ok(case::pictured::<api::media::DownloadHighlights>(
         request,
