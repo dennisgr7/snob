@@ -23,8 +23,9 @@ the name and the headline, never in the facts.
   color: the nose turned up, and the last word on the matter.
 - **Accent**: magenta. It says "Instagram" without borrowing Instagram's gradient or
   logo, which the site never uses.
-- **Type**: Plex has a humanist, slightly editorial touch that suits the name and stays
-  technical.
+- **Type**: IBM Plex Mono for headlines, navigation, labels and a command set apart from
+  the sentence around it; IBM Plex Sans for reading. Plex has a humanist, slightly editorial
+  touch that suits the name and stays technical.
 
 ## Theme
 
