@@ -93,6 +93,10 @@ git rev-parse --verify --quiet "$base^{commit}" >/dev/null || {
   exit 2
 }
 
+# The day this check started. 37 commits made before it carry a trailer, the
+# last on 2026-12-06, and a history already shared is not rewritten for them.
+CHECKED_SINCE="2026-12-09T00:00:00Z"
+
 bad=0
 checked=0
 while IFS= read -r -d '' sha; do
@@ -105,7 +109,7 @@ while IFS= read -r -d '' sha; do
       echo "    $line" >&2
     done <<<"$found"
   fi
-done < <(git log --no-merges --format=%H -z "$base..HEAD")
+done < <(git log --no-merges --since="$CHECKED_SINCE" --format=%H -z "$base..HEAD")
 
 if [[ "$bad" -ne 0 ]]; then
   echo "commits: $bad of $checked commit message(s) break AGENTS.md rule 16 (git, in docs/release.md)" >&2
