@@ -6,8 +6,8 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use snob_core::{Epoch, Pk};
+use snob_engine::api;
 use snob_engine::api::accounts::storage::Request;
-use snob_engine::api::{self, Call, Who};
 use snob_engine::local::storage::Outcome;
 use snob_engine::platform::log;
 use snob_engine::platform::update::app as update;
@@ -71,20 +71,8 @@ fn fixed(accounts: &[Account]) -> Storage {
 /// The storage page's question to the engine (`api::accounts::Storage`),
 /// answered; a failure to answer at all is logged, and is `None`.
 async fn asked(engine: &snob_engine::Engine, request: Request) -> Option<Outcome> {
-    match engine
-        .run::<api::accounts::Storage>(Call::quiet(Who::Nobody), request)
+    super::answered::<api::accounts::Storage>(engine, request, "the storage page was not answered")
         .await
-    {
-        Ok(outcome) => Some(outcome),
-        Err(failure) => {
-            log::failed(
-                &failure
-                    .into_error()
-                    .context("the storage page was not answered"),
-            );
-            None
-        }
-    }
 }
 
 impl StorageBackend for EngineBackend {

@@ -302,6 +302,20 @@ impl Drop for EngineBackend {
     }
 }
 
+/// What `U`, run as nobody, answered; `None` once its failure is logged
+/// with what `failed`.
+async fn answered<U: snob_engine::api::UseCase>(
+    engine: &snob_engine::Engine,
+    request: U::Request,
+    failed: &'static str,
+) -> Option<U::Out> {
+    engine
+        .run::<U>(snob_engine::api::Call::quiet(Who::Nobody), request)
+        .await
+        .map_err(|failure| log::failed(&failure.into_error().context(failed)))
+        .ok()
+}
+
 /// Every account signed in here, the one in use first, and the registered
 /// active account (even when signed out), read through `api::accounts::Accounts`
 /// without reading the system keyring or sending anything.
