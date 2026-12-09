@@ -280,7 +280,7 @@ fn render_to(summary: &Summary<'_>, destination: &Destination) -> Result<()> {
 fn render(summary: &Summary<'_>, format: Format, hints: bool) -> Result<Rendered> {
     #[cfg(not(feature = "xlsx"))]
     if format == Format::Xlsx {
-        anyhow::bail!("this build of snob was made without the \"xlsx\" format");
+        anyhow::bail!(output::NO_XLSX);
     }
     #[cfg(feature = "xlsx")]
     if format == Format::Xlsx {

@@ -124,9 +124,7 @@ pub fn check_destination(format: Format, destination: Option<&Path>) -> Result<(
     // the answer has to be given here and not after the requests were spent.
     #[cfg(not(feature = "xlsx"))]
     if format == Format::Xlsx {
-        return Err(anyhow!(
-            "this build of snob was made without the \"xlsx\" format; use csv, json, ndjson or md"
-        ));
+        return Err(anyhow!("{NO_XLSX}; use csv, json, ndjson or md"));
     }
     if format == Format::Xlsx && destination.is_none() {
         return Err(anyhow!(
@@ -176,12 +174,17 @@ pub(crate) fn readable(users: &[User]) -> Vec<User> {
         .collect()
 }
 
+/// What a build made without the "xlsx" feature says when that format is
+/// asked for.
+#[cfg(not(feature = "xlsx"))]
+pub(crate) const NO_XLSX: &str = "this build of snob was made without the \"xlsx\" format";
+
 fn render(users: &[User], format: Format, presentation: Presentation) -> Result<Rendered> {
     if format == Format::Xlsx {
         #[cfg(feature = "xlsx")]
         return Ok(Rendered::Bytes(xlsx::workbook(users)?));
         #[cfg(not(feature = "xlsx"))]
-        anyhow::bail!("this build of snob was made without the \"xlsx\" format");
+        anyhow::bail!(NO_XLSX);
     }
     Ok(Rendered::Text(match format {
         // The drawn table is for someone watching it appear.
