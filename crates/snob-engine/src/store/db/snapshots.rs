@@ -106,31 +106,56 @@ pub fn begin(
 /// resume window, `?4` the newest `claimed_at` that counts as abandoned, `?5`
 /// the process whose own claim does not disqualify a row: this process when
 /// taking, NULL (which makes the clause inert) when asking, since the run
-/// that continues the walk is never the one asking.
+/// that continues the walk is never the one asking; `?6` the claims whose
+/// process has ended ([`ended_claims`]).
 const RESUMABLE: &str = concat!(
     "account_pk = ?1 AND kind = ?2 AND complete = 0
      AND next_cursor IS NOT NULL AND started_at >= ?3
      AND ",
-    claim_available!("?4", "?5")
+    claim_available!("?4", "?5", "?6")
 );
 
 /// Whether a claim leaves a row available, spelled once for [`RESUMABLE`],
 /// [`delete_partials`] and [`walked_elsewhere`]. `$stale` is the newest
 /// `claimed_at` that counts as abandoned, `$process` the one whose own claim
-/// does not count. A macro because the statements number their parameters
-/// differently.
+/// does not count, `$ended` a JSON array of the claims whose process has
+/// ended ([`ended_claims`]). A macro because the statements number their
+/// parameters differently.
 macro_rules! claim_available {
-    ($stale:literal, $process:literal) => {
+    ($stale:literal, $process:literal, $ended:literal) => {
         concat!(
             "(claimed_by IS NULL OR claimed_at IS NULL OR claimed_at < ",
             $stale,
             " OR claimed_by = ",
             $process,
-            ")"
+            " OR claimed_by IN (SELECT value FROM json_each(",
+            $ended,
+            ")))"
         )
     };
 }
 use claim_available;
+
+/// The claims on `account_pk`'s unfinished `kind` walks whose process has
+/// certainly ended (`claim_owner`), as a JSON array: a walk whose window
+/// vanished is free at once, not when its claim ages out. Asked of the
+/// system, never of Instagram.
+fn ended_claims(conn: &Connection, account_pk: Pk, kind: ListKind) -> Result<String, StoreError> {
+    let mut statement = conn.prepare_cached(
+        "SELECT DISTINCT claimed_by FROM snapshots
+         WHERE account_pk = ?1 AND kind = ?2 AND complete = 0 AND claimed_by IS NOT NULL",
+    )?;
+    let claims = statement
+        .query_map(params![pk_to_sql(account_pk), kind.as_str()], |row| {
+            row.get::<_, String>(0)
+        })?
+        .collect::<Result<Vec<_>, _>>()?;
+    let ended: Vec<String> = claims
+        .into_iter()
+        .filter(|claim| claim != this_process() && super::claim_owner::gone(claim))
+        .collect();
+    Ok(serde_json::Value::from(ended).to_string())
+}
 
 /// The oldest `started_at` still resumable, and the newest `claimed_at` that
 /// counts as abandoned.
@@ -157,7 +182,7 @@ pub fn resumable(
         .query_row(
             &format!(
                 "UPDATE snapshots
-                 SET claimed_by = ?5, claimed_at = ?6, resumes = resumes + 1
+                 SET claimed_by = ?5, claimed_at = ?7, resumes = resumes + 1
                  WHERE id = (
                    SELECT id FROM snapshots
                    WHERE {RESUMABLE}
@@ -171,6 +196,7 @@ pub fn resumable(
                 resume_bounds(now).0,
                 resume_bounds(now).1,
                 this_process(),
+                ended_claims(conn, account_pk, kind)?,
                 now.get(),
             ],
             row_to_snapshot,
@@ -205,6 +231,7 @@ pub fn resumable_progress(
                 resume_bounds(now).0,
                 resume_bounds(now).1,
                 None::<&str>,
+                ended_claims(conn, account_pk, kind)?,
             ],
             |row| row.get(0),
         )
@@ -213,7 +240,8 @@ pub fn resumable_progress(
 }
 
 /// Whether another process is walking this list right now: a capture not yet
-/// complete whose claim is somebody else's and still fresh.
+/// complete whose claim is somebody else's, still fresh, and held by a process
+/// not known to have ended.
 pub fn walked_elsewhere(
     conn: &Connection,
     account_pk: Pk,
@@ -224,7 +252,7 @@ pub fn walked_elsewhere(
             concat!(
                 "SELECT 1 FROM snapshots
                  WHERE account_pk = ?1 AND kind = ?2 AND complete = 0 AND NOT ",
-                claim_available!("?3", "?4"),
+                claim_available!("?3", "?4", "?5"),
                 " LIMIT 1"
             ),
             params![
@@ -232,6 +260,7 @@ pub fn walked_elsewhere(
                 kind.as_str(),
                 resume_bounds(now()).1,
                 this_process(),
+                ended_claims(conn, account_pk, kind)?,
             ],
             |row| row.get(0),
         )
@@ -550,21 +579,22 @@ pub fn delete_partials(
     account_pk: Pk,
     kind: ListKind,
 ) -> Result<usize, StoreError> {
-    // A walk another process is writing to is left alone; a stale claim
-    // protects nothing. The resume window is not asked about: an expired or
+    // A walk another process is writing to is left alone; a stale claim, or
+    // one whose process has ended, protects nothing. The resume window is not asked about: an expired or
     // cursor-less partial is exactly what this clears.
     let deleted = conn.execute(
         concat!(
             "DELETE FROM snapshots
          WHERE account_pk = ?1 AND kind = ?2 AND complete = 0
            AND ",
-            claim_available!("?4", "?3")
+            claim_available!("?4", "?3", "?5")
         ),
         params![
             pk_to_sql(account_pk),
             kind.as_str(),
             this_process(),
             resume_bounds(now()).1,
+            ended_claims(conn, account_pk, kind)?,
         ],
     )?;
     Ok(deleted)
@@ -1177,6 +1207,99 @@ mod tests {
             .unwrap()
             .expect("whoever held it is gone");
         assert_eq!(adopted.id, id);
+    }
+
+    /// Writes a claim as the process `pid`, made at `made_ms`, last saving a
+    /// page now.
+    fn claimed_by_process(db: &Store, id: i64, pid: u32, made_ms: i64) {
+        db.conn()
+            .execute(
+                "UPDATE snapshots SET claimed_by = ?2, claimed_at = ?3 WHERE id = ?1",
+                params![id, format!("{pid}-{made_ms}"), now().get()],
+            )
+            .unwrap();
+    }
+
+    /// A walk whose window vanished is free at once, its claim still fresh:
+    /// nobody waits out the TTL for a process that has ended.
+    #[test]
+    fn a_walk_whose_process_has_ended_is_taken_over_at_once() {
+        for list in [ListKind::Followers, ListKind::Following] {
+            let mut db = base();
+            let id = begin(db.conn(), Pk::new(1), list, Some(10)).unwrap().id;
+            save_page(&mut db, id, &[user(10)], Some("cursor")).unwrap();
+            let made = now_ms().get();
+            claimed_by_process(
+                &db,
+                id,
+                super::super::claim_owner::tests::exited_child(),
+                made,
+            );
+
+            assert!(!walked_elsewhere(db.conn(), Pk::new(1), list).unwrap());
+            assert!(is_resumable(db.conn(), Pk::new(1), list).unwrap());
+            let adopted = resumable(db.conn(), Pk::new(1), list)
+                .unwrap()
+                .expect("its process has ended");
+            assert_eq!(adopted.id, id);
+        }
+    }
+
+    /// Nor does one survive a fresh walk's clearing.
+    #[test]
+    fn a_partial_whose_process_has_ended_is_cleared() {
+        let mut db = base();
+        let id = begin(db.conn(), Pk::new(1), ListKind::Followers, Some(10))
+            .unwrap()
+            .id;
+        save_page(&mut db, id, &[user(10)], None).unwrap();
+        let made = now_ms().get();
+        claimed_by_process(
+            &db,
+            id,
+            super::super::claim_owner::tests::exited_child(),
+            made,
+        );
+        assert_eq!(
+            delete_partials(db.conn(), Pk::new(1), ListKind::Followers).unwrap(),
+            1
+        );
+    }
+
+    /// A process that is still running keeps its walk, the TTL not passed.
+    /// This test's own process stands in for it, under a claim id of its own.
+    #[test]
+    fn a_walk_whose_process_still_runs_is_refused() {
+        let mut db = base();
+        let id = begin(db.conn(), Pk::new(1), ListKind::Followers, Some(10))
+            .unwrap()
+            .id;
+        save_page(&mut db, id, &[user(10)], Some("cursor")).unwrap();
+        claimed_by_process(&db, id, std::process::id(), now_ms().get());
+
+        assert!(walked_elsewhere(db.conn(), Pk::new(1), ListKind::Followers).unwrap());
+        assert!(
+            resumable(db.conn(), Pk::new(1), ListKind::Followers)
+                .unwrap()
+                .is_none()
+        );
+        assert_eq!(
+            delete_partials(db.conn(), Pk::new(1), ListKind::Followers).unwrap(),
+            0
+        );
+    }
+
+    /// A pid handed on to a process started after the claim is not its
+    /// owner: the claim is free.
+    #[test]
+    fn a_pid_used_again_since_the_claim_frees_the_walk() {
+        let mut db = base();
+        let id = begin(db.conn(), Pk::new(1), ListKind::Followers, Some(10))
+            .unwrap()
+            .id;
+        save_page(&mut db, id, &[user(10)], Some("cursor")).unwrap();
+        claimed_by_process(&db, id, std::process::id(), 0);
+        assert!(!walked_elsewhere(db.conn(), Pk::new(1), ListKind::Followers).unwrap());
     }
 
     /// A walk that failed lets go, and the next run — a different process as
