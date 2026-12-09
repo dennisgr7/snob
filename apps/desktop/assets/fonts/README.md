@@ -2,10 +2,8 @@
 
 Inter for every word that is read, titles and buttons included, and IBM Plex
 Mono for the brand and for what is code: the session ID field, a failure's
-code, a crash report. Both are built into the app (`src/theme/fonts.rs`) so
-it looks the same on a machine that has neither installed, and both are
-licensed under the SIL Open Font License 1.1: `Inter-OFL.txt` is the Inter
-project's copy of it, `OFL.txt` IBM's.
+code, a crash report. Both are licensed under the SIL Open Font License 1.1:
+`Inter-OFL.txt` is the Inter project's copy of it, `OFL.txt` IBM's.
 
 **Why Inter**: it was drawn for interfaces on screens, with plain, even
 shapes at the sizes a window uses (12 to 30 pixels), hinting that holds up
