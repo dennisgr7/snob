@@ -352,7 +352,7 @@ fn a_front_naming_an_unoffered_use_case_is_caught() {
     let files = [
         (
             "commands/clean.rs".to_string(),
-            "// api::mcp::Key in a comment\n#[cfg(test)]\nmod tests {\n    fn t() { api::mcp::Key; }\n}\n"
+            "// api::mcp::Key in a comment\n#[cfg(test)]\nmod tests {\nfn t() { api::mcp::Key; }\n}\n"
                 .to_string(),
         ),
         (
