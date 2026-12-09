@@ -17,6 +17,8 @@
 //!   `api::writes::{Follow, Like}` and their request modules are named only at
 //!   the listed person's-act call sites, so an automation, the monitor, a
 //!   webhook, or a schedule cannot invoke a write.
+//! - The engine builds no POST page request (`Method::Post`): a write is made
+//!   from `snob-ig`'s `Ask::Write` alone.
 
 mod common;
 use common::{is_test_file, production_lines, relative, repo_root, source_files, test_modules};
@@ -104,6 +106,13 @@ const MUTATION_FILES: [(&str, &str); 6] = [
     ),
 ];
 
+/// Engine files that name `Method::Post` to read a request the tab paused, not
+/// to send one, each with its reason.
+const ENGINE_POST_READERS: [(&str, &str); 1] = [(
+    "crates/snob-engine/src/browser/headless/guard.rs",
+    "describes a POST the page made to the allowlist, to let it go or fail it",
+)];
+
 /// Non-Instagram `.follow(` calls in `snob-engine` outside [`ENGINE_WRITES`]:
 /// `(file, exact receiver call, reason)`.
 const NON_WRITE_FOLLOW: [(&str, &str, &str); 3] = [
@@ -124,12 +133,18 @@ const NON_WRITE_FOLLOW: [(&str, &str, &str); 3] = [
     ),
 ];
 
-/// Write use-case names confined to listed front call sites.
-const FRONT_WRITE_NAMES: [&str; 4] = [
+/// Write use-case names confined to listed front call sites, including the
+/// import forms that name no use case by its path (`api::writes::{Follow, Like}`,
+/// a glob, a rename).
+const FRONT_WRITE_NAMES: [&str; 8] = [
     "writes::Follow",
     "writes::Like",
     "api::writes::follow",
     "api::writes::like",
+    "api::writes::{",
+    "api::writes::*",
+    "api::writes as",
+    "api::writes;",
 ];
 
 /// Front files that may name `api::writes::{Follow, Like}`, each tied to a
@@ -207,6 +222,17 @@ fn every_write_exception_row_exists_and_is_live() {
                 .iter()
                 .any(|(_, line)| line.contains("Mutation::")),
             "{path} no longer names Mutation::: remove its row from MUTATION_FILES"
+        );
+    }
+    for (path, why) in ENGINE_POST_READERS {
+        assert!(!why.trim().is_empty(), "{path}");
+        let contents = std::fs::read_to_string(root.join(path))
+            .unwrap_or_else(|e| panic!("{path} missing: {e}"));
+        assert!(
+            production_lines(&contents)
+                .iter()
+                .any(|(_, line)| line.contains("Method::Post")),
+            "{path} no longer names Method::Post: remove its row from ENGINE_POST_READERS"
         );
     }
     for (path, call, why) in NON_WRITE_FOLLOW {
@@ -293,6 +319,20 @@ fn check_file(name: &str, contents: &str) -> Vec<String> {
             if line.contains("Mutation::") {
                 found.push(format!(
                     "{name}:{num}: `Mutation::` outside MUTATION_FILES: {}",
+                    line.trim()
+                ));
+            }
+        }
+    }
+
+    if name.starts_with("crates/snob-engine/src/")
+        && !ENGINE_POST_READERS.iter().any(|(p, _)| *p == name)
+    {
+        for &(num, line) in &lines {
+            if line.contains("Method::Post") {
+                found.push(format!(
+                    "{name}:{num}: the engine builds no POST page request; writes are made in \
+                     snob-ig: {}",
                     line.trim()
                 ));
             }
@@ -507,6 +547,30 @@ fn route(ask: &Ask) {
             "front write outside FRONT_WRITE_SITES missed: {file}: {line}"
         );
     }
+
+    // Import forms that name no use case by its path are caught too.
+    for line in [
+        "use snob_engine::api::writes::{Follow, Like};\n",
+        "use snob_engine::api::writes::*;\n",
+        "use snob_engine::api::writes as w;\n",
+        "use snob_engine::api::writes;\n",
+    ] {
+        assert_eq!(
+            check_file("crates/snob-cli/src/commands/watch/scheduled.rs", line).len(),
+            1,
+            "front import missed: {line}"
+        );
+    }
+
+    // The engine builds no POST page request.
+    assert_eq!(
+        check_file(
+            "crates/snob-engine/src/automation/monitor/tick.rs",
+            "    let request = Request { method: Method::Post, ..base };\n"
+        )
+        .len(),
+        1
+    );
 
     // Document types like `writes::Followed` / `writes::Liked` are not use cases.
     let doc_ok = "    let _ = snob_core::doc::writes::Followed { outcome: writes::FollowOutcome::Declined };\n";
