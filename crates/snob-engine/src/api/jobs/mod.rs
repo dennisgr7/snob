@@ -5,10 +5,12 @@
 pub mod cancel;
 pub mod list;
 pub mod show;
+pub mod start;
 
 pub use cancel::JobCancel;
 pub use list::JobList;
 pub use show::JobShow;
+pub use start::JobStart;
 
 use serde::de::DeserializeOwned;
 use serde_json::Value;

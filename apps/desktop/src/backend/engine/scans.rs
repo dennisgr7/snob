@@ -165,15 +165,14 @@ fn side_of(kind: snob_core::model::ListKind) -> Side {
     }
 }
 
-/// The scan of `owner`'s lists as `viewer`: its own by no name, another's by
-/// its name, none when it has no name to scan it by.
-fn scan_job(viewer: Pk, owner: &Named) -> Option<snob_engine::jobs::scan::ScanJob> {
-    let target = if owner.pk == viewer {
-        None
+/// The target of `owner`'s scan as `viewer`: `Some(None)` for its own,
+/// `Some(Some(username))` for another's, `None` when it has no name to scan it by.
+fn scan_target(viewer: Pk, owner: &Named) -> Option<Option<String>> {
+    if owner.pk == viewer {
+        Some(None)
     } else {
-        Some(owner.username.clone()?)
-    };
-    Some(snob_engine::jobs::scan::ScanJob { target })
+        Some(Some(owner.username.clone()?))
+    }
 }
 
 /// What a scan would cost, as the dry run's estimate says it.
@@ -233,39 +232,93 @@ fn named_of(
     })
 }
 
+/// The job of `viewer`'s currently running, read through `api::jobs::JobList`.
+async fn going_of(engine: &snob_engine::Engine, paths: &AppPaths, viewer: Pk) -> Going {
+    let listed = match engine
+        .run::<api::jobs::JobList>(
+            Call::quiet(Who::Pk(viewer)),
+            api::jobs::list::Request { all: false },
+        )
+        .await
+    {
+        Ok(listed) => listed,
+        Err(failure) => {
+            tracing::debug!(error = %failure.error(), "the account's jobs were not read");
+            return Going::Nothing;
+        }
+    };
+    let Some((row, target_pk)) = listed
+        .jobs
+        .jobs
+        .into_iter()
+        .zip(listed.target_pks)
+        .find(|(row, _)| !row.status.is_over())
+    else {
+        return Going::Nothing;
+    };
+    let Some(command) = row.command.as_deref() else {
+        return Going::Nothing;
+    };
+    if command == "scan" {
+        match named_of(paths, viewer, row.account, target_pk) {
+            Some(owner) => Going::Scan(Scanning {
+                id: row.job_id,
+                viewer,
+                owner,
+                ends_with_the_app: row.detached == Some(Detached::InClientJob),
+            }),
+            // Of an account this one has no pk of: it holds both
+            // lists of whoever it is.
+            None => Going::Walk {
+                owner_pk: None,
+                sides: vec![Side::Followers, Side::Following],
+            },
+        }
+    } else {
+        Going::Walk {
+            owner_pk: target_pk,
+            sides: snob_engine::jobs::scan::command_kinds(command)
+                .iter()
+                .copied()
+                .map(side_of)
+                .collect(),
+        }
+    }
+}
+
 /// What a start's refusal is said as, the other walk named when it is one.
-fn not_started(
+async fn not_started(
+    engine: &snob_engine::Engine,
     paths: &AppPaths,
     viewer: Pk,
-    refused: &snob_engine::foundations::exit::ExitError,
+    failure: &api::Failure,
 ) -> NotStarted {
     use snob_core::outcome::Outcome;
-    use snob_engine::foundations::exit::code;
-    use snob_engine::jobs::scan;
+    let doc = &failure.doc;
+    if doc.reason == Some(Reason::NoHelper) {
+        tracing::info!("no snob beside the app to start a scan");
+        return NotStarted::NoSnob;
+    }
     tracing::info!(
-        code = refused.code.as_str(),
-        reason = refused.reason().unwrap_or(""),
+        code = doc.code.as_str(),
+        reason = doc.reason.map(Reason::as_str).unwrap_or(""),
         "a scan was not started"
     );
-    let until = |at: Option<snob_core::EpochMs>| at.map(snob_core::EpochMs::to_epoch_not_before);
-    match refused.reason() {
-        Some("too_many_jobs" | "job_stopping") => {
-            let account = paths.account(viewer);
-            let other = match scan::going(&account) {
-                Ok(Some(scan::Going::Scan {
-                    target, target_pk, ..
-                })) => named_of(paths, viewer, target, target_pk),
+    match doc.reason {
+        Some(Reason::TooManyJobs | Reason::JobStopping) => {
+            let other = match going_of(engine, paths, viewer).await {
+                Going::Scan(scanning) => Some(scanning.owner),
                 _ => None,
             };
             NotStarted::Busy(other)
         }
-        Some("walked_elsewhere") => NotStarted::Elsewhere(until(refused.retry_at())),
-        _ => match refused.code {
+        Some(Reason::WalkedElsewhere) => NotStarted::Elsewhere(doc.retry_at),
+        _ => match doc.code {
             Outcome::RateLimited | Outcome::Challenge => {
-                NotStarted::Held(until(refused.cooldown_until()).or_else(|| paused(paths, viewer)))
+                NotStarted::Held(doc.cooldown_until.or_else(|| paused(paths, viewer)))
             }
             Outcome::NoSession => NotStarted::NoSession,
-            other => NotStarted::Failed(i32::from(code(other))),
+            _ => NotStarted::Failed(i32::from(doc.exit())),
         },
     }
 }
@@ -582,12 +635,12 @@ impl ScansBackend for Engine {
         let paths = self.paths.clone();
         self.runtime.run(move || async move {
             let viewer = acting_as(&paths, viewer).ok_or(Unread::NoSession)?;
-            let job = scan_job(viewer, &owner).ok_or(Unread::Nobody)?;
+            let target = scan_target(viewer, &owner).ok_or(Unread::Nobody)?;
             // The scan's own dry run, as the command line and the MCP
             // server price it.
             let request = api::lists::dry_run::Request {
                 walks: api::lists::dry_run::Walks::Scan,
-                walk: api::lists::Walk::of(job.target),
+                walk: api::lists::Walk::of(target),
             };
             let priced = engine(&paths)?
                 .run::<api::lists::DryRun>(Call::quiet(Who::Pk(viewer)), request)
@@ -599,31 +652,26 @@ impl ScansBackend for Engine {
 
     fn start_scan(&self, owner: Named, viewer: Pk) -> Answer<Result<Scanning, NotStarted>> {
         let paths = self.paths.clone();
+        let engine = self.engine.clone();
         self.runtime.run(move || async move {
-            use snob_engine::jobs::scan;
             let viewer = acting_as(&paths, viewer).ok_or(NotStarted::NoSession)?;
-            let account = paths.account(viewer);
-            let Some(job) = scan_job(viewer, &owner) else {
+            let Some(target) = scan_target(viewer, &owner) else {
                 return Err(NotStarted::Failed(1));
             };
             let started_by = format!("snob-desktop {}", env!("CARGO_PKG_VERSION"));
-            match scan::start(&account, &job, &started_by) {
+            let request = api::jobs::start::Request { target, started_by };
+            let call = Call::quiet(Who::Pk(viewer)).with_yes(Yes::Person);
+            match engine.run::<api::jobs::JobStart>(call, request).await {
                 Ok(started) => {
                     tracing::info!(reused = started.reused, "a scan was started");
                     Ok(Scanning {
-                        id: started.id.to_string(),
+                        id: started.job_id,
                         viewer,
                         owner,
-                        ends_with_the_app: started.ends_with_the_client,
+                        ends_with_the_app: started.detached == Some(Detached::InClientJob),
                     })
                 }
-                Err(scan::NotStarted::NoSnob) => {
-                    tracing::info!("no snob beside the app to start a scan");
-                    Err(NotStarted::NoSnob)
-                }
-                Err(scan::NotStarted::Refused(refused)) => {
-                    Err(not_started(&paths, viewer, &refused))
-                }
+                Err(failure) => Err(not_started(&engine, &paths, viewer, &failure).await),
             }
         })
     }
@@ -635,56 +683,7 @@ impl ScansBackend for Engine {
             let Some(viewer) = acting_as(&paths, viewer) else {
                 return Going::Nothing;
             };
-            let listed = match engine
-                .run::<api::jobs::JobList>(
-                    Call::quiet(Who::Pk(viewer)),
-                    api::jobs::list::Request { all: false },
-                )
-                .await
-            {
-                Ok(listed) => listed,
-                Err(failure) => {
-                    tracing::debug!(error = %failure.error(), "the account's jobs were not read");
-                    return Going::Nothing;
-                }
-            };
-            let Some((row, target_pk)) = listed
-                .jobs
-                .jobs
-                .into_iter()
-                .zip(listed.target_pks)
-                .find(|(row, _)| !row.status.is_over())
-            else {
-                return Going::Nothing;
-            };
-            let Some(command) = row.command.as_deref() else {
-                return Going::Nothing;
-            };
-            if command == "scan" {
-                match named_of(&paths, viewer, row.account, target_pk) {
-                    Some(owner) => Going::Scan(Scanning {
-                        id: row.job_id,
-                        viewer,
-                        owner,
-                        ends_with_the_app: row.detached == Some(Detached::InClientJob),
-                    }),
-                    // Of an account this one has no pk of: it holds both
-                    // lists of whoever it is.
-                    None => Going::Walk {
-                        owner_pk: None,
-                        sides: vec![Side::Followers, Side::Following],
-                    },
-                }
-            } else {
-                Going::Walk {
-                    owner_pk: target_pk,
-                    sides: snob_engine::jobs::scan::command_kinds(command)
-                        .iter()
-                        .copied()
-                        .map(side_of)
-                        .collect(),
-                }
-            }
+            going_of(&engine, &paths, viewer).await
         })
     }
 

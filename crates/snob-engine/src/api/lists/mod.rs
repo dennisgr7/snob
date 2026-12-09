@@ -71,7 +71,7 @@ impl Walk {
 /// and not signed out of, then the walk's own rule
 /// (`actions::lists::consent::ahead`). `asked` is the one list or crossing
 /// its question names; `None` is a scan's two lists.
-pub(super) fn ahead<D>(
+pub(in crate::api) fn ahead<D>(
     before: &crate::api::Before<'_>,
     kinds: &[snob_core::model::ListKind],
     walk: &Walk,

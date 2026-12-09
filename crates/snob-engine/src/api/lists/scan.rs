@@ -23,7 +23,7 @@ pub struct Request {
 }
 
 /// The two lists a scan reads, in the order it walks them.
-pub(super) const BOTH: &[ListKind] = &[ListKind::Followers, ListKind::Following];
+pub(in crate::api) const BOTH: &[ListKind] = &[ListKind::Followers, ListKind::Following];
 
 impl UseCase for Scan {
     const SPEC: Spec = Spec {
@@ -34,8 +34,8 @@ impl UseCase for Scan {
             cli: Offer::Yes,
             mcp: Offer::Yes,
             app: Offer::No(
-                "the app scans as a job it draws while it runs (`jobs::scan`), which runs \
-                 this through the command line",
+                "the app scans as a job it draws while it runs (`api::jobs::JobStart`), which \
+                 runs this through the command line",
             ),
         },
     };

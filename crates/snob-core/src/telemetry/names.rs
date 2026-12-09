@@ -67,6 +67,7 @@ closed! {
         AutomationsDue = "automations_due",
         WatchStatus = "watch_status",
         WatchDiff = "watch_diff",
+        JobStart = "job_start",
     }
 }
 

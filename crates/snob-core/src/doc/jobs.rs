@@ -131,6 +131,21 @@ impl Document for Jobs {
     }
 }
 
+/// A background job started, or an identical walk already running.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Started {
+    pub job_id: String,
+    pub reused: bool,
+    pub detached: Option<Detached>,
+}
+
+impl Document for Started {
+    const NAME: &'static str = "job_started";
+    fn to_json(&self) -> Value {
+        json(self)
+    }
+}
+
 /// [`Job`], and what a person is told of it beside the contract.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Shown {
@@ -282,6 +297,24 @@ impl Described for Jobs {
     }
 }
 
+impl Described for Started {
+    fn schema() -> Value {
+        let _: fn(&Started) = |Started {
+                                   job_id: _,
+                                   reused: _,
+                                   detached: _,
+                               }| {};
+        object(&[
+            ("job_id", string()),
+            ("reused", boolean()),
+            (
+                "detached",
+                nullable(tokens(&[Detached::LeftJob, Detached::InClientJob])),
+            ),
+        ])
+    }
+}
+
 /// A scan walking, part way.
 #[cfg(any(test, feature = "samples"))]
 pub fn running() -> Row {
@@ -362,6 +395,15 @@ pub fn listed() -> Jobs {
 }
 
 #[cfg(any(test, feature = "samples"))]
+pub fn started() -> Started {
+    Started {
+        job_id: "j01M8J0AZBDAVSGDT3M3VEFJXA3".into(),
+        reused: false,
+        detached: Some(Detached::LeftJob),
+    }
+}
+
+#[cfg(any(test, feature = "samples"))]
 pub fn samples() -> Vec<super::Sample> {
     let listing = Listing {
         jobs: listed(),
@@ -373,6 +415,7 @@ pub fn samples() -> Vec<super::Sample> {
         ("job_shown", Shown::to_json(&shown())),
         (Jobs::NAME, json(&listed())),
         ("jobs_listing", Listing::to_json(&listing)),
+        (Started::NAME, json(&started())),
     ]
 }
 
@@ -398,9 +441,19 @@ mod tests {
     }
 
     #[test]
+    fn a_started_job_serializes_to_the_contract_shape() {
+        insta::assert_snapshot!(
+            Started::NAME,
+            serde_json::to_string_pretty(&started().to_json()).unwrap()
+        );
+    }
+
+    #[test]
     fn their_schemas_take_every_sample() {
         for (name, sample) in samples() {
-            let schema = if name.starts_with(Jobs::NAME) {
+            let schema = if name == Started::NAME {
+                Started::schema()
+            } else if name.starts_with(Jobs::NAME) {
                 Jobs::schema()
             } else {
                 Job::schema()

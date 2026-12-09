@@ -23,9 +23,10 @@
 //! answer), and the names typed in a form are suggested from the account's
 //! database (`cache::known_named`): neither sends anything.
 //!
-//! **A scan is `snob scan` as a job** (`jobs::scan`), started through the
-//! `snob` beside the app after the app's question, its cost the dry run's
-//! (`estimate::estimate_for`) and its progress read from the job's files.
+//! **A scan is `snob scan` as a job** (`api::jobs::JobStart`), started
+//! through the `snob` beside the app after the app's question, its cost the
+//! dry run's (`api::lists::DryRun`) and its progress read from the job's
+//! files (`api::jobs::JobShow`).
 //! What it stored is the engine's pair of one moment, read through the pairs
 //! the engine last crossed (`api::lists::StoredScan`), its sets and counts
 //! crossed and filtered there (`Scanned::set`, `tallies`), none of it sending
