@@ -1013,6 +1013,27 @@ mod tests {
             (300_000, 900_000),
             "five to fifteen minutes of rest"
         );
+        assert_eq!(
+            ACCOUNTS_PER_PAGE_FEWEST, 8,
+            "the fewest accounts of a page that still counts as a full one"
+        );
+        assert_eq!(SLOW_FACTOR, 2, "at least twice the median answer time");
+        assert_eq!(SLOW_SAMPLES, 5, "median over the latest five answers");
+        assert_eq!(
+            SLOW_WINDOW,
+            Duration::from_secs(600),
+            "ten-minute rolling window for slow answers"
+        );
+        assert_eq!(
+            SLOW_CEILING,
+            Duration::from_secs(60),
+            "slow-answer floor caps at sixty seconds"
+        );
+        assert_eq!(
+            RECONNECT_WAITS_SECS,
+            [5, 10, 20, 40, 60],
+            "two and a quarter minutes waiting for the network after sleep"
+        );
 
         let p = Pace::default();
         assert_eq!(p.per_page, 12);
@@ -1020,6 +1041,10 @@ mod tests {
         assert_eq!(p.dwell_ms, DWELL_MS);
         assert_eq!(p.sitting_pause_ms, SITTING_PAUSE_MS);
         assert_eq!(p.pages_per_sitting, PAGES_PER_SITTING);
+        assert_eq!(p.slow.factor, SLOW_FACTOR);
+        assert_eq!(p.slow.samples, SLOW_SAMPLES);
+        assert_eq!(p.slow.window, SLOW_WINDOW);
+        assert_eq!(p.slow.ceiling, SLOW_CEILING);
         assert_eq!(p.network_retries, 3);
         assert_eq!(p.backoff_base_ms, 2_000);
     }
