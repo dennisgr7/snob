@@ -4,7 +4,7 @@
 pub mod accounts;
 pub mod answers;
 pub mod automation_marks;
-mod claim_owner;
+pub(crate) mod claim_owner;
 pub mod deliveries;
 pub mod forget;
 pub mod mcp_acts;

@@ -1,5 +1,6 @@
 //! Whether the process that claimed a walk is gone, so its claim frees the
-//! walk at once instead of when it ages out (`snapshots::CLAIM_TTL_SECS`).
+//! walk at once instead of when it ages out (`snapshots::CLAIM_TTL_SECS`);
+//! a lost job's walk is asked the same (`jobs::Seen::claim_frees_at`).
 //!
 //! A claim reads `"<pid>-<ms>"`, the ms being when that process first claimed
 //! anything. **Only a certain answer frees a claim**: a pid no process has, a
@@ -19,6 +20,12 @@ pub(super) fn gone(claim: &str) -> bool {
     let (Ok(pid), Ok(at)) = (pid.parse::<u32>(), at.parse::<i64>()) else {
         return false;
     };
+    ended(pid, at)
+}
+
+/// Whether the process `pid`, known to be running at `at` (Unix ms), has
+/// certainly ended since.
+pub(crate) fn ended(pid: u32, at: i64) -> bool {
     if pid == 0 {
         return false;
     }
@@ -181,7 +188,7 @@ mod platform {
 }
 
 #[cfg(test)]
-pub(super) mod tests {
+pub(crate) mod tests {
     use super::gone;
     use snob_core::clock::now_ms;
 
@@ -216,7 +223,7 @@ pub(super) mod tests {
     }
 
     /// A child run to its end and waited for, whose pid nothing has yet.
-    pub(in crate::store::db) fn exited_child() -> u32 {
+    pub(crate) fn exited_child() -> u32 {
         #[cfg(unix)]
         let mut command = std::process::Command::new("true");
         #[cfg(windows)]
