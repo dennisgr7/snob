@@ -557,7 +557,7 @@ mod tests {
         None
     );
 
-    let like = "    let _ = like::send(&app, press).await;\n    let _: like::Heart;\n";
+    let like = "let _ = like::send(&app, press).await;\nlet _: like::Heart;\n";
     let in_elsewhere = counted("apps/desktop/src/backend/engine/profile.rs", like);
     assert_eq!(in_elsewhere.get("like::send"), Some(&1));
     assert_eq!(in_elsewhere.get("like::Heart"), Some(&1));

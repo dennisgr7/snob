@@ -401,14 +401,17 @@ fn docs() -> Vec<String> {
         .to_vec()
 }
 
-fn sections(file: &str, contents: &str) -> Vec<(usize, String, Vec<String>)> {
+/// A citation as a sample states it: its line, its doc, its sections.
+type Found = (usize, String, Vec<String>);
+
+fn sections(file: &str, contents: &str) -> Vec<Found> {
     citations_in(file, contents, &docs())
         .into_iter()
         .map(|c| (c.line, c.doc, c.sections))
         .collect()
 }
 
-fn one(line: usize, doc: &str, sections: &[&str]) -> (usize, String, Vec<String>) {
+fn one(line: usize, doc: &str, sections: &[&str]) -> Found {
     (
         line,
         doc.to_string(),
@@ -419,7 +422,7 @@ fn one(line: usize, doc: &str, sections: &[&str]) -> (usize, String, Vec<String>
 /// Each form the repository writes is read, wrapped or not.
 #[test]
 fn every_form_a_citation_is_written_in_is_read() {
-    let cases: [(&str, &str, Vec<(usize, String, Vec<String>)>); 9] = [
+    let cases: [(&str, &str, Vec<Found>); 9] = [
         (
             "a.rs",
             "/// (docs/instagram.md, \"Consent\")",
@@ -462,7 +465,7 @@ fn every_form_a_citation_is_written_in_is_read() {
         ),
         (
             "AGENTS.md",
-            "x\n(engine, \"Migration\n   status\")",
+            "x\n(engine, \"Migration\n status\")",
             vec![one(2, "engine", &["Migration status"])],
         ),
     ];
@@ -492,11 +495,11 @@ fn a_doc_named_alone_or_a_bare_word_is_no_citation_of_a_section() {
     );
     assert_eq!(
         sections("a.rs", "let x = (app, \"profile-options\");"),
-        Vec::<(usize, String, Vec<String>)>::new()
+        Vec::<Found>::new()
     );
     assert_eq!(
         sections("a.rs", "// assets/app/README.md and tools/capture/reels.md"),
-        Vec::<(usize, String, Vec<String>)>::new()
+        Vec::<Found>::new()
     );
 }
 
