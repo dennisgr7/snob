@@ -14,8 +14,8 @@
 
 use rusqlite::{Connection, OptionalExtension, params};
 
-use super::{StoreError, pk_from_sql, pk_to_sql, users};
-use snob_core::model::User;
+use super::{StoreError, pk_from_sql, pk_to_sql, snapshots, users};
+use snob_core::model::{ListKind, User};
 use snob_core::{Epoch, Pk};
 
 /// How long a row is kept. By then a newer walk has read the list, and a
@@ -106,27 +106,20 @@ pub enum Followed {
 /// capture, when that was taken at or after `not_before`, with the writes
 /// made since applied as [`apply`] applies them.
 ///
-/// **A seek for the capture and one for the member.** Reading the list to
-/// look for one account read a row for every account followed.
+/// **A seek for the capture and one for the member**
+/// (`snapshots::held_in_newest`).
 pub fn followed(
     conn: &Connection,
     viewer: Pk,
     target: Pk,
     not_before: Epoch,
 ) -> Result<Followed, StoreError> {
-    let newest: Option<(i64, bool)> = conn
-        .query_row(
-            HELD_IN_NEWEST,
-            params![pk_to_sql(viewer), pk_to_sql(target)],
-            |row| Ok((row.get(0)?, row.get(1)?)),
-        )
-        .optional()?;
     let Some((taken_at, in_the_capture)) =
-        newest.filter(|(taken_at, _)| *taken_at >= not_before.get())
+        snapshots::held_in_newest(conn, viewer, ListKind::Following, target)?
+            .filter(|(taken_at, _)| taken_at.get() >= not_before.get())
     else {
         return Ok(Followed::NoCapture);
     };
-    let taken_at = Epoch::new(taken_at);
 
     let written: Option<String> = conn
         .query_row(
@@ -147,16 +140,6 @@ pub fn followed(
     }
     Ok(Followed::No { taken_at })
 }
-
-/// `?1` the account whose following it is, `?2` the account asked about.
-/// The newest whole capture is sought in `snapshots_lookup` and the member in
-/// the primary key of `snapshot_members`.
-const HELD_IN_NEWEST: &str = "SELECT s.taken_at, EXISTS (
-           SELECT 1 FROM snapshot_members m
-           WHERE m.snapshot_id = s.id AND m.user_pk = ?2)
-         FROM usable_snapshots s
-         WHERE s.account_pk = ?1 AND s.kind = 'following'
-         ORDER BY s.taken_at DESC, s.id DESC LIMIT 1";
 
 /// The last write to `?1` made after `?2`, as [`since`] picks it. Over a
 /// table of a month of the account's own writes, a few hundred rows at most.
@@ -311,14 +294,6 @@ mod tests {
             let bo = members.into_iter().find(|u| u.pk == Pk::new(2)).unwrap();
             Followed::Yes { user: bo, taken_at }
         });
-    }
-
-    #[test]
-    fn the_capture_and_the_member_are_sought_not_scanned_for() {
-        let db = Store::in_memory().unwrap();
-        let plan = crate::store::db::plan(db.conn(), HELD_IN_NEWEST);
-        assert!(plan.contains("snapshots_lookup"), "{plan}");
-        assert!(!plan.contains("SCAN"), "{plan}");
     }
 
     #[test]
