@@ -461,12 +461,17 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
           $vsArch = if ($env:TARGET -eq 'aarch64-pc-windows-msvc') { 'arm64' } else { 'amd64' }
-          # Found by the file it needs, not by a component ID: the
-          # windows-2025-vs2026 image answered no `-requires` of the VC tools.
-          $vcvars = & $vswhere -latest -products * -find 'VC\Auxiliary\Build\vcvarsall.bat' | Select-Object -First 1
-          if ($LASTEXITCODE -ne 0 -or -not $vcvars) {
-            & $vswhere -all -products * -format text | Out-Host
-            throw "no Visual Studio with vcvarsall.bat"
+          # Found by the file it needs, in each install vswhere lists: on the
+          # Visual Studio 2026 images neither `-requires` of the VC tools nor
+          # `-find` answered, though the install has them.
+          $installs = @(& $vswhere -all -products * -property installationPath)
+          $vcvars = $installs |
+            ForEach-Object { Join-Path $_ 'VC\Auxiliary\Build\vcvarsall.bat' } |
+            Where-Object { Test-Path $_ } |
+            Select-Object -First 1
+          if (-not $vcvars) {
+            $installs | ForEach-Object { Get-ChildItem (Join-Path $_ 'VC') -Depth 2 -ErrorAction SilentlyContinue | Out-Host }
+            throw "no vcvarsall.bat in: $($installs -join ', ')"
           }
           $envLines = cmd /c "`"$vcvars`" $vsArch >nul && set"
           if ($LASTEXITCODE -ne 0) { throw "vcvarsall.bat failed ($LASTEXITCODE)" }
