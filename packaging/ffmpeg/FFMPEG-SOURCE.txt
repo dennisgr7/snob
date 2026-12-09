@@ -3,12 +3,20 @@ FFmpeg source offer
 
 This archive includes an unmodified build of FFmpeg 9.1, licensed under the
 GNU Lesser General Public License, version 2.1 (see COPYING.LGPLv2.1 in this
-directory). No GPL or nonfree components are enabled in this build.
+directory), with dav1d 1.5.5 linked into it to decode AV1 (BSD 2-Clause, its
+text below). No GPL or nonfree components are enabled in this build.
 
-Upstream source archive:
-  Version: 9.1
-  URL:     https://ffmpeg.org/releases/ffmpeg-9.1.tar.xz
-  SHA-256: 1a4d394ae63d190a526cd052eb4415c156b5c5e2df37efab41a7de0b8fde2433
+Source archives, built unmodified:
+  FFmpeg 9.1
+    URL:     https://ffmpeg.org/releases/ffmpeg-9.1.tar.xz
+    SHA-256: 1a4d394ae63d190a526cd052eb4415c156b5c5e2df37efab41a7de0b8fde2433
+  dav1d 1.5.5
+    URL:     https://downloads.videolan.org/pub/videolan/dav1d/1.5.5/dav1d-1.5.5.tar.xz
+    SHA-256: ca96b1d0ba3f01f55de7231d775892b64994ba061aaeeaaa4f662a390b3abf9e
+
+The same two archives are published beside this one, as files of the snob
+release it came from:
+  https://github.com/dennisgr7/snob/releases
 
 Build configuration and script:
   packaging/ffmpeg/build.sh
@@ -19,6 +27,33 @@ You may also inspect the exact configure options of this binary by running:
   ffmpeg -hide_banner -buildconf
 
 In accordance with the LGPL v2.1, the corresponding source code is available
-from the upstream URL above and from the snob project at
-https://github.com/dennisgr7/snob for at least three years after the release
-of this archive.
+from the snob release this archive came from, from the upstream URLs above
+and from the snob project at https://github.com/dennisgr7/snob, for at least
+three years after the release of this archive.
+
+dav1d
+=====
+
+Copyright © 2018-2025, VideoLAN and dav1d authors
+All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are met:
+
+1. Redistributions of source code must retain the above copyright notice, this
+   list of conditions and the following disclaimer.
+
+2. Redistributions in binary form must reproduce the above copyright notice,
+   this list of conditions and the following disclaimer in the documentation
+   and/or other materials provided with the distribution.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND
+ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED
+WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT OWNER OR CONTRIBUTORS BE LIABLE FOR
+ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES
+(INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES;
+LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND
+ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
+SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
