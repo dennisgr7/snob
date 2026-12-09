@@ -7,9 +7,6 @@ use snob_core::doc::error::{ErrorDoc, Reason};
 use snob_core::model::StopReason;
 use snob_ig::error::IgError;
 
-#[deprecated(note = "renamed `snob_core::outcome::Outcome`, kept for one release")]
-pub type ExitCode = snob_core::outcome::Outcome;
-
 use snob_core::outcome::Outcome;
 
 /// The number the process exits with for `outcome`.

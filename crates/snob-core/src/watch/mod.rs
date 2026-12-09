@@ -11,16 +11,6 @@ pub mod schedule;
 pub mod sign;
 
 pub use diff::{Basis, ListDiff, Rename};
-#[deprecated(note = "moved to `snob_core::outcome`, kept for one release")]
-pub mod outcome {
-    pub use crate::outcome::*;
-    #[deprecated(note = "renamed `snob_core::outcome::Outcome`, kept for one release")]
-    pub type RunOutcome = crate::outcome::Outcome;
-}
-#[deprecated(note = "moved to `snob_core::outcome`, kept for one release")]
-pub type RecordedOutcome = crate::outcome::RecordedOutcome;
-#[deprecated(note = "renamed `snob_core::outcome::Outcome`, kept for one release")]
-pub type RunOutcome = crate::outcome::Outcome;
 pub use schedule::{Due, Schedule, ScheduleError, Weekday};
 
 /// Everything one run found about one account's lists.

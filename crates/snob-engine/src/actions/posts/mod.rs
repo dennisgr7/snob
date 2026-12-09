@@ -42,8 +42,8 @@ pub mod likers;
 pub mod save;
 
 pub use comments::{
-    CommentLine, Comments, MOST_COMMENT_PAGES, MOST_THREADS, Thread, comment_pages, first_comments,
-    more_comments, read_on, read_thread, read_threads, replies_under, threads_to_read,
+    CommentLine, Comments, MOST_COMMENT_PAGES, MOST_THREADS, Thread, first_comments, more_comments,
+    read_on, read_thread, read_threads, replies_under, threads_to_read,
 };
 pub use document::{
     Listed, Page, comment_document, comment_json, fetched_document, grid_document, post_document,

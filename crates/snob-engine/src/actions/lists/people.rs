@@ -10,7 +10,6 @@ use snob_core::{Epoch, Pk};
 
 use crate::session::app::Acting;
 use crate::store::db::{Store, own_writes, snapshots};
-use crate::store::paths::AccountPaths;
 
 /// The overlap, and when the list it was worked out from was captured.
 #[derive(Debug)]
@@ -75,26 +74,6 @@ pub fn followed_by(
     now: Epoch,
 ) -> Result<FollowedBy> {
     followed_by_in_store(app.db(), viewer, target_followers, is_own, max_age, now)
-}
-
-/// Stored overlap of the viewer's following with `target_followers`, opening
-/// `account`'s store read-only and returning [`FollowedBy::NothingStored`] if
-/// no database exists yet.
-pub fn followed_by_account(
-    account: &AccountPaths,
-    viewer: Pk,
-    target_followers: &[User],
-    is_own: bool,
-    max_age: std::time::Duration,
-    now: Epoch,
-) -> Result<FollowedBy> {
-    if is_own {
-        return Ok(FollowedBy::Own);
-    }
-    let Some(store) = Store::read_existing(account)? else {
-        return Ok(FollowedBy::NothingStored);
-    };
-    followed_by_in_store(&store, viewer, target_followers, false, max_age, now)
 }
 
 fn in_common_in(store: &Store, viewer: Pk, followers: &[User]) -> Result<Option<InCommon>> {

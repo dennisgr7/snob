@@ -262,17 +262,11 @@ pub async fn first_comments(app: &Acting, post: &Post) -> Result<Comments> {
 /// list's worth of reading.
 pub const MOST_COMMENT_PAGES: u32 = 20;
 
-/// `post`'s comments, `pages` pages of them, or fewer when they end: the first,
-/// then each next one a comment step after the page before
+/// `post`'s comments from a first page already read (`comments`, as
+/// [`super::open_link`] reads it): its next pages, up to `pages` in all, or
+/// fewer when they end, each a comment step after the page before
 /// ([`Pace::for_comments`]), as "load more" is clicked, past any rest the
 /// account's sitting owes.
-pub async fn comment_pages(app: &Acting, post: &Post, pages: u32) -> Result<Option<Comments>> {
-    let comments = first_comments(app, post).await?;
-    read_on(app, post, comments, pages).await
-}
-
-/// [`comment_pages`] from a first page already read (`comments`, as
-/// [`super::open_link`] reads it): its next pages, up to `pages` in all.
 pub async fn read_on(
     app: &Acting,
     post: &Post,

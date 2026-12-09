@@ -216,26 +216,6 @@ impl From<&ScanArgs> for engine::ListQuery {
     }
 }
 
-/// What is left of a list after the filter and the cap, and how many there were
-/// at each step -- the three numbers the summary line is built from.
-pub struct Narrowed {
-    pub shown: Vec<User>,
-    /// After the filter, before the cap.
-    pub kept: usize,
-    /// Before the filter.
-    pub total: usize,
-}
-
-pub fn narrow(users: Vec<User>, filter: &Filter, limit: Option<usize>) -> Narrowed {
-    let total = users.len();
-    let mut shown = filter.apply(users);
-    let kept = shown.len();
-    if let Some(cap) = limit {
-        shown.truncate(cap);
-    }
-    Narrowed { shown, kept, total }
-}
-
 /// Opens the session of a command that reads one account's page: `profile`,
 /// `pfp`, `stories` and `highlights`.
 pub fn reader(

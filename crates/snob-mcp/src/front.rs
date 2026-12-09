@@ -36,8 +36,8 @@ use snob_engine::foundations::sentences;
 use snob_engine::foundations::tls::Trust;
 use snob_engine::local::paths::{AccountPaths, AppPaths};
 use snob_engine::local::secrets::SecretStore;
-use snob_engine::session::account::{AccountList, Registry, list_accounts, resolve_if_any};
-use snob_engine::session::app::{Acting, OpenConfig};
+use snob_engine::session::account::{Registry, resolve_if_any};
+use snob_engine::session::app::OpenConfig;
 use snob_engine::{Engine, EngineConfig, Helper, Layout, Transport};
 use tokio::sync::{OnceCell, mpsc};
 
@@ -166,60 +166,11 @@ impl ServerEnv {
         Ok(self.paths.account(viewer.pk))
     }
 
-    /// Resolves the account when any is signed in, returning `None` when none
-    /// is registered (e.g. `snob_status` / `snob_whoami` with no session).
-    pub fn resolve_optional_account(
-        &self,
-        acting_account: Option<&str>,
-    ) -> Result<Option<AccountPaths>> {
-        let registry = Registry::load(&self.paths)?;
-        Ok(resolve_if_any(acting_account, None, &registry)?
-            .map(|viewer| self.paths.account(viewer.pk)))
-    }
-
     /// The pk of the account `acting_account` resolves to now, the active
     /// one when it names none; `None` when no account is registered.
     pub fn resolve_pk(&self, acting_account: Option<&str>) -> Result<Option<snob_core::Pk>> {
         let registry = Registry::load(&self.paths)?;
         Ok(resolve_if_any(acting_account, None, &registry)?.map(|viewer| viewer.pk))
-    }
-
-    /// Lists every registered account on this computer.
-    pub fn list_accounts(&self, acting_account: Option<&str>) -> Result<AccountList> {
-        list_accounts(&self.secrets, &self.paths, acting_account, None)
-    }
-
-    /// Opens an [`Acting`] on `account` with the call's request wait bound, and
-    /// the account's spend lock when the call may reach Instagram
-    /// ([`McpFront::spends_alone`]).
-    pub fn open_app(
-        &self,
-        account: &AccountPaths,
-        front: &McpFront,
-        max_wait: Duration,
-    ) -> Result<Option<Acting>> {
-        Acting::open_with(
-            &self.secrets.session_of(account),
-            account,
-            || front.to_host(),
-            OpenConfig {
-                max_wait: Some(max_wait),
-                spend_alone: front.spends_alone,
-            },
-        )
-    }
-
-    /// Resolves `acting_account` and opens an [`Acting`] ready for online
-    /// requests.
-    pub fn open_online(
-        &self,
-        acting_account: Option<&str>,
-        max_wait: Duration,
-        front: &McpFront,
-    ) -> Result<Acting> {
-        let account = self.resolve_account(acting_account)?;
-        self.open_app(&account, front, max_wait)?
-            .ok_or_else(sentences::no_session)
     }
 }
 
@@ -262,6 +213,7 @@ impl McpNotices {
     }
 
     /// Returns any notice lines captured during the call.
+    #[cfg(test)]
     pub fn lines(&self) -> Vec<String> {
         self.held()
             .iter()
@@ -496,19 +448,11 @@ pub struct McpFront {
     pub progress: Arc<McpProgress>,
     pub notices: Arc<McpNotices>,
     pub cancel: CancelToken,
-    /// The call may reach Instagram (`tools::Plan::spends`), so it takes the
-    /// account's `spend.lock` and refuses while another run holds it. **A
-    /// call that sends nothing never takes it**: a stored list, a dry run,
-    /// the history, the status.
-    pub spends_alone: bool,
 }
 
 impl McpFront {
     /// Creates a new front and its progress update receiver for one call.
-    pub fn new(
-        cancel: CancelToken,
-        spends_alone: bool,
-    ) -> (Self, mpsc::UnboundedReceiver<ProgressUpdate>) {
+    pub fn new(cancel: CancelToken) -> (Self, mpsc::UnboundedReceiver<ProgressUpdate>) {
         let (tx, rx) = mpsc::unbounded_channel();
         let notices = Arc::new(McpNotices::new());
         let progress = Arc::new(McpProgress::new(tx, Arc::clone(&notices)));
@@ -517,7 +461,6 @@ impl McpFront {
                 progress,
                 notices,
                 cancel,
-                spends_alone,
             },
             rx,
         )
@@ -790,7 +733,7 @@ mod tests {
 
     #[test]
     fn progress_maps_events_and_records_served_lists() {
-        let (front, mut rx) = McpFront::new(CancelToken::default(), false);
+        let (front, mut rx) = McpFront::new(CancelToken::default());
         front.progress.event(&Event::Started {
             estimated: Some(120),
             resumed: false,
@@ -903,7 +846,7 @@ mod tests {
 
     #[test]
     fn host_ask_is_nobody_to_ask() {
-        let (front, _rx) = McpFront::new(CancelToken::default(), false);
+        let (front, _rx) = McpFront::new(CancelToken::default());
         let host = front.to_host();
         assert!(!host.ask.can_ask());
         assert!(!host.ask.confirm("Continue?").unwrap());

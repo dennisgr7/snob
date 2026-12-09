@@ -26,24 +26,6 @@ pub mod read;
 pub mod results;
 pub mod run;
 
-#[deprecated(note = "renamed `library`, kept for one release")]
-pub mod kept {
-    pub use super::library::{
-        AutomationsSnapshot, Listed, NEWEST_RUNS, list, question, ready, refusal, shown, start,
-        start_automation,
-    };
-}
-#[deprecated(note = "renamed `found`, kept for one release")]
-pub mod said {
-    pub use super::found::{
-        FoundChanges, ListSaid, NAMED, Picture, PostsSaid, Said, failed, of_found, of_tick, read,
-    };
-}
-#[deprecated(note = "renamed `payload`, kept for one release")]
-pub mod wire {
-    pub use super::payload::{found_event, found_payload};
-}
-
 use std::ffi::OsString;
 
 use crate::store::automations as files;

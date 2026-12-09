@@ -159,9 +159,6 @@ pub fn held_by(
     Held { until_ms, braked }
 }
 
-#[deprecated(note = "renamed `Acting`, kept for one release")]
-pub type App = Acting;
-
 pub struct Acting {
     /// Shared, for the one place that fans work out across tasks: the story
     /// downloads. Everywhere else reads it through [`Acting::client`].
@@ -433,11 +430,6 @@ impl Acting {
         url: &str,
     ) -> impl std::future::Future<Output = Option<Vec<u8>>> + Send + 'static {
         crate::session::cache::download_preview(Arc::clone(&self.client), url.to_string())
-    }
-
-    /// Resolves the signed-in account's username from Instagram.
-    pub async fn whoami_username(&self) -> Result<Option<String>> {
-        Ok(self.client.whoami().await?.username)
     }
 
     /// Returns the most recently stored username for `pk` without sending a request.

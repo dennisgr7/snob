@@ -85,14 +85,12 @@ const INSERTS: [&str; 3] = [
 /// (whitespace and a last comma aside): an integer, a closed set's token,
 /// a moment written as its digits, or the JSON of an `Event` or a
 /// `Skeleton`. Never a value read from anywhere else.
-const PARAMS: [&str; 10] = [
+const PARAMS: [&str; 8] = [
     "params![record.at.get(), record.run as i64, record.seq, record.event.kind().as_str(), record.event.grade() as i64, serde_json::to_string(&record.event).map_err(to_sql)?]",
     "params![id.get() as i64, op.as_str(), serde_json::to_string(skeleton).map_err(to_sql)?, at.get(), times]",
     "params![SHAPES_AT_MOST]",
     "params![before]",
     "params![n]",
-    "params![id]",
-    "params![run, seq - i64::from(before), seq + i64::from(after)]",
     "params![key.as_str(), at.get().to_string()]",
     "params![key.as_str(), token]",
     "params![key.as_str()]",
@@ -635,9 +633,9 @@ fn a_stray_impl_of_anonymous_is_found() {
 fn an_unlisted_param_is_found() {
     let planted = "\
 conn.execute(
-    \"DELETE FROM events WHERE id = ?1\",
+    \"DELETE FROM events WHERE at_ms < ?1\",
     params![
-        id,
+        before,
     ],
 )?;
 conn.execute(\"INSERT INTO meta (key, value) VALUES (?1, ?2)\", params![key.as_str(), name])?;

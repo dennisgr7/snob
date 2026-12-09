@@ -189,34 +189,6 @@ fn an_answer_s_structure_is_kept_once_however_often_it_is_met() {
 }
 
 #[test]
-fn the_events_around_one_are_its_own_run_s() {
-    let (_tmp, _paths, mut telemetry) = opened();
-    let mut other = records(20, 1_000);
-    for record in &mut other {
-        record.run = 2;
-    }
-    let mut mixed = records(20, 1_000);
-    mixed.extend(other);
-    telemetry.write(&mixed).unwrap();
-    let tenth = telemetry
-        .all()
-        .unwrap()
-        .into_iter()
-        .find(|kept| kept.record.seq == 10 && kept.record.run == u64::MAX - 7)
-        .unwrap();
-
-    let around = telemetry.around(tenth.id, 3, 2).unwrap();
-    assert_eq!(
-        around
-            .iter()
-            .map(|kept| (kept.record.run, kept.record.seq))
-            .collect::<Vec<_>>(),
-        (7..=12).map(|seq| (u64::MAX - 7, seq)).collect::<Vec<_>>()
-    );
-    assert!(telemetry.around(-1, 3, 2).unwrap().is_empty());
-}
-
-#[test]
 fn the_weight_says_how_many_and_from_when() {
     let (_tmp, _paths, mut telemetry) = opened();
     assert_eq!(

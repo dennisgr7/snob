@@ -1395,7 +1395,7 @@ impl Server {
             Err(busy) => return Ok(refusal("busy", &busy.why()).into()),
         };
         let sends = plan.spends != tools::Spends::Nothing;
-        let (front, rx) = front::McpFront::new(CancelToken::default(), sends);
+        let (front, rx) = front::McpFront::new(CancelToken::default());
         let mut call = Call {
             who,
             front: front.to_host(),
