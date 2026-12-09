@@ -22,10 +22,7 @@ impl UseCase for Key {
         sends: Sends::Nothing,
         held: WhenHeld::Answer,
         fronts: Fronts {
-            cli: Offer::No(
-                "\"snob mcp key show --reveal\" prints it, and only to a terminal unless told \
-                 otherwise",
-            ),
+            cli: Offer::Yes,
             mcp: Offer::No(super::NOT_AN_AGENTS),
             app: Offer::Yes,
         },
