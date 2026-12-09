@@ -79,7 +79,12 @@ impl UseCase for DownloadHighlightTray {
             if app.cancel().is_canceled() {
                 return Err(Failure::interrupted());
             }
-            let numbers = request.highlights.numbers(&tray.holder())?;
+            // An empty tray is said as such, whatever numbers were asked for.
+            let numbers = if tray.entries.is_empty() {
+                Vec::new()
+            } else {
+                request.highlights.numbers(&tray.holder())?
+            };
             let directory = std::path::absolute(&request.into)
                 .unwrap_or_else(|_| request.into.clone())
                 .to_string_lossy()
@@ -131,7 +136,7 @@ impl UseCase for DownloadHighlightTray {
                         {
                             Ok(saved) => {
                                 total_bytes = total_bytes.saturating_add(saved.report.bytes);
-                                if let Some(why) = saved.not_all_saved() {
+                                if let Some(why) = saved.report.not_downloaded("stories") {
                                     failed.push(format!("highlight {number}: {why}"));
                                 }
                                 entries.push(SavedTrayHighlight {

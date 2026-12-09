@@ -63,6 +63,7 @@ fn planned(args: &Map<String, Value>) -> Result<Found, String> {
         pages,
         until,
         pictures: flag(args, "pictures")?,
+        post: None,
     };
     Ok(case::pictured::<api::content::Posts>(
         request,

@@ -110,6 +110,34 @@ pub enum Past {
     Time,
 }
 
+impl Report {
+    /// How many files the download was asked for: saved, failed and left.
+    pub fn asked(&self) -> usize {
+        self.saved.len() + self.failed.len() + self.left.len()
+    }
+
+    /// The closing sentence a person is told of a download whose files did
+    /// not all arrive: how many of how many `noun`, then each failure by its
+    /// number. `None` when nothing failed.
+    pub fn not_downloaded(&self, noun: &str) -> Option<String> {
+        if self.failed.is_empty() {
+            return None;
+        }
+        let mut failed = self.failed.clone();
+        failed.sort_by_key(|row| row.item);
+        let lines: Vec<String> = failed
+            .iter()
+            .map(|row| format!("{}: {}", row.item, row.why))
+            .collect();
+        Some(format!(
+            "{} of {} {noun} could not be downloaded:\n{}",
+            failed.len(),
+            self.asked(),
+            lines.join("\n")
+        ))
+    }
+}
+
 impl Saved {
     /// The sentence a download with a file that failed ends in: how many of
     /// how many. `None` when nothing failed.

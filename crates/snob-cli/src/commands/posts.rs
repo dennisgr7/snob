@@ -1,7 +1,8 @@
 //! `snob posts`: the posts on an account's grid, and how to keep a copy.
-//! **The listing is `api::content::Posts`, and every download (`-d`) is
-//! `api::media::DownloadPosts`**; a post looked into and the view read
-//! through an account kept open for them.
+//! **Every listing (the grid, a tab, or one post looked into) is
+//! `api::content::Posts`, and every download (`-d`) is
+//! `api::media::DownloadPosts`**; the terminal view reads through an
+//! account kept open for it.
 //!
 //! **What it costs** is in [`snob_engine::actions::posts`]: the profile, then one read per
 //! page of twelve posts.
@@ -28,14 +29,13 @@ use snob_core::model::printable;
 use snob_core::outcome::Outcome;
 use snob_engine::actions::lists::target;
 use snob_engine::actions::posts::{
-    self, Fetched, Grid, GridRead, Listed, Post, post_json, read_grid, read_tab,
+    self, Fetched, Grid, GridRead, Listed, Post, read_grid, read_tab,
 };
 use snob_engine::api::{self, Document as _};
 use snob_engine::foundations::sentences;
 use snob_engine::foundations::shortcode::{MediaPk, code_of};
 use snob_engine::local::paths::AccountPaths;
 use snob_engine::local::secrets::SecretStore;
-use snob_engine::session::app::Acting;
 
 use crate::cli::{Format, PostsArgs, StoryFormat};
 use crate::commands::common;
@@ -89,51 +89,36 @@ pub async fn run(args: PostsArgs, store: SecretStore, paths: &AccountPaths) -> R
         args.list.format.is_some() || args.pages.is_some() || !args.until.is_empty(),
         ui::a_human_would_watch_the_listing_scroll_by(),
     );
-    if !browses && args.post.is_none() {
+    if !browses {
         let request = api::content::posts::Request {
             target: args.target.clone(),
             tab: args.tab.read(),
             pages: args.pages,
             until,
             pictures: false,
+            post: args.post.map(|n| n as usize),
         };
         let listed = crate::case::run::<api::content::Posts>(request, None).await?;
         let Some(grid) = shown(&listed, &args)? else {
             return Ok(Outcome::Ok);
         };
-        return list_grid(
-            grid,
-            &listed,
-            args.list.format,
-            args.action.output.as_deref(),
-        );
+        let destination = args.action.output.as_deref();
+        if let Some(number) = args.post {
+            let post = &grid.posts[number as usize - 1];
+            return list_items(&listed, post, args.list.format, destination);
+        }
+        return list_grid(grid, &listed, args.list.format, destination);
     }
 
     let app = common::reader(&store, paths, args.action.interactive, false)?;
     let typed = common::target_or_own(&app, args.target.as_deref()).await?;
     let known = target::known_pk_of(&app, args.target.as_deref(), &typed)?;
-    let pages = if browses {
-        1
-    } else {
-        posts::pages_to_read(args.pages, &until)
-    };
     let at_least = args
         .post
         .map_or(0, |n| usize::try_from(n).unwrap_or(usize::MAX));
 
     let (fetched, read) = match args.tab.read() {
-        None => {
-            read_grid(
-                &app,
-                &typed,
-                app.viewer().pk,
-                known,
-                pages,
-                at_least,
-                &until,
-            )
-            .await?
-        }
+        None => read_grid(&app, &typed, app.viewer().pk, known, 1, at_least, &until).await?,
         Some(tab) => {
             read_tab(
                 &app,
@@ -141,7 +126,7 @@ pub async fn run(args: PostsArgs, store: SecretStore, paths: &AccountPaths) -> R
                 app.viewer().pk,
                 known,
                 tab,
-                pages,
+                1,
                 at_least,
                 &until,
             )
@@ -156,6 +141,7 @@ pub async fn run(args: PostsArgs, store: SecretStore, paths: &AccountPaths) -> R
         read,
         asked_until: !until.is_empty(),
         pictures: Vec::new(),
+        selected: None,
     };
     let Some(grid) = shown(&listed, &args)? else {
         return Ok(Outcome::Ok);
@@ -167,29 +153,8 @@ pub async fn run(args: PostsArgs, store: SecretStore, paths: &AccountPaths) -> R
         return Err(grid.holder().no_such(number as usize));
     }
 
-    if browses {
-        let start = args.post.map(|number| number as usize - 1);
-        return crate::ui::posts::browse_grid(&app, grid.clone(), start, paths).await;
-    }
-
-    let destination = args.action.output.as_deref();
-    let Some(number) = args.post else {
-        return list_grid(grid, &listed, args.list.format, destination);
-    };
-    let chosen = vec![grid.posts[number as usize - 1].clone()];
-    let Some(chosen) = filled_for_a_tab(&app, grid, chosen).await? else {
-        return Ok(Outcome::Interrupted);
-    };
-    let Some(post) = chosen.first() else {
-        return Ok(Outcome::Ok);
-    };
-    list_items(
-        &grid.username,
-        number as usize,
-        post,
-        args.list.format,
-        destination,
-    )
+    let start = args.post.map(|number| number as usize - 1);
+    crate::ui::posts::browse_grid(&app, grid.clone(), start, paths).await
 }
 
 /// The grid `listed` holds, when it holds posts; else what a person is told
@@ -221,21 +186,6 @@ fn shown<'a>(listed: &'a Listed, args: &PostsArgs) -> Result<Option<&'a Grid>> {
         empty_document(format, destination, || grid_json(listed, Format::Json))?;
     }
     Ok(grid)
-}
-
-/// `chosen`, the posts a number named, as they are listed:
-/// a grid's as the grid read them, and a tab's read again by their info
-/// first ([`posts::filled`]), since a tab hands out no video's address and a
-/// carousel's items as covers alone. `None` when Ctrl+C stopped a wait.
-async fn filled_for_a_tab(
-    app: &Acting,
-    grid: &Grid,
-    chosen: Vec<Post>,
-) -> Result<Option<Vec<Post>>> {
-    if grid.tab.is_none() {
-        return Ok(Some(chosen));
-    }
-    posts::filled(app, chosen).await
 }
 
 /// What a person is told of a read `--until` shaped (`asked_until`), on
@@ -290,8 +240,7 @@ fn list_grid(
 
 /// Prints what one post holds, after what it says.
 pub(crate) fn list_items(
-    username: &str,
-    number: usize,
+    listed: &Listed,
     post: &Post,
     format: Option<StoryFormat>,
     destination: Option<&Path>,
@@ -299,16 +248,15 @@ pub(crate) fn list_items(
     let format = common::checked_format(format, destination, "a post's listing")?;
     let text = match format {
         Format::Json | Format::Ndjson => {
-            let rows = post_json(post, None)["items"]
+            let document = listed
+                .selected_document()
+                .map(|selected| selected.to_json())
+                .unwrap_or_default();
+            let rows = document["post"]["items"]
                 .as_array()
                 .cloned()
                 .unwrap_or_default();
-            crate::output::media::rows_or_envelope(rows, format, |_| {
-                serde_json::json!({
-                    "username": username,
-                    "post": post_json(post, Some(number)),
-                })
-            })?
+            crate::output::media::rows_or_envelope(rows, format, |_| document)?
         }
         _ => post_text(post, Presentation::detect(destination)),
     };

@@ -814,11 +814,14 @@ pub(crate) async fn keep_listed_with_mode(
             if app.cancel().is_canceled() {
                 return Err(ExitError::new(Outcome::Interrupted, "stopped").into());
             }
-            let directory = dir
+            let parent = dir
                 .parent()
                 .filter(|parent| !parent.as_os_str().is_empty())
-                .map(|parent| parent.to_string_lossy().into_owned())
-                .unwrap_or_default();
+                .unwrap_or(Path::new("."));
+            let directory = std::path::absolute(parent)
+                .unwrap_or_else(|_| parent.to_path_buf())
+                .to_string_lossy()
+                .into_owned();
             let file_name = dir
                 .file_name()
                 .map(|name| name.to_string_lossy().into_owned());

@@ -99,7 +99,10 @@ pub(crate) fn videos_asked(video: &VideoArgs) -> VideosAsked {
     }
 }
 
-/// Where `-o` points and how a download use case should use it.
+/// Where `-o` points and how a download use case uses it: with `--json`
+/// always a directory, its document's; else `-o -` is standard output,
+/// another `-o` a file when one is saved and it is no directory, and none
+/// the working directory.
 pub(crate) fn save_target(destination: Option<&Path>, json: bool) -> (PathBuf, SaveMode) {
     if json {
         return (
@@ -127,7 +130,9 @@ pub(crate) fn told(saved: &Told) -> Result<Outcome> {
 }
 
 /// Prints a download report for a person on standard error, returning an
-/// error when any file failed.
+/// error when any file failed. A file is said with its number in the listing
+/// when there were several, as they finish in whichever order the network
+/// decides.
 pub(crate) fn print_saved(
     report: &Report,
     destination: Option<&Path>,
@@ -137,7 +142,25 @@ pub(crate) fn print_saved(
     if mode == SaveMode::Stdout {
         return Ok(Outcome::Ok);
     }
-    let total = report.saved.len() + report.failed.len() + report.left.len();
+    let total = report.asked();
+    say_saved(report, destination, mode, total > 1);
+    match report.not_downloaded(noun) {
+        None => Ok(Outcome::Ok),
+        Some(_) if total == 1 => {
+            Err(ExitError::new(Outcome::Error, report.failed[0].why.clone()).into())
+        }
+        Some(why) => Err(ExitError::new(Outcome::Error, why).into()),
+    }
+}
+
+/// The "Saved" line of each file of `report`, numbered when `numbered`.
+pub(crate) fn say_saved(
+    report: &Report,
+    destination: Option<&Path>,
+    mode: SaveMode,
+    numbered: bool,
+) {
+    let total = report.asked();
     let single_named =
         mode == SaveMode::PathOrDir && total == 1 && destination.is_some_and(|path| !path.is_dir());
     let dir = destination.unwrap_or(Path::new("."));
@@ -161,31 +184,10 @@ pub(crate) fn print_saved(
         } else {
             "Saved"
         };
-        if total == 1 {
-            ui::info(&format!("{verb} {path}"));
-        } else {
+        if numbered {
             ui::info(&format!("{verb} {}: {path}", row.item));
+        } else {
+            ui::info(&format!("{verb} {path}"));
         }
     }
-    if report.failed.is_empty() {
-        return Ok(Outcome::Ok);
-    }
-    if total == 1 {
-        return Err(ExitError::new(Outcome::Error, report.failed[0].why.clone()).into());
-    }
-    let mut failed = report.failed.clone();
-    failed.sort_by_key(|row| row.item);
-    let lines: Vec<String> = failed
-        .iter()
-        .map(|row| format!("{}: {}", row.item, row.why))
-        .collect();
-    Err(ExitError::new(
-        Outcome::Error,
-        format!(
-            "{} of {total} {noun} could not be downloaded:\n{}",
-            failed.len(),
-            lines.join("\n")
-        ),
-    )
-    .into())
 }

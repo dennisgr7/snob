@@ -11,12 +11,12 @@ use std::path::Path;
 
 use anyhow::{Result, anyhow};
 use comfy_table::Cell;
-use snob_core::doc::saved::{SavedHighlight, SavedTray};
+use snob_core::doc::saved::{SavedHighlight, SavedTray, SavedTrayReport};
 use snob_core::model::printable;
 use snob_core::outcome::Outcome;
 use snob_engine::actions::highlights::{self, Fetched, Listed, Tray};
 use snob_engine::actions::lists::target;
-use snob_engine::actions::media::{self, Story};
+use snob_engine::actions::media::{self, SaveMode, Story};
 use snob_engine::api;
 use snob_engine::foundations::exit::ExitError;
 use snob_engine::foundations::sentences;
@@ -59,53 +59,7 @@ pub async fn run(
         };
         return match crate::case::run::<api::media::DownloadHighlightTray>(request, None).await? {
             SavedTray::NotShown(tray) => not_shown(&tray.username, &args),
-            SavedTray::Saved(report) => {
-                if report.asked == 0 {
-                    ui::info(&format!(
-                        "@{} has no highlights.",
-                        printable(&report.username)
-                    ));
-                    return Ok(Outcome::Ok);
-                }
-                for entry in &report.highlights {
-                    let title = if entry.highlight.title.is_empty() {
-                        String::new()
-                    } else {
-                        format!("(\"{}\") ", entry.highlight.title)
-                    };
-                    if entry.empty {
-                        ui::info(&format!(
-                            "highlight {} of @{} {title}is empty.",
-                            entry.highlight.number,
-                            printable(&report.username)
-                        ));
-                    } else {
-                        let count = entry.report.saved.len()
-                            + entry.report.failed.len()
-                            + entry.report.left.len();
-                        ui::info(&format!(
-                            "Highlight {} {title}- {}",
-                            entry.highlight.number,
-                            match count {
-                                1 => "1 item".to_string(),
-                                n => format!("{n} items"),
-                            }
-                        ));
-                        let _ = crate::output::media::print_saved(
-                            &entry.report,
-                            destination,
-                            snob_engine::actions::media::SaveMode::Directory,
-                            "stories",
-                        );
-                    }
-                }
-                if let Some(why) = report.not_all_saved() {
-                    return Err(
-                        ExitError::new(report.stopped_by.unwrap_or(Outcome::Error), why).into(),
-                    );
-                }
-                Ok(Outcome::Ok)
-            }
+            SavedTray::Saved(report) => said_saved(&report, destination),
         };
     }
     // Decided once for both levels: the browser is the default for a person at
@@ -153,7 +107,7 @@ pub async fn run(
             SavedHighlight::NotShown(tray) => not_shown(&tray.username, &args),
         };
     }
-    if !browses && args.action.selection().is_none() {
+    if !browses {
         let request = api::media::highlights::Request {
             target: args.target.clone(),
             highlight: args.highlight.map(|number| number as usize),
@@ -222,6 +176,44 @@ pub async fn run(
 
     let start = args.highlight.map(|number| number as usize - 1);
     browse(app, tray, start, &store, paths).await
+}
+
+/// Whole highlights saved (`DownloadHighlightTray`), said as each was: its
+/// number, title and items, then each file, numbered; and the highlights
+/// that failed, or were never tried after a refusal, at the end.
+fn said_saved(report: &SavedTrayReport, destination: Option<&Path>) -> Result<Outcome> {
+    if report.asked == 0 {
+        ui::info(&format!(
+            "@{} has no highlights.",
+            printable(&report.username)
+        ));
+        return Ok(Outcome::Ok);
+    }
+    for entry in &report.highlights {
+        let number = entry.highlight.number;
+        let title = if entry.highlight.title.is_empty() {
+            String::new()
+        } else {
+            format!("(\"{}\") ", entry.highlight.title)
+        };
+        if entry.empty {
+            ui::info(&format!(
+                "highlight {number} of @{} {title}is empty.",
+                printable(&report.username)
+            ));
+            continue;
+        }
+        let items = match entry.report.asked() {
+            1 => "1 item".to_string(),
+            n => format!("{n} items"),
+        };
+        ui::info(&format!("Highlight {number} {title}- {items}"));
+        crate::output::media::say_saved(&entry.report, destination, SaveMode::Directory, true);
+    }
+    match report.not_all_saved() {
+        Some(why) => Err(ExitError::new(report.stopped_by.unwrap_or(Outcome::Error), why).into()),
+        None => Ok(Outcome::Ok),
+    }
 }
 
 /// The tray, as the account the command runs as and then as each account the
