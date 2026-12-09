@@ -1,0 +1,78 @@
+---
+source: crates/snob-engine/src/automation/automations/library.rs
+expression: "serde_json::to_string_pretty(&listed.to_json()).unwrap()"
+---
+{
+  "automations": [
+    {
+      "id": "watch",
+      "name": "",
+      "next": {
+        "at": 1773590400,
+        "when": "at"
+      },
+      "problems": [],
+      "runs": [
+        {
+          "ended_at": 1773568860,
+          "found": [
+            {
+              "kind": "cannot_run"
+            }
+          ],
+          "outcome": "ok",
+          "requests": 3,
+          "running": false,
+          "started_at": 1773568800,
+          "summary": "@someone: 2 new followers."
+        }
+      ],
+      "scheduler_alive": true,
+      "schedules": [
+        {
+          "at": [
+            "09:00"
+          ],
+          "days": [
+            "first mon"
+          ],
+          "every": "6h",
+          "jitter": "10m",
+          "months": [
+            "jan"
+          ],
+          "on": [
+            "mon"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "abcd0000",
+      "name": "Nothing to do",
+      "next": {
+        "at": null,
+        "when": "never"
+      },
+      "problems": [
+        "it reads nothing"
+      ],
+      "runs": [
+        {
+          "ended_at": null,
+          "found": null,
+          "outcome": null,
+          "requests": 0,
+          "running": true,
+          "started_at": 1773500000,
+          "summary": ""
+        }
+      ],
+      "scheduler_alive": false,
+      "schedules": []
+    }
+  ],
+  "unreadable": [
+    "automations/bad.json: expected value at line 1 column 1"
+  ]
+}

@@ -14,13 +14,29 @@ use crate::state::prefs::Prefs;
 
 impl AutomationsBackend for EngineBackend {
     fn automations(&self) -> Answer<Vec<Automation>> {
-        let paths = self.paths.clone();
+        let engine = self.engine.clone();
         self.runtime.run(move || async move {
-            let kept = snob_engine::automation::automations::all(&paths);
-            for sentence in &kept.unreadable {
-                tracing::warn!(why = %sentence, "an automation could not be read");
+            match engine
+                .run::<api::automations::AutomationsList>(
+                    Call::quiet(Who::Nobody),
+                    api::automations::list::Request {},
+                )
+                .await
+            {
+                Ok(listed) => {
+                    for sentence in &listed.document.unreadable {
+                        tracing::warn!(why = %sentence, "an automation could not be read");
+                    }
+                    listed.kept
+                }
+                Err(refused) => {
+                    tracing::warn!(
+                        why = %refused.doc.message,
+                        "automations could not be listed"
+                    );
+                    Vec::new()
+                }
             }
-            kept.automations
         })
     }
 

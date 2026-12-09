@@ -25,10 +25,36 @@ pub const NEWEST_RUNS: usize = 5;
 /// Every stored automation together with any unreadable entries.
 pub struct AutomationsSnapshot {
     pub automations: Vec<Listed>,
+    /// The editable automations, in the same order as `automations`.
+    pub kept: Vec<Automation>,
     pub unreadable: Vec<String>,
     /// The same sentences, each file named from snob's own directories on
     /// and never by where they are on this computer: what an agent is told.
     pub unreadable_unplaced: Vec<String>,
+}
+
+/// What `AutomationsList` answers: the listing document every front prints or
+/// hands to an agent, and the editable automations beside it for the app.
+#[derive(Debug, Clone)]
+pub struct ListedAutomations {
+    pub document: doc::Automations,
+    pub kept: Vec<Automation>,
+}
+
+impl std::ops::Deref for ListedAutomations {
+    type Target = doc::Automations;
+
+    fn deref(&self) -> &Self::Target {
+        &self.document
+    }
+}
+
+impl snob_core::doc::Document for ListedAutomations {
+    const NAME: &'static str = "automations";
+
+    fn to_json(&self) -> Value {
+        self.document.to_json()
+    }
 }
 
 /// One automation as listed.
@@ -50,7 +76,7 @@ pub fn list(paths: &AppPaths, now: Epoch) -> Result<AutomationsSnapshot> {
     let kept = all(paths);
     let mut automations = Vec::with_capacity(kept.automations.len());
     for automation in &kept.automations {
-        automations.push(Listed::of(paths, automation, now)?);
+        automations.push(Listed::of_among(paths, automation, &kept.automations, now)?);
     }
     let unreadable = kept.unreadable.iter().map(|e| printable(e)).collect();
     let unreadable_unplaced = kept
@@ -60,6 +86,7 @@ pub fn list(paths: &AppPaths, now: Epoch) -> Result<AutomationsSnapshot> {
         .collect();
     Ok(AutomationsSnapshot {
         automations,
+        kept: kept.automations,
         unreadable,
         unreadable_unplaced,
     })
@@ -81,6 +108,23 @@ impl AutomationsSnapshot {
         doc::Automations {
             unreadable: self.unreadable_unplaced.clone(),
             ..self.document()
+        }
+    }
+
+    /// The listing and the editable automations beside it, for a person.
+    pub fn listed(&self) -> ListedAutomations {
+        ListedAutomations {
+            document: self.document(),
+            kept: self.kept.clone(),
+        }
+    }
+
+    /// The listing for an agent: no path on this computer and no raw
+    /// automation definitions carried beside it.
+    pub fn listed_for_an_agent(&self) -> ListedAutomations {
+        ListedAutomations {
+            document: self.document_for_an_agent(),
+            kept: Vec::new(),
         }
     }
 }
@@ -175,7 +219,17 @@ fn cannot_run(automation: &Automation, problem: &Problem) -> String {
 
 impl Listed {
     pub fn of(paths: &AppPaths, automation: &Automation, now: Epoch) -> Result<Self> {
-        let problems = problems(paths, automation)
+        let kept = all(paths).automations;
+        Self::of_among(paths, automation, &kept, now)
+    }
+
+    fn of_among(
+        paths: &AppPaths,
+        automation: &Automation,
+        kept: &[Automation],
+        now: Epoch,
+    ) -> Result<Self> {
+        let problems = problems_among(automation, kept)
             .iter()
             .map(|problem| printable(&problem.to_string()))
             .collect();
@@ -244,9 +298,36 @@ pub fn shown(when: &Spec) -> Spec {
     }
 }
 
+/// Read by no code: it exists for the documents guard (`snob-core`'s
+/// `tests/documents.rs`), which wants a sample beside every `impl Document`.
+#[cfg(any(test, feature = "samples"))]
+pub fn samples() -> Vec<snob_core::doc::Sample> {
+    use snob_core::doc::Document as _;
+    let listed = ListedAutomations {
+        document: doc::listed(),
+        kept: vec![Automation::new("abcd0000", "Nothing to do")],
+    };
+    vec![(ListedAutomations::NAME, listed.to_json())]
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use snob_core::doc::Document as _;
+
+    #[test]
+    fn a_populated_automations_listing_serializes_to_the_contract_shape() {
+        let listed = ListedAutomations {
+            document: doc::listed(),
+            kept: vec![Automation::new("abcd0000", "Nothing to do")],
+        };
+        assert_eq!(samples().len(), 1);
+        assert_eq!(listed.to_json(), doc::listed().to_json());
+        insta::assert_snapshot!(
+            ListedAutomations::NAME,
+            serde_json::to_string_pretty(&listed.to_json()).unwrap()
+        );
+    }
 
     fn listed(schedules: Vec<Spec>) -> Listed {
         Listed {
