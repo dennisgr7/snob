@@ -24,8 +24,6 @@ mod run;
 mod scheduled;
 mod unit;
 
-pub mod posts;
-
 mod preflight;
 mod schedule;
 
