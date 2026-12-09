@@ -271,11 +271,11 @@ impl ProfileBackend for Engine {
     }
 
     fn tiles(&self, who: Named, tab: Tab, viewer: Pk) -> Answer<Result<Tiles, Unread>> {
-        let (paths, secrets) = (self.paths.clone(), self.secrets.clone());
+        let paths = self.paths.clone();
         let held = Arc::clone(&self.cursors);
         let era = lock(&held).era;
         self.runtime.run(move || async move {
-            let (viewer, app) = opened_as(&paths, &secrets, viewer, None, None)?;
+            let (viewer, app) = opened_as(&paths, viewer, None, None)?;
             let username = who.username.clone().ok_or(Unread::Nobody)?;
             let grid =
                 snob_engine::actions::posts::first_page(&app, &username, who.pk, profile_tab(tab))
@@ -333,7 +333,7 @@ impl ProfileBackend for Engine {
         resting: watch::Sender<Option<Epoch>>,
         stop: CancelToken,
     ) -> Answer<Result<Tiles, Unread>> {
-        let (paths, secrets) = (self.paths.clone(), self.secrets.clone());
+        let paths = self.paths.clone();
         let held = Arc::clone(&self.cursors);
         self.runtime.run(move || async move {
             let whose = Whose {
@@ -348,8 +348,7 @@ impl ProfileBackend for Engine {
                 tracing::debug!("a page was asked from a cursor not held for it");
                 return Err(Unread::Failed(String::new()));
             };
-            let (viewer, app) = match opened_as(&paths, &secrets, viewer, Some(stop.clone()), None)
-            {
+            let (viewer, app) = match opened_as(&paths, viewer, Some(stop.clone()), None) {
                 Ok(opened) => opened,
                 Err(why) => {
                     lock(&held).put_back(era, after, whose, at);
@@ -452,7 +451,7 @@ impl ProfileBackend for Engine {
     }
 
     fn full_picture(&self, who: Named, viewer: Pk) -> Answer<Option<PathBuf>> {
-        let (paths, secrets) = (self.paths.clone(), self.secrets.clone());
+        let paths = self.paths.clone();
         self.runtime.run(move || async move {
             let viewer = acting_as(&paths, viewer)?;
             if let Some(kept) = snob_engine::session::cache::drawing(
@@ -469,7 +468,7 @@ impl ProfileBackend for Engine {
             if snob_engine::session::cache::largest_at(&paths, viewer, who.pk).is_none() {
                 return small();
             }
-            let Ok((_, app)) = opened_as(&paths, &secrets, viewer, None, None) else {
+            let Ok((_, app)) = opened_as(&paths, viewer, None, None) else {
                 return small();
             };
             // `snob pfp`'s own choice of picture.

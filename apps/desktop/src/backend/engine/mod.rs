@@ -109,11 +109,7 @@ impl EngineBackend {
         about: String,
     ) -> Self {
         let (paths, secrets) = (engine.paths().clone(), engine.secrets().clone());
-        let reels = Arc::new(reels::EngineReels::new(
-            Arc::clone(&runtime),
-            paths.clone(),
-            secrets.clone(),
-        ));
+        let reels = Arc::new(reels::EngineReels::new(Arc::clone(&runtime), paths.clone()));
         static NEXT: AtomicU64 = AtomicU64::new(0);
         let id = NEXT.fetch_add(1, Ordering::Relaxed);
         opened_here().push((id, engine.clone()));
@@ -153,12 +149,7 @@ impl EngineBackend {
     #[must_use]
     pub fn still_reels(mut self) -> Self {
         self.reels = Arc::new(
-            reels::EngineReels::new(
-                Arc::clone(&self.runtime),
-                self.paths.clone(),
-                self.secrets.clone(),
-            )
-            .still_reels(),
+            reels::EngineReels::new(Arc::clone(&self.runtime), self.paths.clone()).still_reels(),
         );
         self
     }
@@ -398,19 +389,17 @@ fn acting_as(paths: &AppPaths, viewer: Pk) -> Option<Pk> {
 /// whoever the account pointer names: a view always says whom it acts as.
 fn opened_as(
     paths: &AppPaths,
-    secrets: &SecretStore,
     viewer: Pk,
     stop: Option<CancelToken>,
     progress: Option<Arc<dyn host::Progress>>,
 ) -> Result<(Pk, Acting), Unread> {
     let viewer = acting_as(paths, viewer).ok_or(Unread::NoSession)?;
-    open_as(paths, secrets, viewer, stop, progress)
+    open_as(paths, viewer, stop, progress)
 }
 
 /// [`opened_as`] once `viewer` was found to be the account in use.
 fn open_as(
     paths: &AppPaths,
-    _secrets: &SecretStore,
     viewer: Pk,
     stop: Option<CancelToken>,
     progress: Option<Arc<dyn host::Progress>>,
