@@ -223,8 +223,6 @@ mod simulated {
         opened_count: usize,
         frames_played: u64,
         nonzero_samples: u64,
-        paused_calls: usize,
-        play_calls: usize,
         device_checks: usize,
         active: Option<ActiveStream>,
     }
@@ -277,8 +275,6 @@ mod simulated {
                     opened_count: 0,
                     frames_played: 0,
                     nonzero_samples: 0,
-                    paused_calls: 0,
-                    play_calls: 0,
                     device_checks: 0,
                     active: None,
                 })),
@@ -368,11 +364,6 @@ mod simulated {
         pub fn current_rate(&self) -> Option<u32> {
             lock(&self.state).device.as_ref().map(|d| d.rate)
         }
-
-        pub fn pause_play_counts(&self) -> (usize, usize) {
-            let state = lock(&self.state);
-            (state.paused_calls, state.play_calls)
-        }
     }
 
     struct SimulatedOutput {
@@ -391,14 +382,10 @@ mod simulated {
 
         fn pause(&self) {
             self.paused.store(true, Ordering::SeqCst);
-            let mut state = lock(&self.state);
-            state.paused_calls += 1;
         }
 
         fn play(&self) {
             self.paused.store(false, Ordering::SeqCst);
-            let mut state = lock(&self.state);
-            state.play_calls += 1;
         }
     }
 

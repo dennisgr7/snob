@@ -82,34 +82,6 @@ pub fn convert(
     out
 }
 
-/// Converts one 4:2:0 frame into `out` (`width * height * 4` bytes).
-///
-/// # Panics
-/// Panics if `width` or `height` is odd, `src` is too short, or `out` is
-/// shorter than `width * height * 4`.
-pub fn convert_into(
-    layout: Layout,
-    matrix: &Matrix,
-    src: &[u8],
-    width: usize,
-    height: usize,
-    out: &mut [u8],
-) {
-    if width == 0 || height == 0 {
-        return;
-    }
-    assert!(
-        out.len() >= width * height * 4,
-        "output buffer too short: {} < {}",
-        out.len(),
-        width * height * 4
-    );
-    // SAFETY: `out` has at least `width * height * 4` writable bytes.
-    unsafe {
-        convert_raw(layout, matrix, src, width, height, out.as_mut_ptr());
-    }
-}
-
 /// Plain scalar conversion into `out` (`width * height * 4` bytes).
 pub fn convert_scalar(
     layout: Layout,

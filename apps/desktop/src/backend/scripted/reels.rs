@@ -178,14 +178,6 @@ impl ScriptedReels {
         self
     }
 
-    /// Replaces the feed with custom items.
-    pub fn with_items(&self, items: Vec<ReelItem>) -> &Self {
-        let mut s = self.state();
-        s.items = items;
-        s.revealed = 0;
-        self
-    }
-
     /// Simulates missing `ffmpeg` with `command` as install instruction.
     pub fn no_ffmpeg(&self, command: impl Into<String>) -> &Self {
         self.state().ffmpeg_missing = Some(command.into());
@@ -305,11 +297,6 @@ impl ScriptedReels {
     /// Everything asked so far, in order.
     pub fn asked(&self) -> Vec<ReelsAsked> {
         self.state().asked.clone()
-    }
-
-    /// Clears the recorded calls.
-    pub fn clear_asked(&self) {
-        self.state().asked.clear();
     }
 
     /// Every `Played` report asked so far.

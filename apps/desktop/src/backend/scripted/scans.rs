@@ -331,13 +331,6 @@ impl Script<'_> {
         self
     }
 
-    /// The next scans are not started: another job of the account is going,
-    /// a scan of `of` when it is one.
-    pub fn scan_busy(&mut self, of: Option<Named>) -> &mut Self {
-        self.0.start_fails = Some(NotStarted::Busy(of));
-        self
-    }
-
     /// The next scans are not started, for this reason.
     pub fn start_fails(&mut self, why: NotStarted) -> &mut Self {
         self.0.start_fails = Some(why);
