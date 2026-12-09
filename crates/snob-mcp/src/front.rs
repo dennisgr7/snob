@@ -646,7 +646,9 @@ where
                     let secs = started.elapsed().as_secs();
                     let sent = last_progress.beat();
                     let mut param = ProgressNotificationParam::new(tok.clone(), sent)
-                        .with_message(format!("still running after {secs} s"));
+                        .with_message(crate::answer::document::progress_message(format!(
+                            "still running after {secs} s"
+                        )));
                     if let Some(total) = total_beside(last_total, sent) {
                         param = param.with_total(total);
                     }
@@ -684,7 +686,7 @@ async fn emit_progress(
         param = param.with_total(total);
     }
     if let Some(msg) = update.message {
-        param = param.with_message(msg);
+        param = param.with_message(crate::answer::document::progress_message(msg));
     }
     peer.notify_progress(param).await.map_err(|_| ())
 }

@@ -9,6 +9,8 @@
 //! leaves the server (`lib.rs`, `saying`), so no tool, moved onto a use case
 //! or not, hands an agent a picture's address.
 
+use rmcp::ErrorData as McpError;
+use rmcp::model::{ContentBlock, ResourceContents};
 use serde_json::{Value, json};
 use snob_core::doc::Document;
 use snob_core::doc::error::Reason;
@@ -341,12 +343,12 @@ fn leave_out(fields: &mut serde_json::Map<String, Value>, key: &str) {
 
 /// `value` with every `pfp_url` key taken out, at any depth, every string
 /// that is an address on Meta's media hosts made null, and every such
-/// address inside a sentence left out ([`without_addresses`]). **For every
-/// answer**: no tool can choose a weaker one.
+/// address or local filesystem path inside a sentence left out
+/// ([`strip_text`]). **For every answer**: no tool can choose a weaker one.
 pub fn strip(value: Value) -> Value {
     match value {
         Value::String(text) if on_the_cdn(&text) => Value::Null,
-        Value::String(text) if text.contains("://") => Value::String(without_addresses(&text)),
+        Value::String(text) => Value::String(strip_text(&text)),
         Value::Array(items) => Value::Array(items.into_iter().map(strip).collect()),
         Value::Object(fields) => Value::Object(
             fields
@@ -359,20 +361,138 @@ pub fn strip(value: Value) -> Value {
     }
 }
 
+/// The one function every channel that carries text to a model goes through
+/// (results, JSON-RPC errors, progress messages, and resources): strips every
+/// address on Meta's media hosts and every local filesystem path while
+/// preserving whitespace and surrounding punctuation.
+pub fn strip_text(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut at = 0;
+    while at < text.len() {
+        let rest = &text[at..];
+        let ws = rest
+            .char_indices()
+            .take_while(|(_, c)| c.is_whitespace())
+            .last()
+            .map_or(0, |(idx, c)| idx + c.len_utf8());
+        if ws > 0 {
+            out.push_str(&rest[..ws]);
+            at += ws;
+            continue;
+        }
+        let end = rest
+            .char_indices()
+            .find(|(_, c)| c.is_whitespace())
+            .map_or(rest.len(), |(idx, _)| idx);
+        let word = &rest[..end];
+        let bare = word.trim_matches(|c: char| {
+            matches!(
+                c,
+                '(' | ')' | ',' | ';' | '"' | '\'' | '[' | ']' | '<' | '>'
+            )
+        });
+        let bare = bare.trim_end_matches(':');
+        if !bare.is_empty() && on_the_cdn(bare) {
+            out.push_str(&word.replace(bare, "<address>"));
+        } else if !bare.is_empty() && is_local_path(bare) {
+            out.push_str(&word.replace(bare, "<path>"));
+        } else {
+            out.push_str(word);
+        }
+        at += end;
+    }
+    out
+}
+
 /// `line` with every word in it that is an address on Meta's media hosts
-/// left out: for sentences, such as what the engine warned of, not values.
+/// left out: delegates to [`strip_text`] so whitespace of any kind splits
+/// words and local paths are never left in sentences either.
 pub fn without_addresses(line: &str) -> String {
-    line.split(' ')
-        .map(|word| {
-            let bare = word.trim_matches(|c: char| matches!(c, '(' | ')' | ',' | ';' | '"' | '\''));
-            if on_the_cdn(bare) {
-                word.replace(bare, "<address>")
-            } else {
-                word.to_string()
-            }
-        })
-        .collect::<Vec<_>>()
-        .join(" ")
+    strip_text(line)
+}
+
+/// Builds a JSON-RPC internal error whose message and optional data pass
+/// through [`strip_text`] / [`strip`].
+pub fn internal_error(message: impl AsRef<str>, data: Option<Value>) -> McpError {
+    McpError::internal_error(strip_text(message.as_ref()), data.map(strip))
+}
+
+/// Builds a JSON-RPC invalid-params error whose message and optional data
+/// pass through [`strip_text`] / [`strip`].
+pub fn invalid_params(message: impl AsRef<str>, data: Option<Value>) -> McpError {
+    McpError::invalid_params(strip_text(message.as_ref()), data.map(strip))
+}
+
+/// Builds a model-visible text block whose text passes through [`strip_text`].
+pub fn text_block(text: impl AsRef<str>) -> ContentBlock {
+    ContentBlock::text(strip_text(text.as_ref()))
+}
+
+/// Strips addresses and paths from a progress notification's message.
+pub fn progress_message(message: impl AsRef<str>) -> String {
+    strip_text(message.as_ref())
+}
+
+/// Builds a text resource whose body passes through [`strip_text`].
+pub fn resource_text(text: impl AsRef<str>, uri: impl Into<String>) -> ResourceContents {
+    ResourceContents::text(strip_text(text.as_ref()), uri)
+}
+
+/// Top-level Unix directories that identify a local filesystem path when a
+/// word begins with one of them.
+const UNIX_PATH_ROOTS: [&str; 18] = [
+    "/Users/",
+    "/home/",
+    "/root/",
+    "/tmp/",
+    "/var/",
+    "/private/",
+    "/etc/",
+    "/opt/",
+    "/srv/",
+    "/mnt/",
+    "/media/",
+    "/Volumes/",
+    "/Library/",
+    "/Applications/",
+    "/run/",
+    "/proc/",
+    "/sys/",
+    "/dev/",
+];
+
+/// Whether `token` looks like a local filesystem path on Windows, macOS or
+/// Linux (or a `file://` URI).
+fn is_local_path(token: &str) -> bool {
+    if token.starts_with("file://") {
+        return true;
+    }
+    if token.contains("://") {
+        return false;
+    }
+    if token.starts_with(r"\\?\") || token.starts_with(r"\\.\") {
+        return true;
+    }
+    let bytes = token.as_bytes();
+    if bytes.len() >= 3
+        && bytes[0].is_ascii_alphabetic()
+        && bytes[1] == b':'
+        && matches!(bytes[2], b'\\' | b'/')
+    {
+        return true;
+    }
+    if bytes.len() >= 4
+        && bytes[0] == b'\\'
+        && bytes[1] == b'\\'
+        && bytes[2].is_ascii_alphanumeric()
+        && token[2..].contains('\\')
+    {
+        return true;
+    }
+    if (token.starts_with("~/") || token.starts_with(r"~\")) && token.len() >= 3 {
+        return true;
+    }
+    UNIX_PATH_ROOTS.iter().any(|root| token.starts_with(root))
 }
 
 /// Whether `text` is an address on one of [`CDN_HOSTS`].
@@ -433,6 +553,60 @@ mod tests {
             "could not save (<address>), kept 2 of 3"
         );
         assert_eq!(without_addresses("nothing to hide"), "nothing to hide");
+    }
+
+    #[test]
+    fn a_local_path_and_an_address_are_left_out_of_any_sentence_a_model_reads() {
+        let cdn = "https://scontent.cdninstagram.com/a.jpg";
+        for (said, kept) in [
+            (
+                r"snob could not be run: C:\Users\Ana\AppData\snob.exe: not found".to_string(),
+                "snob could not be run: <path>: not found",
+            ),
+            (
+                "failed (/Users/ana/Library/snob/db.sqlite), then stopped".to_string(),
+                "failed (<path>), then stopped",
+            ),
+            (
+                "read /home/ana/.config/snob\nand ~/Downloads/x.jpg".to_string(),
+                "read <path>\nand <path>",
+            ),
+            (
+                format!("saved {cdn}\tto \"file:///tmp/a.jpg\""),
+                "saved <address>\tto \"<path>\"",
+            ),
+            (
+                r"\\?\C:\Users\Ana and \\host\share\a.txt".to_string(),
+                "<path> and <path>",
+            ),
+            (
+                "an account at /an/odd/place and https://example.com/a/b stay".to_string(),
+                "an account at /an/odd/place and https://example.com/a/b stay",
+            ),
+        ] {
+            assert_eq!(strip_text(&said), kept);
+        }
+    }
+
+    #[test]
+    fn every_builder_of_a_channel_to_the_model_strips_what_it_says() {
+        let said = r"at C:\Users\Ana\x.db and https://video.xx.fbcdn.net/b.mp4";
+        let left = "at <path> and <address>";
+        assert_eq!(internal_error(said, None).message, left);
+        assert_eq!(invalid_params(said, None).message, left);
+        let data = internal_error("x", Some(json!({ "in": said }))).data;
+        assert_eq!(data, Some(json!({ "in": left })));
+        assert_eq!(progress_message(said), left);
+        let ContentBlock::Text(block) = text_block(said) else {
+            panic!("not text");
+        };
+        assert_eq!(block.text, left);
+        let ResourceContents::TextResourceContents { text, uri, .. } =
+            resource_text(said, "ui://snob/card/x")
+        else {
+            panic!("not text");
+        };
+        assert_eq!((text.as_str(), uri.as_str()), (left, "ui://snob/card/x"));
     }
 
     fn about(outcome: Outcome, reason: Option<Reason>, carry: Carry) -> Told {
