@@ -17,14 +17,12 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Instant;
 
-use gpui_kit::base::{
-    Align, Button, FocusTrapElement as _, Placement, Positioner, TestSupportExt as _,
-};
+use gpui_kit::base::{Align, Button, FocusTrapElement as _, Placement, TestSupportExt as _};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, Bounds, Context, Div, Entity, FocusHandle, FontWeight, KeyDownEvent, MouseButton,
     MouseDownEvent, ObjectFit, Pixels, RenderImage, Role, ScrollDelta, ScrollEvent, Toggled,
-    TouchPhase, Window, deferred, div, img, linear_color_stop, linear_gradient, px, relative, svg,
+    TouchPhase, Window, div, img, linear_color_stop, linear_gradient, px, relative, svg,
 };
 
 use super::reels_comments;
@@ -1170,38 +1168,30 @@ fn share_menu(
 
     let avail = (f32::from(window.viewport_size().width) - f32::from(anchor.get().right()) - 16.0)
         .max(160.0);
-    let menu = div()
-        .id("reels-share-menu")
-        .test_support()
-        .role(Role::Menu)
-        .aria_label(look.tr("reels-share-menu"))
-        .key_context("SnobMenu")
-        .on_action(cx.listener(|shell, _: &crate::ui::MenuUp, window, cx| {
+    let menu = parts::menu("reels-share-menu", look.tr("reels-share-menu"), 220., look);
+    let menu = parts::menu_arrows(
+        menu,
+        cx.listener(|shell, _: &crate::ui::MenuUp, window, cx| {
             shell.move_in_the_menu(false, window, cx);
-        }))
-        .on_action(cx.listener(|shell, _: &crate::ui::MenuDown, window, cx| {
+        }),
+        cx.listener(|shell, _: &crate::ui::MenuDown, window, cx| {
             shell.move_in_the_menu(true, window, cx);
-        }))
-        .occlude()
-        .w(sp(220.))
-        .max_w(px(avail))
-        .p(sp(6.));
-    let menu = parts::glass::surface(menu, look)
-        .relative()
-        .top(px(moved.travels * (1.0 - came)))
-        .opacity(came)
-        .child(items.focus_trap("reels-share-items", trap));
-
-    deferred(
-        Positioner::side(anchor.get())
-            .placement(Placement::Right)
-            .align(Align::End)
-            .offset(px(8.))
-            .margin(px(8.))
-            .child(menu),
+        }),
     )
-    .with_priority(SHARE_MENU_PRIORITY)
-    .into_any_element()
+    .max_w(px(avail))
+    .relative()
+    .top(px(moved.travels * (1.0 - came)))
+    .opacity(came)
+    .child(items.focus_trap("reels-share-items", trap));
+
+    parts::menu_beside(
+        anchor.get(),
+        Placement::Right,
+        Align::End,
+        8.,
+        SHARE_MENU_PRIORITY,
+        menu,
+    )
 }
 
 fn round_control(

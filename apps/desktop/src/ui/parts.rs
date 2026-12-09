@@ -13,8 +13,8 @@ use std::sync::OnceLock;
 use std::time::Instant;
 
 use gpui_kit::base::{
-    Align, Button, ElementExt as _, ObservedElement, POPUP_PRIORITY, Placement, Positioner,
-    Scrollbar, ScrollbarHandle, ScrollbarMode, TestSupportExt as _,
+    Align, Button, ElementExt as _, FocusTrapElement as _, ObservedElement, POPUP_PRIORITY,
+    Placement, Positioner, Scrollbar, ScrollbarHandle, ScrollbarMode, TestSupportExt as _,
 };
 use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::component::tooltip::Tooltip;
@@ -34,6 +34,7 @@ use super::keys::Keys;
 use super::lively::Lively;
 use super::look::{Look, color, color_at, sp};
 use super::turns::Shift;
+use super::{MenuDown, MenuUp};
 use crate::backend::Account;
 use crate::theme::fonts::SANS;
 use crate::theme::motion::RING_TURN;
@@ -811,6 +812,72 @@ pub fn menu_item(
         .child(glass::lively(look))
         .child(icon(drawing, 16.).text_color(color(palette.text)))
         .child(label)
+}
+
+/// A menu's box on the glass, named `label` and `width` wide at the default
+/// text size: it keeps the pointer from what is under it. Where it is and
+/// what it holds are the caller's.
+pub fn menu(
+    id: &'static str,
+    label: impl Into<SharedString>,
+    width: f32,
+    look: &Look,
+) -> ObservedElement<Stateful<Div>> {
+    let menu = div()
+        .id(id)
+        .test_support()
+        .role(Role::Menu)
+        .aria_label(label)
+        .occlude()
+        .w(sp(width))
+        .p(sp(6.));
+    glass::surface(menu, look)
+}
+
+/// `menu` with its items walked by the arrows: `up` and `down` do the walking.
+pub fn menu_arrows<E: InteractiveElement>(
+    menu: E,
+    up: impl Fn(&MenuUp, &mut Window, &mut App) + 'static,
+    down: impl Fn(&MenuDown, &mut Window, &mut App) + 'static,
+) -> E {
+    menu.key_context("SnobMenu").on_action(up).on_action(down)
+}
+
+/// A menu's items in a column that keeps focus inside it (`trap`).
+pub fn menu_items(
+    id: &'static str,
+    items: Vec<AnyElement>,
+    trap: &FocusHandle,
+) -> impl IntoElement + use<> {
+    div().flex().flex_col().children(items).focus_trap(id, trap)
+}
+
+/// What lies under a menu and over the screen, for a press on it to close
+/// the menu.
+pub fn menu_backdrop(id: &'static str) -> Stateful<Div> {
+    div().id(id).absolute().inset_0().occlude()
+}
+
+/// `menu` beside `under`, where what opened it was drawn, over everything
+/// under it.
+pub fn menu_beside(
+    under: Bounds<Pixels>,
+    placement: Placement,
+    align: Align,
+    offset: f32,
+    priority: usize,
+    menu: impl IntoElement,
+) -> AnyElement {
+    deferred(
+        Positioner::side(under)
+            .placement(placement)
+            .align(align)
+            .offset(px(offset))
+            .margin(px(8.))
+            .child(menu),
+    )
+    .with_priority(priority)
+    .into_any_element()
 }
 
 /// The line between two groups of a menu's items.

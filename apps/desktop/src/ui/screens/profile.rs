@@ -16,13 +16,13 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use gpui_kit::base::{
-    Align, Button, ElementExt as _, FocusTrapElement as _, POPUP_PRIORITY, Placement, Positioner,
-    Scrollbar, ScrollbarMode, TestSupportExt as _,
+    Align, Button, ElementExt as _, POPUP_PRIORITY, Placement, Scrollbar, ScrollbarMode,
+    TestSupportExt as _,
 };
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, App, Bounds, Context, Div, Entity, FontWeight, ObjectFit, Pixels, Role,
-    ScrollDelta, ScrollHandle, Window, deferred, div, img, px, relative,
+    ScrollDelta, ScrollHandle, Window, div, img, px, relative,
 };
 
 use super::handle;
@@ -980,48 +980,32 @@ fn popup_menu(
         PopupKind::Picture => "profile-picture-menu",
         PopupKind::Options => "profile-options-menu",
     });
-    let menu = div()
-        .id("profile-menu")
-        .test_support()
-        .role(Role::Menu)
-        .aria_label(name)
-        .key_context("SnobMenu")
-        .on_action(cx.listener(|shell, _: &crate::ui::MenuUp, window, cx| {
+    let menu = parts::menu("profile-menu", name, 250., look);
+    let menu = parts::menu_arrows(
+        menu,
+        cx.listener(|shell, _: &crate::ui::MenuUp, window, cx| {
             shell.move_in_the_menu(false, window, cx);
-        }))
-        .on_action(cx.listener(|shell, _: &crate::ui::MenuDown, window, cx| {
+        }),
+        cx.listener(|shell, _: &crate::ui::MenuDown, window, cx| {
             shell.move_in_the_menu(true, window, cx);
-        }))
-        .occlude()
-        .w(sp(250.))
-        .p(sp(6.));
-    let menu = parts::glass::surface(menu, look)
-        .relative()
-        .top(px(-moved.travels * (1.0 - came)))
-        .opacity(came)
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .children(items)
-                .focus_trap("profile-menu-items", &popup.focus),
-        );
+        }),
+    )
+    .relative()
+    .top(px(-moved.travels * (1.0 - came)))
+    .opacity(came)
+    .child(parts::menu_items("profile-menu-items", items, &popup.focus));
     let align = match kind {
         PopupKind::Picture => Align::Start,
         PopupKind::Options => Align::End,
     };
-    Some(
-        deferred(
-            Positioner::side(under)
-                .placement(Placement::Bottom)
-                .align(align)
-                .offset(px(6.))
-                .margin(px(8.))
-                .child(menu),
-        )
-        .with_priority(POPUP_PRIORITY)
-        .into_any_element(),
-    )
+    Some(parts::menu_beside(
+        under,
+        Placement::Bottom,
+        align,
+        6.,
+        POPUP_PRIORITY,
+        menu,
+    ))
 }
 
 /// The names: the real name large and the username beside it, underlined in

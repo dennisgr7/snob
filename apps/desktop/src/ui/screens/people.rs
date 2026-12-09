@@ -24,8 +24,8 @@
 use std::rc::Rc;
 
 use gpui_kit::base::{
-    Align, Button, FocusTrapElement as _, POPUP_PRIORITY, Placement, Positioner, Scrollbar,
-    ScrollbarMode, TestSupportExt as _,
+    Align, Button, FocusTrapElement as _, POPUP_PRIORITY, Placement, Scrollbar, ScrollbarMode,
+    TestSupportExt as _,
 };
 use gpui_kit::prelude::*;
 use gpui_kit::{
@@ -1104,28 +1104,16 @@ fn menu(
     let close = on(PeopleList::close_the_menu);
     let up = on(|list, window, cx| list.move_in_the_menu(false, window, cx));
     let down = on(|list, window, cx| list.move_in_the_menu(true, window, cx));
-    let shown = div()
-        .id("people-menu")
-        .test_support()
-        .role(Role::Menu)
-        .aria_label(look.tr("people-options-menu"))
-        .key_context("SnobMenu")
-        .on_action(move |_: &MenuUp, window, cx| up(window, cx))
-        .on_action(move |_: &MenuDown, window, cx| down(window, cx))
-        .occlude()
-        .w(sp(250.))
-        .p(sp(6.));
-    let shown = parts::glass::surface(shown, look)
-        .relative()
-        .top(px(-moved.travels * (1.0 - came)))
-        .opacity(came)
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .children(items)
-                .focus_trap("people-menu-items", &open.focus),
-        );
+    let shown = parts::menu("people-menu", look.tr("people-options-menu"), 250., look);
+    let shown = parts::menu_arrows(
+        shown,
+        move |_: &MenuUp, window, cx| up(window, cx),
+        move |_: &MenuDown, window, cx| down(window, cx),
+    )
+    .relative()
+    .top(px(-moved.travels * (1.0 - came)))
+    .opacity(came)
+    .child(parts::menu_items("people-menu-items", items, &open.focus));
     let seen = window.viewport_size();
     let backdrop = div()
         .id("people-menu-backdrop")
@@ -1137,16 +1125,14 @@ fn menu(
         deferred(anchored().position(point(px(0.), px(0.))).child(backdrop))
             .with_priority(POPUP_PRIORITY - 1)
             .into_any_element(),
-        deferred(
-            Positioner::side(read.options_drawn.get())
-                .placement(Placement::Bottom)
-                .align(Align::End)
-                .offset(px(6.))
-                .margin(px(8.))
-                .child(shown),
-        )
-        .with_priority(POPUP_PRIORITY)
-        .into_any_element(),
+        parts::menu_beside(
+            read.options_drawn.get(),
+            Placement::Bottom,
+            Align::End,
+            6.,
+            POPUP_PRIORITY,
+            shown,
+        ),
     ]
 }
 
