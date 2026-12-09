@@ -36,6 +36,7 @@ pub struct Health {
 }
 
 /// Complete status snapshot across all account databases and `watch.toml`.
+#[derive(Debug)]
 pub struct StatusSnapshot {
     pub config: Option<WatchConfig>,
     pub config_path: PathBuf,
@@ -100,6 +101,7 @@ pub(crate) fn watched_pks(
 
 /// One account's newest run, with the two things [`health`] cannot work out for
 /// itself: what to call the account, and whether the file still names it.
+#[derive(Debug)]
 pub struct RunOf {
     pub run: watch_store::Run,
     /// `@name`, or the id when the name was never learned.
@@ -111,6 +113,7 @@ pub struct RunOf {
 }
 
 /// One receipt, with what to call its account and whose database holds it.
+#[derive(Debug)]
 pub struct MarkOf {
     pub mark: watch_store::AccountMark,
     pub who: String,
@@ -119,6 +122,7 @@ pub struct MarkOf {
 
 /// The receipt for one account's posts, with what to call it, whose database
 /// holds it, and how many of its new posts still owe a file.
+#[derive(Debug)]
 pub struct PostsOf {
     pub mark: crate::store::db::watch_posts::Mark,
     pub who: String,
@@ -129,7 +133,7 @@ pub struct PostsOf {
 /// What every account's database says the monitor did.
 ///
 /// **Every database, not the account in use's.**
-#[derive(Default)]
+#[derive(Debug, Default)]
 pub struct Recorded {
     /// The accounts read, in the order their databases were.
     pub viewers: Vec<Viewer>,
@@ -143,6 +147,7 @@ pub struct Recorded {
 }
 
 /// A watched list whose newest capture Instagram showed only part of.
+#[derive(Debug)]
 pub struct LimitedOf {
     pub who: String,
     pub kind: ListKind,
@@ -341,6 +346,7 @@ pub fn expected_gap(config: &WatchConfig, now: Epoch) -> Option<i64> {
 }
 
 /// An account with exactly one of its two lists ever reported on.
+#[derive(Debug)]
 pub struct HalfRead {
     pub who: String,
     pub reported: ListKind,
@@ -615,8 +621,109 @@ pub fn next_run(paths: &AppPaths, config: &WatchConfig, now: Epoch) -> Option<Ne
     }
 }
 
+impl snob_core::doc::Document for StatusSnapshot {
+    const NAME: &'static str = "watch_status";
+
+    fn to_json(&self) -> serde_json::Value {
+        super::payload::status_json(
+            self.config.is_some(),
+            &self.config_path,
+            &self.recorded.owed,
+            &self.health,
+            &self.recorded.runs,
+            &self.recorded.marks,
+            &self.recorded.posts,
+            self.next,
+        )
+    }
+}
+
+/// Read by no code: it exists for the documents guard (`snob-core`'s
+/// `tests/documents.rs`), which wants a sample beside every `impl Document`.
+#[cfg(any(test, feature = "samples"))]
+pub fn samples() -> Vec<snob_core::doc::Sample> {
+    use snob_core::doc::Document as _;
+    vec![(StatusSnapshot::NAME, populated().to_json())]
+}
+
+/// A status with a run, a receipt of each kind, reports owed and a note.
+#[cfg(any(test, feature = "samples"))]
+fn populated() -> StatusSnapshot {
+    let viewer = Viewer {
+        pk: Pk::new(42),
+        username: Some("me".into()),
+    };
+    StatusSnapshot {
+        config: None,
+        config_path: PathBuf::from("snob/watch.toml"),
+        recorded: Recorded {
+            viewers: vec![viewer.clone()],
+            owed: deliveries::Owed {
+                waiting: 1,
+                elsewhere: 2,
+                given_up: 3,
+            },
+            runs: vec![RunOf {
+                run: watch_store::Run {
+                    account_pk: Pk::new(7),
+                    started_at: Epoch::new(1_700_000_000),
+                    finished_at: Some(Epoch::new(1_700_000_060)),
+                    requests: 4,
+                    outcome: Some(snob_core::outcome::RecordedOutcome::Known(Outcome::Ok)),
+                    changes: 2,
+                    posts_skipped: Some("cooldown".into()),
+                    due_at: Some(Epoch::new(1_699_996_000)),
+                    began_at: Some(Epoch::new(1_700_000_000)),
+                },
+                who: "@someone".into(),
+                watched: true,
+                viewer: viewer.clone(),
+            }],
+            marks: vec![MarkOf {
+                mark: watch_store::AccountMark {
+                    account_pk: Pk::new(7),
+                    kind: ListKind::Followers,
+                    snapshot_id: Some(3),
+                    compared_at: Epoch::new(1_700_000_060),
+                },
+                who: "@someone".into(),
+                viewer: viewer.clone(),
+            }],
+            posts: vec![PostsOf {
+                mark: crate::store::db::watch_posts::Mark {
+                    account_pk: Pk::new(7),
+                    baseline_at: Epoch::new(1_690_000_000),
+                    read_at: Epoch::new(1_700_000_060),
+                    reported_at: Some(Epoch::new(1_695_000_000)),
+                    newest_taken_at: Epoch::new(1_694_000_000),
+                },
+                who: "@someone".into(),
+                viewer,
+                owed: 1,
+            }],
+            reported: Vec::new(),
+            limited: Vec::new(),
+        },
+        health: Health {
+            verdict: Verdict::Warned,
+            notes: vec!["@someone ran an hour late.".into()],
+        },
+        next: Some(NextRun::At(Epoch::new(1_700_003_600))),
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_populated_status_serializes_to_the_contract_shape() {
+        use snob_core::doc::Document as _;
+        assert_eq!(samples().len(), 1);
+        insta::assert_snapshot!(
+            StatusSnapshot::NAME,
+            serde_json::to_string_pretty(&populated().to_json()).unwrap()
+        );
+    }
+
     use super::*;
     use crate::automation::monitor::test_fixtures::{known_account, watch_toml};
     use snob_core::Pk;

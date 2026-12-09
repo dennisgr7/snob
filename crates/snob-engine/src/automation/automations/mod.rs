@@ -41,6 +41,7 @@ use snob_core::watch::schedule::{self, Due};
 use snob_core::{Epoch, Pk};
 
 use crate::automation::monitor::Watched;
+pub use crate::automation::monitor::status::StatusSnapshot;
 
 pub use snob_core::automation;
 
@@ -313,6 +314,13 @@ pub fn next_run(
         }
     }
     Ok((soonest.map_or(Next::Never, Next::At), None))
+}
+
+/// What the monitor is set to do and what it did, from `watch.toml` and
+/// every account's database, `in_use` standing for a viewer not named: what
+/// `watch status` tells. Reads, never writes.
+pub fn monitor_status(paths: &AppPaths, in_use: Option<Pk>, now: Epoch) -> Result<StatusSnapshot> {
+    crate::automation::monitor::status::snapshot(paths, in_use, now)
 }
 
 /// The monitor's entries for the lists and posts `reads` asks for, one per

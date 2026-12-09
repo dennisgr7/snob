@@ -2,43 +2,41 @@
 //! is working.
 
 use anyhow::Result;
+use snob_core::doc::Document;
 use snob_core::model::printable;
 use snob_core::outcome::Outcome;
+use snob_engine::api::{self, Call, Failure, Who};
 use snob_engine::automation::monitor::Watched;
 use snob_engine::automation::monitor::status::{
-    MarkOf, NextRun, PostsOf, Recorded, RunOf, snapshot, timing_of,
+    MarkOf, NextRun, PostsOf, Recorded, RunOf, timing_of,
 };
 use snob_engine::automation::monitor::watched::watched_from;
 use snob_engine::automation::monitor::webhook;
 use snob_engine::foundations::sentences;
-use snob_engine::local::paths::{AccountPaths, AppPaths};
+use snob_engine::local::paths::AccountPaths;
 use snob_engine::local::watch_config::WatchConfig;
 
 use crate::cli::WatchStatusArgs;
 use crate::report;
 
-/// Reports what is configured and what has happened.
-pub fn status(
-    args: WatchStatusArgs,
-    paths: &AppPaths,
-    account: Option<&AccountPaths>,
-) -> Result<Outcome> {
-    let now = snob_core::clock::now();
-    let snap = snapshot(paths, account.map(|a| a.pk()), now)?;
+/// Reports what is configured and what has happened: the use case
+/// `api::automations::WatchStatus`, as the account this command resolved,
+/// when any, or as none.
+pub async fn status(args: WatchStatusArgs, account: Option<&AccountPaths>) -> Result<Outcome> {
+    let call = Call {
+        who: account.map_or(Who::Nobody, |account| Who::Pk(account.pk())),
+        front: crate::front::front(false),
+        yes: None,
+        by: crate::front::by(),
+    };
+    let snap = crate::front::engine()
+        .run::<api::automations::WatchStatus>(call, api::automations::watch_status::Request {})
+        .await
+        .map_err(Failure::into_error)?;
     let owed = snap.recorded.owed;
 
     if args.output.json {
-        let document = super::wire::status_json(
-            snap.config.is_some(),
-            &snap.config_path,
-            &owed,
-            &snap.health,
-            &snap.recorded.runs,
-            &snap.recorded.marks,
-            &snap.recorded.posts,
-            snap.next,
-        );
-        crate::ui::say!("{}", serde_json::to_string_pretty(&document)?);
+        crate::ui::say!("{}", serde_json::to_string_pretty(&snap.to_json())?);
         return Ok(snap.health.verdict.exit_code());
     }
 
@@ -298,6 +296,7 @@ mod tests {
     use snob_engine::automation::monitor::status::{health, recorded};
     use snob_engine::automation::monitor::{TickReport, WatchReport};
     use snob_engine::fixtures::{self, WatchRun};
+    use snob_engine::local::paths::AppPaths;
     use snob_engine::session::app::Viewer;
     use std::time::Duration;
 

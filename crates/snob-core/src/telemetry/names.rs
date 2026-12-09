@@ -65,6 +65,7 @@ closed! {
         AutomationEdit = "automation_edit",
         AutomationInspect = "automation_inspect",
         AutomationsDue = "automations_due",
+        WatchStatus = "watch_status",
     }
 }
 

@@ -54,6 +54,7 @@ Case
   automation_edit
   automation_inspect
   automations_due
+  watch_status
 Op
   profile_page
   hover_card
