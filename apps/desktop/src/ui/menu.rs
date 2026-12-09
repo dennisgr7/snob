@@ -42,21 +42,7 @@ fn from_the_right() -> f32 {
 
 /// One thing the menu does: a row with a drawing or pictures at its left.
 fn item(id: &'static str, label: String, look: &Look) -> Button {
-    let palette = look.palette;
-    Button::new(id)
-        .role(Role::MenuItem)
-        .accessibility_label(label)
-        .w_full()
-        .h(sp(ROW))
-        .px(sp(10.))
-        .gap(sp(10.))
-        .justify_start()
-        .rounded(px(shape::CONTROL_RADIUS))
-        .text_size(sp(14.))
-        .text_color(color(palette.text))
-        .focus_visible(parts::focus_ring(&palette))
-        .cursor_pointer()
-        .child(parts::glass::lively(look))
+    parts::menu_row(id, label, ROW, 14., look)
 }
 
 /// Who the menu is about: the picture a little larger, centered beside the

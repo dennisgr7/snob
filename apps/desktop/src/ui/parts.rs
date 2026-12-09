@@ -787,6 +787,33 @@ pub fn drawn_at(drawn: &Rc<Cell<Bounds<Pixels>>>, open: bool, opener: impl IntoE
         .child(opener)
 }
 
+/// A row of a menu: a button across it named `label`, `height` tall with
+/// words of `text`, both at the default text size. What it shows is the
+/// caller's.
+pub fn menu_row(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    height: f32,
+    text: f32,
+    look: &Look,
+) -> Button {
+    let palette = look.palette;
+    Button::new(id)
+        .role(Role::MenuItem)
+        .accessibility_label(label)
+        .w_full()
+        .h(sp(height))
+        .px(sp(10.))
+        .gap(sp(10.))
+        .justify_start()
+        .rounded(px(shape::CONTROL_RADIUS))
+        .text_size(sp(text))
+        .text_color(color(palette.text))
+        .focus_visible(focus_ring(&palette))
+        .cursor_pointer()
+        .child(glass::lively(look))
+}
+
 /// An item of a small menu: a button across it, a drawing before its words.
 pub fn menu_item(
     id: impl Into<ElementId>,
@@ -794,23 +821,9 @@ pub fn menu_item(
     drawing: &'static str,
     look: &Look,
 ) -> Button {
-    let palette = look.palette;
     let label = label.into();
-    Button::new(id)
-        .role(Role::MenuItem)
-        .accessibility_label(label.clone())
-        .w_full()
-        .h(sp(40.))
-        .px(sp(10.))
-        .gap(sp(10.))
-        .justify_start()
-        .rounded(px(shape::CONTROL_RADIUS))
-        .text_size(sp(14.))
-        .text_color(color(palette.text))
-        .focus_visible(focus_ring(&palette))
-        .cursor_pointer()
-        .child(glass::lively(look))
-        .child(icon(drawing, 16.).text_color(color(palette.text)))
+    menu_row(id, label.clone(), 40., 14., look)
+        .child(icon(drawing, 16.).text_color(color(look.palette.text)))
         .child(label)
 }
 
