@@ -14,9 +14,7 @@ use snob_core::doc::saved::Saved;
 
 use crate::actions::media::{Bounds, Selection, VideosAsked};
 use crate::actions::posts::{self, likers};
-use crate::api::{
-    Ahead, Before, Cx, Entry, Failure, Fronts, Offer, Run, Sends, Spec, UseCase, WhenHeld,
-};
+use crate::api::{Ahead, Before, Cx, Failure, Fronts, Offer, Run, Sends, Spec, UseCase, WhenHeld};
 
 pub struct DownloadPost;
 
@@ -71,8 +69,4 @@ impl UseCase for DownloadPost {
             super::told_to(by, &request.into, saved)
         })
     }
-}
-
-pub(crate) fn entry() -> Option<Entry> {
-    Some(Entry::of::<DownloadPost>())
 }

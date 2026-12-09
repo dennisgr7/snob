@@ -11,7 +11,7 @@ use snob_ig::shortcode::MediaPk;
 use crate::actions::media;
 use crate::actions::posts::{self, Fetched, Listed};
 use crate::actions::whose::Whose;
-use crate::api::{Cx, Entry, Failure, Fronts, Offer, Run, Sends, Spec, UseCase, WhenHeld};
+use crate::api::{Cx, Failure, Fronts, Offer, Run, Sends, Spec, UseCase, WhenHeld};
 
 pub struct Posts;
 
@@ -112,10 +112,6 @@ impl UseCase for Posts {
             })
         })
     }
-}
-
-pub(crate) fn entry() -> Option<Entry> {
-    Some(Entry::of::<Posts>())
 }
 
 #[cfg(test)]

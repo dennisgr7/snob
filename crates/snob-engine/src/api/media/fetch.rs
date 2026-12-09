@@ -11,7 +11,7 @@
 use serde::Serialize;
 
 use crate::actions::fetch::{self, To};
-use crate::api::{By, Cx, Entry, Failure, Fronts, Offer, Run, Sends, Spec, UseCase, WhenHeld, Who};
+use crate::api::{By, Cx, Failure, Fronts, Offer, Run, Sends, Spec, UseCase, WhenHeld, Who};
 
 pub struct Fetch;
 
@@ -88,10 +88,6 @@ fn given_one(request: &Request) -> bool {
         .user_agent
         .as_deref()
         .is_some_and(|given| !given.trim().is_empty())
-}
-
-pub(crate) fn entry() -> Option<Entry> {
-    Some(Entry::of::<Fetch>())
 }
 
 #[cfg(test)]

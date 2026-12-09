@@ -13,9 +13,7 @@ use snob_core::filters::Filter;
 
 use super::Walk;
 use crate::actions::lists::{self, Read};
-use crate::api::{
-    Act, Ahead, Before, Cx, Entry, Failure, Fronts, Run, Sends, Spec, UseCase, WhenHeld,
-};
+use crate::api::{Act, Ahead, Before, Cx, Failure, Fronts, Run, Sends, Spec, UseCase, WhenHeld};
 use crate::foundations::exit::ExitError;
 use snob_core::outcome::Outcome;
 
@@ -90,8 +88,4 @@ pub(super) fn is_the_account(found: Pk, is: Option<Pk>) -> Result<(), Failure> {
         .into()),
         _ => Ok(()),
     }
-}
-
-pub(crate) fn entry() -> Option<Entry> {
-    Some(Entry::of::<List>())
 }

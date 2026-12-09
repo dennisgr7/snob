@@ -10,7 +10,7 @@ use snob_core::model::ListKind;
 use super::Walk;
 use crate::actions::lists::scan;
 use crate::api::{
-    Act, Ahead, Before, Cx, Entry, Failure, Fronts, Offer, Run, Sends, Spec, UseCase, WhenHeld,
+    Act, Ahead, Before, Cx, Failure, Fronts, Offer, Run, Sends, Spec, UseCase, WhenHeld,
 };
 
 pub struct Scan;
@@ -61,8 +61,4 @@ impl UseCase for Scan {
             Ok(scan::read(&mut app, &query, &request.filter).await?)
         })
     }
-}
-
-pub(crate) fn entry() -> Option<Entry> {
-    Some(Entry::of::<Scan>())
 }

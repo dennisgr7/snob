@@ -6,8 +6,8 @@
 use serde::Serialize;
 
 use crate::api::{
-    About, Ahead, AskAt, Before, Cx, Entry, Failure, Fronts, Offer, Question, Run, Sends, Spec,
-    UseCase, WhenHeld, Who,
+    About, Ahead, AskAt, Before, Cx, Failure, Fronts, Offer, Question, Run, Sends, Spec, UseCase,
+    WhenHeld, Who,
 };
 use crate::session::account;
 use snob_core::doc::accounts::Used;
@@ -76,10 +76,6 @@ impl UseCase for UseAccount {
             Ok(used.document())
         })
     }
-}
-
-pub(crate) fn entry() -> Option<Entry> {
-    Some(Entry::of::<UseAccount>())
 }
 
 #[cfg(test)]

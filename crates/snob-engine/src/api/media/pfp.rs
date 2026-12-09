@@ -12,7 +12,7 @@ use serde::Serialize;
 use crate::actions::media;
 use crate::actions::profile::{self, Pictured};
 use crate::actions::whose::Whose;
-use crate::api::{By, Cx, Entry, Failure, Fronts, Offer, Run, Sends, Spec, UseCase, WhenHeld};
+use crate::api::{By, Cx, Failure, Fronts, Offer, Run, Sends, Spec, UseCase, WhenHeld};
 
 pub struct Pfp;
 
@@ -75,10 +75,6 @@ impl UseCase for Pfp {
             Ok(Pictured { picture, saved })
         })
     }
-}
-
-pub(crate) fn entry() -> Option<Entry> {
-    Some(Entry::of::<Pfp>())
 }
 
 #[cfg(test)]

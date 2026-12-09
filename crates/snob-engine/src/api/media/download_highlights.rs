@@ -17,7 +17,7 @@ use snob_core::doc::saved::{About, SavedHighlight};
 use crate::actions::highlights::{self, Fetched};
 use crate::actions::media::{self, Bounds, Selection, Videos};
 use crate::actions::whose::Whose;
-use crate::api::{Cx, Entry, Failure, Fronts, Offer, Run, Sends, Spec, UseCase, WhenHeld};
+use crate::api::{Cx, Failure, Fronts, Offer, Run, Sends, Spec, UseCase, WhenHeld};
 
 pub struct DownloadHighlights;
 
@@ -84,8 +84,4 @@ impl UseCase for DownloadHighlights {
             super::told_to(by, &request.into, saved).map(SavedHighlight::Saved)
         })
     }
-}
-
-pub(crate) fn entry() -> Option<Entry> {
-    Some(Entry::of::<DownloadHighlights>())
 }

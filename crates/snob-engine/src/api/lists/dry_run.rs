@@ -9,7 +9,7 @@ use snob_core::model::ListKind;
 
 use super::Walk;
 use crate::actions::lists::estimate::{self, Priced};
-use crate::api::{Cx, Entry, Fronts, Run, Sends, Spec, UseCase, WhenHeld};
+use crate::api::{Cx, Fronts, Run, Sends, Spec, UseCase, WhenHeld};
 
 pub struct DryRun;
 
@@ -67,8 +67,4 @@ impl UseCase for DryRun {
             Ok(Priced { viewer, estimate })
         })
     }
-}
-
-pub(crate) fn entry() -> Option<Entry> {
-    Some(Entry::of::<DryRun>())
 }

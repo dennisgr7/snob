@@ -9,7 +9,7 @@ use serde::Serialize;
 use crate::actions::media;
 use crate::actions::stories::{self, Listed};
 use crate::actions::whose::Whose;
-use crate::api::{Cx, Entry, Failure, Fronts, Offer, Run, Sends, Spec, UseCase, WhenHeld};
+use crate::api::{Cx, Failure, Fronts, Offer, Run, Sends, Spec, UseCase, WhenHeld};
 
 pub struct Stories;
 
@@ -58,10 +58,6 @@ impl UseCase for Stories {
             Ok(Listed { stories, pictures })
         })
     }
-}
-
-pub(crate) fn entry() -> Option<Entry> {
-    Some(Entry::of::<Stories>())
 }
 
 #[cfg(test)]

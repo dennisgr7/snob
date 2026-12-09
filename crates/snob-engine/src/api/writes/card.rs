@@ -10,7 +10,7 @@ use snob_core::doc::confirm::{CardAction, ConfirmCard};
 
 use crate::actions::writes::{facts, like};
 use crate::api::{
-    Ahead, Before, By, Cx, Entry, Failure, Fronts, Offer, Run, Sends, Spec, UseCase, WhenHeld,
+    Ahead, Before, By, Cx, Failure, Fronts, Offer, Run, Sends, Spec, UseCase, WhenHeld,
 };
 
 pub struct Card;
@@ -78,8 +78,4 @@ impl UseCase for Card {
         // Settled ahead, always.
         Box::pin(async { Err(anyhow::anyhow!("a card is made ahead, from files").into()) })
     }
-}
-
-pub(crate) fn entry() -> Option<Entry> {
-    Some(Entry::of::<Card>())
 }

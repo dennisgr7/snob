@@ -9,7 +9,7 @@ use serde::Serialize;
 
 use crate::actions::highlights::{self, Listed};
 use crate::actions::whose::Whose;
-use crate::api::{Cx, Entry, Failure, Fronts, Offer, Run, Sends, Spec, UseCase, WhenHeld};
+use crate::api::{Cx, Failure, Fronts, Offer, Run, Sends, Spec, UseCase, WhenHeld};
 
 pub struct Highlights;
 
@@ -59,10 +59,6 @@ impl UseCase for Highlights {
             Ok(highlights::pictured(&app, listed).await?)
         })
     }
-}
-
-pub(crate) fn entry() -> Option<Entry> {
-    Some(Entry::of::<Highlights>())
 }
 
 #[cfg(test)]

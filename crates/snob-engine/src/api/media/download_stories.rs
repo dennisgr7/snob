@@ -14,7 +14,7 @@ use snob_core::doc::saved::{About, Saved};
 use crate::actions::media::{self, Bounds, Selection, VideosAsked};
 use crate::actions::stories;
 use crate::actions::whose::Whose;
-use crate::api::{Cx, Entry, Failure, Fronts, Offer, Run, Sends, Spec, UseCase, WhenHeld};
+use crate::api::{Cx, Failure, Fronts, Offer, Run, Sends, Spec, UseCase, WhenHeld};
 
 pub struct DownloadStories;
 
@@ -70,8 +70,4 @@ impl UseCase for DownloadStories {
             super::told_to(by, &request.into, saved)
         })
     }
-}
-
-pub(crate) fn entry() -> Option<Entry> {
-    Some(Entry::of::<DownloadStories>())
 }

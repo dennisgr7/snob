@@ -7,7 +7,7 @@
 use serde::Serialize;
 
 use crate::accounts::status::{self, Sections};
-use crate::api::{By, Cx, Entry, Fronts, Offer, Run, Sends, Spec, UseCase, WhenHeld};
+use crate::api::{By, Cx, Fronts, Offer, Run, Sends, Spec, UseCase, WhenHeld};
 use snob_core::doc::status::Report;
 
 pub struct Status;
@@ -67,10 +67,6 @@ impl UseCase for Status {
             Ok(report)
         })
     }
-}
-
-pub(crate) fn entry() -> Option<Entry> {
-    Some(Entry::of::<Status>())
 }
 
 #[cfg(test)]

@@ -5,7 +5,7 @@
 use serde::Serialize;
 use snob_core::doc::automations::Automations;
 
-use crate::api::{By, Cx, Entry, Fronts, Offer, Run, Sends, Spec, UseCase, WhenHeld, Who};
+use crate::api::{By, Cx, Fronts, Offer, Run, Sends, Spec, UseCase, WhenHeld, Who};
 use crate::automation::automations::library;
 
 pub struct AutomationsList;
@@ -51,10 +51,6 @@ impl UseCase for AutomationsList {
             })
         })
     }
-}
-
-pub(crate) fn entry() -> Option<Entry> {
-    Some(Entry::of::<AutomationsList>())
 }
 
 #[cfg(test)]

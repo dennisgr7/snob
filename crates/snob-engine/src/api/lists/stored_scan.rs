@@ -12,7 +12,7 @@ use snob_core::Pk;
 use snob_core::filters::Filter;
 
 use crate::actions::lists::{ListQuery, cross, scan};
-use crate::api::{Cx, Entry, Fronts, Run, Sends, Spec, UseCase, WhenHeld};
+use crate::api::{Cx, Fronts, Run, Sends, Spec, UseCase, WhenHeld};
 
 pub struct StoredScan;
 
@@ -60,8 +60,4 @@ impl UseCase for StoredScan {
             Ok(scan)
         })
     }
-}
-
-pub(crate) fn entry() -> Option<Entry> {
-    Some(Entry::of::<StoredScan>())
 }

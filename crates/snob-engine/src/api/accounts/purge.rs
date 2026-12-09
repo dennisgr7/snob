@@ -11,7 +11,7 @@ use snob_core::doc::purge::Purged;
 
 use crate::accounts::purge;
 use crate::api::{
-    About, Ahead, AskAt, Before, By, Cx, Entry, Failure, Fronts, Offer, Question, Run, Sends, Spec,
+    About, Ahead, AskAt, Before, By, Cx, Failure, Fronts, Offer, Question, Run, Sends, Spec,
     UseCase, Viewer, WhenHeld,
 };
 use crate::engine::Engine;
@@ -204,10 +204,6 @@ impl UseCase for Purge {
             .await?)
         })
     }
-}
-
-pub(crate) fn entry() -> Option<Entry> {
-    Some(Entry::of::<Purge>())
 }
 
 #[cfg(test)]

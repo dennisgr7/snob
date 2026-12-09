@@ -7,7 +7,7 @@ use snob_core::Pk;
 
 use crate::actions::history;
 use crate::actions::lists::cross;
-use crate::api::{Cx, Entry, Fronts, Run, Sends, Spec, UseCase, WhenHeld};
+use crate::api::{Cx, Fronts, Run, Sends, Spec, UseCase, WhenHeld};
 
 pub struct Scans;
 
@@ -49,8 +49,4 @@ impl UseCase for Scans {
             Ok(history::Scans::named_by(scans, viewer.as_ref()))
         })
     }
-}
-
-pub(crate) fn entry() -> Option<Entry> {
-    Some(Entry::of::<Scans>())
 }

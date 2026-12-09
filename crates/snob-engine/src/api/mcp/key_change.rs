@@ -12,7 +12,7 @@ use snob_core::outcome::Outcome;
 use snob_core::secret::Secret;
 
 use crate::agents::mcp_server::key::{self, Key};
-use crate::api::{Cx, Entry, Fronts, Offer, Run, Sends, Spec, UseCase, WhenHeld};
+use crate::api::{Cx, Fronts, Offer, Run, Sends, Spec, UseCase, WhenHeld};
 use crate::foundations::exit::ExitError;
 use crate::local::secrets::{Kind, SecretStore, Stored};
 
@@ -187,10 +187,6 @@ fn now(secrets: &SecretStore) -> KeyState {
             fingerprint: None,
         },
     }
-}
-
-pub(crate) fn entry() -> Option<Entry> {
-    Some(Entry::of::<KeyChange>())
 }
 
 #[cfg(test)]

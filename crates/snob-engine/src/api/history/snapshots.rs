@@ -5,7 +5,7 @@ use serde::Serialize;
 use snob_core::model::ListKind;
 
 use crate::actions::history::{self, Captures};
-use crate::api::{Cx, Entry, Fronts, Offer, Run, Sends, Spec, UseCase, WhenHeld};
+use crate::api::{Cx, Fronts, Offer, Run, Sends, Spec, UseCase, WhenHeld};
 
 pub struct Snapshots;
 
@@ -43,8 +43,4 @@ impl UseCase for Snapshots {
             })
         })
     }
-}
-
-pub(crate) fn entry() -> Option<Entry> {
-    Some(Entry::of::<Snapshots>())
 }

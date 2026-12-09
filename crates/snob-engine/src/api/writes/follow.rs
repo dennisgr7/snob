@@ -11,8 +11,8 @@ use snob_core::doc::writes::Followed;
 use crate::actions::writes::facts;
 use crate::actions::writes::follow::{self, Asker, Cleared, Gate, Verb};
 use crate::api::{
-    About, Act, Ahead, AskAt, Before, By, Cx, Entry, Failure, Fronts, Offer, Question, Run, Sends,
-    Spec, UseCase, Viewer, WhenHeld,
+    About, Act, Ahead, AskAt, Before, By, Cx, Failure, Fronts, Offer, Question, Run, Sends, Spec,
+    UseCase, Viewer, WhenHeld,
 };
 use crate::foundations::exit::ExitError;
 use snob_core::outcome::Outcome;
@@ -152,10 +152,6 @@ pub(super) fn facts_budget(
             facts::budget(&cleared.store, writes_a_day, snob_core::clock::now_ms()).map(Some)
         }
     }
-}
-
-pub(crate) fn entry() -> Option<Entry> {
-    Some(Entry::of::<Follow>())
 }
 
 #[cfg(test)]

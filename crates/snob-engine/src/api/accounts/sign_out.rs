@@ -9,8 +9,8 @@ use snob_core::doc::sign_out::SignedOut;
 
 use crate::accounts::logout::{self, Leaving, Who};
 use crate::api::{
-    About, Ahead, AskAt, Before, By, Cx, Entry, Failure, Fronts, Question, Run, Sends, Spec,
-    UseCase, WhenHeld,
+    About, Ahead, AskAt, Before, By, Cx, Failure, Fronts, Question, Run, Sends, Spec, UseCase,
+    WhenHeld,
 };
 
 pub struct SignOut;
@@ -144,10 +144,6 @@ impl UseCase for SignOut {
             Ok(done.leaving_alone(left))
         })
     }
-}
-
-pub(crate) fn entry() -> Option<Entry> {
-    Some(Entry::of::<SignOut>())
 }
 
 #[cfg(test)]

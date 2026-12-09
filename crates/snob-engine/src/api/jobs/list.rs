@@ -4,7 +4,7 @@
 use serde::Serialize;
 use snob_core::doc::jobs::{Jobs, Listing, Row};
 
-use crate::api::{Cx, Entry, Failure, Fronts, Offer, Run, Sends, Spec, UseCase, WhenHeld};
+use crate::api::{Cx, Failure, Fronts, Offer, Run, Sends, Spec, UseCase, WhenHeld};
 use crate::jobs::{self, show};
 
 pub struct JobList;
@@ -49,8 +49,4 @@ impl UseCase for JobList {
             })
         })
     }
-}
-
-pub(crate) fn entry() -> Option<Entry> {
-    Some(Entry::of::<JobList>())
 }

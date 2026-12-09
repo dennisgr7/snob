@@ -10,7 +10,7 @@ use snob_core::doc::mcp::{McpClient, McpClientConfig};
 
 use crate::agents::mcp_server::clients::{self, ServerFlags};
 use crate::agents::mcp_server::{MAX_WAIT, longest_call};
-use crate::api::{Cx, Entry, Fronts, Offer, Run, Sends, Spec, UseCase, WhenHeld};
+use crate::api::{Cx, Fronts, Offer, Run, Sends, Spec, UseCase, WhenHeld};
 use crate::foundations::exit::ExitError;
 use snob_core::outcome::Outcome;
 
@@ -95,8 +95,4 @@ impl UseCase for ClientConfig {
             ))
         })
     }
-}
-
-pub(crate) fn entry() -> Option<Entry> {
-    Some(Entry::of::<ClientConfig>())
 }

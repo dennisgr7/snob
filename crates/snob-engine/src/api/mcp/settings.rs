@@ -8,7 +8,7 @@ use serde::Serialize;
 use snob_core::doc::mcp::McpSettings;
 
 use crate::agents::mcp_server::{self, Change};
-use crate::api::{Cx, Entry, Fronts, Offer, Run, Sends, Spec, UseCase, WhenHeld};
+use crate::api::{Cx, Fronts, Offer, Run, Sends, Spec, UseCase, WhenHeld};
 use crate::foundations::exit::ExitError;
 use crate::session::account::Registry;
 use snob_core::outcome::Outcome;
@@ -56,8 +56,4 @@ impl UseCase for Settings {
             Ok(told)
         })
     }
-}
-
-pub(crate) fn entry() -> Option<Entry> {
-    Some(Entry::of::<Settings>())
 }
