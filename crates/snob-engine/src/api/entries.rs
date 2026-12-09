@@ -48,6 +48,7 @@ pub fn entries() -> Vec<Entry> {
         Entry::of::<automations::AutomationsDue>(),
         Entry::of::<automations::AutomationsList>(),
         Entry::of::<automations::AutomationStart>(),
+        Entry::of::<automations::WatchDiff>(),
         Entry::of::<automations::WatchStatus>(),
         Entry::of::<content::Likers>(),
         Entry::of::<content::Post>(),

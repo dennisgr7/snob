@@ -62,7 +62,7 @@ pub async fn run(
     let in_use = account.as_ref().map(|account| account.pk());
     let account = account.as_ref();
     match args.command {
-        Some(WatchCommand::Diff(args)) => diff(args, secrets, account),
+        Some(WatchCommand::Diff(args)) => diff(args, account).await,
         Some(WatchCommand::Once(args)) => once(args, secrets, paths, in_use).await,
         Some(WatchCommand::Check(args)) => check(args, secrets, paths, account).await,
         Some(WatchCommand::Setup(args)) => setup::setup(args, secrets, paths, account).await,

@@ -4,7 +4,7 @@ use snob_engine::automation::monitor::check::CheckReport;
 use snob_engine::session::app::Viewer;
 
 pub(super) use snob_engine::automation::monitor::payload::{
-    deliver_json, failed_tick_json, json_line, stored_json, tick_json,
+    deliver_json, failed_tick_json, json_line, tick_json,
 };
 
 /// `viewer` is the account the check was run as, when one was chosen.

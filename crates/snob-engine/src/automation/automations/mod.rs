@@ -40,6 +40,7 @@ use snob_core::automation::{Automation, Planned, Problem, WATCH_TOML};
 use snob_core::watch::schedule::{self, Due};
 use snob_core::{Epoch, Pk};
 
+pub use crate::automation::monitor::Unreported;
 use crate::automation::monitor::Watched;
 pub use crate::automation::monitor::status::StatusSnapshot;
 
@@ -321,6 +322,13 @@ pub fn next_run(
 /// `watch status` tells. Reads, never writes.
 pub fn monitor_status(paths: &AppPaths, in_use: Option<Pk>, now: Epoch) -> Result<StatusSnapshot> {
     crate::automation::monitor::status::snapshot(paths, in_use, now)
+}
+
+/// What changed of the account `typed` (`None` the viewer's own) since the
+/// monitor last reported it, out of `app`'s storage: what `watch diff`
+/// tells. Sends nothing and moves no mark.
+pub fn unreported(app: &crate::session::app::Acting, typed: Option<&str>) -> Result<Unreported> {
+    crate::automation::monitor::unreported(app, typed)
 }
 
 /// The monitor's entries for the lists and posts `reads` asks for, one per

@@ -7,6 +7,7 @@ pub mod inspect;
 pub mod library;
 pub mod list;
 pub mod start;
+pub mod watch_diff;
 pub mod watch_status;
 
 pub use due::AutomationsDue;
@@ -15,4 +16,5 @@ pub use inspect::AutomationInspect;
 pub use library::AutomationLibrary;
 pub use list::AutomationsList;
 pub use start::AutomationStart;
+pub use watch_diff::WatchDiff;
 pub use watch_status::WatchStatus;
