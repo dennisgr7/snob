@@ -1382,25 +1382,8 @@ impl Shell {
     /// missing), then starts the player and enters the feed.
     pub(crate) fn enter_reels(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.leave_reels(PauseCause::LeaveSection, window, cx);
-        self.reels_visit += 1;
-        let visit = self.reels_visit;
-        let settings = &Look::now(cx).settings;
-        let (reduce, text_scale) = (settings.reduce_motion, settings.text_scale);
-        let column = initial_column(window, text_scale);
-        let backend = self.backend.clone();
-        let system = Rc::clone(&self.system);
-        let shell = cx.entity().downgrade();
-        let muted = self.reels_muted;
-        let visible = self.window_visible;
-        let looked_at = window.is_window_active();
-        let page = cx.new(|cx| {
-            ReelsPage::new(
-                muted, reduce, visible, looked_at, visit, column, backend, system, shell, cx,
-            )
-        });
-        self._reels_obs = Some(cx.observe(&page, |_, _, cx| cx.notify()));
-        self.reels = Some(page.clone());
-        self.start_reels_visit(&page, window, cx);
+        let column = initial_column(window, Look::now(cx).settings.text_scale);
+        self.open_reels_page(column, window, cx);
     }
 
     /// Re-checks ffmpeg (after clicking "Look again") or retries entering the
@@ -1421,10 +1404,7 @@ impl Shell {
             return;
         }
         act!(cx, self.backend, AppAction::ReelsRetry);
-        self.reels_visit += 1;
-        let visit = self.reels_visit;
-        let settings = &Look::now(cx).settings;
-        let (reduce, text_scale) = (settings.reduce_motion, settings.text_scale);
+        let text_scale = Look::now(cx).settings.text_scale;
         let column = self
             .reels
             .as_ref()
@@ -1438,6 +1418,15 @@ impl Shell {
         } else {
             self.backend.reels().leave();
         }
+        self.open_reels_page(column, window, cx);
+    }
+
+    /// Makes the section's page, its video `column` wide and tall, and starts
+    /// its visit.
+    fn open_reels_page(&mut self, column: (u32, u32), window: &mut Window, cx: &mut Context<Self>) {
+        self.reels_visit += 1;
+        let visit = self.reels_visit;
+        let reduce = Look::now(cx).settings.reduce_motion;
         let backend = self.backend.clone();
         let system = Rc::clone(&self.system);
         let shell = cx.entity().downgrade();
