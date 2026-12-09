@@ -1275,7 +1275,9 @@ mod tests {
             .unwrap()
             .id;
         save_page(&mut db, id, &[user(10)], Some("cursor")).unwrap();
-        claimed_by_process(&db, id, std::process::id(), now_ms().get());
+        // A millisecond before now: this process's own claim is stamped when first
+        // asked for, and one of the same millisecond would read as that same claim.
+        claimed_by_process(&db, id, std::process::id(), now_ms().get() - 1);
 
         assert!(walked_elsewhere(db.conn(), Pk::new(1), ListKind::Followers).unwrap());
         assert!(
