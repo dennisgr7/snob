@@ -288,6 +288,16 @@ fn main() -> anyhow::Result<()> {
     // What the app records of its own use, from here on: a panic too.
     snob_engine::telemetry::begin(&paths, snob_desktop::state::telemetry::APP);
 
+    // A version fetched earlier goes in place before the one instance is
+    // claimed, so the version started next finds no earlier one holding it.
+    if let Some(app) = snob_engine::platform::update::app::apply_at_start(&paths, testing) {
+        tracing::info!("an update was put in place: starting it");
+        match snob_engine::platform::update::app::start_again(&app) {
+            Ok(()) => return Ok(()),
+            Err(e) => tracing::warn!(error = %e, "the updated app could not be started"),
+        }
+    }
+
     let runtime = Arc::new(Runtime::start()?);
     let listener = match runtime.block_on(instance::claim(&paths))? {
         Instance::First(listener) => listener,

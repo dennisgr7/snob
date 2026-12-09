@@ -21,6 +21,7 @@
 //! and `ffmpeg` beside `snob` come from the same archive and are replaced
 //! with it.
 
+pub mod app;
 pub mod apply;
 pub mod edition;
 pub mod github;
@@ -506,6 +507,18 @@ pub async fn stage_telling(
     method: &Method,
     told: github::Told<'_>,
 ) -> anyhow::Result<()> {
+    stage_for(files, origin, version, method, &this_exe()?, told).await
+}
+
+/// [`stage_telling`] for the install whose `snob` is at `exe`.
+pub(crate) async fn stage_for(
+    files: &Files,
+    origin: &github::Origin,
+    version: Version,
+    method: &Method,
+    exe: &Path,
+    told: github::Told<'_>,
+) -> anyhow::Result<()> {
     let state = state::load(files);
     if state
         .staged
@@ -523,7 +536,7 @@ pub async fn stage_telling(
     let mut ffmpeg = None;
     let (file, sha256) = match method.applies() {
         Applies::Itself => {
-            let installed = Edition::of(&this_exe()?);
+            let installed = Edition::of(exe);
             let (top, name) = installed.archive(version)?;
             let sums = github::sums(origin, version).await?;
             let expected = github::listed(&sums, &name)

@@ -65,6 +65,10 @@ const SETTLED_AFTER: Duration = Duration::from_millis(500);
 /// asks Instagram once a day at most (`prefs::CHECKED_FOR_SECS`).
 const SESSION_ASKED_EVERY: Duration = Duration::from_secs(60 * 60);
 
+/// How often an app left open asks again whether a newer version is out:
+/// the day's check a command makes.
+const UPDATE_ASKED_EVERY: Duration = Duration::from_secs(24 * 60 * 60);
+
 /// Where the screen shown is in its coming and going.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Phase {
@@ -342,6 +346,9 @@ pub struct Shell {
     /// Whether the startup update check was skipped because the system was
     /// offline and should run once when connectivity returns.
     update_check_deferred: bool,
+    /// Whether the newer version was asked for while signed in, to go in
+    /// place the next time the app starts: once.
+    fetching_for_the_next_start: bool,
     /// Whether the window is currently visible (`system::Event::Visible`).
     window_visible: bool,
     /// What hears the keys typed, for how a control was reached.
@@ -402,6 +409,24 @@ impl Shell {
             while let Some(event) = heard.recv().await {
                 let told = this.update_in(cx, |this, window, cx| {
                     this.system_said(event, window, cx);
+                });
+                if told.is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
+
+        cx.spawn_in(window, async move |this, cx| {
+            loop {
+                cx.background_executor().timer(UPDATE_ASKED_EVERY).await;
+                let Ok(checking) = this.update_in(cx, |this, _, _| this.backend.check_for_update())
+                else {
+                    break;
+                };
+                let update = checking.await.unwrap_or(Update::None);
+                let told = this.update_in(cx, |this, window, cx| {
+                    this.happened(Event::Checked(update), window, cx);
                 });
                 if told.is_err() {
                     break;
@@ -553,6 +578,7 @@ impl Shell {
             reels_visit: 0,
             reels_muted: true,
             update_check_deferred,
+            fetching_for_the_next_start: false,
             window_visible: true,
             _keys: super::input::keys(cx),
         }
@@ -1757,6 +1783,12 @@ impl Shell {
         for effect in self.flow.on(event) {
             self.run(effect, window, cx);
         }
+        if self.flow.update() == Update::Ready
+            && self.flow.screen().signed_in()
+            && !std::mem::replace(&mut self.fetching_for_the_next_start, true)
+        {
+            self.fetch_for_the_next_start(window, cx);
+        }
         if self.flow.update() != before && self.flow.update() == Update::ByItsManager {
             self.say(Status::UpdateAvailable, cx);
             if !window.is_window_active() {
@@ -1815,6 +1847,36 @@ impl Shell {
             }
             Effect::ForgetResume => self.backend.remember_method(None),
         }
+    }
+
+    /// Fetches the newer version while the person goes on, signed in: it
+    /// goes in place the next time the app starts, which the band and, with
+    /// the window away, a notification say.
+    fn fetch_for_the_next_start(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (progress, _) = watch::channel(None);
+        let fetching = self.backend.fetch_update(progress);
+        cx.spawn_in(window, async move |this, cx| {
+            let ready = fetching.await.unwrap_or(false);
+            this.update_in(cx, |this, window, cx| {
+                tracing::info!(ready, "the update was fetched for the next start");
+                if !ready {
+                    this.fetching_for_the_next_start = false;
+                    return;
+                }
+                this.say(Status::UpdateAvailable, cx);
+                if !window.is_window_active() {
+                    let look = Look::now(cx);
+                    let notification = system::Notification {
+                        about: system::Notice::UpdateReady,
+                        title: look.tr("notify-update-title"),
+                        body: look.tr("notify-update-ready-body"),
+                    };
+                    this.system.notify(notification, cx);
+                }
+            })
+            .ok();
+        })
+        .detach();
     }
 
     fn download(&mut self, then: Method, window: &mut Window, cx: &mut Context<Self>) {

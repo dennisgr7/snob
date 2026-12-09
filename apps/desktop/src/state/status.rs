@@ -38,7 +38,8 @@ pub enum Status {
         resting_until: Option<Epoch>,
         for_the_day: Option<Epoch>,
     },
-    /// A newer version is out and the app's package manager installs it.
+    /// A newer version is out: the app's package manager installs it, or
+    /// it is fetched and goes in place the next time the app starts.
     UpdateAvailable,
 }
 

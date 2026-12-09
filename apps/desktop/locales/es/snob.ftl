@@ -523,6 +523,7 @@ notify-expired-body = Vuelve a iniciar sesión como { $account } para seguir usa
 notify-expired-body-unnamed = Vuelve a iniciar sesión para seguir usando snob.
 notify-update-title = Hay una versión nueva de snob
 notify-update-body = Actualízala como la instalaste.
+notify-update-ready-body = Se instala la próxima vez que se abra snob.
 
 ## Un perfil, sus listas y su foto. Nada de esto abre una publicación ni una
 ## historia, ni marca nada como visto.
