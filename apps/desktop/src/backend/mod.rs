@@ -1037,6 +1037,8 @@ pub enum Unread {
     Nobody,
     /// The account blocks the viewer: anybody signed out is shown it.
     BlocksYou,
+    /// Another snob is walking the list right now (`walked_elsewhere`).
+    Elsewhere,
     /// Anything else, under the code it was logged as.
     Failed(String),
 }

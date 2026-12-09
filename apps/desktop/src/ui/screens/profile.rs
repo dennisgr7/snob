@@ -107,6 +107,7 @@ pub fn unread_words(why: &Unread, look: &Look) -> String {
         Unread::NoSession => look.tr("profile-no-session"),
         Unread::Nobody => look.tr("profile-nobody"),
         Unread::BlocksYou => look.tr("profile-blocks-you"),
+        Unread::Elsewhere => look.tr("profile-walked-elsewhere"),
         Unread::Failed(_) => look.tr("profile-failed"),
     }
 }
@@ -2465,6 +2466,7 @@ mod tests {
             Unread::NoSession,
             Unread::Nobody,
             Unread::BlocksYou,
+            Unread::Elsewhere,
             Unread::Failed("error".into()),
         ] {
             let said = unread_words(&why, &look);

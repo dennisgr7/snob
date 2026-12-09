@@ -437,6 +437,7 @@ fn said_as(paths: &AppPaths, viewer: Pk, doc: &ErrorDoc, error: &anyhow::Error) 
         // as the view words it.
         (_, Some(Reason::NoSuchAccount | Reason::AccountMoved)) => Unread::Nobody,
         (_, Some(Reason::BlocksViewer)) => Unread::BlocksYou,
+        (_, Some(Reason::WalkedElsewhere)) => Unread::Elsewhere,
         (Outcome::NoSession, _) => Unread::NoSession,
         (Outcome::RateLimited | Outcome::Challenge, _) => {
             Unread::Paused(doc.cooldown_until.or_else(|| paused(paths, viewer)))
@@ -578,6 +579,18 @@ mod tests {
             found_as(&paths, ME, Err(signed_out)).err(),
             Some(Unread::NoSession)
         );
+    }
+
+    /// Another snob walking the list is said as that, not as a failure.
+    #[test]
+    fn a_list_another_snob_is_walking_is_said_as_that() {
+        let (_root, paths) = paths();
+        let busy = ExitError::new(
+            Outcome::Error,
+            "another snob is walking this followers list right now",
+        )
+        .with_reason("walked_elsewhere");
+        assert_eq!(said(&paths, busy), Unread::Elsewhere);
     }
 
     #[test]
