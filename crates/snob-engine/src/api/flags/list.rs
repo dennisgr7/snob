@@ -16,7 +16,7 @@ impl UseCase for Flags {
         fronts: Fronts {
             cli: Offer::Yes,
             mcp: Offer::No(super::NOT_AN_AGENTS),
-            app: Offer::No(super::THE_APP_FOLLOWS_THEM),
+            app: Offer::Yes,
         },
     };
     type Request = ();

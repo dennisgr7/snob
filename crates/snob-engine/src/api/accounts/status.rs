@@ -7,7 +7,7 @@
 use serde::Serialize;
 
 use crate::accounts::status::{self, Sections};
-use crate::api::{By, Cx, Fronts, Offer, Run, Sends, Spec, UseCase, WhenHeld};
+use crate::api::{By, Cx, Fronts, Run, Sends, Spec, UseCase, WhenHeld};
 use snob_core::doc::status::Report;
 
 pub struct Status;
@@ -36,14 +36,7 @@ impl UseCase for Status {
         name: "status",
         sends: Sends::Nothing,
         held: WhenHeld::Answer,
-        fronts: Fronts {
-            cli: Offer::Yes,
-            mcp: Offer::Yes,
-            app: Offer::No(
-                "the app shows no status page: its views say what they need of the budget \
-                 and the cooldown where they need it",
-            ),
-        },
+        fronts: Fronts::ALL,
     };
     type Request = Request;
     type Out = Report;

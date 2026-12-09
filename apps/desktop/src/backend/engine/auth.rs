@@ -152,6 +152,10 @@ impl AuthBackend for EngineBackend {
                     .map_or(Found::Nobody, Found::Expired),
             };
             let crash = log::Crash::waiting(&log::dir(&paths)).map(|crash| crash.report);
+            let flags = engine
+                .run::<api::flags::Flags>(Call::quiet(Who::Nobody), ())
+                .await
+                .map_or_else(|_| engine.flags(), |told| told.resolved());
             Loaded {
                 found,
                 accounts,
@@ -160,7 +164,7 @@ impl AuthBackend for EngineBackend {
                 introduced: prefs.introduced,
                 filters_open: prefs.filters_open,
                 reels_muted: prefs.reels_muted,
-                flags: engine.read_flags_again(),
+                flags,
             }
         })
     }
@@ -334,10 +338,28 @@ impl AuthBackend for EngineBackend {
     }
 
     fn paused_until(&self) -> Answer<Option<Epoch>> {
-        let paths = self.paths.clone();
+        let engine = self.engine.clone();
         self.runtime.run(move || async move {
-            let active = account::load_registry(&paths).ok()?.active?;
-            paused(&paths, active)
+            let request = api::accounts::status::Request {
+                sections: snob_engine::accounts::status::Sections {
+                    cooldown: true,
+                    ..snob_engine::accounts::status::Sections::none()
+                },
+                update: false,
+            };
+            engine
+                .run::<api::accounts::Status>(Call::quiet(Who::Active), request)
+                .await
+                .ok()
+                .and_then(|report| {
+                    report
+                        .doc
+                        .found
+                        .cooldown
+                        .flatten()
+                        .filter(|cooldown| cooldown.active)
+                        .and_then(|cooldown| cooldown.until)
+                })
         })
     }
 

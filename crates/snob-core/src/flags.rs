@@ -120,6 +120,27 @@ impl Flags {
     }
 }
 
+impl crate::doc::flags::Flags {
+    /// The resolved flag snapshot carried by this document.
+    pub fn resolved(&self) -> Flags {
+        let build = if self.fixed {
+            Build::Released
+        } else {
+            Build::Development
+        };
+        let mut resolved = Flags::shipped(build);
+        for shown in &self.flags {
+            if let Some(flag) = Flag::parse(shown.id) {
+                resolved.values[flag.at()] = Value {
+                    on: shown.on,
+                    from: shown.from,
+                };
+            }
+        }
+        resolved
+    }
+}
+
 /// What this build writes as `schema`.
 pub const SCHEMA: u32 = 1;
 
@@ -297,6 +318,10 @@ mod tests {
                 from: Source::Environment
             }
         );
+        for snapshot in [shipped, filed, told, Flags::shipped(Build::Released)] {
+            let doc = crate::doc::flags::Flags::of(&snapshot, crate::doc::flags::Done::Shown);
+            assert_eq!(doc.resolved(), snapshot);
+        }
     }
 
     #[test]
