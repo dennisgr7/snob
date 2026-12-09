@@ -355,6 +355,14 @@ insta = { version = "1", default-features = false }
 [profile.dev]
 debug = "line-tables-only"
 
+# The dependencies carry none: their frames in a backtrace keep their names
+# and lose their lines, which nobody reads here. Measured on every test binary
+# of the workspace (2026-12-09): the target directory from 7.7 GB to 6.6 GB on
+# Windows x86-64 and to 6.1 GB on Linux arm64, where building again after a
+# change to `snob-engine` went from 57 s to 47 s.
+[profile.dev.package."*"]
+debug = false
+
 [profile.release]
 # `"s"` rather than `3`, and the numbers are from this program rather than from
 # folklore. It takes 1,790,464 bytes off the Windows ARM64 binary -- 23.7%, and
