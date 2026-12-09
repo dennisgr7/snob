@@ -461,15 +461,13 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
           $vsArch = if ($env:TARGET -eq 'aarch64-pc-windows-msvc') { 'arm64' } else { 'amd64' }
-          $vsComp = if ($env:TARGET -eq 'aarch64-pc-windows-msvc') {
-            'Microsoft.VisualStudio.Component.VC.Tools.ARM64'
-          } else {
-            'Microsoft.VisualStudio.Component.VC.Tools.x86.x64'
+          # Found by the file it needs, not by a component ID: the
+          # windows-2025-vs2026 image answered no `-requires` of the VC tools.
+          $vcvars = & $vswhere -latest -products * -find 'VC\Auxiliary\Build\vcvarsall.bat' | Select-Object -First 1
+          if ($LASTEXITCODE -ne 0 -or -not $vcvars) {
+            & $vswhere -all -products * -format text | Out-Host
+            throw "no Visual Studio with vcvarsall.bat"
           }
-          $vsPath = (& $vswhere -latest -products * -requires $vsComp -property installationPath | Select-Object -First 1)
-          if ($LASTEXITCODE -ne 0 -or -not $vsPath) { throw "Visual Studio with $vsComp not found" }
-          $vcvars = Join-Path $vsPath 'VC\Auxiliary\Build\vcvarsall.bat'
-          if (-not (Test-Path $vcvars)) { throw "vcvarsall.bat not found at $vcvars" }
           $envLines = cmd /c "`"$vcvars`" $vsArch >nul && set"
           if ($LASTEXITCODE -ne 0) { throw "vcvarsall.bat failed ($LASTEXITCODE)" }
           $envLines | ForEach-Object {
