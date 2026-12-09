@@ -11,12 +11,12 @@
 //! step's drawing and name on top, each thing asked under its label with
 //! its help below it, and Cancel left of Save, which says why it is off.
 
-use gpui_kit::base::{Button, FocusTrapElement as _, POPUP_PRIORITY, TestSupportExt as _};
+use gpui_kit::base::{Button, FocusTrapElement as _, TestSupportExt as _};
 use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    Anchor, AnyElement, App, ClickEvent, Context, Entity, FocusHandle, FontWeight, MouseButton,
-    Role, ScrollHandle, Window, anchored, deferred, div, px,
+    AnyElement, App, ClickEvent, Context, Entity, FocusHandle, FontWeight, MouseButton, Role,
+    ScrollHandle, Window, div, px,
 };
 use snob_core::Pk;
 use snob_core::automation::{Node, Only, Step, VideoQuality, WATCH_TOML, WebhookFormat, can_join};
@@ -31,7 +31,6 @@ use crate::state::schedule::{
     By, DayMode, EVERY_MONTHS, Field, Frequency, Refused, ScheduleForm, Unit, toggle,
 };
 use crate::state::steps::{Suggestion, problems_of};
-use crate::theme::tokens::shape;
 use crate::ui::assets;
 use crate::ui::automations::{AutomationsPage, Item};
 use crate::ui::automations_editor::{Dialog, Fields, ScheduleFields, Suggesting};
@@ -67,25 +66,11 @@ pub(super) fn item(
     drawing: &'static str,
     look: &Look,
 ) -> Button {
-    let palette = look.palette;
-    Button::new(id)
-        .role(Role::MenuItem)
-        .accessibility_label(label.clone())
-        .w_full()
-        .h(sp(36.))
-        .px(sp(10.))
-        .gap(sp(10.))
-        .justify_start()
-        .rounded(px(shape::CONTROL_RADIUS))
-        .text_size(sp(13.5))
-        .text_color(color(palette.text))
-        .focus_visible(parts::focus_ring(&palette))
-        .cursor_pointer()
-        .child(parts::glass::lively(look))
+    parts::menu_row(id, label.clone(), 36., 13.5, look)
         .child(
             icon(drawing, 16.)
                 .flex_none()
-                .text_color(color(palette.text)),
+                .text_color(color(look.palette.text)),
         )
         // A line as tall as the words' descenders, which `truncate` clips.
         .child(
@@ -243,11 +228,7 @@ fn menu(
         .on_click(cx.listener(|page, _, window, cx| page.remove_the_step(window, cx))),
     );
 
-    let backdrop = div()
-        .id("node-menu-backdrop")
-        .absolute()
-        .inset_0()
-        .occlude()
+    let backdrop = parts::menu_backdrop("node-menu-backdrop")
         .on_mouse_down(
             MouseButton::Left,
             cx.listener(|page, _, window, cx| page.close_the_node_menu(window, cx)),
@@ -268,18 +249,7 @@ fn menu(
         .min(below.max(px(MENU_LEAST)));
     // The padding and the outline round the items' box.
     let round = sp(12.).to_pixels(window.rem_size()) + px(2.);
-    let shown = parts::glass::surface(
-        div()
-            .id("node-menu")
-            .test_support()
-            .role(Role::Menu)
-            .aria_label(look.tr("node-menu"))
-            .occlude()
-            .w(sp(300.))
-            .p(sp(6.)),
-        look,
-    )
-    .child(
+    let shown = parts::menu("node-menu", look.tr("node-menu"), 300., look).child(
         div()
             .relative()
             .flex()
@@ -304,15 +274,7 @@ fn menu(
                 look,
             )),
     );
-    let placed = deferred(
-        anchored()
-            .position(at)
-            .anchor(Anchor::TopLeft)
-            .snap_to_window_with_margin(px(8.))
-            .child(shown),
-    )
-    .with_priority(POPUP_PRIORITY)
-    .into_any_element();
+    let placed = parts::menu_at(at, shown);
     vec![backdrop, placed]
 }
 

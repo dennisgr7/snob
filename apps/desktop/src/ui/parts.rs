@@ -20,9 +20,10 @@ use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, AnyView, App, Bounds, BoxShadow, Context, Div, ElementId, Entity, FocusHandle,
-    FontWeight, MouseDownEvent, PathBuilder, Pixels, Point, Rems, Role, ScrollHandle, SharedString,
-    Stateful, StyleRefinement, Text, Toggled, Window, canvas, deferred, div, img, point, px, svg,
+    Anchor, AnyElement, AnyView, App, Bounds, BoxShadow, Context, Div, ElementId, Entity,
+    FocusHandle, FontWeight, MouseDownEvent, PathBuilder, Pixels, Point, Rems, Role, ScrollHandle,
+    SharedString, Stateful, StyleRefinement, Text, Toggled, Window, anchored, canvas, deferred,
+    div, img, point, px, svg,
 };
 
 pub mod dialog;
@@ -890,6 +891,19 @@ pub fn menu_beside(
             .child(menu),
     )
     .with_priority(priority)
+    .into_any_element()
+}
+
+/// `menu` at the point `at` of the window, over everything and kept inside it.
+pub fn menu_at(at: Point<Pixels>, menu: impl IntoElement) -> AnyElement {
+    deferred(
+        anchored()
+            .position(at)
+            .anchor(Anchor::TopLeft)
+            .snap_to_window_with_margin(px(8.))
+            .child(menu),
+    )
+    .with_priority(POPUP_PRIORITY)
     .into_any_element()
 }
 

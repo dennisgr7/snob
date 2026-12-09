@@ -3,17 +3,14 @@
 //! "Delete"), the question deleting asks, and the dialog that renames.
 //! What they do is `ui::automations_menu`.
 
-use gpui_kit::base::{FocusTrapElement as _, POPUP_PRIORITY, TestSupportExt as _};
 use gpui_kit::prelude::*;
-use gpui_kit::{
-    Anchor, AnyElement, Context, MouseButton, Role, Window, anchored, deferred, div, px,
-};
+use gpui_kit::{AnyElement, Context, MouseButton, Window};
 
 use super::automation_dialogs::{item, labeled, modal};
 use super::words::automation_name;
 use crate::ui::automations::AutomationsPage;
 use crate::ui::automations_menu::is_the_persons_own;
-use crate::ui::look::{Look, color, sp};
+use crate::ui::look::{Look, color};
 use crate::ui::parts::dialog::{Dialog, paragraph};
 use crate::ui::parts::{self, Kind};
 use crate::ui::shell::Shell;
@@ -97,11 +94,7 @@ fn menu(page: &AutomationsPage, look: &Look, cx: &mut Context<AutomationsPage>) 
         );
     }
 
-    let backdrop = div()
-        .id("automation-menu-backdrop")
-        .absolute()
-        .inset_0()
-        .occlude()
+    let backdrop = parts::menu_backdrop("automation-menu-backdrop")
         .on_mouse_down(
             MouseButton::Left,
             cx.listener(|page, _, window, cx| {
@@ -116,37 +109,27 @@ fn menu(page: &AutomationsPage, look: &Look, cx: &mut Context<AutomationsPage>) 
         )
         .into_any_element();
     let named = automation_name(automation, look);
-    let shown = div()
-        .id("automation-menu")
-        .test_support()
-        .role(Role::Menu)
-        .aria_label(look.tr_with("automation-menu", &[("name", &named)]))
-        .key_context("SnobMenu")
-        .on_action(cx.listener(|page, _: &MenuUp, window, cx| {
-            page.move_in_the_card_menu(false, window, cx);
-        }))
-        .on_action(cx.listener(|page, _: &MenuDown, window, cx| {
-            page.move_in_the_card_menu(true, window, cx);
-        }))
-        .occlude()
-        .w(sp(240.))
-        .p(sp(6.));
-    let shown = parts::glass::surface(shown, look).child(
-        div()
-            .flex()
-            .flex_col()
-            .children(items)
-            .focus_trap("automation-menu-items", &menu.focus),
+    let shown = parts::menu(
+        "automation-menu",
+        look.tr_with("automation-menu", &[("name", &named)]),
+        240.,
+        look,
     );
-    let placed = deferred(
-        anchored()
-            .position(menu.at)
-            .anchor(Anchor::TopLeft)
-            .snap_to_window_with_margin(px(8.))
-            .child(shown),
+    let shown = parts::menu_arrows(
+        shown,
+        cx.listener(|page, _: &MenuUp, window, cx| {
+            page.move_in_the_card_menu(false, window, cx);
+        }),
+        cx.listener(|page, _: &MenuDown, window, cx| {
+            page.move_in_the_card_menu(true, window, cx);
+        }),
     )
-    .with_priority(POPUP_PRIORITY)
-    .into_any_element();
+    .child(parts::menu_items(
+        "automation-menu-items",
+        items,
+        &menu.focus,
+    ));
+    let placed = parts::menu_at(menu.at, shown);
     vec![backdrop, placed]
 }
 
