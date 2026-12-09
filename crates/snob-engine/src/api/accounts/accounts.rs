@@ -2,31 +2,58 @@
 //! signed in with none active is an answer, not a refusal**: it is what this
 //! helps with, so the call acts as nobody then (`Who::ActiveIfChosen`).
 
+use std::ops::Deref;
+
 use serde::Serialize;
 
-use crate::api::{By, Cx, Fronts, Offer, Run, Sends, Spec, UseCase, WhenHeld, Who};
-use crate::session::account;
-use snob_core::doc::accounts::{Access, Accounts as Listed};
+use crate::api::{By, Cx, Fronts, Run, Sends, Spec, UseCase, WhenHeld, Who};
+use crate::session::account::{self, Registry, SignedInAccount};
+use snob_core::doc::accounts::{Access, AccountRow, Accounts as AccountsDoc};
+use snob_core::doc::{Document, ViewerRef};
 
 pub struct Accounts;
 
-/// Nothing to choose: every account is listed.
+/// What to read: every registered account's session status (`cards: false`,
+/// the default for the command line and MCP), or the signed-in cards read
+/// from files without touching the system keyring (`cards: true`, for the app).
 #[derive(Debug, Clone, Default, Serialize)]
-pub struct Request {}
+pub struct Request {
+    /// Read signed-in account cards (names, bio, cached picture) and repair
+    /// the active pointer without reading the system keyring.
+    pub cards: bool,
+}
+
+/// The registered accounts document, and for `cards: true` the signed-in
+/// account cards read from files. Its JSON contract is [`AccountsDoc`]: no
+/// path reaches JSON or an agent.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Listed {
+    pub doc: AccountsDoc,
+    pub signed_in: Vec<SignedInAccount>,
+}
+
+impl Deref for Listed {
+    type Target = AccountsDoc;
+
+    fn deref(&self) -> &Self::Target {
+        &self.doc
+    }
+}
+
+impl Document for Listed {
+    const NAME: &'static str = "accounts";
+
+    fn to_json(&self) -> serde_json::Value {
+        self.doc.to_json()
+    }
+}
 
 impl UseCase for Accounts {
     const SPEC: Spec = Spec {
         name: "accounts",
         sends: Sends::Nothing,
         held: WhenHeld::Answer,
-        fronts: Fronts {
-            cli: Offer::Yes,
-            mcp: Offer::Yes,
-            app: Offer::No(
-                "the app lists the accounts signed in on its own screen, with their pictures \
-                 and names (`account::signed_in_accounts`)",
-            ),
-        },
+        fronts: Fronts::ALL,
     };
     type Request = Request;
     type Out = Listed;
@@ -40,9 +67,39 @@ impl UseCase for Accounts {
         }
     }
 
-    fn run(cx: Cx, _: Request) -> Run<Listed> {
+    fn run(cx: Cx, request: Request) -> Run<Listed> {
         Box::pin(async move {
             let engine = cx.engine();
+            if request.cards && cx.by() != By::Agent {
+                let signed_in = account::signed_in_accounts(engine.paths());
+                let registry = Registry::load(engine.paths()).unwrap_or_default();
+                let active = registry.active_account().map(|account| account.pk);
+                let accounts = registry
+                    .accounts
+                    .iter()
+                    .map(|row| AccountRow {
+                        pk: row.pk,
+                        username: row.username.clone(),
+                        active: active == Some(row.pk),
+                        session: None,
+                        last_used: None,
+                        access: Access::Allowed,
+                        note: None,
+                    })
+                    .collect();
+                let viewer = cx.viewer().map(|viewer| ViewerRef {
+                    pk: viewer.pk,
+                    username: viewer.safe_username(),
+                });
+                return Ok(Listed {
+                    doc: AccountsDoc {
+                        active,
+                        accounts,
+                        viewer,
+                    },
+                    signed_in,
+                });
+            }
             let listed = account::listed(engine.secrets(), engine.paths(), cx.viewer().cloned())?;
             let mut told = listed.document();
             // **Every front is told which accounts agents may not use**, an
@@ -55,9 +112,23 @@ impl UseCase for Accounts {
                     row.note = Some(crate::agents::mcp_server::NOT_ALLOWED.into());
                 }
             }
-            Ok(told)
+            Ok(Listed {
+                doc: told,
+                signed_in: Vec::new(),
+            })
         })
     }
+}
+
+/// Read by no code: pins [`Listed`] to the `accounts` document for the
+/// documents guard (`snob-core`'s `tests/documents.rs`).
+#[cfg(any(test, feature = "samples"))]
+pub fn samples() -> Vec<snob_core::doc::Sample> {
+    let listed = Listed {
+        doc: snob_core::doc::accounts::listed(),
+        signed_in: Vec::new(),
+    };
+    vec![(Listed::NAME, listed.to_json())]
 }
 
 #[cfg(test)]
@@ -78,7 +149,22 @@ mod tests {
     const B: Pk = Pk::new(22);
 
     async fn list(engine: &Engine, who: Who) -> Result<Listed, crate::api::Failure> {
-        engine.run::<Accounts>(Call::quiet(who), Request {}).await
+        engine
+            .run::<Accounts>(Call::quiet(who), Request::default())
+            .await
+    }
+
+    #[test]
+    fn listed_accounts_serialize_to_the_contract_shape() {
+        let listed = Listed {
+            doc: snob_core::doc::accounts::listed(),
+            signed_in: Vec::new(),
+        };
+        assert_eq!(listed.to_json(), listed.doc.to_json());
+        insta::assert_snapshot!(
+            Listed::NAME,
+            serde_json::to_string_pretty(&listed.to_json()).unwrap()
+        );
     }
 
     /// Nobody, one account, two with none active, and a name: the list is
@@ -100,7 +186,7 @@ mod tests {
 
         let nobody = list(&engine, Who::Active).await.unwrap();
         assert_eq!(nobody.accounts, []);
-        assert_eq!((nobody.active, nobody.viewer), (None, None));
+        assert_eq!((nobody.active, &nobody.viewer), (None, &None));
 
         Registry::update(&paths, |registry| {
             registry.upsert(A, "alice", Epoch::new(1));
@@ -124,14 +210,14 @@ mod tests {
         assert_eq!(none_chosen.accounts[1].session, None);
 
         let named = list(&engine, Who::Named("bob".into())).await.unwrap();
-        assert_eq!(named.viewer.map(|viewer| viewer.pk), Some(B));
+        assert_eq!(named.viewer.as_ref().map(|viewer| viewer.pk), Some(B));
         let refused = list(&engine, Who::Named("carol".into())).await.unwrap_err();
         assert_eq!(refused.kind(), Outcome::Error);
 
         Registry::update(&paths, |registry| registry.active = Some(A)).unwrap();
         let chosen = list(&engine, Who::Active).await.unwrap();
         assert_eq!(chosen.active, Some(A));
-        assert_eq!(chosen.viewer.map(|viewer| viewer.pk), Some(A));
+        assert_eq!(chosen.viewer.as_ref().map(|viewer| viewer.pk), Some(A));
         assert!(chosen.accounts[0].active && !chosen.accounts[1].active);
 
         // An agent is told of every account, the ones not exposed to it marked
@@ -148,7 +234,10 @@ mod tests {
             by: By::Agent,
             ..Call::quiet(Who::Active)
         };
-        let told = engine.run::<Accounts>(by_agent, Request {}).await.unwrap();
+        let told = engine
+            .run::<Accounts>(by_agent, Request::default())
+            .await
+            .unwrap();
         assert_eq!(
             told.accounts
                 .iter()

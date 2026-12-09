@@ -310,11 +310,33 @@ impl Drop for EngineBackend {
     }
 }
 
-/// Every account signed in here, the one in use first, and which that is.
-/// **From the list of accounts and each one's `signed-in` list**: no keyring
-/// is read and nothing is sent, so this is what a start can afford.
-fn signed_in(paths: &AppPaths) -> Vec<Account> {
-    account::signed_in_accounts(paths)
+/// Every account signed in here, the one in use first, and the registered
+/// active account (even when signed out), read through `api::accounts::Accounts`
+/// without reading the system keyring or sending anything.
+async fn accounts_here(engine: &snob_engine::Engine) -> (Vec<Account>, Option<Named>) {
+    let request = snob_engine::api::accounts::accounts::Request { cards: true };
+    let Ok(listed) = engine
+        .run::<snob_engine::api::accounts::Accounts>(
+            snob_engine::api::Call::quiet(Who::Active),
+            request,
+        )
+        .await
+    else {
+        return (Vec::new(), None);
+    };
+    let active = listed.doc.active.and_then(|pk| {
+        listed
+            .doc
+            .accounts
+            .iter()
+            .find(|account| account.pk == pk)
+            .map(|account| Named {
+                pk: account.pk,
+                username: Some(snob_core::model::printable(&account.username)),
+            })
+    });
+    let signed_in = listed
+        .signed_in
         .into_iter()
         .map(|entry| Account {
             named: Named {
@@ -327,7 +349,13 @@ fn signed_in(paths: &AppPaths) -> Vec<Account> {
             picture_kept_at: entry.picture_kept_at,
             active: entry.active,
         })
-        .collect()
+        .collect();
+    (signed_in, active)
+}
+
+/// Every account signed in here, the one in use first.
+async fn signed_in(engine: &snob_engine::Engine) -> Vec<Account> {
+    accounts_here(engine).await.0
 }
 
 /// Until when the account `pk` may send nothing, from its budget: read, and

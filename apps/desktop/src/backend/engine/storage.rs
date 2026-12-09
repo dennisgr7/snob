@@ -91,11 +91,11 @@ impl StorageBackend for EngineBackend {
     fn storage(&self) -> Answer<Storage> {
         let engine = self.engine.clone();
         #[cfg(feature = "testing")]
-        let (fixed_storage, paths) = (self.fixed_storage, self.paths.clone());
+        let fixed_storage = self.fixed_storage;
         self.runtime.run(move || async move {
             #[cfg(feature = "testing")]
             if fixed_storage {
-                return fixed(&signed_in(&paths));
+                return fixed(&signed_in(&engine).await);
             }
             let Some(Outcome::Kept(kept)) = asked(&engine, Request::Measure).await else {
                 return Storage::default();

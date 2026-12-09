@@ -18,7 +18,7 @@ use snob_engine::platform::system::sync::lock;
 use snob_engine::session::account;
 use snob_engine::session::app::{OpenConfig, Viewer};
 
-use super::{EngineBackend, paused, signed_in};
+use super::{EngineBackend, accounts_here, paused, signed_in};
 use crate::backend::reels::Reels as _;
 use crate::backend::{Account, Answer, AuthBackend, Browsers, Loaded, SignIn};
 use crate::state::flow::{Found, Method, Named};
@@ -110,7 +110,8 @@ fn leaving(pk: Pk) -> (Call, api::accounts::sign_out::Request) {
 /// under comes back for the person to be told. One that failed after the
 /// account was signed out for every process (a profile that would not go)
 /// is logged, and the account is gone from the list.
-fn signed_out(
+async fn signed_out(
+    engine: &snob_engine::Engine,
     paths: &AppPaths,
     pk: Pk,
     ran: Result<SignedOut, api::Failure>,
@@ -128,7 +129,7 @@ fn signed_out(
         prefs.expired = prefs.expired.filter(|expired| *expired != pk);
         prefs.checked.retain(|checked| checked.pk != pk);
     });
-    Ok(signed_in(paths))
+    Ok(signed_in(engine).await)
 }
 
 impl AuthBackend for EngineBackend {
@@ -136,10 +137,9 @@ impl AuthBackend for EngineBackend {
         let paths = self.paths.clone();
         let engine = self.engine.clone();
         self.runtime.run(move || async move {
-            let accounts = signed_in(&paths);
+            let (accounts, registered_active) = accounts_here(&engine).await;
             let prefs = Prefs::load(&paths);
             let expired = prefs.expired;
-            let registry = account::load_registry(&paths).ok();
             let found = match accounts.first() {
                 Some(active) if expired != Some(active.named.pk) => {
                     Found::SignedIn(active.named.clone())
@@ -147,16 +147,9 @@ impl AuthBackend for EngineBackend {
                 Some(active) => Found::Expired(active.named.clone()),
                 // Nobody signed in: the account last in use is asked back
                 // when its session was found dead, and is nobody otherwise.
-                None => registry
-                    .as_ref()
-                    .and_then(|registry| registry.active_account())
+                None => registered_active
                     .filter(|account| expired == Some(account.pk))
-                    .map_or(Found::Nobody, |account| {
-                        Found::Expired(Named {
-                            pk: account.pk,
-                            username: Some(snob_core::model::printable(&account.username)),
-                        })
-                    }),
+                    .map_or(Found::Nobody, Found::Expired),
             };
             let crash = log::Crash::waiting(&log::dir(&paths)).map(|crash| crash.report);
             Loaded {
@@ -316,14 +309,14 @@ impl AuthBackend for EngineBackend {
             // Its jobs first, and their lock held until the session is gone.
             let (call, request) = leaving(pk);
             let ran = engine.run::<api::accounts::SignOut>(call, request).await;
-            signed_out(&paths, pk, ran)
+            signed_out(&engine, &paths, pk, ran).await
         })
     }
 
     fn switch_to(&self, pk: Pk) -> Answer<Vec<Account>> {
         lock(&self.cursors).let_go();
         self.reels.leave();
-        let (paths, engine) = (self.paths.clone(), self.engine.clone());
+        let engine = self.engine.clone();
         self.runtime.run(move || async move {
             tracing::info!("changing the account in use");
             let request = api::accounts::use_account::Request {
@@ -336,7 +329,7 @@ impl AuthBackend for EngineBackend {
             {
                 log::failed(&failure.into_error());
             }
-            signed_in(&paths)
+            signed_in(&engine).await
         })
     }
 
@@ -469,20 +462,33 @@ mod tests {
         account.admit_session(session.created_at).unwrap();
         secrets.session_of(&account).save(&session).unwrap();
         account::register_for_test(&paths, pk, "me", true).unwrap();
+        let runtime = crate::runtime::Runtime::start().unwrap();
+        let engine = runtime
+            .block_on(snob_engine::Engine::open(snob_engine::EngineConfig {
+                transport: snob_engine::Transport::Nothing,
+                layout: snob_engine::Layout::LeaveAsIs,
+                ..snob_engine::EngineConfig::new(paths.clone(), secrets.clone())
+            }))
+            .unwrap()
+            .engine;
         let refused = || {
             Err(api::Failure::from(anyhow::anyhow!(
                 "its jobs could not be stopped: the jobs did not answer"
             )))
         };
 
-        let code = signed_out(&paths, pk, refused()).expect_err("nothing was signed out");
+        let code = runtime
+            .block_on(signed_out(&engine, &paths, pk, refused()))
+            .expect_err("nothing was signed out");
         assert!(!code.is_empty(), "under the code it was logged as");
         assert!(account.anybody_signed_in(), "still signed in here");
         assert!(secrets.session_of(&account).load().unwrap().is_some());
-        assert_eq!(signed_in(&paths).len(), 1);
+        assert_eq!(runtime.block_on(signed_in(&engine)).len(), 1);
 
         account.sign_out().unwrap();
-        let left = signed_out(&paths, pk, refused()).expect("signed out, a profile left");
+        let left = runtime
+            .block_on(signed_out(&engine, &paths, pk, refused()))
+            .expect("signed out, a profile left");
         assert!(left.is_empty(), "{left:?}");
     }
 
@@ -527,6 +533,8 @@ mod tests {
             assert!(account.anybody_signed_in(), "{pk} still signed in here");
             assert!(secrets.session_of(&account).load().unwrap().is_some());
         }
-        signed_out(&paths, me, ran).expect_err("said: nothing was signed out");
+        runtime
+            .block_on(signed_out(&engine, &paths, me, ran))
+            .expect_err("said: nothing was signed out");
     }
 }
