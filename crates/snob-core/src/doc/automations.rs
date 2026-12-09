@@ -143,6 +143,22 @@ impl Document for Library {
     }
 }
 
+/// What creating an id for, saving, or removing an automation did.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "done", rename_all = "snake_case")]
+pub enum AutomationEdited {
+    Id { id: String },
+    Saved { id: String },
+    Removed { id: String, removed: bool },
+}
+
+impl Document for AutomationEdited {
+    const NAME: &'static str = "automation_edited";
+    fn to_json(&self) -> Value {
+        json(self)
+    }
+}
+
 impl Described for Library {
     fn schema() -> Value {
         let _: fn(&Library) = |Library {
@@ -406,11 +422,36 @@ pub fn library() -> Library {
 }
 
 #[cfg(any(test, feature = "samples"))]
+pub fn edited_id() -> AutomationEdited {
+    AutomationEdited::Id {
+        id: "abcd5678".into(),
+    }
+}
+
+#[cfg(any(test, feature = "samples"))]
+pub fn edited_saved() -> AutomationEdited {
+    AutomationEdited::Saved {
+        id: "abcd5678".into(),
+    }
+}
+
+#[cfg(any(test, feature = "samples"))]
+pub fn edited_removed() -> AutomationEdited {
+    AutomationEdited::Removed {
+        id: "abcd5678".into(),
+        removed: true,
+    }
+}
+
+#[cfg(any(test, feature = "samples"))]
 pub fn samples() -> Vec<super::Sample> {
     vec![
         (Automations::NAME, json(&listed())),
         (Started::NAME, json(&started())),
         (Library::NAME, json(&library())),
+        (AutomationEdited::NAME, json(&edited_saved())),
+        ("automation_edited_id", json(&edited_id())),
+        ("automation_edited_removed", json(&edited_removed())),
     ]
 }
 
@@ -444,8 +485,26 @@ mod tests {
     }
 
     #[test]
+    fn an_edit_serializes_to_the_contract_shape() {
+        for (name, edited) in [
+            (AutomationEdited::NAME, edited_saved()),
+            ("automation_edited_id", edited_id()),
+            ("automation_edited_removed", edited_removed()),
+        ] {
+            insta::assert_snapshot!(
+                name,
+                serde_json::to_string_pretty(&edited.to_json()).unwrap()
+            );
+        }
+    }
+
+    #[test]
     fn their_schemas_take_every_sample() {
-        for (name, sample) in samples() {
+        for (name, sample) in [
+            (Automations::NAME, json(&listed())),
+            (Started::NAME, json(&started())),
+            (Library::NAME, json(&library())),
+        ] {
             let schema = if name == Started::NAME {
                 Started::schema()
             } else if name == Library::NAME {

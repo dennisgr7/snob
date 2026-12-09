@@ -62,6 +62,7 @@ closed! {
         DownloadHighlightTray = "download_highlight_tray",
         DownloadPosts = "download_posts",
         ImportDyi = "import_dyi",
+        AutomationEdit = "automation_edit",
     }
 }
 

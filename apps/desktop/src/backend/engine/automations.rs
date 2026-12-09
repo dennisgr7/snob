@@ -48,23 +48,49 @@ impl AutomationsBackend for EngineBackend {
     }
 
     fn save_automation(&self, automation: Automation) -> Answer<Result<(), NotKept>> {
-        let (paths, secrets) = (self.paths.clone(), self.secrets.clone());
+        let engine = self.engine.clone();
         self.runtime.run(move || async move {
-            snob_engine::automation::automations::save(&paths, &secrets, &automation).map_err(|e| {
-                log::failed(&e.context("an automation could not be kept"));
-                NotKept
-            })
+            engine
+                .run::<api::automations::AutomationEdit>(
+                    Call::quiet(Who::Nobody),
+                    api::automations::edit::Request::Save { automation },
+                )
+                .await
+                .map(drop)
+                .map_err(|refused| {
+                    log::failed(
+                        &refused
+                            .into_error()
+                            .context("an automation could not be kept"),
+                    );
+                    NotKept
+                })
         })
     }
 
     fn remove_automation(&self, id: String) -> Answer<bool> {
-        let (paths, secrets) = (self.paths.clone(), self.secrets.clone());
+        let engine = self.engine.clone();
         self.runtime.run(move || async move {
-            snob_engine::automation::automations::remove_with(&paths, Some(&secrets), &id)
-                .unwrap_or_else(|e| {
-                    log::failed(&e.context("an automation could not be removed"));
+            match engine
+                .run::<api::automations::AutomationEdit>(
+                    Call::quiet(Who::Nobody),
+                    api::automations::edit::Request::Remove { id },
+                )
+                .await
+            {
+                Ok(snob_core::doc::automations::AutomationEdited::Removed { removed, .. }) => {
+                    removed
+                }
+                Ok(_) => false,
+                Err(refused) => {
+                    log::failed(
+                        &refused
+                            .into_error()
+                            .context("an automation could not be removed"),
+                    );
                     false
-                })
+                }
+            }
         })
     }
 
@@ -105,9 +131,27 @@ impl AutomationsBackend for EngineBackend {
     }
 
     fn new_automation_id(&self) -> Answer<String> {
-        let paths = self.paths.clone();
-        self.runtime
-            .run(move || async move { snob_engine::automation::automations::new_id(&paths) })
+        let engine = self.engine.clone();
+        self.runtime.run(move || async move {
+            match engine
+                .run::<api::automations::AutomationEdit>(
+                    Call::quiet(Who::Nobody),
+                    api::automations::edit::Request::NewId,
+                )
+                .await
+            {
+                Ok(snob_core::doc::automations::AutomationEdited::Id { id }) => id,
+                Ok(_) => String::new(),
+                Err(refused) => {
+                    log::failed(
+                        &refused
+                            .into_error()
+                            .context("a new automation id could not be made"),
+                    );
+                    String::new()
+                }
+            }
+        })
     }
 
     fn automation_runs(&self, id: String) -> Answer<Vec<Run>> {
