@@ -2,7 +2,9 @@
 
 use snob_core::Pk;
 use snob_core::doc::error::Reason;
+use snob_engine::api::automations::inspect::Request as Inspect;
 use snob_engine::api::{self, Call, Who};
+use snob_engine::automation::automations::inspect::Inspected;
 use snob_engine::platform::log;
 
 use super::EngineBackend;
@@ -41,9 +43,12 @@ impl AutomationsBackend for EngineBackend {
     }
 
     fn automation_problems(&self, automation: Automation) -> Answer<Vec<Problem>> {
-        let paths = self.paths.clone();
+        let engine = self.engine.clone();
         self.runtime.run(move || async move {
-            snob_engine::automation::automations::problems(&paths, &automation)
+            match inspected(&engine, Inspect::Problems { automation }).await {
+                Some(Inspected::Problems(problems)) => problems,
+                _ => Vec::new(),
+            }
         })
     }
 
@@ -99,11 +104,14 @@ impl AutomationsBackend for EngineBackend {
     }
 
     fn webhook_secrets(&self, id: String, node: u32) -> Answer<WebhookSecrets> {
-        let secrets = self.secrets.clone();
+        let engine = self.engine.clone();
         self.runtime.run(move || async move {
-            let (token, signing_key) =
-                snob_engine::automation::automations::webhook_secrets(&secrets, &id, node);
-            WebhookSecrets { token, signing_key }
+            match inspected(&engine, Inspect::WebhookKept { id, node }).await {
+                Some(Inspected::WebhookSecrets {
+                    token, signing_key, ..
+                }) => WebhookSecrets { token, signing_key },
+                _ => WebhookSecrets::default(),
+            }
         })
     }
 
@@ -155,10 +163,12 @@ impl AutomationsBackend for EngineBackend {
     }
 
     fn automation_runs(&self, id: String) -> Answer<Vec<Run>> {
-        let paths = self.paths.clone();
+        let engine = self.engine.clone();
         self.runtime.run(move || async move {
-            snob_engine::automation::automations::runs(&paths, &id, 50, snob_core::clock::now())
-                .unwrap_or_default()
+            match inspected(&engine, Inspect::Runs { id, limit: 50 }).await {
+                Some(Inspected::Runs { runs, .. }) => runs,
+                _ => Vec::new(),
+            }
         })
     }
 
@@ -181,14 +191,12 @@ impl AutomationsBackend for EngineBackend {
     }
 
     fn next_automation_run(&self, automation: Automation) -> Answer<Next> {
-        let paths = self.paths.clone();
+        let engine = self.engine.clone();
         self.runtime.run(move || async move {
-            snob_engine::automation::automations::next_run(
-                &paths,
-                &automation,
-                snob_core::clock::now(),
-            )
-            .map_or(Next::Never, |(next, _)| next)
+            match inspected(&engine, Inspect::NextRun { automation }).await {
+                Some(Inspected::NextRun(next)) => next,
+                _ => Next::Never,
+            }
         })
     }
 
@@ -308,9 +316,12 @@ impl AutomationsBackend for EngineBackend {
     }
 
     fn scheduler_alive(&self) -> Answer<bool> {
-        let paths = self.paths.clone();
+        let engine = self.engine.clone();
         self.runtime.run(move || async move {
-            snob_engine::automation::automations::scheduler_alive(&paths, snob_core::clock::now())
+            matches!(
+                inspected(&engine, Inspect::SchedulerAlive).await,
+                Some(Inspected::SchedulerAlive(true))
+            )
         })
     }
 
@@ -324,4 +335,16 @@ impl AutomationsBackend for EngineBackend {
             });
         }));
     }
+}
+
+/// `AutomationInspect`'s answer to `request`, from files alone; a refusal
+/// is said in the log and answered with nothing.
+async fn inspected(engine: &snob_engine::Engine, request: Inspect) -> Option<Inspected> {
+    engine
+        .run::<api::automations::AutomationInspect>(Call::quiet(Who::Nobody), request)
+        .await
+        .inspect_err(|refused| {
+            tracing::warn!(why = %refused.doc.message, "an automation could not be inspected");
+        })
+        .ok()
 }

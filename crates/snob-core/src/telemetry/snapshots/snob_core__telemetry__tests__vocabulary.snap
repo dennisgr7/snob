@@ -52,6 +52,7 @@ Case
   download_posts
   import_dyi
   automation_edit
+  automation_inspect
 Op
   profile_page
   hover_card

@@ -63,6 +63,7 @@ closed! {
         DownloadPosts = "download_posts",
         ImportDyi = "import_dyi",
         AutomationEdit = "automation_edit",
+        AutomationInspect = "automation_inspect",
     }
 }
 

@@ -247,41 +247,47 @@ impl Listed {
 
     /// The automation as it is listed.
     pub fn document(&self) -> doc::Listed {
-        let (when, at) = match self.next {
-            Next::Now => (doc::When::Now, None),
-            Next::At(at) => (doc::When::At, Some(at)),
-            Next::ByHand => (doc::When::ByHand, None),
-            Next::Never => (doc::When::Never, None),
-        };
         doc::Listed {
             id: self.id.clone(),
             name: self.name.clone(),
             schedules: self.schedules.clone(),
             problems: self.problems.clone(),
-            next: doc::Next { when, at },
+            next: doc_next(self.next),
             scheduler_alive: self.scheduler_alive,
-            runs: self
-                .runs
-                .iter()
-                .map(|run| doc::Run {
-                    started_at: run.started_at,
-                    ended_at: run.ended_at,
-                    outcome: run.outcome.as_deref().map(printable),
-                    requests: run.requests,
-                    summary: printable(&run.summary),
-                    running: run.running,
-                    found: run
-                        .found
-                        .as_deref()
-                        .and_then(found::read)
-                        .map(|found| snob_core::doc::json(&found)),
-                })
-                .collect(),
+            runs: self.runs.iter().map(doc_run).collect(),
         }
     }
 
     pub fn json(&self) -> Value {
         snob_core::doc::json(&self.document())
+    }
+}
+
+/// Converts a [`Next`] into its document shape.
+pub(super) fn doc_next(next: Next) -> doc::Next {
+    let (when, at) = match next {
+        Next::Now => (doc::When::Now, None),
+        Next::At(at) => (doc::When::At, Some(at)),
+        Next::ByHand => (doc::When::ByHand, None),
+        Next::Never => (doc::When::Never, None),
+    };
+    doc::Next { when, at }
+}
+
+/// Converts an [`AutomationRun`] into its document shape.
+pub(super) fn doc_run(run: &AutomationRun) -> doc::Run {
+    doc::Run {
+        started_at: run.started_at,
+        ended_at: run.ended_at,
+        outcome: run.outcome.as_deref().map(printable),
+        requests: run.requests,
+        summary: printable(&run.summary),
+        running: run.running,
+        found: run
+            .found
+            .as_deref()
+            .and_then(found::read)
+            .map(|found| snob_core::doc::json(&found)),
     }
 }
 

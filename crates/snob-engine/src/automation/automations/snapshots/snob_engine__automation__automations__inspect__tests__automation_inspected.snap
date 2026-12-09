@@ -1,0 +1,10 @@
+---
+source: crates/snob-engine/src/automation/automations/inspect.rs
+expression: "serde_json::to_string_pretty(&inspected.to_json()).unwrap()"
+---
+{
+  "checked": "problems",
+  "problems": [
+    "no trigger leads to an action, so a run would read nothing"
+  ]
+}

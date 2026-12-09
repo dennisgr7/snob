@@ -1,0 +1,8 @@
+---
+source: crates/snob-core/src/doc/automations.rs
+expression: "serde_json::to_string_pretty(&inspected.to_json()).unwrap()"
+---
+{
+  "alive": true,
+  "checked": "scheduler_alive"
+}

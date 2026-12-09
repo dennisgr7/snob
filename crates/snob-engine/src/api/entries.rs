@@ -43,6 +43,7 @@ pub fn entries() -> Vec<Entry> {
         Entry::of::<accounts::UseAccount>(),
         Entry::of::<accounts::Whoami>(),
         Entry::of::<automations::AutomationEdit>(),
+        Entry::of::<automations::AutomationInspect>(),
         Entry::of::<automations::AutomationLibrary>(),
         Entry::of::<automations::AutomationsList>(),
         Entry::of::<automations::AutomationStart>(),
