@@ -250,15 +250,23 @@ impl AutomationsBackend for EngineBackend {
         })
     }
 
+    /// `AutomationsDue`'s use case: `snob watch once --when-due` started
+    /// apart, which decides what is due.
     fn run_due_automations(&self) {
-        let paths = self.paths.clone();
+        let engine = self.engine.clone();
         drop(self.runtime.run(move || async move {
             // A test build's files are a sandbox's: nothing is started.
             if cfg!(feature = "testing") {
                 return;
             }
-            if let Err(e) = snob_engine::automation::automations::run_when_due(&paths) {
-                tracing::info!(error = %e, "the schedules were not run");
+            if let Err(refused) = engine
+                .run::<api::automations::AutomationsDue>(
+                    Call::quiet(Who::Nobody),
+                    api::automations::due::Request {},
+                )
+                .await
+            {
+                tracing::info!(why = %refused.doc.message, "the schedules were not run");
             }
         }));
     }

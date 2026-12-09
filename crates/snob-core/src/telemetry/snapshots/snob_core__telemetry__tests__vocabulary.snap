@@ -53,6 +53,7 @@ Case
   import_dyi
   automation_edit
   automation_inspect
+  automations_due
 Op
   profile_page
   hover_card

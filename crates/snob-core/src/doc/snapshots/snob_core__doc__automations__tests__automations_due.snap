@@ -1,0 +1,7 @@
+---
+source: crates/snob-core/src/doc/automations.rs
+expression: "serde_json::to_string_pretty(&DueRuns { started: true }.to_json()).unwrap()"
+---
+{
+  "started": true
+}

@@ -96,6 +96,19 @@ impl Document for Started {
     }
 }
 
+/// The schedules' runs started: what is due is theirs to decide.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct DueRuns {
+    pub started: bool,
+}
+
+impl Document for DueRuns {
+    const NAME: &'static str = "automations_due";
+    fn to_json(&self) -> Value {
+        json(self)
+    }
+}
+
 /// What an automation kept of its runs: its library, the newest first.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Library {
@@ -534,6 +547,7 @@ pub fn samples() -> Vec<super::Sample> {
         ("automation_edited_id", json(&edited_id())),
         ("automation_edited_removed", json(&edited_removed())),
         (AutomationInspected::NAME, json(&inspected_problems())),
+        (DueRuns::NAME, json(&DueRuns { started: true })),
         ("automation_inspected_runs", json(&inspected_runs())),
         ("automation_inspected_next", json(&inspected_next())),
         (
@@ -588,6 +602,14 @@ mod tests {
                 serde_json::to_string_pretty(&edited.to_json()).unwrap()
             );
         }
+    }
+
+    #[test]
+    fn the_schedules_started_serialize_to_the_contract_shape() {
+        insta::assert_snapshot!(
+            DueRuns::NAME,
+            serde_json::to_string_pretty(&DueRuns { started: true }.to_json()).unwrap()
+        );
     }
 
     #[test]
