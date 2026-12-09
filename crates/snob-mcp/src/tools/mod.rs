@@ -133,8 +133,8 @@ pub fn acting_name(given: &str) -> Option<String> {
 /// What a call becomes.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Plan {
-    /// The canonical command tokens, used to bind confirmations ([`Plan::binding`])
-    /// and to start background list/scan jobs (`snob __job start`).
+    /// The canonical command tokens a background list or scan job is started
+    /// with (`snob __job start`).
     pub args: Vec<String>,
     /// The question the person has to answer yes to first, if any.
     pub ask: Option<Question>,
@@ -172,7 +172,7 @@ pub enum Run {
 pub struct Page {
     /// The first item handed back, counted from 0.
     pub offset: usize,
-    /// The call the whole list is held under (`Plan::binding`).
+    /// The call the whole list is held under (`Case::page_key`).
     pub of: String,
     /// The call was given `max_pages`, so it is handed back only while held in
     /// the server's page cache.
@@ -187,15 +187,6 @@ pub struct Page {
 }
 
 impl Plan {
-    /// What a yes to this call, made as `tool`, is bound to (`seal.rs`).
-    pub fn binding(&self, tool: &str) -> String {
-        match &self.acting_as {
-            None => json!([tool, self.args]),
-            Some(account) => json!([tool, self.args, { "as": account }]),
-        }
-        .to_string()
-    }
-
     /// The global flags a background job child gets ahead of its command,
     /// beside the server's own: the account it acts as, when named.
     pub fn globals(&self) -> Vec<String> {
@@ -271,17 +262,6 @@ impl Plan {
             }
         }
         line
-    }
-}
-
-/// What a yes is bound to: the call's [`Plan::binding`] and, once resolved
-/// before asking, the pk of the account the call acts as, so that **a yes
-/// given as one account is no yes once the call would act as another** (the
-/// active account changed while a chat token waited).
-pub fn bound_as(binding: String, account: Option<snob_core::Pk>) -> String {
-    match account {
-        None => binding,
-        Some(pk) => json!([binding, { "account": pk.get() }]).to_string(),
     }
 }
 

@@ -6,7 +6,7 @@
 //!   longer redeems, and the first 128 bits of an HMAC-SHA256, under a key this
 //!   process drew at start and never shows, over its kind (a form the client
 //!   shows, a question put in the chat, or a card the client draws), the nonce, `until` and the binding,
-//!   which is the command line the question was about (`tools::Plan::binding`).
+//!   which is the call the question was about (`tools::case::Case::binding`).
 //! - **Once.** A ticket that verifies and is in time is spent: its nonce goes
 //!   into a set kept until the ticket would have expired anyway.
 //! - **On the monotonic clock.** `until` counts from when the sealer was made,

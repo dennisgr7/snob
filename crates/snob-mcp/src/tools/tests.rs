@@ -50,9 +50,6 @@ fn a_call_acts_as_the_account_it_names_where_the_server_lets_it() {
     assert_eq!(plain.globals(), Vec::<String>::new());
     assert_eq!(as_me.globals(), ["--account=me"]);
     assert_eq!(as_other.globals(), ["--account=43"]);
-    let bound = |plan: &Plan| plan.binding("snob_follow");
-    assert_ne!(bound(&as_me), bound(&plain));
-    assert_ne!(bound(&as_me), bound(&as_other));
     // A use case's question is its own, asked once it says so ahead.
     let mut as_me = as_me;
     as_me.asking(&snob_engine::api::Question {
@@ -217,40 +214,6 @@ fn every_read_of_your_own_asks_nothing() {
 }
 
 #[test]
-fn a_yes_is_bound_to_the_command_however_the_call_spells_it() {
-    let bound = |name: &str, args: Value| call(name, args).unwrap().binding(name);
-    let theirs = json!({"list": "followers", "account": "x"});
-    assert_eq!(
-        bound("snob_list", theirs.clone()),
-        bound(
-            "snob_list",
-            json!({"list": "followers", "account": "x", "limit": 5})
-        ),
-        "the question is the walk, and a limit walks the same list: it only trims what \
-             the server hands back"
-    );
-    assert_ne!(
-        bound("snob_list", theirs),
-        bound("snob_list", json!({"list": "following", "account": "x"}))
-    );
-}
-
-/// The account a call resolved to before its question is part of what the
-/// yes is bound to: the same call as another account is another call.
-#[test]
-fn a_yes_is_bound_to_the_account_resolved_before_asking() {
-    let plain = call("snob_follow", json!({"account": "someone"}))
-        .unwrap()
-        .binding("snob_follow");
-    assert_eq!(bound_as(plain.clone(), None), plain);
-    let as_one = bound_as(plain.clone(), Some(snob_core::Pk::new(42)));
-    let as_another = bound_as(plain.clone(), Some(snob_core::Pk::new(43)));
-    assert_ne!(as_one, plain);
-    assert_ne!(as_one, as_another);
-    assert_eq!(as_one, bound_as(plain, Some(snob_core::Pk::new(42))));
-}
-
-#[test]
 fn a_name_that_could_be_a_flag_is_refused() {
     for name in ["--refresh", "-y", "a b", "", "åå‰", "x\u{202e}"] {
         assert!(
@@ -323,8 +286,6 @@ fn only_calls_that_may_reach_instagram_take_the_spending_permit() {
         ("snob_unfollow", json!({"account": "x"}), Spends::Writes),
     ] {
         assert_eq!(spends(name, args.clone()), expected, "{name} {args}");
-        let plan = call(name, args.clone()).unwrap();
-        assert!(!plan.binding(name).contains("spend-alone"), "{name}");
     }
 }
 
@@ -352,7 +313,6 @@ fn a_job_run_on_a_yes_is_told_how_it_was_given_after_the_binding() {
         "{line:?}"
     );
     assert!(!line.iter().any(|arg| arg.starts_with("--mcp-write-cap")));
-    assert!(!walk.binding("snob_list").contains("confirmed"));
 
     // No client, no flag for one; no confirmation, no confirmed flags.
     let form = walk
@@ -483,7 +443,6 @@ fn wait_seconds_and_offset_stay_out_of_the_command_line() {
     )
     .unwrap();
     assert_eq!(waiting.args, plain.args);
-    assert_eq!(waiting.binding("snob_list"), plain.binding("snob_list"));
     assert_eq!(waiting.page, plain.page, "held under the same call");
     assert_eq!(plain.run, Run::Job { wait: WAIT_SECONDS });
     assert_eq!(waiting.run, Run::Job { wait: 45 });

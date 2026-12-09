@@ -1,7 +1,7 @@
 //! Background job inspection and cancellation tools: `snob_job`, `snob_jobs`,
 //! `snob_job_cancel`. `snob_jobs` runs as a use case (`cases/jobs/list.rs`),
 //! while `snob_job` and `snob_job_cancel` plan here and read their use cases on
-//! the server's own path (`lib.rs`, `Run::Show` and `Run::Cancel`).
+//! the server's own path (`lib.rs`, `Server::answer_call`).
 
 use serde_json::{Map, Value, json};
 use snob_core::outcome::Outcome;
