@@ -326,10 +326,13 @@ impl AuthBackend for EngineBackend {
             let request = api::accounts::use_account::Request {
                 target: pk.to_string(),
             };
+            // An account no longer listed, or no list of accounts at all, is
+            // a switch to nobody: nothing changes and nothing failed.
             if let Err(failure) = engine
                 .run::<api::accounts::UseAccount>(Call::quiet(Who::Pk(pk)), request)
                 .await
                 && failure.reason() != Some(snob_core::doc::error::Reason::NoSuchAccount)
+                && failure.kind() != Outcome::NoSession
             {
                 log::failed(&failure.into_error());
             }

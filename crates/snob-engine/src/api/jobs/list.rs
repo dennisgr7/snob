@@ -39,18 +39,20 @@ impl UseCase for JobList {
                 .iter()
                 .map(|seen| super::read_back::<Row>(show::row(seen, now)))
                 .collect::<Result<Vec<Row>, Failure>>()?;
+            // Beside the listing and never failing it: a store that does
+            // not read leaves the pk unknown.
             let target_pks = seen
                 .iter()
                 .map(|seen| {
-                    if seen.status.is_over() {
-                        return Ok(None);
-                    }
-                    let Some(walk) = seen.walk() else {
-                        return Ok(None);
-                    };
+                    let walk = seen.walk().filter(|_| !seen.status.is_over())?;
                     jobs::scan::target_pk_of(&account, walk.target.as_deref())
+                        .inspect_err(
+                            |e| tracing::debug!(error = %e, "a job's target was not found"),
+                        )
+                        .ok()
+                        .flatten()
                 })
-                .collect::<anyhow::Result<Vec<_>>>()?;
+                .collect();
             Ok(Listing {
                 jobs: Jobs { jobs: rows },
                 lines: seen.iter().map(|seen| show::line(seen, now)).collect(),
