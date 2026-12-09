@@ -473,7 +473,9 @@ fn from_unread(err: Unread) -> ReelsError {
         Unread::NoSession => ReelsError::NoSession,
         Unread::Paused(until) => ReelsError::Paused(until),
         Unread::Failed(id) => ReelsError::Failed(id),
-        Unread::Hidden | Unread::Nobody | Unread::BlocksYou => ReelsError::Failed(String::new()),
+        Unread::Hidden | Unread::Nobody | Unread::BlocksYou | Unread::Elsewhere => {
+            ReelsError::Failed(String::new())
+        }
     }
 }
 

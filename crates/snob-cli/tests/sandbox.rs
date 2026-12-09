@@ -10173,6 +10173,9 @@ async fn a_lost_job_with_a_live_claim_says_when_it_frees() {
     state["status"] = "running".into();
     state["finished_at"] = serde_json::Value::Null;
     state["updated_at"] = snob_core::clock::now_ms().get().into();
+    // Its walk still running: this test's own process stands in for it, as
+    // a walk whose process has ended holds nothing.
+    state["child_pid"] = std::process::id().into();
     std::fs::write(dir.join("state.json"), state.to_string()).unwrap();
     assert_eq!(jobs.ask(&["show", &id, "--json"])["status"], "lost");
 

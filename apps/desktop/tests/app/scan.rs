@@ -520,7 +520,7 @@ async fn without_snob_beside_the_app_the_button_says_why_it_does_nothing(cx: &mu
     let app = open(cx, backend.clone());
     own_profile(cx, &app).await;
     assert!(disabled(&app, cx, "profile-scan"));
-    let why = "Scanning needs the snob command line beside the app";
+    let why = "A part of snob is missing. Reinstall snob";
     assert_eq!(app.label_of(cx, "profile-scan"), why);
     assert!(said(&app, cx).contains(why));
     app.click(cx, "profile-scan");

@@ -275,12 +275,13 @@ impl Seen {
 
     /// For a lost job: the moment its walk's claim on the list frees at the
     /// latest, which is how long another walk of that list is refused
-    /// (`sentences::walked_elsewhere`). **`None` for a job that is not lost, and
-    /// for a lost one that never started a walk** ([`Seen::walked`]), which
-    /// holds nothing: refusing its lists for the claim's 45 minutes would
-    /// refuse them over a walk that never was.
+    /// (`sentences::walked_elsewhere`). **`None` for a job that is not lost, for
+    /// a lost one that never started a walk** ([`Seen::walked`]), which holds
+    /// nothing, **and for one whose walk has ended** ([`Seen::walk_ended`]),
+    /// which holds nothing any more: refusing its lists for the claim's 45
+    /// minutes would refuse them over a walk nobody is making.
     pub fn claim_frees_at(&self) -> Option<i64> {
-        (self.status == Status::Lost && self.walked()).then(|| {
+        (self.status == Status::Lost && self.walked() && !self.walk_ended()).then(|| {
             let ttl = crate::store::db::snapshots::CLAIM_TTL_SECS * 1000;
             self.last_alive()
                 .saturating_add(HEARTBEAT.as_millis() as i64)
@@ -297,6 +298,22 @@ impl Seen {
     /// Whether a walk was ever started for it.
     pub fn walked(&self) -> bool {
         self.state.as_ref().is_some_and(|s| s.child_pid.is_some())
+    }
+
+    /// Whether the walk it started has certainly ended: its process is gone,
+    /// or its pid now belongs to one started after the job was last seen
+    /// alive, a heartbeat counted for a walk started just before. Asked of the
+    /// system; anything it cannot say is a walk still running.
+    pub fn walk_ended(&self) -> bool {
+        self.state
+            .as_ref()
+            .and_then(|s| s.child_pid)
+            .is_some_and(|pid| {
+                let alive = self
+                    .last_alive()
+                    .saturating_add(HEARTBEAT.as_millis() as i64);
+                crate::store::db::claim_owner::ended(pid, alive)
+            })
     }
 
     /// When it ended, or was last seen, for the retention.
@@ -1118,10 +1135,37 @@ mod tests {
                 "a job that never walked"
             );
         }
+        // A walk still running: this test's own process stands in for it.
+        let mut running = state(Some(std::process::id()));
+        running.updated_at = snob_core::clock::now_ms().get();
         assert_eq!(
-            reason(vet(&lost(Some(state(Some(8)))), &walk(&FOLLOWERS), 2)),
+            reason(vet(&lost(Some(running)), &walk(&FOLLOWERS), 2)),
             Some("walked_elsewhere")
         );
+    }
+
+    /// A lost job whose walk has ended (killed with its window) holds no list
+    /// either: the next walk continues at once, not 45 minutes later.
+    #[test]
+    fn a_lost_job_whose_walk_has_ended_holds_no_list() {
+        let now = snob_core::clock::now_ms().get();
+        let pid = crate::store::db::claim_owner::tests::exited_child();
+        let mut seen = seen(Status::Lost, false, &FOLLOWERS);
+        seen.held = false;
+        seen.state = Some(State {
+            status: Status::Lost,
+            started_at: now,
+            updated_at: now,
+            finished_at: None,
+            exit_number: None,
+            cancel: false,
+            failure: None,
+            supervisor_pid: None,
+            child_pid: Some(pid),
+        });
+        assert!(seen.walk_ended());
+        assert_eq!(seen.claim_frees_at(), None);
+        assert_eq!(vet(&[seen], &walk(&FOLLOWERS), now).unwrap(), Found::Free);
     }
 
     /// A check ahead reads the jobs and makes, sweeps and locks nothing.
