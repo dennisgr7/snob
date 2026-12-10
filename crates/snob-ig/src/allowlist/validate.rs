@@ -659,7 +659,6 @@ fn app_read(request: &PageRequest) -> bool {
 /// Whether `path` is one of [`Rest`]'s, by pks of digits. Nothing else under
 /// a post: not the share link, which ties a visit to whoever shared it.
 fn rest_read(path: &str) -> bool {
-    let digits = |pk: &str| !pk.is_empty() && pk.bytes().all(|b| b.is_ascii_digit());
     let under = |prefix: &str, ends: &[&str]| {
         path.strip_prefix(prefix)
             .and_then(|rest| rest.split_once('/'))
@@ -675,6 +674,40 @@ fn rest_read(path: &str) -> bool {
         &["followers/", "following/", "mutual_followers/"],
     ) || under("/api/v1/media/", &["info/", "comments/", "likers/"])
         || replies
+}
+
+fn digits(pk: &str) -> bool {
+    !pk.is_empty() && pk.bytes().all(|b| b.is_ascii_digit())
+}
+
+/// The few reads only the client that sends without a browser makes
+/// (`SNOB_NO_BROWSER`): the tab asks the same things through [`Operation`]s.
+fn direct_only(path: &str) -> bool {
+    let between = |prefix: &str, suffix: &str| {
+        path.strip_prefix(prefix)
+            .and_then(|rest| rest.strip_suffix(suffix))
+            .is_some_and(digits)
+    };
+    matches!(
+        path,
+        "/api/v1/users/web_profile_info/" | "/web/search/topsearch/" | "/api/v1/feed/reels_media/"
+    ) || between("/api/v1/users/", "/info/")
+        || between("/api/v1/highlights/", "/highlights_tray/")
+}
+
+/// What a read of `path` is, when the client that sends without a browser
+/// must not make it: a [`Rest`] read or one of the few reads only it makes,
+/// or, for a `navigate`, a [`document`] of the account's tab.
+pub fn refused_direct(path: &str, navigate: bool) -> Option<String> {
+    let allowed = if navigate {
+        document(path)
+    } else {
+        rest_read(path) || direct_only(path)
+    };
+    (!allowed).then(|| {
+        let what = if navigate { "a navigation to" } else { "GET" };
+        format!("{what} {}", path.escape_debug())
+    })
 }
 
 /// Where `tab` may go: [`document`], and for the reels tab a reel's own

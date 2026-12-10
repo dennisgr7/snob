@@ -192,7 +192,7 @@ pub fn survey_account(store: &SecretStore, app_paths: &AppPaths, account: Viewer
 pub struct Failure {
     pub what: String,
     pub why: String,
-    /// `why` with no path on this computer, for an agent (AGENTS.md, rule 9).
+    /// `why` with no path on this computer, for an agent.
     pub why_without_paths: String,
     /// Whether this is the credential rather than a directory of stored data.
     pub credential: bool,
@@ -311,7 +311,7 @@ pub fn planned(
 
 /// `plan` carried out, in a sign-out's sequence, and what refused to go
 /// said as a warning each. With `omit_paths`, no path on this computer
-/// reaches a warning (AGENTS.md, rule 9).
+/// reaches a warning.
 pub async fn carry_out(
     plan: &Plan,
     watched: Option<&WatchReferences>,

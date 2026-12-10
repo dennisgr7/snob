@@ -229,8 +229,7 @@ console = "0.16.6"
 # starting with the two defects it closes.
 crossterm = { version = "0.29", default-features = false, features = ["events", "bracketed-paste", "windows"] }
 # What the interactive views draw with: the browsers and the profile card on the
-# alternate screen, the menu in a small inline viewport. Its measured cost is
-# in docs/engine.md, under "Costs worth knowing".
+# alternate screen, the menu in a small inline viewport.
 #
 # `default-features = false` and one feature. `crossterm_0_29` is the backend,
 # pinned to the workspace's crossterm so there is one copy (see above). What the
@@ -405,9 +404,7 @@ linker_messages = "allow"
 # defect this codebase actually had.
 #
 # Not `unsafe_op_in_unsafe_fn`, which is the obvious companion and is moot:
-# it is warn-by-default in edition 2024, which this workspace is on, and the
-# tree defines one `unsafe fn` (`snob_engine::store::windows_user::User::of`). Every
-# other unsafe here is a block.
+# it is warn-by-default in edition 2024, which this workspace is on.
 undocumented_unsafe_blocks = "warn"
 # The second, and it clears the same bar. Dropping the result of a builder
 # that returns `Self` is a silent no-op: `Pacer::new(budget).with_cancel(token);`

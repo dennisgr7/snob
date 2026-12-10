@@ -47,9 +47,12 @@ use common::{relative, repo_root, source_files};
 /// engine's module that does all of it for whichever program runs it. And
 /// the desktop app's start flags, which point it at a fake Instagram, a
 /// simulated system, invented browsers, invented sizes, a moment that is
-/// not now, a window never shown, and deterministic still Reels frames, with
-/// the functions they call.
-const SEAM: [&str; 23] = [
+/// not now, a window never shown, deterministic still Reels frames, and
+/// signing in through the browser by the app's own start, with the functions
+/// they call; and the module of the control channel a harness drives the app
+/// over, whose own file is gated whole where it is declared, so its socket's
+/// name is not listed.
+const SEAM: [&str; 26] = [
     "point_every_client_at",
     "SANDBOX_BASE",
     "sandbox_root",
@@ -73,6 +76,9 @@ const SEAM: [&str; 23] = [
     "pub mod hidden",
     "--still-reels",
     "still_reels",
+    "--through-the-browser",
+    "through_the_browser",
+    "mod control",
 ];
 
 #[test]
@@ -499,4 +505,23 @@ mod tests {
             .all(|found| !found.contains("ig-base-url")),
         "the test module is test code and is not examined"
     );
+}
+
+/// The app's control channel and its browser sign-in flag are in the seam: the
+/// one without its gate is caught, the same one with it is not.
+#[test]
+fn the_guard_would_notice_an_ungated_control_module_or_browser_flag() {
+    for (bare, guarded) in [
+        (
+            "pub mod control;\n",
+            "#[cfg(feature = \"testing\")]\npub mod control;\n",
+        ),
+        (
+            "globals.push(\"--through-the-browser\".into());\n",
+            "#[cfg(feature = \"testing\")]\nglobals.push(\"--through-the-browser\".into());\n",
+        ),
+    ] {
+        assert_eq!(unguarded_in("x.rs", bare).len(), 1, "{bare}");
+        assert!(unguarded_in("x.rs", guarded).is_empty(), "{guarded}");
+    }
 }

@@ -3371,9 +3371,10 @@ mod tests {
     /// Four of them have no flag whose help would mention them: three belong to
     /// the crates behind the styling (`console`, `supports-hyperlinks`) and one
     /// to `main::init_tracing`. This pins
-    /// the list. `SNOB_IGNORE_COOLDOWN` is deliberately absent -- its own
-    /// doc-comment in `rate_budget` says why it is not advertised -- and the
-    /// assertion holds that down too.
+    /// the list. `SNOB_IGNORE_COOLDOWN` and `SNOB_NO_PARENT_WATCH` are
+    /// deliberately absent -- the first's doc-comment in `rate_budget` and the
+    /// second's in `platform::system::parent` say why they are not advertised
+    /// -- and the assertions hold that down too, in every help there is.
     #[test]
     fn the_environment_variables_are_announced_together() {
         for name in [
@@ -3398,10 +3399,87 @@ mod tests {
             cfg!(feature = "mcp-http"),
             "SNOB_MCP_KEY is announced only where it is read"
         );
-        assert!(
-            !EXAMPLES.contains("SNOB_IGNORE_COOLDOWN"),
-            "the escape hatch is deliberately not advertised"
-        );
+        for hidden in HIDDEN_VARIABLES {
+            assert!(
+                !EXAMPLES.contains(hidden),
+                "{hidden} is deliberately not advertised"
+            );
+            for (command, help) in every_help() {
+                assert!(
+                    !help.contains(hidden),
+                    "{hidden} is deliberately not advertised, and `{command} --help` tells of it"
+                );
+            }
+        }
+    }
+
+    /// The environment variables that stay out of every help: the escape hatch
+    /// of the pace, and the switch of the watch over a driving program.
+    const HIDDEN_VARIABLES: [&str; 2] = ["SNOB_IGNORE_COOLDOWN", "SNOB_NO_PARENT_WATCH"];
+
+    /// The long help of the program and of every command that is not hidden, at
+    /// any depth, as `(command line, help)`.
+    fn every_help() -> Vec<(String, String)> {
+        fn walk(command: &mut clap::Command, said: &str, into: &mut Vec<(String, String)>) {
+            into.push((said.to_string(), command.render_long_help().to_string()));
+            let names: Vec<String> = command
+                .get_subcommands()
+                .filter(|sub| !sub.is_hide_set())
+                .map(|sub| sub.get_name().to_string())
+                .collect();
+            for name in names {
+                if let Some(sub) = command.find_subcommand_mut(&name) {
+                    walk(sub, &format!("{said} {name}"), into);
+                }
+            }
+        }
+        let mut cli = Cli::command();
+        cli.build();
+        let mut helps = Vec::new();
+        walk(&mut cli, "snob", &mut helps);
+        helps
+    }
+
+    /// Every command that starts with two underscores is a worker the program
+    /// starts itself (`__job`, `__update`, the browsers' owner): hidden from every
+    /// help, because nobody types one, and a help that listed one would invite it.
+    #[test]
+    fn the_hidden_workers_are_in_no_help() {
+        fn workers(command: &clap::Command, into: &mut Vec<(String, bool)>) {
+            for sub in command.get_subcommands() {
+                if sub.get_name().starts_with("__") {
+                    into.push((sub.get_name().to_string(), sub.is_hide_set()));
+                }
+                workers(sub, into);
+            }
+        }
+        let mut cli = Cli::command();
+        cli.build();
+        let mut found = Vec::new();
+        workers(&cli, &mut found);
+        let known = [
+            snob_engine::browser::owner::COMMAND,
+            snob_engine::platform::update::COMMAND,
+            snob_engine::jobs::COMMAND,
+        ];
+        for name in known {
+            assert!(name.starts_with("__"), "{name}");
+            assert!(
+                found.iter().any(|(worker, _)| worker == name),
+                "{name} is not a command"
+            );
+        }
+        for (name, hidden) in &found {
+            assert!(hidden, "{name} is a worker and is not hidden from the help");
+        }
+        for (command, help) in every_help() {
+            for (name, _) in &found {
+                assert!(
+                    !help.contains(name.as_str()),
+                    "`{command} --help` lists the worker {name}"
+                );
+            }
+        }
     }
 
     /// The account `use` takes is its own argument, and the global flag

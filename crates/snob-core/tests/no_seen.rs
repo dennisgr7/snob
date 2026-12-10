@@ -269,7 +269,7 @@ fn nothing_tells_instagram_what_was_seen() {
         violations.is_empty(),
         "{} line(s) would tell somebody their story was viewed:\n{}\n\n\
          Reading a reel does not register a view. Sending one of these does, \
-         and AGENTS.md (rule 4) forbids it.",
+         and nothing but the app's Reels viewer may.",
         violations.len(),
         violations.join("\n")
     );

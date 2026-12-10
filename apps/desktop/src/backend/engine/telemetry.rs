@@ -25,22 +25,43 @@ impl EngineBackend {
         request: api::telemetry::settings::Request,
     ) -> Answer<Option<Telemetry>> {
         let engine = self.engine.clone();
-        self.runtime.run(move || async move {
-            match engine
-                .run::<api::telemetry::Settings>(Call::quiet(Who::Nobody), request)
-                .await
-            {
-                Ok(told) => Some(told),
-                Err(failure) => {
-                    log::failed(
-                        &failure
-                            .into_error()
-                            .context("what snob records could not be read or changed"),
-                    );
-                    None
-                }
-            }
-        })
+        self.runtime
+            .run(move || async move { settings(&engine, request).await })
+    }
+}
+
+/// What `api::telemetry::Settings` answers `request`; `None`, logged, when
+/// it failed.
+async fn settings(
+    engine: &api::Engine,
+    request: api::telemetry::settings::Request,
+) -> Option<Telemetry> {
+    match engine
+        .run::<api::telemetry::Settings>(Call::quiet(Who::Nobody), request)
+        .await
+    {
+        Ok(told) => Some(told),
+        Err(failure) => {
+            log::failed(
+                &failure
+                    .into_error()
+                    .context("what snob records could not be read or changed"),
+            );
+            None
+        }
+    }
+}
+
+/// How much the test build says is recorded with `fixed_storage`: the events
+/// of a run are this run's own, as many and as old as it happened to be.
+#[cfg(feature = "testing")]
+fn fixed_kept() -> snob_core::doc::telemetry::Kept {
+    use snob_core::EpochMs;
+    snob_core::doc::telemetry::Kept {
+        events: 98,
+        bytes: 57_344,
+        oldest: Some(EpochMs::new(1_789_830_000_000)),
+        newest: Some(EpochMs::new(1_790_000_000_000)),
     }
 }
 
@@ -50,6 +71,15 @@ impl TelemetryBackend for EngineBackend {
     }
 
     fn telemetry(&self) -> Answer<Option<Telemetry>> {
+        #[cfg(feature = "testing")]
+        if self.fixed_storage {
+            let engine = self.engine.clone();
+            return self.runtime.run(move || async move {
+                let mut told = settings(&engine, api::telemetry::settings::Request::Show).await?;
+                told.kept = fixed_kept();
+                Some(told)
+            });
+        }
         self.telemetry_settings(api::telemetry::settings::Request::Show)
     }
 

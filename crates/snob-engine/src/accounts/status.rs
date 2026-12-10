@@ -329,7 +329,7 @@ fn reported(snapshot: &Snapshot, viewer: Option<&Viewer>) -> doc::Report {
     }
 }
 
-/// What an agent is told of the updater (rule 9): `by_hand` never names a
+/// What an agent is told of the updater: `by_hand` never names a
 /// path on this computer, so a `.deb` staged here is named by the command
 /// that installs it (`snob update`) and not by its file, and `error.message`
 /// never carries a path from a failed check or install.

@@ -658,7 +658,7 @@ impl ServerHandler for Server {
         match card::read(&request.uri).filter(|_| self.card && self.writes.any()) {
             Some(page) => Ok(page.into()),
             // The address is the client's, and the message goes back to it.
-            None => Err(McpError::invalid_params(
+            None => Err(answer::document::invalid_params(
                 format!("there is no resource {}", tools::echoed(&request.uri)),
                 None,
             )),
@@ -728,7 +728,7 @@ impl Server {
     ) -> Result<CallToolResponse, McpError> {
         if [card::CARD_TOOL, card::ANSWER_TOOL].contains(&&*request.name) {
             if !self.draws_cards(&context) {
-                return Err(McpError::invalid_params(
+                return Err(answer::document::invalid_params(
                     format!("there is no tool called {}", request.name),
                     None,
                 ));
@@ -743,7 +743,7 @@ impl Server {
                 Ok(prepared) => prepared,
                 // The name is the client's, and the message goes back to a model.
                 Err(tools::Unplannable::NoSuchTool(name)) => {
-                    return Err(McpError::invalid_params(
+                    return Err(answer::document::invalid_params(
                         format!("there is no tool called {}", tools::echoed(name)),
                         None,
                     ));
@@ -896,7 +896,7 @@ impl Server {
                         ..
                     }) => (id, wait_seconds),
                     _ => {
-                        return Err(McpError::internal_error(
+                        return Err(answer::document::internal_error(
                             "unexpected action for Run::Show",
                             None,
                         ));
@@ -934,7 +934,7 @@ impl Server {
                 let id = match action {
                     tools::ToolAction::Jobs(tools::jobs::JobCall::Cancel { id }) => id,
                     _ => {
-                        return Err(McpError::internal_error(
+                        return Err(answer::document::internal_error(
                             "unexpected action for Run::Cancel",
                             None,
                         ));
@@ -964,7 +964,7 @@ impl Server {
             // Every tool that runs in-process is a use case
             // (`call_case`), answered before the plan is read here.
             Run::Inline => {
-                return Err(McpError::internal_error(
+                return Err(answer::document::internal_error(
                     "a call that runs in-process is a use case's",
                     None,
                 ));
@@ -1014,8 +1014,9 @@ impl Server {
         let tick = move |ran: Duration| {
             let said = progress.clone().map(|token| {
                 let seconds = ran.as_secs();
-                ProgressNotificationParam::new(token, sent.next(seconds as f64))
-                    .with_message(format!("still running after {seconds} s"))
+                ProgressNotificationParam::new(token, sent.next(seconds as f64)).with_message(
+                    answer::document::progress_message(format!("still running after {seconds} s")),
+                )
             });
             let peer = peer.clone();
             async move {
@@ -1025,7 +1026,7 @@ impl Server {
             }
         };
         let Some(command) = plan.start_line(tool, arguments, client, confirmed) else {
-            return Err(McpError::internal_error(
+            return Err(answer::document::internal_error(
                 "unexpected plan for Run::Job",
                 None,
             ));
@@ -1037,7 +1038,9 @@ impl Server {
             .launch
             .run(&line, stop, HEARTBEAT, tick)
             .await
-            .map_err(|e| McpError::internal_error(format!("snob could not be run: {e}"), None))?;
+            .map_err(|e| {
+                answer::document::internal_error(format!("snob could not be run: {e}"), None)
+            })?;
         Ok(self.told_job(tool, plan, finished, as_task))
     }
 
@@ -1118,8 +1121,9 @@ impl Server {
         stop: bool,
         context: &RequestContext<RoleServer>,
     ) -> Result<Value, McpError> {
-        let unknown =
-            || McpError::invalid_params(format!("unknown task: {}", tools::echoed(id)), None);
+        let unknown = || {
+            answer::document::invalid_params(format!("unknown task: {}", tools::echoed(id)), None)
+        };
         let (tool, arguments) = if stop {
             ("snob_job_cancel", json!({ "job_id": id }))
         } else {
@@ -1131,7 +1135,7 @@ impl Server {
         };
         let prepared = tools::prepare(tool, &arguments, self.offer()).map_err(|_| unknown())?;
         if self.launch.upgraded() {
-            return Err(McpError::internal_error(
+            return Err(answer::document::internal_error(
                 "snob was upgraded while this server ran, so nothing was run; restart the MCP \
                  server (reconnect it in the client)",
                 None,
@@ -1140,24 +1144,23 @@ impl Server {
         let _permits = self
             .limits
             .take(prepared.plan.spends)
-            .map_err(|busy| McpError::internal_error(busy.why(), None))?;
+            .map_err(|busy| answer::document::internal_error(busy.why(), None))?;
         let _running = self.in_flight.enter();
         // **A task names no account**: on a server that may name an account, the
         // engine finds the one whose jobs hold it (`api::jobs::owner`), and
         // one that is nobody's here is unknown; on any other, it is the
         // server's account's or unknown.
         let acting = if self.any_account || self.naming {
-            let engine = self
-                .env
-                .engine()
-                .await
-                .map_err(|_| McpError::internal_error("snob could not be opened", None))?;
+            let engine =
+                self.env.engine().await.map_err(|_| {
+                    answer::document::internal_error("snob could not be opened", None)
+                })?;
             match snob_engine::api::jobs::owner(engine, id) {
                 Ok(Some(pk)) => Some(pk.to_string()),
                 Ok(None) => return Err(unknown()),
                 // Not its own words: they may name a file on this computer.
                 Err(_) => {
-                    return Err(McpError::internal_error(
+                    return Err(answer::document::internal_error(
                         "the task could not be read: the accounts signed in here could not be \
                          read",
                         None,
@@ -1183,7 +1186,7 @@ impl Server {
         let res = tokio::select! {
             res = fut => res,
             () = self.stopped(context) => {
-                return Err(McpError::internal_error("the call was canceled", None));
+                return Err(answer::document::internal_error("the call was canceled", None));
             }
         };
         match res {
@@ -1199,7 +1202,7 @@ impl Server {
                 if error_field("code").as_deref() == Some("no_such_job") {
                     return Err(unknown());
                 }
-                Err(McpError::internal_error(
+                Err(answer::document::internal_error(
                     format!(
                         "the task could not be read: {}",
                         error_field("message").unwrap_or_else(|| "snob said nothing".into())
@@ -1273,17 +1276,17 @@ fn result(told: answer::Answer, tool: &str) -> CallToolResult {
 /// (`answer::document::strip`).
 fn saying(mut told: answer::Answer, said: Option<String>) -> CallToolResult {
     told.body = answer::document::strip(told.body);
-    let mut content = vec![ContentBlock::text(
+    let mut content = vec![answer::document::text_block(
         serde_json::to_string(&told.body).unwrap_or_default(),
     )];
     if let Some(said) = said {
-        content.push(ContentBlock::text(said));
+        content.push(answer::document::text_block(said));
     }
     // A picture as a picture, each after a line that says what it is of:
     // the number its post, item, story or highlight has in the answer.
     for picture in told.pictures {
         if let Some((mime, data)) = picture.image {
-            content.push(ContentBlock::text(format!(
+            content.push(answer::document::text_block(format!(
                 "The small picture of number {} in this answer:",
                 picture.of
             )));
@@ -1661,7 +1664,7 @@ impl Server {
             let id = self
                 .cards
                 .open(about, ANSWER_WITHIN)
-                .map_err(|e| McpError::internal_error(e.to_string(), None))?;
+                .map_err(|e| answer::document::internal_error(e.to_string(), None))?;
             return Ok((
                 YesVia::Card,
                 Consent::OnCard(card::asked(asked.tool, &asked.question.text, &id)),
@@ -1681,7 +1684,7 @@ impl Server {
         let ticket = self
             .sealer
             .issue(seal::Kind::Chat, &chat_binding, ANSWER_WITHIN)
-            .map_err(|e| McpError::internal_error(e.to_string(), None))?;
+            .map_err(|e| answer::document::internal_error(e.to_string(), None))?;
         Ok((
             YesVia::Chat,
             Consent::InChat(in_the_chat(
@@ -1757,7 +1760,7 @@ impl Server {
                         requested_schema,
                     },
                 )
-                .map_err(|e| McpError::internal_error(e.to_string(), None))
+                .map_err(|e| answer::document::internal_error(e, None))
         };
 
         if stateless(context.protocol_version()) {
@@ -1779,7 +1782,7 @@ impl Server {
             let ticket = self
                 .sealer
                 .issue(seal::Kind::Form, binding, ANSWER_WITHIN)
-                .map_err(|e| McpError::internal_error(e.to_string(), None))?;
+                .map_err(|e| answer::document::internal_error(e.to_string(), None))?;
             let mut asking = std::collections::BTreeMap::new();
             asking.insert(
                 CONFIRM.to_string(),
@@ -1930,17 +1933,17 @@ fn in_the_chat(
          \"{confirmation}\": \"{token}\". It works once, for this exact call, until {until}.",
         confirmation = tools::CONFIRMATION,
     ));
-    let body = answer::cleaned(json!({
+    let body = answer::document::strip(answer::cleaned(json!({
         "status": "confirmation_required",
         "done": false,
         "question": question,
         "confirmation": token,
         "expires_at": until,
         "previous": previous,
-    }));
+    })));
     let mut result = CallToolResult::success(vec![
-        ContentBlock::text(say),
-        ContentBlock::text(body.to_string()),
+        answer::document::text_block(&say),
+        answer::document::text_block(body.to_string()),
     ]);
     result.structured_content = Some(body);
     result
@@ -2003,8 +2006,10 @@ fn accepted_value(answer: &Value) -> bool {
 
 /// A call refused before anything was run.
 fn refusal(code: &str, why: &str) -> CallToolResult {
-    let body = answer::cleaned(json!({ "error": { "code": code, "message": why } }));
-    let mut result = CallToolResult::error(vec![ContentBlock::text(body.to_string())]);
+    let body = answer::document::strip(answer::cleaned(
+        json!({ "error": { "code": code, "message": why } }),
+    ));
+    let mut result = CallToolResult::error(vec![answer::document::text_block(body.to_string())]);
     result.structured_content = Some(body);
     result
 }

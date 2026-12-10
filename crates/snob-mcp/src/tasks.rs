@@ -12,7 +12,6 @@
 
 use std::time::Duration;
 
-use rmcp::ErrorData as McpError;
 use rmcp::model::{CallToolResult, DetailedTask, JsonObject, Task, TaskPayload, TaskStatus};
 use serde_json::{Value, json};
 
@@ -124,7 +123,7 @@ fn kept_for(created: i64, ended: i64) -> u64 {
 
 /// A task that failed, as the JSON-RPC error the extension carries for one.
 fn failed(message: &str, data: Option<Value>) -> TaskPayload {
-    let error = match serde_json::to_value(McpError::internal_error(message.to_string(), data)) {
+    let error = match serde_json::to_value(crate::answer::document::internal_error(message, data)) {
         Ok(Value::Object(error)) => error,
         _ => JsonObject::new(),
     };

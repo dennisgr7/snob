@@ -10,6 +10,7 @@ mod profile;
 mod scan;
 mod sign_out;
 mod status;
+mod surface;
 mod whoami;
 mod writes;
 

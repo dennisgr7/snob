@@ -278,6 +278,13 @@ impl IgClient {
             ));
         }
 
+        if let Some(what) =
+            crate::allowlist::refused_direct(path, matches!(style, Surface::Document))
+        {
+            tracing::error!(path, "refused a read the allowlist does not hold");
+            return Err(IgError::NotAllowed(what));
+        }
+
         let mut url = self.base.join(path)?;
         let mut query: Option<&[(&str, &str)]> = Some(query);
         let mut hops: usize = 0;
@@ -604,6 +611,34 @@ mod tests {
             .unwrap();
 
         assert!(client.pacer().latest_answers().is_empty());
+    }
+
+    /// The client that sends without a browser sends only what the allowlist
+    /// holds: nothing reaches the server, and nothing is paid.
+    #[tokio::test]
+    async fn a_read_the_allowlist_does_not_hold_is_refused_before_it_is_sent() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .respond_with(ResponseTemplate::new(200).set_body_string("{}"))
+            .mount(&server)
+            .await;
+        let (client, budget) = crate::client::harness::counting_client_of(&server);
+
+        for (path, style) in [
+            ("/api/v1/direct_v2/inbox/", Surface::App),
+            ("/api/v1/friendships/someone/followers/", Surface::App),
+            ("/direct/inbox/", Surface::Document),
+            ("/api/v1/friendships/42/followers/", Surface::Document),
+        ] {
+            let Err(error) = client.get_body(path, &[], "", style).await else {
+                panic!("{path} was sent");
+            };
+            assert!(matches!(error, IgError::NotAllowed(_)), "{path}: {error:?}");
+        }
+        assert!(client.page("/direct/inbox/").await.is_err());
+
+        assert!(server.received_requests().await.unwrap().is_empty());
+        assert_eq!(budget.reserved(), (0, 0), "nothing paid");
     }
 
     /// A client that sends from a browser never reads with `reqwest`: the

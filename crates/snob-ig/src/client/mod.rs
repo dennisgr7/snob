@@ -605,8 +605,10 @@ mod tests {
 
     /// A client sleeps on its budget only when pointed at Instagram; against a
     /// local server `--max-wait` is still checked, the budget is still charged,
-    /// and the wait is still announced, without sleeping.
-    #[tokio::test]
+    /// and the wait is still announced, without sleeping. The clock is paused:
+    /// it moves only once the budget has answered off the worker, so a busy
+    /// machine cannot let a timeout fire before the charge it checks.
+    #[tokio::test(start_paused = true)]
     async fn only_a_client_pointed_at_instagram_sleeps_for_the_budget() {
         use std::sync::Arc;
         use std::sync::atomic::{AtomicU32, Ordering};

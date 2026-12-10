@@ -209,4 +209,12 @@ mod tests {
         );
         assert!(all.complete);
     }
+
+    #[test]
+    fn the_likers_day_floor_is_the_documented_one() {
+        assert_eq!(
+            LIKERS_AT_MOST, 150,
+            "at least 150 accounts left in the day before asking for a post's likers"
+        );
+    }
 }

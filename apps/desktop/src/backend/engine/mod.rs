@@ -173,8 +173,9 @@ impl EngineBackend {
     }
 
     /// Says the same sizes on every run, whatever is on disk, the same
-    /// moment for when every list was read, and one version of snob in the
-    /// MCP settings, so a picture of them is the same on every machine.
+    /// moment for when every list was read, one version of snob in the MCP
+    /// settings, and as many events recorded since one moment, so a picture
+    /// of them is the same on every machine.
     /// **Only what is shown**: clearing the cache still removes it.
     #[cfg(feature = "testing")]
     #[must_use]

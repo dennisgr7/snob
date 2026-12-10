@@ -672,9 +672,13 @@ fn engine_broken(named: &[(String, Vec<String>)]) -> Vec<String> {
                 .find(|(kept, _)| kept == name)
                 .map(|(_, only)| *only)
                 .or_else(|| (is_a_write(name) && !is_a_write(part)).then_some(&["api"][..]));
-            if only.is_some_and(|only| !only.contains(&part.as_str())) {
+            if let Some(only) = only.filter(|only| !only.contains(&part.as_str())) {
+                let whose = match only {
+                    [] => "no part of the engine".to_string(),
+                    only => format!("only {}", only.join(" and ")),
+                };
                 broken.push(format!(
-                    "{part} names crate::{name}, which is not its to name"
+                    "{part} names crate::{name}, which {whose} may name"
                 ));
             }
         }
@@ -1135,16 +1139,16 @@ mod tests {
             of("store", &["foundations::host"]),
         ]),
         [
-            "actions::lists names crate::automation::monitor, which is not its to name",
             "actions::lists names crate::automation::monitor, which it stands under",
+            "actions::lists names crate::automation::monitor, which only automation::automations may name",
             "actions::media names crate::actions::posts, which it stands under",
-            "automation::automations names crate::actions::writes::follow, which is not its to name",
-            "automation::monitor names crate::automation::automations, which is not its to name",
+            "automation::automations names crate::actions::writes::follow, which only actions::writes::like and api may name",
+            "automation::monitor names crate::automation::automations, which only api may name",
             "browser reaches crate::actions::posts through what it names, which it stands under",
             "foundations::exit names crate::session::app, which it stands under",
             "foundations::sentences names crate::actions::posts, which it stands under",
             "platform::system names crate::session::app, which it stands under",
-            "session::app names crate::automation::monitor, which is not its to name",
+            "session::app names crate::automation::monitor, which only automation::automations may name",
             "store names crate::foundations::host, which it stands under",
         ]
     );
@@ -1195,11 +1199,11 @@ fn a_part_that_names_the_door_or_a_write_is_caught() {
             of("engine", &["actions::lists"]),
         ]),
         [
-            "actions::profile names crate::actions::writes::gate, which is not its to name",
-            "automation::monitor names crate::actions::writes::like, which is not its to name",
+            "actions::profile names crate::actions::writes::gate, which only api may name",
+            "automation::monitor names crate::actions::writes::like, which only api may name",
             "engine names crate::actions::lists, which it stands under",
-            "session::app names crate::api, which is not its to name",
-            "session::app names crate::engine, which is not its to name",
+            "session::app names crate::api, which no part of the engine may name",
+            "session::app names crate::engine, which only api may name",
         ]
     );
 }

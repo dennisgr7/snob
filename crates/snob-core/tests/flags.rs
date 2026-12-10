@@ -24,41 +24,38 @@ const REGISTRY: &str = "crates/snob-core/src/flags.rs";
 /// resolved.
 const ONE_PLACE: &str = "crates/snob-engine/src/local/flags.rs";
 
-/// What owns a rule no flag may widen, and the rule (AGENTS.md's number). A
+/// What owns a rule no flag may widen, and the rule. A
 /// path ending in `/` is a directory.
 const NEVER_FLAGGED: [(&str, &str); 9] = [
     (
         "crates/snob-ig/src/",
-        "the allowlist, the pace, the writer and the classifier of answers (3, 6, 7)",
+        "the allowlist, the pace, the writer and the classifier of answers",
     ),
-    ("crates/snob-engine/src/session/budget.rs", "the pace (6)"),
+    ("crates/snob-engine/src/session/budget.rs", "the pace"),
     (
         "crates/snob-engine/src/session/app.rs",
-        "where the pacer is assembled (6)",
+        "where the pacer is assembled",
     ),
     (
         "crates/snob-engine/src/store/db/rate_budget.rs",
-        "the budget under the pace (6)",
+        "the budget under the pace",
     ),
     (
         "crates/snob-engine/src/foundations/pace.rs",
-        "the pace's values a front may name (6)",
+        "the pace's values a front may name",
     ),
     (
         "crates/snob-engine/src/actions/lists/consent.rs",
-        "the consent (8)",
+        "the consent",
     ),
     (
         "crates/snob-engine/src/actions/lists/mod.rs",
-        "a list's checks, in their order (6, 8)",
+        "a list's checks, in their order",
     ),
-    (
-        "crates/snob-engine/src/actions/writes/",
-        "the three writes (3)",
-    ),
+    ("crates/snob-engine/src/actions/writes/", "the three writes"),
     (
         "crates/snob-engine/src/reels/",
-        "the feed and what it marks as seen (4)",
+        "the feed and what it marks as seen",
     ),
 ];
 

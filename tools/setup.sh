@@ -73,7 +73,7 @@ if [[ -z "$root" || ! -f "$root/rust-toolchain.toml" ]]; then
 fi
 cd "$root"
 
-# A RUSTFLAGS in the environment replaces .cargo/config.toml (AGENTS.md rule 14).
+# A RUSTFLAGS in the environment replaces .cargo/config.toml (`cargo_invocations.rs`).
 if [[ -n "${RUSTFLAGS:-}" || -n "${CARGO_ENCODED_RUSTFLAGS:-}" ]]; then
   echo "setup.sh: RUSTFLAGS is set; ignoring it here, and unset it for cargo builds" >&2
   unset RUSTFLAGS CARGO_ENCODED_RUSTFLAGS
@@ -268,6 +268,7 @@ if (( WEB )); then
       Linux-aarch64|Linux-arm64) np=linux-arm64 ;;
       Darwin-arm64) np=darwin-arm64 ;;
       Darwin-x86_64) np=darwin-x64 ;;
+      MINGW*-x86_64|MSYS*-x86_64) np=win-x64 ;;
       *) np= ;;
     esac
     if [[ -z "$np" ]]; then
@@ -275,22 +276,38 @@ if (( WEB )); then
     else
       cache="${XDG_CACHE_HOME:-$HOME/.cache}/snob-setup"
       dir="$cache/node-v$node_want-$np"
-      if [[ ! -x "$dir/bin/node" ]]; then
+      # Windows' archive is a zip with node.exe at its top, not under bin/.
+      case "$np" in
+        win-*) archive="node-v$node_want-$np.zip"; node_bin="$dir" ;;
+        *) archive="node-v$node_want-$np.tar.gz"; node_bin="$dir/bin" ;;
+      esac
+      if [[ ! -x "$node_bin/node" && ! -x "$node_bin/node.exe" ]]; then
         tmp="$(mktemp -d)"
         base="https://nodejs.org/dist/v$node_want"
-        tarball="node-v$node_want-$np.tar.gz"
-        curl -fsSL "$base/$tarball" -o "$tmp/$tarball"
+        curl -fsSL "$base/$archive" -o "$tmp/$archive"
         curl -fsSL "$base/SHASUMS256.txt" -o "$tmp/SHASUMS256.txt"
-        expected="$(grep " $tarball\$" "$tmp/SHASUMS256.txt" | cut -d' ' -f1)"
-        [[ -n "$expected" && "$(sha256_of "$tmp/$tarball")" == "$expected" ]] \
+        expected="$(grep " $archive\$" "$tmp/SHASUMS256.txt" | cut -d' ' -f1)"
+        [[ -n "$expected" && "$(sha256_of "$tmp/$archive")" == "$expected" ]] \
           || { rm -rf "$tmp"; echo "setup.sh: Node checksum mismatch" >&2; exit 1; }
         mkdir -p "$dir"
-        tar -xzf "$tmp/$tarball" -C "$dir" --strip-components=1
+        case "$np" in
+          win-*)
+            unzip -q "$tmp/$archive" -d "$tmp"
+            cp -R "$tmp/node-v$node_want-$np/." "$dir/"
+            ;;
+          *) tar -xzf "$tmp/$archive" -C "$dir" --strip-components=1 ;;
+        esac
         rm -rf "$tmp"
         did "unpacked node v$node_want into $dir"
       fi
-      export PATH="$dir/bin:$PATH"
-      ok "node $(node --version) from $dir (add $dir/bin to PATH to keep it)"
+      # A drive letter's colon would split the entry in two.
+      if have cygpath; then node_bin="$(cygpath -u "$node_bin")"; fi
+      export PATH="$node_bin:$PATH"
+      if [[ "$(node --version 2>/dev/null || true)" == "v$node_want" ]]; then
+        ok "node v$node_want from $dir (add $node_bin to PATH to keep it)"
+      else
+        lack "node v$node_want: unpacked into $dir, but PATH still finds $(node --version 2>/dev/null || echo none)"
+      fi
     fi
   else
     lack "node v$node_want (found: $(node --version 2>/dev/null || echo none)); rerun with --install-node"
@@ -305,7 +322,7 @@ if (( WEB )); then
       export COREPACK_ENABLE_DOWNLOAD_PROMPT=0
       (cd web && pnpm install --frozen-lockfile)
       if (( PERSIST )); then
-        line="export PATH=\"$HOME/.local/bin:${dir:+$dir/bin:}\$PATH\" # snob setup.sh"
+        line="export PATH=\"$HOME/.local/bin:${node_bin:+$node_bin:}\$PATH\" # snob setup.sh"
         grep -qF '# snob setup.sh' "$HOME/.bashrc" 2>/dev/null || printf '%s\n' "$line" >> "$HOME/.bashrc"
       fi
       did "pnpm $pnpm_want, web/ installed from pnpm-lock.yaml"

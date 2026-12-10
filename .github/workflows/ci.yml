@@ -61,8 +61,8 @@ jobs:
           persist-credentials: false
       # A change confined to documentation or the website cannot alter what
       # rustc builds or tests, so the five-platform build and test matrix is
-      # skipped. `AGENTS.md` stays on the Rust side, as the index every rule is
-      # read from; the source-reading guards still run below when Rust is
+      # skipped. `AGENTS.md` stays on the Rust side, as a test of the engine
+      # reads it; the source-reading guards still run below when Rust is
       # skipped: `language.rs` scans md, yml, toml, json and the rest, and
       # `docs.rs` holds AGENTS.md to its size and to naming every file of docs/.
       - name: Check whether Rust can be affected
@@ -93,13 +93,13 @@ jobs:
                 # AGENTS.md is cited by the code; README.md is read by a test
                 # (the monitor's payload it publishes).
                 AGENTS.md|README.md) rust=true ;;
-                docs/*|web/*|.agents/*|skills-lock.json|LICENSE|.gitignore|.gitattributes|*.md) ;;
+                docs/*|web/*|LICENSE|.gitignore|.gitattributes|*.md) ;;
                 *) rust=true ;;
               esac
             done <<<"$changed"
           fi
           echo "rust=$rust" >> "$GITHUB_OUTPUT"
-      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
         with:
           toolchain: stable
         if: steps.filter.outputs.rust == 'false'
@@ -121,7 +121,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
         with:
           toolchain: stable
           components: rustfmt, clippy
@@ -208,7 +208,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
         with:
           toolchain: stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
@@ -346,7 +346,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
         with:
           toolchain: stable
       # No Rust cache: this job runs on pushes only, and five more caches of
@@ -420,13 +420,46 @@ jobs:
           dpkg-deb --info snob-v0.0.0-check.deb | head -12
           dpkg-deb --contents snob-v0.0.0-check.deb
 
+  # What a pull request's commits must keep: `tools/ci/commits.sh` on their
+  # messages, and no field of a document is removed or retyped against
+  # the pull request's base unless a commit says `Contract-break:`. Only a pull
+  # request has a base to measure from: what lands on `dev` or `main` is a pull
+  # request already read. A merge commit is exempt, and the history before this
+  # check keeps the trailers it was given.
+  history:
+    name: Commit messages and contracts
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Messages of the commits in the pull request
+        env:
+          PULL_REQUEST_BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          tools/ci/commits.sh --self-test
+          tools/ci/commits.sh "$PULL_REQUEST_BASE"
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          shared-key: ci-lint
+          save-if: false
+      - name: No field of a document is removed
+        env:
+          CONTRACT_BASE: ${{ github.event.pull_request.base.sha }}
+        run: cargo test -p snob-core --locked --test contract --test commits
+
   # One stable check name over every job above, for branch protection to name:
   # a matrix job skipped whole reports under its name as written here, the
   # expression unexpanded, never as `Test on windows-latest`, so a branch that
   # required those would wait for good on a pull request that changes no Rust.
   ci:
     name: CI
-    needs: [changes, lint, test, build]
+    needs: [changes, lint, test, build, history]
     if: always()
     runs-on: ubuntu-latest
     steps:
@@ -436,16 +469,17 @@ jobs:
           LINT_RESULT: ${{ needs.lint.result }}
           TEST_RESULT: ${{ needs.test.result }}
           BUILD_RESULT: ${{ needs.build.result }}
+          HISTORY_RESULT: ${{ needs.history.result }}
         run: |
           if [ "$CHANGES_RESULT" != "success" ]; then
             echo "the changed paths and source guards did not pass (changes=$CHANGES_RESULT)" >&2
             exit 1
           fi
-          for result in "$LINT_RESULT" "$TEST_RESULT" "$BUILD_RESULT"; do
+          for result in "$LINT_RESULT" "$TEST_RESULT" "$BUILD_RESULT" "$HISTORY_RESULT"; do
             case "$result" in
               success|skipped) ;;
               *)
-                echo "CI did not pass (lint=$LINT_RESULT, test=$TEST_RESULT, build=$BUILD_RESULT)" >&2
+                echo "CI did not pass (lint=$LINT_RESULT, test=$TEST_RESULT, build=$BUILD_RESULT, history=$HISTORY_RESULT)" >&2
                 exit 1
                 ;;
             esac

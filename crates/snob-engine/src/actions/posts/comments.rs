@@ -292,3 +292,14 @@ pub async fn read_on(
     }
     Ok(Some(comments))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_comment_caps_are_the_documented_ones() {
+        assert_eq!(MOST_COMMENT_PAGES, 20, "at most 20 comment pages per read");
+        assert_eq!(MOST_THREADS, 10, "at most 10 reply threads per read");
+    }
+}

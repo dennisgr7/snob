@@ -2069,3 +2069,46 @@ fn a_refusal_names_no_token() {
     let said = refused(&sent).unwrap();
     assert!(!said.contains("relay:token"), "{said}");
 }
+
+#[test]
+fn the_client_without_a_browser_reads_only_what_the_allowlist_holds() {
+    for path in [
+        "/api/v1/friendships/42/followers/",
+        "/api/v1/friendships/42/following/",
+        "/api/v1/friendships/42/mutual_followers/",
+        "/api/v1/media/42/info/",
+        "/api/v1/users/web_profile_info/",
+        "/api/v1/users/42/info/",
+        "/web/search/topsearch/",
+        "/api/v1/highlights/42/highlights_tray/",
+        "/api/v1/feed/reels_media/",
+    ] {
+        assert_eq!(refused_direct(path, false), None, "{path}");
+    }
+    for path in ["/", "/someone/"] {
+        assert_eq!(refused_direct(path, true), None, "{path}");
+    }
+
+    for path in [
+        "/api/v1/direct_v2/inbox/",
+        "/api/v1/friendships/someone/followers/",
+        "/api/v1/friendships/42/followers",
+        "/api/v1/users/someone/info/",
+        "/api/v1/users/42/info/extra/",
+        "/api/v1/highlights/tray/highlights_tray/",
+        "/api/v1/feed/reels_media",
+        "/api/graphql",
+        "/graphql/query",
+        "/seen/",
+        "/direct/inbox/",
+    ] {
+        assert!(refused_direct(path, false).is_some(), "{path}");
+    }
+    for path in [
+        "/direct/inbox/",
+        "/explore/",
+        "/api/v1/users/web_profile_info/",
+    ] {
+        assert!(refused_direct(path, true).is_some(), "{path}");
+    }
+}

@@ -953,10 +953,13 @@ impl Sources {
                     continue;
                 };
                 if kind.is_dir() {
+                    // A checkout inside this one (an agent's worktree) holds the
+                    // same files under the same hashes, and is another tree.
                     if !matches!(
                         name.to_str(),
                         Some("target" | ".git" | "node_modules" | ".cargo-home")
-                    ) {
+                    ) && !path.join(".git").exists()
+                    {
                         stack.push(path);
                     }
                     continue;
@@ -1153,6 +1156,21 @@ mod tests {
             report.contains("crates/snob-engine/src/engine.rs:120  snob 0.40.1  1x  in #1"),
             "{report}"
         );
+    }
+
+    #[test]
+    fn a_checkout_inside_this_one_names_no_source() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = "crates/snob-engine/src/engine.rs";
+        for tree in ["", "nested/"] {
+            let path = dir.path().join(format!("{tree}{file}"));
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, "").unwrap();
+        }
+        fs::write(dir.path().join("nested/.git"), "gitdir: elsewhere").unwrap();
+        let wanted = BTreeSet::from([SourceId::of(file)]);
+        let sources = Sources::find(dir.path(), &wanted);
+        assert_eq!(sources.of(SourceId::of(file)), [file.to_string()]);
     }
 
     #[test]

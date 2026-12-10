@@ -1902,3 +1902,24 @@ async fn a_resumed_walk_re_served_its_stored_rows_has_no_repeats() {
         "{events:?}"
     );
 }
+
+#[test]
+fn the_pager_caps_are_the_documented_ones() {
+    assert_eq!(HARD_PAGE_CAP, 2_000, "at most 2,000 pages in one walk");
+    assert_eq!(
+        TRUNCATION_THRESHOLD, 10_000,
+        "declared-size threshold for flagging a short walk as truncated"
+    );
+    assert_eq!(
+        MAX_PAGES_WITHOUT_NEW, 3,
+        "three pages in a row of accounts already walked end a walk as going in circles"
+    );
+    assert_eq!(
+        PAGES_AFTER_A_PAUSE, 8,
+        "pages the day must have room for before a walk paused on its accounts wakes"
+    );
+    assert_eq!(
+        REPEAT_LIMIT_PERCENT, 5,
+        "at most 5% repeated rows before refusing to treat a walk as complete"
+    );
+}

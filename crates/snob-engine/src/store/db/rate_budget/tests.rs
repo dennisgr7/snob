@@ -29,6 +29,10 @@ fn the_budget_numbers_are_the_documented_ones() {
         WRITE_BURST_MS, 1_800_000,
         "two emissions of tolerance, which lets three writes through and not four"
     );
+    assert_eq!(
+        WRITES_IN_A_DAY, 99,
+        "at most 99 follows and unfollows in 24 hours"
+    );
 }
 
 /// How many requests sent `step_ms` apart from rest go through the pace

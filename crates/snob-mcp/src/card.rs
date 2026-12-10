@@ -27,8 +27,8 @@ use base64::Engine as _;
 use rmcp::ErrorData as McpError;
 use rmcp::RoleServer;
 use rmcp::model::{
-    CallToolRequestParams, CallToolResult, ClientCapabilities, ContentBlock, JsonObject,
-    MetaObject, ReadResourceResult, Resource, ResourceContents, Tool, ToolAnnotations,
+    CallToolRequestParams, CallToolResult, ClientCapabilities, JsonObject, MetaObject,
+    ReadResourceResult, Resource, Tool, ToolAnnotations,
 };
 use rmcp::service::RequestContext;
 use serde_json::{Value, json};
@@ -153,7 +153,7 @@ pub fn resources() -> Vec<Resource> {
 /// client lets it reach nothing.
 pub fn read(uri: &str) -> Option<ReadResourceResult> {
     let page = page(uri)?;
-    let contents = ResourceContents::text(page, uri)
+    let contents = answer::document::resource_text(page, uri)
         .with_mime_type(MIME)
         .with_meta(ui(json!({
             "csp": { "connectDomains": [], "resourceDomains": [] },
@@ -248,17 +248,17 @@ pub fn asked(tool: &str, question: &str, id: &str) -> CallToolResult {
          there.",
         confirmation = tools::CONFIRMATION,
     ));
-    let body = answer::cleaned(json!({
+    let body = answer::document::strip(answer::cleaned(json!({
         "status": "confirmation_required",
         "done": false,
         "question": question,
         "on_card": true,
         "confirmation": id,
         "expires_at": until,
-    }));
+    })));
     let mut result = CallToolResult::success(vec![
-        ContentBlock::text(say),
-        ContentBlock::text(body.to_string()),
+        answer::document::text_block(&say),
+        answer::document::text_block(body.to_string()),
     ]);
     result.structured_content = Some(body);
     result
@@ -454,7 +454,7 @@ impl Server {
                     &card_binding(id, &about.binding),
                     ANSWER_WITHIN,
                 )
-                .map_err(|e| McpError::internal_error(e.to_string(), None))?;
+                .map_err(|e| answer::document::internal_error(e.to_string(), None))?;
             let who = about.pk.map_or(Who::Active, Who::Pk);
             (
                 about.action,
@@ -502,7 +502,7 @@ impl Server {
             "question": question,
             "ticket": ticket.as_ref().map(|ticket| ticket.token.as_str()),
         });
-        let mut told = CallToolResult::success(vec![ContentBlock::text(
+        let mut told = CallToolResult::success(vec![answer::document::text_block(
             "What the card shows, for its page alone.",
         )]);
         told.structured_content = Some(body);
@@ -573,7 +573,7 @@ impl Server {
                 } else {
                     "Answered no: nothing is done."
                 };
-                let mut told = CallToolResult::success(vec![ContentBlock::text(said)]);
+                let mut told = CallToolResult::success(vec![answer::document::text_block(said)]);
                 told.structured_content =
                     Some(json!({ "answered": true, "yes": yes, "said": said }));
                 told

@@ -176,8 +176,7 @@ pub enum SecretsError {
 }
 
 impl SecretsError {
-    /// This error described with no path on this computer, for an agent
-    /// (AGENTS.md, rule 9).
+    /// This error described with no path on this computer, for an agent.
     pub fn without_paths(&self) -> String {
         match self {
             Self::Read { source, .. } => format!("could not read the stored session: {source}"),

@@ -1,6 +1,6 @@
 //! `watch library <id>`: what an automation kept of its runs, from files
 //! alone. **It names files on this computer**, so it is a person's: no agent
-//! is offered it (rule 9 in AGENTS.md).
+//! is offered it (docs/mcp.md, "Tools").
 
 use serde::Serialize;
 use snob_core::doc::automations::{Kept, KeptKind, Library};

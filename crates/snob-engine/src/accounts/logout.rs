@@ -219,7 +219,7 @@ pub async fn sign_out_everywhere(
 }
 
 /// [`sign_out_everywhere`], omitting paths on this computer from any warning
-/// when `omit_paths` is set (AGENTS.md, rule 9).
+/// when `omit_paths` is set, as it is for an agent.
 pub async fn sign_out_everywhere_for(
     paths: &AppPaths,
     leaving: &[Pk],
@@ -342,7 +342,7 @@ async fn sign_out_for(
 /// and their locks held to the end, then [`sign_out`]. What refused to go is
 /// said as a warning and the first refusal is the error, the session's
 /// before a profile's; otherwise what went. With `omit_paths`, no path on
-/// this computer reaches a warning or an error (AGENTS.md, rule 9).
+/// this computer reaches a warning or an error.
 pub async fn leave(
     secrets: &SecretStore,
     paths: &AppPaths,

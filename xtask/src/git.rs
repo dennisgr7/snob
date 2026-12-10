@@ -36,6 +36,26 @@ fn resolve_merge_base(root: &Path, explicit: Option<&str>) -> Result<String, Str
     git_merge_base(root, "origin/dev").or_else(|_| git_merge_base(root, "dev"))
 }
 
+/// What a person is told when `affected` is given no `--base` and the branch
+/// has commits of its own: all of them count as changed, which on a long
+/// branch reaches the whole workspace however small the change at hand.
+pub fn default_base_note(root: &Path) -> Option<String> {
+    let (name, sha) = ["origin/dev", "dev"]
+        .into_iter()
+        .find_map(|rev| Some((rev, git_merge_base(root, rev).ok()?)))?;
+    let count = run_git(root, &["rev-list", "--count", &format!("{sha}..HEAD")]).ok()?;
+    base_note(name, count.trim())
+}
+
+fn base_note(name: &str, commits: &str) -> Option<String> {
+    (commits != "0").then(|| {
+        format!(
+            "affected counts the {commits} commits since {name} as changed; `--base HEAD` \
+             takes only what is not committed, `--base <rev>` measures from there"
+        )
+    })
+}
+
 fn git_merge_base(root: &Path, rev: &str) -> Result<String, String> {
     let out = run_git(root, &["merge-base", "HEAD", rev])?;
     let sha = out.trim();
@@ -57,4 +77,21 @@ fn run_git<S: AsRef<OsStr>>(root: &Path, args: &[S]) -> Result<String, String> {
         return Err(format!("git failed: {}", stderr.trim()));
     }
     String::from_utf8(output.stdout).map_err(|e| format!("non-UTF8 git output: {e}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::base_note;
+
+    #[test]
+    fn a_branch_with_commits_of_its_own_is_told_how_to_narrow_the_base() {
+        let note = base_note("origin/dev", "864").unwrap();
+        assert!(note.contains("864 commits since origin/dev"));
+        assert!(note.contains("--base HEAD"));
+    }
+
+    #[test]
+    fn a_branch_at_its_base_is_told_nothing() {
+        assert_eq!(base_note("origin/dev", "0"), None);
+    }
 }

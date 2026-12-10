@@ -183,7 +183,14 @@ fn main() -> ExitCode {
                 Flag::BrowserWindow,
             ],
         )
-        .and_then(|asked| Ok((affected::steps(root, &asked, Screen::this())?, asked.print))),
+        .and_then(|asked| {
+            if asked.base.is_none()
+                && let Some(note) = git::default_base_note(root)
+            {
+                eprintln!("xtask: {note}");
+            }
+            Ok((affected::steps(root, &asked, Screen::this())?, asked.print))
+        }),
         "verify" => args::parse(rest, &[]).and_then(|asked| {
             Ok((
                 parts::verify_steps(root, &asked, Screen::this())?,

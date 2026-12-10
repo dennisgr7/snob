@@ -11,6 +11,9 @@
 //!   under its own `doc_id` (a write by name and endpoint alone, since its
 //!   number rotates); a GET of a [`Rest`] read; a navigation to the home page
 //!   or a profile, never to one of the app's screens.
+//! - [`refused_direct`] holds a read of the client that sends without a
+//!   browser to the registry's reads, a few of its own, and a profile's or the
+//!   home page's document.
 //! - [`refused_ask`] holds an intent ([`crate::web::Ask`]) to the same
 //!   registry before it is handed over and again where it is built.
 //! - **A read's `doc_id` is pinned and follows the app when it moves**:
@@ -45,5 +48,5 @@ pub use ops::{
 pub use validate::{
     clips_variables_hold, document, document_of, held_in_a_get, like_variables_hold, list_route,
     play_holds, profile_name, refused, refused_app, refused_app_from, refused_ask, refused_asset,
-    refused_from, refused_with,
+    refused_direct, refused_from, refused_with,
 };
