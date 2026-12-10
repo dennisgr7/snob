@@ -34,7 +34,7 @@ exports/
 # All six extensions `output.rs` can write. `.json` is the one that matters:
 # `snob followers -o out.json` from here leaves a file full of real names, and
 # `tests/common/mod.rs` skips `exports/` for exactly that reason. Root-anchored, so the tracked
-# `bucket/snob.json` is untouched; the negations are for the three documents
+# `bucket/snob.json` is untouched; the negations are for the four documents
 # that live at the root and are meant to be tracked.
 /*.xlsx
 /*.csv
@@ -47,3 +47,4 @@ exports/
 !/README.md
 !/AGENTS.md
 !/CLAUDE.md
+!/CREDITS.md
