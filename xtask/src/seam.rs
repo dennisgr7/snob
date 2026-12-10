@@ -12,7 +12,8 @@
 //! `quick-ci`, and in the Linux container, whose second line still runs
 //! every test; in CI it runs as it ships alone. Run whole, the second line
 //! repeated 3,480 tests of its 3,936, 193 s of its 707 s on windows-latest
-//! (measured 2026-12-09).
+//! (measured 2026-12-09); with the rest alone it took 282 s and 296 s there,
+//! its build included (2026-12-10).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;

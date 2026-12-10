@@ -164,7 +164,8 @@ debug = "line-tables-only"
 # The PNG codec, optimized in the build the tests run: the harness has the app
 # write every picture it compares and reads each back with its approved one,
 # 462 pictures a run of the visual suite, which took 18 min 37 s unoptimized
-# and 9 min 44 s so on one Windows PC (2026-12-10).
+# and 9 min 44 s so on one Windows PC (2026-12-10). GitHub's Windows runner,
+# where a picture already took half as long, gained nothing.
 [profile.dev.package.png]
 opt-level = 3
 [profile.dev.package.fdeflate]
