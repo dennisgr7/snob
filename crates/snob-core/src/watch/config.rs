@@ -17,8 +17,6 @@ use crate::duration;
 use crate::watch::schedule::Spec;
 use crate::{Epoch, Pk};
 
-pub use crate::automation::{VideoQuality as PostsVideoQuality, WebhookFormat as HookFormat};
-
 /// What the file says. `deny_unknown_fields` throughout: this drives something
 /// that runs unattended for months, and a mistyped key silently ignored is a
 /// schedule nobody is running or a consent nobody gave.

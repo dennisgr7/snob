@@ -30,13 +30,56 @@ pub fn line(outcome: &Outcome) {
 
 /// How far apart two channels may be and still be the same color: what one
 /// machine's text rendering differs from another's by.
-const SAME_WITHIN: i16 = 24;
+const SAME_WITHIN: u8 = 24;
 
 /// The most of a picture that may differ, in parts of ten thousand.
 const DIFFERENT_AT_MOST: usize = 20;
 
-/// Compares the picture `taken` with the approved one of `name`, and marks
-/// what differs on a copy beside it. With `approve`, takes it as approved.
+/// Whether two pixels are one color, near enough.
+fn same(new: &[u8; 4], old: &[u8; 4]) -> bool {
+    new.iter()
+        .zip(old)
+        .all(|(new, old)| new.abs_diff(*old) <= SAME_WITHIN)
+}
+
+/// How many pixels of two pictures of one size differ. A row that is the same
+/// byte for byte is not looked into: nearly every row is, and this is built
+/// without optimizations, where a look at each pixel of every picture adds up
+/// over a run.
+fn different(now: &image::RgbaImage, before: &image::RgbaImage) -> usize {
+    let row = (now.width() as usize * 4).max(1);
+    now.as_raw()
+        .chunks_exact(row)
+        .zip(before.as_raw().chunks_exact(row))
+        .filter(|(new, old)| new != old)
+        .map(|(new, old)| {
+            let (new, old) = (new.as_chunks::<4>().0, old.as_chunks::<4>().0);
+            new.iter()
+                .zip(old)
+                .filter(|(new, old)| !same(new, old))
+                .count()
+        })
+        .sum()
+}
+
+/// `now` dimmed, so that what differs from `before` stands out on it.
+fn marked(now: &image::RgbaImage, before: &image::RgbaImage) -> image::RgbaImage {
+    let mut marked = now.clone();
+    for (pixel, old) in marked.pixels_mut().zip(before.pixels()) {
+        let dim = |c: u8| (u16::from(c) / 3 + 150) as u8;
+        let [r, g, b, _] = pixel.0;
+        pixel.0 = if same(&pixel.0, &old.0) {
+            [dim(r), dim(g), dim(b), 255]
+        } else {
+            [255, 0, 200, 255]
+        };
+    }
+    marked
+}
+
+/// Compares the picture `taken` with the approved one of `name`, and when
+/// they differ marks where on a copy beside it. With `approve`, takes it as
+/// approved.
 pub fn compared(
     mut outcome: Outcome,
     taken: &Path,
@@ -74,28 +117,11 @@ pub fn compared(
         );
         return outcome;
     }
-    let mut marked = now.clone();
-    let mut different = 0usize;
-    for ((x, y, new), old) in now.enumerate_pixels().zip(before.pixels()) {
-        let same = new
-            .0
-            .iter()
-            .zip(old.0)
-            .all(|(new, old)| (i16::from(*new) - i16::from(old)).abs() <= SAME_WITHIN);
-        if same {
-            // Dimmed, so what differs stands out.
-            let [r, g, b, _] = new.0;
-            let dim = |c: u8| (u16::from(c) / 3 + 150) as u8;
-            marked.put_pixel(x, y, image::Rgba([dim(r), dim(g), dim(b), 255]));
-        } else {
-            different += 1;
-            marked.put_pixel(x, y, image::Rgba([255, 0, 200, 255]));
-        }
-    }
+    let different = different(&now, &before);
     let all = (now.width() * now.height()) as usize;
     if different * 10_000 > all * DIFFERENT_AT_MOST {
         let diff = taken.with_extension("diff.png");
-        if marked.save(&diff).is_ok() {
+        if marked(&now, &before).save(&diff).is_ok() {
             outcome.pictures.push(("what differs".to_string(), diff));
         }
         outcome.passed = false;
@@ -407,4 +433,34 @@ pub fn write(out: &Path, outcomes: &[Outcome], window: &str) -> anyhow::Result<P
     let file = out.join("report.html");
     std::fs::write(&file, page)?;
     Ok(file)
+}
+
+#[cfg(test)]
+mod tests {
+    use image::{Rgba, RgbaImage};
+
+    use super::{SAME_WITHIN, different, marked};
+
+    #[test]
+    fn a_pixel_counts_as_different_only_past_what_rendering_differs_by() {
+        let before = RgbaImage::from_pixel(3, 2, Rgba([100, 100, 100, 255]));
+        let mut now = before.clone();
+        assert_eq!(different(&now, &before), 0);
+        now.put_pixel(0, 0, Rgba([100 + SAME_WITHIN, 100, 100, 255]));
+        now.put_pixel(2, 1, Rgba([100, 100 - SAME_WITHIN, 100, 255]));
+        assert_eq!(different(&now, &before), 0);
+        now.put_pixel(1, 0, Rgba([100, 100, 101 + SAME_WITHIN, 255]));
+        now.put_pixel(1, 1, Rgba([100, 100, 100, 0]));
+        assert_eq!(different(&now, &before), 2);
+    }
+
+    #[test]
+    fn what_differs_is_painted_and_the_rest_dimmed() {
+        let before = RgbaImage::from_pixel(2, 1, Rgba([0, 90, 255, 255]));
+        let mut now = before.clone();
+        now.put_pixel(1, 0, Rgba([255, 255, 255, 255]));
+        let marked = marked(&now, &before);
+        assert_eq!(marked.get_pixel(0, 0).0, [150, 180, 235, 255]);
+        assert_eq!(marked.get_pixel(1, 0).0, [255, 0, 200, 255]);
+    }
 }

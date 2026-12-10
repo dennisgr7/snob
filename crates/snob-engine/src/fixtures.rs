@@ -246,12 +246,6 @@ pub fn all_watch_marks(app: &Acting) -> Result<Vec<WatchAccountMark>> {
     Ok(watch::all_marks(app.db().conn())?)
 }
 
-/// Reads all monitor list marks from the database at `db_path`.
-pub fn all_watch_marks_at(db_path: &Path) -> Result<Vec<WatchAccountMark>> {
-    let store = Store::open_at(db_path)?;
-    Ok(watch::all_marks(store.conn())?)
-}
-
 /// Reads the latest monitor run per account from the database at `db_path`.
 pub fn watch_last_runs_at(db_path: &Path) -> Result<Vec<WatchRun>> {
     let store = Store::open_at(db_path)?;

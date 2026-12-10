@@ -531,6 +531,10 @@ struct Pacer {
     behind_asked: Option<u64>,
     loop_wanted: bool,
     resize: Option<PendingResize>,
+    /// A pair started ahead gave no frame: the decoder those are given (the
+    /// hardware one, where one is chosen) does not work on this machine, and
+    /// every pair is started in software from then on.
+    software_only: bool,
 
     pending: Option<DecodedFrame>,
     video_done: bool,
@@ -577,7 +581,7 @@ impl Pacer {
                             latest[slot(more.kind)] = Some(more);
                         }
                         for want in latest.into_iter().flatten() {
-                            let res = Pair::start(&*opener, want.req);
+                            let res = Pair::start_keeping(&*opener, want.req, true);
                             if done_tx.send((want.kind, want.req.reel, res)).is_err() {
                                 return;
                             }
@@ -627,6 +631,7 @@ impl Pacer {
             behind_asked: None,
             loop_wanted: false,
             resize: None,
+            software_only: false,
             pending: None,
             video_done: false,
             shown_any: false,
@@ -960,7 +965,17 @@ impl Pacer {
             Some(rate) => pair.audio_rate() == Some(rate),
             None => pair.audio.is_none(),
         };
-        pair.decode_size() == want_size && rate_ok
+        let decoder_ok = !(self.software_only && pair.when == When::Ahead);
+        pair.decode_size() == want_size && rate_ok && decoder_ok
+    }
+
+    /// The decoder a pair started ahead of need is given.
+    fn ahead(&self) -> When {
+        if self.software_only {
+            When::Now
+        } else {
+            When::Ahead
+        }
     }
 
     fn play_reel(&mut self, reel: u64, next: Option<u64>) {
@@ -1123,7 +1138,7 @@ impl Pacer {
             reel: next,
             from: 0,
             decode: self.decode_for(next),
-            when: When::Ahead,
+            when: self.ahead(),
             sound: self.current_rate(),
         };
         if let Some(want_tx) = &self.want_tx {
@@ -1152,7 +1167,7 @@ impl Pacer {
             reel: behind,
             from: 0,
             decode: self.decode_for(behind),
-            when: When::Ahead,
+            when: self.ahead(),
             sound: self.current_rate(),
         };
         if let Some(want_tx) = &self.want_tx {
@@ -1174,7 +1189,7 @@ impl Pacer {
             reel,
             from: 0,
             decode: self.decode_for(reel),
-            when: When::Ahead,
+            when: self.ahead(),
             sound: self.current_rate(),
         };
         if let Some(want_tx) = &self.want_tx {
@@ -1333,7 +1348,7 @@ impl Pacer {
             self.do_loop();
             return;
         }
-        let (rate, duration, cur_track) = {
+        let (rate, duration, cur_track, from_the_start) = {
             let cur = self.cur.as_ref().expect("active pair");
             if self.pending.is_none() && !self.video_done {
                 match cur.video.frames.try_recv() {
@@ -1342,8 +1357,17 @@ impl Pacer {
                     Err(TryRecvError::Disconnected) => self.video_done = true,
                 }
             }
-            (cur.meta.rate, cur.meta.duration.as_secs_f64(), cur.track())
+            (
+                cur.meta.rate,
+                cur.meta.duration.as_secs_f64(),
+                cur.track(),
+                cur.start_frame == 0,
+            )
         };
+        if self.video_done && !self.shown_any && self.pending.is_none() && from_the_start {
+            self.no_picture();
+            return;
+        }
         let fps = rate.per_second();
         if self.pending.is_none()
             && !self.video_done
@@ -1423,6 +1447,54 @@ impl Pacer {
             return;
         }
         self.timer.sleep(Duration::from_millis(1));
+    }
+
+    /// The pair playing ended without one frame from the reel's start: its
+    /// decoder never started. **One given the decoder of a pair started
+    /// ahead is started again in software, once**, and no pair is given that
+    /// decoder after it: `-hwaccel dxva2` writes nothing where no Direct3D
+    /// device can be made (ffmpeg 9.0.1, 2026-12-09). A software pair that
+    /// gives none is a reel that cannot be played, and says so.
+    fn no_picture(&mut self) {
+        let Some(old) = self.cur.take() else {
+            return;
+        };
+        let reel = old.reel;
+        let again = old.when == When::Ahead && !self.software_only;
+        self.send_reap(ReapItem::Pair(old));
+        if again {
+            self.software_only = true;
+            for pair in [
+                self.next_pair.take(),
+                self.behind_pair.take(),
+                self.loop_next.take(),
+            ]
+            .into_iter()
+            .flatten()
+            {
+                self.send_reap(ReapItem::Pair(pair));
+            }
+            self.next_asked = None;
+            self.behind_asked = None;
+            let req = OpenRequest {
+                reel,
+                from: 0,
+                decode: self.decode_for(reel),
+                when: When::Now,
+                sound: self.current_rate(),
+            };
+            if let Ok(pair) = Pair::start(&*self.opener, req) {
+                self.make_current(pair);
+                self.want_next();
+                self.want_behind();
+                return;
+            }
+        }
+        self.close(Ended::Failed);
+        let _ = self.events.send(PlayerEvent::Failed {
+            reel,
+            message: "the video gave no picture".into(),
+        });
     }
 
     /// Counts frame `index` shown at `now` on the play going.
@@ -2255,5 +2327,169 @@ mod tests {
         );
         assert_eq!(audio.opened_count(), 1, "the device was opened again");
         assert!(after > before, "the reel stopped at frame {before}");
+    }
+
+    /// [`TenSeconds`] on a machine whose decoder for pairs started ahead
+    /// starts and writes nothing (`ahead_works` false), or where none does
+    /// (`now_works` false too); every pair asked for is kept.
+    struct Decoders {
+        ahead_works: bool,
+        now_works: bool,
+        asked: std::sync::Mutex<Vec<(u64, When)>>,
+    }
+
+    impl Decoders {
+        fn new(ahead_works: bool, now_works: bool) -> Arc<Self> {
+            Arc::new(Self {
+                ahead_works,
+                now_works,
+                asked: std::sync::Mutex::new(Vec::new()),
+            })
+        }
+    }
+
+    impl MediaOpener for Decoders {
+        fn meta(&self, reel: u64) -> Option<ReelMeta> {
+            TenSeconds.meta(reel)
+        }
+
+        fn open_pair(&self, req: OpenRequest) -> anyhow::Result<OpenedPair> {
+            lock(&self.asked).push((req.reel, req.when));
+            let works = match req.when {
+                When::Ahead => self.ahead_works,
+                When::Now => self.now_works,
+            };
+            // A decoder that never starts: the stream ends before a frame.
+            let from = if works { req.from } else { 300 };
+            Ok(OpenedPair {
+                video: TenSeconds::video(from),
+                audio: None,
+                meta: self.meta(req.reel).unwrap(),
+            })
+        }
+
+        fn open_video(
+            &self,
+            reel: u64,
+            from: u64,
+            decode: (u32, u32),
+            when: When,
+        ) -> anyhow::Result<OpenedVideo> {
+            TenSeconds.open_video(reel, from, decode, when)
+        }
+
+        fn open_audio(&self, reel: u64, from: u64, rate: u32) -> anyhow::Result<AudioStream> {
+            TenSeconds.open_audio(reel, from, rate)
+        }
+    }
+
+    /// Waits for an event `wanted` picks, up to `within`.
+    fn wait_for<T>(
+        events: &mut tokio::sync::mpsc::UnboundedReceiver<PlayerEvent>,
+        within: Duration,
+        mut wanted: impl FnMut(PlayerEvent) -> Option<T>,
+    ) -> Option<T> {
+        let until = Instant::now() + within;
+        while Instant::now() < until {
+            match events.try_recv() {
+                Ok(event) => {
+                    if let Some(found) = wanted(event) {
+                        return Some(found);
+                    }
+                }
+                Err(_) => std::thread::sleep(Duration::from_millis(5)),
+            }
+        }
+        None
+    }
+
+    fn frame_of(reel: u64) -> impl FnMut(PlayerEvent) -> Option<u64> {
+        move |event| match event {
+            PlayerEvent::Frame(frame) if frame.reel == reel => Some(frame.index),
+            PlayerEvent::Failed { reel, message } => panic!("reel {reel} failed: {message}"),
+            _ => None,
+        }
+    }
+
+    fn stop(cmds: &Sender<Command>) {
+        let (ack, done) = channel();
+        cmds.send(Command::Shutdown(ack)).unwrap();
+        done.recv_timeout(Duration::from_secs(5)).unwrap();
+    }
+
+    #[test]
+    fn a_pair_started_ahead_that_gives_no_frame_plays_in_software_and_none_is_started_so_again() {
+        let decoders = Decoders::new(false, true);
+        let (events, mut shown) = tokio::sync::mpsc::unbounded_channel();
+        let cmds = spawn(
+            Config {
+                column: (16, 16),
+                ..Config::default()
+            },
+            Arc::clone(&decoders) as Arc<dyn MediaOpener>,
+            Arc::new(SimulatedAudio::unavailable()),
+            events,
+        );
+        let play = |reel: u64| {
+            cmds.send(Command::Play {
+                reel,
+                next: Some(reel + 1),
+            })
+            .unwrap();
+        };
+        play(1);
+        wait_for(&mut shown, Duration::from_secs(3), frame_of(1)).expect("reel 1 plays");
+        // Reel 2 was started ahead, and its decoder wrote nothing.
+        let ahead = Instant::now() + Duration::from_secs(3);
+        while !lock(&decoders.asked).contains(&(2, When::Ahead)) {
+            assert!(Instant::now() < ahead, "reel 2 was never started ahead");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        play(2);
+        wait_for(&mut shown, Duration::from_secs(3), frame_of(2)).expect("reel 2 plays");
+        play(3);
+        wait_for(&mut shown, Duration::from_secs(3), frame_of(3)).expect("reel 3 plays");
+        stop(&cmds);
+
+        let asked = lock(&decoders.asked).clone();
+        assert!(
+            asked.contains(&(2, When::Now)),
+            "reel 2 was not started again in software: {asked:?}"
+        );
+        // Reel 3 was already on its way ahead when reel 2 gave nothing, so it
+        // is started again; what is wanted after that is never started ahead.
+        assert!(asked.contains(&(3, When::Now)), "{asked:?}");
+        assert!(
+            !asked
+                .iter()
+                .any(|(reel, when)| *reel > 3 && *when == When::Ahead),
+            "a pair was started ahead on the decoder that gave nothing: {asked:?}"
+        );
+    }
+
+    #[test]
+    fn a_reel_no_decoder_gives_a_frame_of_says_it_failed() {
+        let (events, mut shown) = tokio::sync::mpsc::unbounded_channel();
+        let cmds = spawn(
+            Config {
+                column: (16, 16),
+                ..Config::default()
+            },
+            Decoders::new(false, false),
+            Arc::new(SimulatedAudio::unavailable()),
+            events,
+        );
+        cmds.send(Command::Play {
+            reel: 1,
+            next: None,
+        })
+        .unwrap();
+        let failed = wait_for(&mut shown, Duration::from_secs(3), |event| match event {
+            PlayerEvent::Failed { reel, .. } => Some(reel),
+            PlayerEvent::Frame(frame) => panic!("frame {} of a reel with none", frame.index),
+            _ => None,
+        });
+        assert_eq!(failed, Some(1));
+        stop(&cmds);
     }
 }

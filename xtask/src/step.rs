@@ -3,7 +3,7 @@
 
 use std::env;
 use std::path::{Path, PathBuf};
-use std::process::{Command, ExitCode};
+use std::process::{Command, ExitCode, Stdio};
 use std::time::{Duration, SystemTime};
 
 /// Where a command runs: the repository's workspace or the app's.
@@ -166,6 +166,21 @@ pub fn run_all(root: &Path, steps: &[Step], print: bool) -> ExitCode {
         println!("\nxtask: all {total} steps passed");
     }
     ExitCode::SUCCESS
+}
+
+/// Runs one step and answers what it printed, its errors left on the
+/// terminal: for a flow whose next command is made of what this one says.
+pub fn said(root: &Path, step: &Step) -> Result<String, String> {
+    println!("\n{}", step.shown());
+    let scratch = scratch_of(root);
+    let out = command_of(root, step, scratch.as_deref())?
+        .stderr(Stdio::inherit())
+        .output()
+        .map_err(|e| format!("cannot start `{}`: {e}", step.shown()))?;
+    if !out.status.success() {
+        return Err(format!("failed: {}", step.shown()));
+    }
+    String::from_utf8(out.stdout).map_err(|e| format!("`{}` printed no text: {e}", step.shown()))
 }
 
 /// How long what a flow left in its scratch directory is kept.

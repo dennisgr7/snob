@@ -810,9 +810,15 @@ async fn no_video_the_site_loads_reaches_the_page() {
 ///
 /// A target the browser pauses as it attaches waits for somebody to read the
 /// protocol, and a worker that waits for snob's next command starts late,
-/// which is itself a timing tell. The page here starts one during the pause
-/// after the site loads, when snob has nothing in flight, and reports how long
-/// it took to begin.
+/// which is itself a timing tell. The page here starts one while it is still
+/// loading, when snob only asks every quarter of a second whether it has
+/// finished, and reports how long it took to begin.
+///
+/// **The page holds its own load open** with a picture the server is slow to
+/// answer: a test's own server is given no settling time after a load
+/// (`headless::tab::navigate`), so a login that ended as the page loaded
+/// closed the browser before the worker had reported: 3 runs of 26 on a quiet
+/// PC, and every try of a run on a macOS runner (2026-12-10).
 #[tokio::test]
 async fn a_worker_created_while_snob_is_idle_starts_at_once() {
     let Some(_alone) = a_browser_alone().await else {
@@ -823,7 +829,9 @@ async fn a_worker_created_while_snob_is_idle_starts_at_once() {
     Mock::given(method("GET"))
         .and(url_path("/"))
         .respond_with(world.page(
-            "setTimeout(() => {
+            "window.heldOpen = new Image();
+            window.heldOpen.src = '/held-open.png';
+            setTimeout(() => {
               const made = Date.now();
               const code = new Blob(['postMessage(Date.now())'],
                 { type: 'text/javascript' });
@@ -832,6 +840,12 @@ async fn a_worker_created_while_snob_is_idle_starts_at_once() {
             }, 50);",
         ))
         .with_priority(1)
+        .mount(&instagram)
+        .await;
+    // Three times the second the worker is given below to start within.
+    Mock::given(method("GET"))
+        .and(url_path("/held-open.png"))
+        .respond_with(ResponseTemplate::new(200).set_delay(std::time::Duration::from_secs(3)))
         .mount(&instagram)
         .await;
     Mock::given(method("GET"))
@@ -855,11 +869,12 @@ async fn a_worker_created_while_snob_is_idle_starts_at_once() {
         .and_then(|(_, v)| v.parse().ok())
         .expect("the delay is a number of milliseconds");
     eprintln!("the worker started {late} ms after it was created");
-    // Held until the next command, the worker would wait out the rest of the
-    // page's one-and-a-half-second settling pause, well over a second. The
-    // dispatcher lets it go in about ten milliseconds; a macOS runner with
-    // every test's browser starting at once took 581, so the line sits
-    // between the two.
+    // The dispatcher lets it go in about ten milliseconds; a macOS runner
+    // with every test's browser starting at once took 581. Held until snob
+    // next asked the page something it would start up to a quarter of a
+    // second late here, which this line cannot tell from a loaded runner:
+    // that an attach is answered with nobody waiting is what
+    // `a_target_is_released_while_nobody_is_waiting` holds (`cdp::connection`).
     assert!(
         late < 1_000,
         "the worker started {late} ms after it was created"

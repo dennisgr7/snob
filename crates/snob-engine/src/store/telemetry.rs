@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 use std::time::Duration;
 
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::{Connection, params};
 use rusqlite_migration::{M, Migrations};
 use snob_core::EpochMs;
 use snob_core::telemetry::{Event, Front, Op, Record, ShapeId, Skeleton};
@@ -364,31 +364,6 @@ impl Telemetry {
         self.read(
             "SELECT id, at_ms, run, seq, body FROM events ORDER BY id",
             [],
-        )
-    }
-
-    /// The events of the row `id`'s run from `before` places ahead of it to
-    /// `after` places past it, it included, in their order.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "what an export reads around a failure")
-    )]
-    pub fn around(&self, id: i64, before: u32, after: u32) -> Result<Vec<Kept>, StoreError> {
-        let Some((run, seq)) = self
-            .conn
-            .query_row(
-                "SELECT run, seq FROM events WHERE id = ?1",
-                params![id],
-                |row| Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?)),
-            )
-            .optional()?
-        else {
-            return Ok(Vec::new());
-        };
-        self.read(
-            "SELECT id, at_ms, run, seq, body FROM events
-             WHERE run = ?1 AND seq BETWEEN ?2 AND ?3 ORDER BY seq",
-            params![run, seq - i64::from(before), seq + i64::from(after)],
         )
     }
 

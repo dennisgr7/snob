@@ -3,5 +3,6 @@
 *.jpg binary
 *.ico binary
 *.mp4 binary
+*.m4a binary
 *.webm binary
 *.webp binary

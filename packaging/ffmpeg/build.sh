@@ -12,7 +12,8 @@
 # Reads version, URL and SHA-256 from packaging/ffmpeg/source.env, downloads
 # the tarball when TARBALL is not given, and refuses any tarball whose
 # SHA-256 differs. Never enables GPL or nonfree components, external
-# libraries or network protocols; links libav* statically into one binary.
+# libraries or network protocols; links libav* statically into one binary,
+# and runs `check.sh` on it: what is not as said here is never packaged.
 #
 # Every command line snob gives ffmpeg (all of which this build must run):
 #
@@ -224,3 +225,5 @@ cp "$build_dir/ffmpeg$exe" "$output"
 if [ -z "$exe" ]; then
   chmod 755 "$output"
 fi
+
+bash "$script_dir/check.sh" "$target" "$output"

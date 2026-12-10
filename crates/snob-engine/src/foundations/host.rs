@@ -194,11 +194,6 @@ pub async fn with_notices<F: std::future::Future>(
     TASK_NOTICES.scope(notices, future).await
 }
 
-/// Runs `f` synchronously with `notices` scoped as the active sink.
-pub fn with_notices_sync<R>(notices: Arc<dyn Notices>, f: impl FnOnce() -> R) -> R {
-    TASK_NOTICES.sync_scope(notices, f)
-}
-
 /// The active [`Notices`] sink: the task-local scope if one is active, else the
 /// fallback sink installed by [`tell_notices_to`], else [`stderr_notices`].
 pub fn current_notices() -> Arc<dyn Notices> {

@@ -39,7 +39,7 @@ async fn read<U: UseCase<Out = Shown>>(
     request: U::Request,
 ) -> anyhow::Result<Value> {
     let engine = env.engine().await?.clone();
-    let (front, _) = McpFront::new(CancelToken::default(), false);
+    let (front, _) = McpFront::new(CancelToken::default());
     let call = Call {
         who: Who::given(acting),
         front: front.to_host(),

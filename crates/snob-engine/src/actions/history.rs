@@ -305,41 +305,9 @@ fn earlier_first(a: Snapshot, b: Snapshot) -> (Snapshot, Snapshot) {
     }
 }
 
-/// The newest capture of `pk`'s lists taken after `after` whose walk ended
-/// short: why a stored scan's latest did not finish, beside the whole pair
-/// before it. A capture still open is a walk going, never one that ended
-/// short. **Reads only**, as `snob snapshots` lists the same captures.
-pub(crate) fn unfinished_after(store: &Store, pk: Pk, after: Epoch) -> Result<Option<Listed>> {
-    Ok(unfinished_since(store, pk, after)?.into_iter().next())
-}
-
-/// [`unfinished_after`] opened read-only over `account`'s database.
-pub fn unfinished_after_for_account(
-    account: &AccountPaths,
-    pk: Pk,
-    after: Epoch,
-) -> Result<Option<Listed>> {
-    let Some(store) = Store::read_existing(account)? else {
-        return Ok(None);
-    };
-    unfinished_after(&store, pk, after)
-}
-
-/// Reads the members already saved for an in-progress capture of `owner`'s
-/// `kind` list without writing or creating any database.
-pub fn walking_here(
-    account: &AccountPaths,
-    owner: Pk,
-    kind: ListKind,
-) -> Result<(Vec<User>, Option<u64>)> {
-    let Some(store) = Store::read_existing(account)? else {
-        return Ok((Vec::new(), None));
-    };
-    Ok(snapshots::walking_here(store.conn(), owner, kind)?)
-}
-
-/// Cached read-only reader for [`walking_here`] across progress page ticks so
-/// UI views can poll without holding a public `Store` handle.
+/// Cached read-only reader of the members already saved for an in-progress
+/// capture, across progress page ticks, so UI views can poll without holding
+/// a public `Store` handle.
 pub struct WalkingReader {
     account: AccountPaths,
     db: Option<Store>,
@@ -363,15 +331,6 @@ impl WalkingReader {
     }
 }
 
-/// Returns whether an incomplete capture for `owner` and `kind` is resumable
-/// in `account`'s database.
-pub fn is_resumable(account: &AccountPaths, owner: Pk, kind: ListKind) -> Result<bool> {
-    let Some(store) = Store::read_existing(account)? else {
-        return Ok(false);
-    };
-    Ok(snapshots::resumable(store.conn(), owner, kind)?.is_some())
-}
-
 /// Returns `(kind, member_count, taken_at)` for each of `owner`'s follower and
 /// following lists that has a complete stored capture.
 pub fn latest_complete_lists(
@@ -392,7 +351,9 @@ pub fn latest_complete_lists(
 }
 
 /// Every capture of `pk`'s lists taken after `after` whose walk ended short,
-/// newest first ([`unfinished_after`]).
+/// newest first: why a stored scan's latest did not finish, beside the whole
+/// pair before it. A capture still open is a walk going, never one that ended
+/// short. **Reads only**, as `snob snapshots` lists the same captures.
 fn unfinished_since(store: &Store, pk: Pk, after: Epoch) -> Result<Vec<Listed>> {
     Ok(snapshots::listed(store.conn(), pk, None)?
         .into_iter()
@@ -1112,6 +1073,13 @@ mod tests {
     }
 
     /// A capture of `ME`'s `kind` ended by `reason` at `at`, or left open.
+    fn newest_short(store: &Store, after: i64) -> Option<Listed> {
+        unfinished_since(store, ME, Epoch::new(after))
+            .unwrap()
+            .into_iter()
+            .next()
+    }
+
     fn capture(store: &mut Store, kind: ListKind, reason: Option<StopReason>, at: i64) -> i64 {
         let id = snapshots::begin(store.conn(), ME, kind, None).unwrap().id;
         snapshots::save_page(store, id, &[User::named(Pk::new(1), "one")], None).unwrap();
@@ -1331,7 +1299,7 @@ mod tests {
             500,
         );
         assert_eq!(
-            unfinished_after(&store, ME, Epoch::new(pair)).unwrap(),
+            newest_short(&store, pair),
             None,
             "ended short before the scan"
         );
@@ -1348,18 +1316,12 @@ mod tests {
             2_500,
         );
         capture(&mut store, ListKind::Followers, None, 3_000);
-        let found = unfinished_after(&store, ME, Epoch::new(pair))
-            .unwrap()
-            .expect("the following ended short after it");
+        let found = newest_short(&store, pair).expect("the following ended short after it");
         assert_eq!(found.snapshot.id, short);
         assert_eq!(found.stopped_by.as_deref(), Some("truncated"));
         assert!(!found.limited);
 
         snapshots::mark_limited(store.conn(), short).unwrap();
-        assert!(
-            unfinished_after(&store, ME, Epoch::new(pair))
-                .unwrap()
-                .is_some_and(|capture| capture.limited)
-        );
+        assert!(newest_short(&store, pair).is_some_and(|capture| capture.limited));
     }
 }

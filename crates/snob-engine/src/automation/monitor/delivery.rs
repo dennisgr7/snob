@@ -2,7 +2,7 @@
 
 use crate::store::config::{WatchConfig, WebhookConfig, WebhookFormat};
 use crate::store::db::{Store, deliveries, watch::Queued};
-use crate::store::secrets::{Kind, SecretStore, Stored};
+use crate::store::secrets::{Kind, SecretStore};
 use anyhow::Result;
 use snob_core::{Epoch, Pk};
 use snob_ig::pace::CancelToken;
@@ -55,34 +55,9 @@ pub fn delivery_from(
     built(planned)
 }
 
-/// Where an automation kept as a file sends: its webhook's address, headers,
-/// format and heartbeat, and **never a credential from the keyring**, which
-/// was set up for `watch.toml`'s address alone.
-pub fn delivery_of(webhook: Option<&snob_core::automation::Webhook>) -> Result<Option<Delivery>> {
-    let Some(webhook) = webhook else {
-        return Ok(None);
-    };
-    let file = WebhookConfig {
-        url: webhook.url.clone(),
-        headers: webhook.headers.clone(),
-        heartbeat: webhook.heartbeat,
-        format: webhook.format,
-    };
-    let (planned, warnings) = webhook::plan(
-        &Given::default(),
-        Some(&file),
-        Stored::Nothing,
-        Stored::Nothing,
-    )?;
-    for warning in &warnings {
-        crate::foundations::host::warn(warning);
-    }
-    built(planned)
-}
-
-/// Where the webhook `node` of an automation made in the app sends: as
-/// [`delivery_of`], with the token and signing key the keyring keeps for that
-/// step alone (`SecretStore::load_webhook_secret`).
+/// Where the webhook `node` of an automation made in the app sends: its
+/// address, headers, format and heartbeat, with the token and signing key the
+/// keyring keeps for that step alone (`SecretStore::load_webhook_secret`).
 pub fn delivery_of_step(
     secrets: &SecretStore,
     automation: &str,
@@ -402,6 +377,7 @@ mod tests {
     use crate::automation::monitor::test_fixtures::{
         app_posting_to, list, post, posts_report, report_with, user,
     };
+    use crate::store::secrets::Stored;
     use snob_core::model::User;
     use snob_core::secret::Secret;
     use snob_core::watch::{Basis, ListDiff};

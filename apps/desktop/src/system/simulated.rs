@@ -322,11 +322,6 @@ impl Simulated {
         self.state().copied_image.clone()
     }
 
-    /// The simulated sound sink behind [`System::audio`].
-    pub fn audio_sink(&self) -> &super::audio::SimulatedAudio {
-        &self.audio
-    }
-
     /// Changes the simulated default sound device's sample rate (or removes
     /// the device with `None`).
     pub fn change_audio_device(&self, rate: Option<u32>) {

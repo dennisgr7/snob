@@ -121,9 +121,6 @@ snob-fake-ig = { path = "../../testing/fake-ig" }
 # A page of the fake failing once (`tests/engine_reads.rs`), on the server
 # the fake already runs on: the version it locks here.
 wiremock = "0.6"
-# The harness compares a screenshot with the approved one, pixel by pixel:
-# PNG read and written, nothing else of it.
-image = { version = "0.25", default-features = false, features = ["png"] }
 # The harness looks for the test seams' words in the app's binary of some
 # 450 MB, which a window-by-window comparison took a minute over in a debug
 # build: the version GPUI already locks here.
@@ -163,6 +160,24 @@ undocumented_unsafe_blocks = "warn"
 # full debug info this workspace's target directory reached 102 GB.
 [profile.dev]
 debug = "line-tables-only"
+
+# The PNG codec, optimized in the build the tests run: the harness has the app
+# write every picture it compares and reads each back with its approved one,
+# 462 pictures a run of the visual suite, which took 18 min 37 s unoptimized
+# and 9 min 44 s so on one Windows PC (2026-12-10). GitHub's Windows runner,
+# where a picture already took half as long, gained nothing.
+[profile.dev.package.png]
+opt-level = 3
+[profile.dev.package.fdeflate]
+opt-level = 3
+[profile.dev.package.flate2]
+opt-level = 3
+[profile.dev.package.miniz_oxide]
+opt-level = 3
+[profile.dev.package.crc32fast]
+opt-level = 3
+[profile.dev.package.simd-adler32]
+opt-level = 3
 
 # Abort on a panic, as `snob` does and on purpose: a panic that unwound would
 # end only the task or the thread it happened on, and the app would go on

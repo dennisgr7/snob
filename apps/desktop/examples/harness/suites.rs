@@ -1798,6 +1798,29 @@ async fn turned(app: &mut Driven, over: &str, by: f32) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// The screens a reel's video is drawn on.
+const REEL_SHOWN: [&str; 5] = [
+    "reels-paused",
+    "reels",
+    "reels-comments",
+    "reels-share",
+    "reels-end",
+];
+
+/// How long after its column changed a reel's video is the new size: the
+/// player starts it again `RESIZE_SETTLE` after the last change and draws
+/// the frames it has until the first of the new ones comes, which took well
+/// under a second here (2026-12-10). The approved pictures show each look
+/// over the video as the look before left it, so a look that changed the
+/// column is given this long before the next one changes it again.
+const VIDEO_RESIZED_WITHIN: Duration =
+    snob_desktop::player::RESIZE_SETTLE.saturating_add(Duration::from_secs(1));
+
+/// Does this look change the size of what a screen is laid out in.
+fn resized(look: Looks) -> bool {
+    look.window != USUAL.window || look.text_scale != USUAL.text_scale
+}
+
 /// Where the approved pictures of this system are kept.
 fn approved_dir() -> PathBuf {
     app_dir()
@@ -1845,7 +1868,11 @@ async fn visual(lab: &Lab, asked: &Asked) -> Vec<Outcome> {
                 look_like(app, look).await?;
                 settled(app).await?;
                 turned_for(app, screen, look).await?;
-                app.capture(&taken).await
+                app.capture(&taken).await?;
+                if REEL_SHOWN.contains(&screen) && resized(look) {
+                    tokio::time::sleep(VIDEO_RESIZED_WITHIN).await;
+                }
+                anyhow::Ok(())
             }
             .await;
             outcomes.push(match pictured {

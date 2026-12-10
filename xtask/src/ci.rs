@@ -59,6 +59,7 @@ pub fn ci_steps(args: &Args, os: Os, screen: Screen, lines: Lines) -> Result<Vec
         ));
     }
     let window = format!("not {}", parts::OPENS_A_WINDOW);
+    let without_a_window = !args.browser_window && !screen.hides_the_login_window();
     let nextest = |features: &[&str]| {
         let mut words = [
             &["nextest", "run", "--profile", "ci", "--workspace"],
@@ -66,14 +67,10 @@ pub fn ci_steps(args: &Args, os: Os, screen: Screen, lines: Lines) -> Result<Vec
             &["--locked"],
         ]
         .concat();
-        if !args.browser_window && !screen.hides_the_login_window() {
+        if without_a_window {
             words.extend(["-E", window.as_str()]);
         }
-        let step = Step::cargo(Dir::Root, &words);
-        match os {
-            Os::Hosted => step.with_env("SNOB_TEST_REQUIRE_BROWSER", "1"),
-            Os::Linux => step,
-        }
+        requiring_a_browser(Step::cargo(Dir::Root, &words), os)
     };
     let mut steps = vec![
         Step::cargo(Dir::Root, &["fmt", "--all", "--check"]),
@@ -108,10 +105,11 @@ pub fn ci_steps(args: &Args, os: Os, screen: Screen, lines: Lines) -> Result<Vec
         ));
     }
     steps.push(parts::ig_doc_tests());
-    if lines == Lines::All {
-        steps.push(nextest(&[]));
+    match lines {
+        // The second line runs what the first did not (`seam.rs`).
+        Lines::All => steps.extend([nextest(&[]), seam(os, without_a_window.then_some(&window))]),
+        Lines::Quick => steps.push(nextest(&["--all-features"])),
     }
-    steps.push(nextest(&["--all-features"]));
     if !args.no_desktop {
         steps.extend([
             Step::cargo(Dir::Desktop, &["fmt", "--check"]),
@@ -144,6 +142,26 @@ pub fn ci_steps(args: &Args, os: Os, screen: Screen, lines: Lines) -> Result<Vec
         ]);
     }
     Ok(steps)
+}
+
+/// A test line with the browser its runner has required of it.
+fn requiring_a_browser(step: Step, os: Os) -> Step {
+    match os {
+        Os::Hosted => step.with_env("SNOB_TEST_REQUIRE_BROWSER", "1"),
+        Os::Linux => step,
+    }
+}
+
+/// CI's second test line, narrowed as the first is.
+fn seam(os: Os, filterset: Option<&String>) -> Step {
+    let step = Step::cargo(Dir::Root, &["xtask", "seam"]);
+    requiring_a_browser(
+        match filterset {
+            Some(filterset) => step.with_args(&["--", "-E", filterset]),
+            None => step,
+        },
+        os,
+    )
 }
 
 /// The steps of `cargo xtask docker [cli|desktop]`.
@@ -201,8 +219,7 @@ mod tests {
                 "cargo clippy -p snob-cli --all-targets --no-default-features --locked -- -D warnings",
                 "cargo test --doc -p snob-ig --locked",
                 "SNOB_TEST_REQUIRE_BROWSER=1 cargo nextest run --profile ci --workspace --locked",
-                "SNOB_TEST_REQUIRE_BROWSER=1 cargo nextest run --profile ci --workspace --all-features \
-                 --locked",
+                "SNOB_TEST_REQUIRE_BROWSER=1 cargo xtask seam",
             ]
         );
         assert_eq!(steps[6], "(cd apps/desktop && cargo fmt --check)");
@@ -238,6 +255,10 @@ mod tests {
         )
         .unwrap();
         assert!(linux[4].shown().ends_with("-E 'not binary(browser_pipe)'"));
+        assert_eq!(
+            linux[5].shown(),
+            "cargo xtask seam -- -E 'not binary(browser_pipe)'"
+        );
     }
 
     #[test]
@@ -289,9 +310,18 @@ mod tests {
             [
                 "cargo clippy -p snob-cli --all-targets --no-default-features --locked -- -D warnings",
                 "SNOB_TEST_REQUIRE_BROWSER=1 cargo nextest run --profile ci --workspace --locked",
+                "SNOB_TEST_REQUIRE_BROWSER=1 cargo xtask seam",
             ]
         );
-        assert!(quick.iter().all(|line| all.contains(line)), "{quick:?}");
+        // With no first line to leave them to, its test line runs every test.
+        let only_quick: Vec<&String> = quick.iter().filter(|line| !all.contains(line)).collect();
+        assert_eq!(
+            only_quick,
+            [
+                "SNOB_TEST_REQUIRE_BROWSER=1 cargo nextest run --profile ci --workspace --all-features \
+                 --locked"
+            ]
+        );
         let no_desktop = ci_steps(
             &asked(&["--no-desktop"]),
             Os::Linux,

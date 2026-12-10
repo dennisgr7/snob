@@ -259,7 +259,11 @@ jobs:
       #
       # Twice: as it ships (default features, no `testing` seam), and with
       # `--all-features`, which builds the seam in and adds the binary-level
-      # tests. A test can pass only because the seam is there.
+      # tests. A test can pass only because the seam is there, so each one the
+      # first line runs is left to it: the second runs the rest, the tests
+      # only the seam builds and those ignored without it (`cargo xtask seam`
+      # asks nextest which). Run whole it repeated 3,480 tests of 3,936,
+      # 193 s of its 707 s on windows-latest (measured 2026-12-09).
       - name: Test as it ships
         if: runner.os != 'Linux'
         env:
@@ -275,7 +279,7 @@ jobs:
         if: runner.os != 'Linux'
         env:
           SNOB_TEST_REQUIRE_BROWSER: 1
-        run: cargo nextest run --profile ci --workspace --all-features --locked
+        run: cargo xtask seam
       - name: Say what passed only on a retry, with the testing seam
         if: ${{ !cancelled() && runner.os != 'Linux' }} # spelling-allow: GitHub's function
         shell: bash
@@ -301,12 +305,13 @@ jobs:
             set -euo pipefail
             echo "" | gnome-keyring-daemon --unlock --components=secrets
             # Each run says what passed only on a retry, failed or not.
-            for features in "" --all-features; do
-              status=0
-              cargo nextest run --profile ci --workspace $features --locked --target '"$target"' || status=$?
-              bash tools/ci/flaky.sh "musl ${features:-as it ships}"
-              [ "$status" -eq 0 ] || exit "$status"
-            done
+            status=0
+            cargo nextest run --profile ci --workspace --locked --target '"$target"' || status=$?
+            bash tools/ci/flaky.sh "musl as it ships"
+            [ "$status" -eq 0 ] || exit "$status"
+            cargo xtask seam -- --target '"$target"' || status=$?
+            bash tools/ci/flaky.sh "musl with the testing seam"
+            exit "$status"
           '
 
   build:

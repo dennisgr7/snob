@@ -401,6 +401,8 @@ pub struct Pair {
     pub reel: u64,
     pub meta: ReelMeta,
     pub start_frame: u64,
+    /// The decoder it was started with.
+    pub when: When,
     /// Reel position in seconds where the current audio track begins.
     pub audio_start: f64,
     pub video: VideoReader,
@@ -410,16 +412,27 @@ pub struct Pair {
 
 impl Pair {
     pub fn start(opener: &dyn MediaOpener, req: OpenRequest) -> Result<Self> {
+        Self::start_keeping(opener, req, matches!(req.when, When::Ahead))
+    }
+
+    /// [`Self::start`], keeping a copy of its first frame when `keep_first`:
+    /// a pair started ahead, whichever decoder it was given.
+    pub fn start_keeping(
+        opener: &dyn MediaOpener,
+        req: OpenRequest,
+        keep_first: bool,
+    ) -> Result<Self> {
         let started = Instant::now();
         let opened = opener.open_pair(req)?;
         let start_secs = opened.meta.rate.seconds_at(req.from);
-        let video = VideoReader::spawn_keeping(opened.video, matches!(req.when, When::Ahead))?;
+        let video = VideoReader::spawn_keeping(opened.video, keep_first)?;
         let audio = opened.audio.map(AudioReader::spawn).transpose()?;
         Ok(Self {
             id: NEXT_PAIR.fetch_add(1, Ordering::Relaxed),
             reel: req.reel,
             meta: opened.meta,
             start_frame: req.from,
+            when: req.when,
             audio_start: start_secs,
             video,
             audio,

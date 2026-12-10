@@ -210,15 +210,6 @@ pub struct Outcome {
 /// Stops `pk`'s jobs and browser, signs out its live processes, and executes
 /// `plan` while the job lock is held until credentials are deleted: **a
 /// sign-out's sequence** (`logout::stop_jobs`, `logout::sign_out_everywhere`).
-pub async fn purge_account(
-    plan: &Plan,
-    store: &SecretStore,
-    app_paths: &AppPaths,
-    pk: Pk,
-) -> Result<Outcome> {
-    purge_account_for(plan, store, app_paths, pk, false).await
-}
-
 async fn purge_account_for(
     plan: &Plan,
     store: &SecretStore,

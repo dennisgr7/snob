@@ -29,6 +29,9 @@ url.workspace = true
 [dev-dependencies]
 # The hand-run drift test runs the fake server and tab on it.
 tokio.workspace = true
+# What every test build asks of its dependencies, so this crate's tests and
+# the workspace's build them once.
+snob-test-features.workspace = true
 
 [lints]
 workspace = true
