@@ -29,15 +29,22 @@ type Listed = BTreeMap<String, BTreeSet<String>>;
 /// holds 32,767 characters (`CreateProcessW`), the rest of the line counted.
 const LONGEST_FILTERSET: usize = 30_000;
 
-/// What `cargo nextest list --message-format oneline` printed: a line a
-/// test, its binary's id, a space and its name. Nothing else is printed
-/// there, and a line of another shape is refused rather than left out.
+/// How nextest is asked for the tests a build runs: a line a test, and no
+/// colors, which CI turns on for every cargo (`CARGO_TERM_COLOR`) and which
+/// would be read as part of the names.
+const LIST: [&str; 5] = ["list", "--message-format", "oneline", "--color", "never"];
+
+/// What that printed: on each line a binary's id, a space and a test's
+/// name. Nothing else is printed there, and a line of another shape, or one
+/// that holds more than a name is written with, is refused rather than left
+/// out.
 fn listed(oneline: &str) -> Result<Listed, String> {
     let mut listed = Listed::new();
     for line in oneline.lines().filter(|line| !line.trim().is_empty()) {
         let (binary, test) = line
             .trim()
             .split_once(' ')
+            .filter(|_| line.trim().chars().all(in_a_name))
             .filter(|(_, test)| !test.contains(' '))
             .ok_or_else(|| format!("not a line of nextest's list: `{line}`"))?;
         listed
@@ -46,6 +53,12 @@ fn listed(oneline: &str) -> Result<Listed, String> {
             .insert(test.to_string());
     }
     Ok(listed)
+}
+
+/// Whether a line of the list may hold `c`: what a binary's id and a
+/// test's path are written with, and the space between them.
+fn in_a_name(c: char) -> bool {
+    c.is_ascii_alphanumeric() || "_-:/. ".contains(c)
 }
 
 /// How many tests of `with` are not of `without`, and the filterset that
@@ -113,14 +126,7 @@ fn planned(root: &Path, args: &Args) -> Result<Option<Step>, String> {
     }
     let (theirs, rest) = filtersets_of(&args.extra)?;
     let theirs = parts::all_of(&theirs);
-    let list = |features: &[&str]| {
-        nextest(
-            &["list", "--message-format", "oneline"],
-            features,
-            &rest,
-            theirs.as_deref(),
-        )
-    };
+    let list = |features: &[&str]| nextest(&LIST, features, &rest, theirs.as_deref());
     let (shipped, seam) = (list(&[]), list(&["--all-features"]));
     if args.print {
         let run = nextest(
@@ -221,6 +227,7 @@ snob-cli::headless a_walk_is_driven
     fn a_line_that_is_no_test_is_refused() {
         assert!(listed("snob-core\n").is_err());
         assert!(listed("snob-core a test\n").is_err());
+        assert!(listed("\u{1b}[35;1msnob-core\u{1b}[0m a_test\n").is_err());
         assert_eq!(listed("\n").unwrap(), Listed::new());
     }
 
@@ -228,15 +235,9 @@ snob-cli::headless a_walk_is_driven
     fn both_lists_and_the_run_take_the_target_and_the_filterset_alike() {
         let rest = vec!["--target".to_string(), "x-musl".to_string()];
         assert_eq!(
-            nextest(
-                &["list", "--message-format", "oneline"],
-                &[],
-                &rest,
-                Some("not binary(browser_pipe)")
-            )
-            .shown(),
-            "cargo nextest list --message-format oneline --profile ci --workspace --locked \
-             --target x-musl -E 'not binary(browser_pipe)'"
+            nextest(&LIST, &[], &rest, Some("not binary(browser_pipe)")).shown(),
+            "cargo nextest list --message-format oneline --color never --profile ci --workspace \
+             --locked --target x-musl -E 'not binary(browser_pipe)'"
         );
         assert_eq!(
             nextest(&["run"], &["--all-features"], &[], None).shown(),
