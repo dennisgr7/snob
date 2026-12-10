@@ -16,9 +16,8 @@ Platform code compiles only on that OS's CI job. The engine's is under
 1. A release commit sets the version (subject `Snob CLI X.Y.Z`); `dev` goes to `main` by
    pull request. **The release after 0.9.0's commit also moves `packaging/render.sh`'s
    description to the three writes**, in the `.deb`'s words: CI renders the released
-   version's manifests and fails on any difference, and 0.9.0's say two. The four places
-   that state what snob writes (`render.sh`, snob-cli's `.deb` description, `snob-ig`'s
-   `lib.rs`, `README.md`) move together; nothing generates them from one source.
+   version's manifests and fails on any difference, and 0.9.0's say two. The places that
+   state what snob writes move together (docs/instagram.md, "Hard lines").
 2. `packaging/winget/` goes to `microsoft/winget-pkgs` by hand.
 
 `packaging/package.sh` alone archives both editions; it rebuilt 0.9.0's archives byte for
