@@ -11,7 +11,9 @@
 //!   `skip_serializing_if` is without a `// contract:` line above it, saying
 //!   when the key is absent;
 //! - no `Request` under the engine's `api/` names a `Secret` or a `Session`,
-//!   which is its secrets: a request is serialized to bind an agent's yes.
+//!   which is its secrets, nor has a field called as a credential is, nor
+//!   holds a struct or an enum that does, wherever it is defined: a request
+//!   is serialized to bind an agent's yes.
 
 mod common;
 use common::{
@@ -26,6 +28,36 @@ const API: &str = "crates/snob-engine/src/api/";
 
 /// What a request never names.
 const SECRETS: [&str; 2] = ["Secret", "Session"];
+
+/// What no field of a request is called, whatever its type: a `String` holds
+/// a credential as well as a `Secret` does, and its name is all that says so.
+/// Not `headers`: a webhook's are no secrets (`snob_core::automation::Webhook`).
+const CREDENTIALS: [&str; 16] = [
+    "authorization",
+    "bearer",
+    "cookie",
+    "credential",
+    "csrf",
+    "hmac",
+    "key",
+    "passphrase",
+    "password",
+    "secret",
+    "session",
+    "sessionid",
+    "sign",
+    "signature",
+    "signing",
+    "token",
+];
+
+/// Where what a request holds can be defined: the engine and the crates
+/// under it.
+const HELD: [&str; 3] = [
+    "crates/snob-engine/src/",
+    "crates/snob-ig/src/",
+    "crates/snob-core/src/",
+];
 
 #[test]
 fn every_document_has_a_sample_and_a_snapshot() {
@@ -85,15 +117,22 @@ fn no_request_names_a_secret() {
         return; // packaged build, nothing to walk
     };
     let files = code_files(&root);
+    let held: Vec<(String, String)> = files
+        .into_iter()
+        .filter(|(name, _)| HELD.iter().any(|dir| name.starts_with(dir)))
+        .collect();
+    let held = Held::of(&held);
     let mut wrong = Vec::new();
-    for (name, contents) in &files {
+    for (name, _) in &held.files {
         if name.starts_with(API) {
-            wrong.extend(secrets_in_requests(name, contents));
+            wrong.extend(secrets_in_requests(name, &held));
         }
     }
     assert!(
         wrong.is_empty(),
-        "a use case's request holds a secret, which an agent's yes would be bound to:\n{}",
+        "a use case's request holds a secret, which an agent's yes would be bound to. Have the \
+         use case read it where the engine keeps it (`Engine::secrets`), or hand it to the \
+         engine outside a request, as `automations::keep_webhook_secrets` is:\n{}",
         wrong.join("\n")
     );
 }
@@ -234,42 +273,340 @@ fn uncontracted(name: &str, contents: &str) -> Vec<String> {
     wrong
 }
 
-/// Each line of a `Request` in `contents` that names a secret: a struct or
-/// an enum called `Request`, or the one a `type Request = T;` names.
-fn secrets_in_requests(name: &str, contents: &str) -> Vec<String> {
-    let lines: Vec<&str> = contents.lines().collect();
-    let mut requests = vec!["Request".to_string()];
-    for line in &lines {
-        if let Some((_, ty)) = line.trim().split_once("type Request = ") {
-            let ty = ty.trim_end_matches(';').trim();
-            requests.push(ty.rsplit("::").next().unwrap_or(ty).to_string());
+/// The sources a request's types are looked up in.
+struct Held<'a> {
+    /// Each file, by its name and its lines.
+    files: Vec<(&'a str, Vec<&'a str>)>,
+    /// What each file's `use` lines bring in: a name, and the path it is.
+    brought: Vec<Vec<(String, Vec<String>)>>,
+    /// Where each struct and enum is defined, outside a comment: the file by
+    /// its place in `files`, and the line it opens on, counted from 0.
+    defined: std::collections::HashMap<&'a str, Vec<(usize, usize)>>,
+}
+
+impl<'a> Held<'a> {
+    fn of(files: &'a [(String, String)]) -> Self {
+        let files: Vec<(&str, Vec<&str>)> = files
+            .iter()
+            .map(|(name, contents)| (name.as_str(), contents.lines().collect()))
+            .collect();
+        let mut defined = std::collections::HashMap::<_, Vec<_>>::new();
+        for (file, (_, lines)) in files.iter().enumerate() {
+            for (at, line) in lines.iter().enumerate() {
+                if line.trim_start().starts_with("//") {
+                    continue;
+                }
+                let words: Vec<&str> = words(line).collect();
+                for pair in words.windows(2) {
+                    if ["struct", "enum"].contains(&pair[0]) {
+                        defined.entry(pair[1]).or_default().push((file, at));
+                    }
+                }
+            }
+        }
+        let brought = files.iter().map(|(_, lines)| brought_in(lines)).collect();
+        Self {
+            files,
+            brought,
+            defined,
         }
     }
-    let mut wrong = Vec::new();
-    for (at, line) in lines.iter().enumerate() {
-        let words: Vec<&str> = line
-            .split(|c: char| !(c.is_alphanumeric() || c == '_'))
-            .filter(|word| !word.is_empty())
-            .collect();
-        let opens = words.windows(2).any(|pair| {
-            ["struct", "enum"].contains(&pair[0]) && requests.iter().any(|r| r == pair[1])
-        });
-        if !opens {
-            continue;
+
+    /// Where the type the file `from` names by `path` is defined: there,
+    /// or where its `use` lines and the path lead, as Rust would read them.
+    /// When a module only re-exports it, every definition of that name
+    /// under the module, or else in its crate. None for a type of another
+    /// crate, which holds no secret of snob's, and for a name that is no
+    /// type, as a variant's is.
+    fn definitions(&self, path: &[String], from: usize) -> Vec<(usize, usize)> {
+        let Some((ty, modules)) = path.split_last() else {
+            return Vec::new();
+        };
+        let all = self.defined.get(ty.as_str()).map_or(&[][..], Vec::as_slice);
+        let among = |keep: &dyn Fn(&str) -> bool| -> Vec<(usize, usize)> {
+            all.iter()
+                .copied()
+                .filter(|(file, _)| keep(self.files[*file].0))
+                .collect()
+        };
+        if modules.is_empty() {
+            let here = among(&|file| file == self.files[from].0);
+            if !here.is_empty() {
+                return here;
+            }
         }
-        for (offset, held) in lines[at..at + item_len(&lines[at..])].iter().enumerate() {
-            if held.trim_start().starts_with("//") {
+        let Some((root, module)) = self.spelled_out(path, from) else {
+            return Vec::new();
+        };
+        let at = format!("{root}{}", module.join("/"));
+        let (file, under) = (format!("{at}.rs"), format!("{at}/"));
+        let there = among(&|known| known == file || known.starts_with(&under));
+        if there.is_empty() {
+            among(&|known| known.starts_with(&root))
+        } else {
+            there
+        }
+    }
+
+    /// The crate and the module the type `path` of the file `from` is in:
+    /// the crate by its `src/`, the module by its segments.
+    fn spelled_out(&self, path: &[String], from: usize) -> Option<(String, Vec<String>)> {
+        let name = self.files[from].0;
+        let (root, rest) = name.split_at(name.find("/src/")? + "/src/".len());
+        let mut own: Vec<String> = rest
+            .trim_end_matches(".rs")
+            .split('/')
+            .map(String::from)
+            .collect();
+        if own
+            .last()
+            .is_some_and(|last| ["mod", "lib", "main"].contains(&last.as_str()))
+        {
+            own.pop();
+        }
+        let (_, modules) = path.split_last()?;
+        let mut modules = modules.to_vec();
+        let brought = |name: &str| {
+            self.brought[from]
+                .iter()
+                .find(|(known, _)| known == name)
+                .map(|(_, path)| path.clone())
+        };
+        // Until the path opens on a crate, at most as many times as a `use`
+        // can lead to another.
+        for _ in 0..4 {
+            let first = match modules.first() {
+                Some(first) => first.clone(),
+                None => {
+                    let mut full = brought(path.last()?)?;
+                    full.pop();
+                    modules = full;
+                    modules.first()?.clone()
+                }
+            };
+            match first.as_str() {
+                "crate" => return Some((root.to_string(), modules[1..].to_vec())),
+                "snob_core" | "snob_ig" | "snob_engine" => {
+                    let root = format!("crates/{}/src/", first.replace('_', "-"));
+                    return Some((root, modules[1..].to_vec()));
+                }
+                "self" => {
+                    modules.splice(..1, own.clone());
+                    modules.insert(0, "crate".to_string());
+                }
+                "super" => {
+                    own.pop();
+                    modules.splice(..1, ["self".to_string()]);
+                }
+                module => match brought(module) {
+                    Some(full) => {
+                        modules.splice(..1, full);
+                    }
+                    None if self.files.iter().any(|(known, _)| {
+                        let child = format!(
+                            "{root}{}",
+                            [own.as_slice(), std::slice::from_ref(&first)]
+                                .concat()
+                                .join("/")
+                        );
+                        *known == format!("{child}.rs") || *known == format!("{child}/mod.rs")
+                    }) =>
+                    {
+                        modules.insert(0, "self".to_string());
+                    }
+                    None => return None,
+                },
+            }
+        }
+        None
+    }
+}
+
+/// What the `use` lines of a file bring in: each name, and the path it is.
+fn brought_in(lines: &[&str]) -> Vec<(String, Vec<String>)> {
+    let mut found = Vec::new();
+    let mut at = 0;
+    while at < lines.len() {
+        let line = lines[at].trim();
+        let line = ["pub(crate) ", "pub(super) ", "pub "]
+            .iter()
+            .find_map(|seen| line.strip_prefix(seen))
+            .unwrap_or(line);
+        if let Some(tree) = line.strip_prefix("use ") {
+            let mut tree = tree.to_string();
+            while !tree.contains(';') && at + 1 < lines.len() {
+                at += 1;
+                tree.push_str(lines[at].trim());
+            }
+            brought_by(&[], tree.split(';').next().unwrap_or_default(), &mut found);
+        }
+        at += 1;
+    }
+    found
+}
+
+/// What the `use` tree `tree` brings in under `prefix`.
+fn brought_by(prefix: &[String], tree: &str, found: &mut Vec<(String, Vec<String>)>) {
+    let segments = |path: &str| -> Vec<String> {
+        path.split("::")
+            .map(str::trim)
+            .filter(|segment| !segment.is_empty())
+            .map(String::from)
+            .collect()
+    };
+    let tree = tree.trim();
+    if let Some(open) = tree.find('{') {
+        let prefix = [prefix, &segments(&tree[..open])].concat();
+        let inner = &tree[open + 1..tree.rfind('}').unwrap_or(tree.len())];
+        let (mut depth, mut start) = (0, 0);
+        for (at, c) in inner.char_indices() {
+            match c {
+                '{' => depth += 1,
+                '}' => depth -= 1,
+                ',' if depth == 0 => {
+                    brought_by(&prefix, &inner[start..at], found);
+                    start = at + 1;
+                }
+                _ => {}
+            }
+        }
+        brought_by(&prefix, &inner[start..], found);
+        return;
+    }
+    let (path, renamed) = match tree.split_once(" as ") {
+        Some((path, renamed)) => (path, Some(renamed.trim().to_string())),
+        None => (tree, None),
+    };
+    let path = segments(path);
+    if path.is_empty() {
+        return;
+    }
+    let mut full = [prefix, &path].concat();
+    if full.last().is_some_and(|last| last == "self") {
+        full.pop();
+    }
+    if let Some(name) = renamed.or_else(|| full.last().cloned())
+        && name != "*"
+        && name != "_"
+    {
+        found.push((name, full));
+    }
+}
+
+/// Each line of what the use cases of the file `name` are asked with that
+/// names a secret: of its `Request`, of what a `type Request = T;` names,
+/// and of every struct and enum those hold, wherever `held` defines them.
+fn secrets_in_requests(name: &str, held: &Held) -> Vec<String> {
+    let Some(asked) = held.files.iter().position(|(file, _)| *file == name) else {
+        return Vec::new();
+    };
+    // Each type to read: its path, the file that names it, and the place
+    // here of the type that holds it.
+    let mut named = vec![(vec!["Request".to_string()], asked, None)];
+    for line in &held.files[asked].1 {
+        if let Some((_, ty)) = line.trim().split_once("type Request = ") {
+            named.extend(types_named(ty).map(|ty| (ty, asked, None)));
+        }
+    }
+    let mut read = Vec::new();
+    let mut wrong = Vec::new();
+    let mut next = 0;
+    while next < named.len() {
+        let (path, from, _) = named[next].clone();
+        for (file, at) in held.definitions(&path, from) {
+            if read.contains(&(file, at)) {
                 continue;
             }
-            let secret = held
-                .split(|c: char| !(c.is_alphanumeric() || c == '_'))
-                .any(|word| word.contains(SECRETS[0]) || word == SECRETS[1]);
-            if secret {
-                wrong.push(format!("{name}:{}: {}", at + offset + 1, held.trim()));
+            read.push((file, at));
+            let (defined_in, lines) = &held.files[file];
+            for (offset, line) in lines[at..at + item_len(&lines[at..])].iter().enumerate() {
+                let code = line.split("//").next().unwrap_or_default();
+                if names_a_secret(code) {
+                    let mut through = Vec::new();
+                    let mut holder = Some(next);
+                    while let Some(at) = holder {
+                        through.push(named[at].0.last().map_or("", String::as_str));
+                        holder = named[at].2;
+                    }
+                    through.reverse();
+                    let whose = if file == asked && through.len() == 1 {
+                        String::new()
+                    } else {
+                        format!("{name} asks with {}: ", through.join(", which holds "))
+                    };
+                    wrong.push(format!(
+                        "{whose}{defined_in}:{}: {}",
+                        at + offset + 1,
+                        line.trim()
+                    ));
+                    continue;
+                }
+                for ty in types_named(code) {
+                    if !named.iter().any(|known| known.0 == ty && known.1 == file) {
+                        named.push((ty, file, Some(next)));
+                    }
+                }
             }
         }
+        next += 1;
     }
     wrong
+}
+
+/// The identifiers of `code`.
+fn words(code: &str) -> impl Iterator<Item = &str> {
+    code.split(|c: char| !(c.is_alphanumeric() || c == '_'))
+        .filter(|word| !word.is_empty())
+}
+
+/// The types `code` names, each by the segments of its path.
+fn types_named(code: &str) -> impl Iterator<Item = Vec<String>> {
+    let ident = |c: char| c.is_alphanumeric() || c == '_';
+    let mut paths: Vec<Vec<String>> = Vec::new();
+    let mut rest = code;
+    while let Some(start) = rest.find(ident) {
+        let end = rest[start..]
+            .find(|c| !ident(c))
+            .map_or(rest.len(), |end| start + end);
+        let word = rest[start..end].to_string();
+        match paths.last_mut() {
+            Some(path) if &rest[..start] == "::" => path.push(word),
+            _ => paths.push(vec![word]),
+        }
+        rest = &rest[end..];
+    }
+    paths.into_iter().filter(|path| {
+        path.last()
+            .is_some_and(|ty| ty.starts_with(char::is_uppercase))
+    })
+}
+
+/// Whether `code` names a type that is a secret, or has a field called as a
+/// credential is. A `bool` holds none, whatever it is called.
+fn names_a_secret(code: &str) -> bool {
+    if words(code).any(|word| word.contains(SECRETS[0]) || word == SECRETS[1]) {
+        return true;
+    }
+    let ident = |c: char| c.is_alphanumeric() || c == '_';
+    code.match_indices(':').any(|(at, _)| {
+        let after = &code[at + 1..];
+        let before = &code[..at];
+        if after.starts_with(':') || before.ends_with(':') || after.trim_start().starts_with("bool")
+        {
+            return false;
+        }
+        let start = before
+            .char_indices()
+            .rev()
+            .take_while(|(_, c)| ident(*c))
+            .last()
+            .map_or(at, |(start, _)| start);
+        let field = &before[start..];
+        field.starts_with(|c: char| c.is_lowercase() || c == '_')
+            && field.split('_').any(|part| {
+                CREDENTIALS.contains(&part) || CREDENTIALS.contains(&part.trim_end_matches('s'))
+            })
+    })
 }
 
 #[test]
@@ -363,6 +700,7 @@ pub struct Status {
 
 #[test]
 fn a_secret_in_a_request_is_caught() {
+    let login = "crates/snob-engine/src/api/accounts/login.rs";
     let contents = r#"
 pub struct Request {
     pub target: Option<String>,
@@ -381,10 +719,163 @@ pub struct Other {
     pub token: Secret,
 }
 "#;
-    let wrong = secrets_in_requests("crates/snob-engine/src/api/accounts/login.rs", contents);
+    let files = [(login.to_string(), contents.to_string())];
+    let wrong = secrets_in_requests(login, &Held::of(&files));
     assert_eq!(wrong.len(), 2, "{wrong:?}");
     assert!(
         wrong[0].contains(":5:") && wrong[1].contains(":12:"),
         "{wrong:?}"
+    );
+}
+
+#[test]
+fn a_credential_in_a_plain_string_is_caught() {
+    let deliver = "crates/snob-engine/src/api/automations/deliver.rs";
+    let contents = r#"
+pub struct Request {
+    pub target: Option<String>,
+    pub user_agent: Option<String>,
+    pub sign_with: Option<String>,
+    pub password: String,
+}
+pub enum Asked {
+    Keep { api_key: String, replace: bool },
+    Show,
+}
+impl UseCase for Keep {
+    type Request = Asked;
+}
+"#;
+    let files = [(deliver.to_string(), contents.to_string())];
+    let wrong = secrets_in_requests(deliver, &Held::of(&files));
+    assert_eq!(wrong.len(), 3, "{wrong:?}");
+    assert!(
+        wrong[0].contains(":5:") && wrong[1].contains(":6:") && wrong[2].contains(":9:"),
+        "{wrong:?}"
+    );
+    for held in [
+        "pub path: std::path::PathBuf,",
+        "pub session: bool,",
+        "pub headers: BTreeMap<String, String>,",
+        "Show,",
+        "#[serde(rename = \"key\")]",
+    ] {
+        assert!(!names_a_secret(held), "{held}");
+    }
+}
+
+#[test]
+fn a_secret_a_request_holds_from_elsewhere_is_caught() {
+    let file = |name: &str, lines: &[&str]| (name.to_string(), lines.join("\n"));
+    let deliver = "crates/snob-engine/src/api/automations/deliver.rs";
+    let start = "crates/snob-engine/src/api/automations/start.rs";
+    let stop = "crates/snob-engine/src/api/automations/stop.rs";
+    let files = [
+        file(
+            deliver,
+            &[
+                "use crate::automation::deliver::{self, Given};",
+                "pub struct Request {",
+                "    #[serde(skip)]",
+                "    pub given: Given,",
+                "    pub wait: Duration,",
+                "}",
+            ],
+        ),
+        file(
+            start,
+            &[
+                "use crate::automation::deliver;",
+                "impl UseCase for Start {",
+                "    type Request = deliver::Asked;",
+                "}",
+            ],
+        ),
+        file(
+            stop,
+            &[
+                "pub enum Request {",
+                "    Asked,",
+                "    Shared(String),",
+                "}",
+            ],
+        ),
+        file(
+            "crates/snob-engine/src/automation/deliver.rs",
+            &[
+                "use snob_core::doc::Signed;",
+                "pub struct Given {",
+                "    pub webhook: Option<String>,",
+                "    pub signed: Signed,",
+                "}",
+                "pub struct Asked {",
+                "    pub id: String,",
+                "    pub token: Option<String>,",
+                "}",
+                "struct Shared {",
+                "    key: String,",
+                "}",
+            ],
+        ),
+        file(
+            "crates/snob-core/src/doc/delivery.rs",
+            &[
+                "pub enum Signed {",
+                "    No,",
+                "    With { sign_with: String },",
+                "}",
+            ],
+        ),
+    ];
+    let held = Held::of(&files);
+    assert_eq!(
+        secrets_in_requests(deliver, &held),
+        [format!(
+            "{deliver} asks with Request, which holds Given, which holds Signed: \
+             crates/snob-core/src/doc/delivery.rs:3: With {{ sign_with: String }},"
+        )]
+    );
+    assert_eq!(
+        secrets_in_requests(start, &held),
+        [format!(
+            "{start} asks with Asked: \
+             crates/snob-engine/src/automation/deliver.rs:8: pub token: Option<String>,"
+        )]
+    );
+    assert!(
+        secrets_in_requests(stop, &held).is_empty(),
+        "a variant is no type, whatever is called as it is elsewhere"
+    );
+}
+
+#[test]
+fn a_use_line_says_where_a_type_is() {
+    let brought = brought_in(&[
+        "use std::time::Duration;",
+        "pub(crate) use crate::api::{",
+        "    Cx, Run as Ran,",
+        "    spec::{self, Spec},",
+        "};",
+        "use super::*;",
+    ]);
+    let path = |path: &str| path.split("::").map(String::from).collect::<Vec<_>>();
+    assert_eq!(
+        brought,
+        [
+            ("Duration".to_string(), path("std::time::Duration")),
+            ("Cx".to_string(), path("crate::api::Cx")),
+            ("Ran".to_string(), path("crate::api::Run")),
+            ("spec".to_string(), path("crate::api::spec")),
+            ("Spec".to_string(), path("crate::api::spec::Spec")),
+        ]
+    );
+    assert_eq!(
+        types_named("pub of: Option<snob_core::Pk>, at: std::time::Instant, x: u8")
+            .collect::<Vec<_>>(),
+        [
+            path("Option"),
+            path("snob_core::Pk"),
+            path("std::time::Instant")
+        ]
     );
 }
