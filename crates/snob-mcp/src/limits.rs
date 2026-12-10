@@ -8,6 +8,7 @@
 //! call that started it has answered; `tools::lists::job_refused_ahead` asks its
 //! account's jobs.
 
+use snob_engine::platform::system::sync;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -128,11 +129,7 @@ impl Limits {
             ),
             Spends::Nothing | Spends::Reads => None,
         };
-        let admitted = self
-            .rate
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .admit(now);
+        let admitted = sync::lock(&self.rate).admit(now);
         if !admitted {
             return Err(Busy::Rate);
         }

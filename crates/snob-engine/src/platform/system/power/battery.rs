@@ -140,7 +140,7 @@ mod macos {
         const FRESH: Duration = Duration::from_secs(60);
         static LAST: Mutex<Option<(Instant, Option<Battery>)>> = Mutex::new(None);
 
-        let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
+        let mut last = crate::platform::system::sync::lock(&LAST);
         if let Some((at, battery)) = *last
             && at.elapsed() < FRESH
         {

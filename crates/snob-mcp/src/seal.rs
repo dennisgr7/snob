@@ -17,6 +17,7 @@
 //!   ([`Spoiled::Crowded`]) rather than one of them forgotten, which would let
 //!   it be used twice.
 
+use snob_engine::platform::system::sync;
 use std::collections::HashMap;
 use std::sync::Mutex;
 use std::time::{Duration, Instant, SystemTime};
@@ -169,10 +170,7 @@ impl Sealer {
         }
         // Never held across an await (there is none here), so of two calls
         // redeeming one ticket at once exactly one gets it.
-        let mut spent = self
-            .spent
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut spent = sync::lock(&self.spent);
         // What is past its time is refused as expired before it is looked up,
         // so forgetting it lets nothing through twice.
         spent.retain(|_, until| *until >= now);

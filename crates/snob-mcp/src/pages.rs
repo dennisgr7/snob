@@ -2,6 +2,7 @@
 //! it: **a call for a later page never walks anything**, and the page it gets
 //! has to be a page of the same list the first call read.
 
+use snob_engine::platform::system::sync;
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -124,9 +125,7 @@ impl Held {
     /// every change above leaves them whole, and losing a page is better
     /// than losing the server.
     fn lock(&self) -> std::sync::MutexGuard<'_, VecDeque<List>> {
-        self.lists
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+        sync::lock(&self.lists)
     }
 }
 
