@@ -1,6 +1,6 @@
 //! Only `crates/snob-ig/src/client/write.rs` sends a write, and every write
 //! enters through the engine's write actions on a person's act alone
-//! (AGENTS.md rule 3; docs/instagram.md, "Hard lines", "The write regime").
+//! (docs/instagram.md, "Hard lines", "The write regime").
 //!
 //! **What this checks**, reading production code across the workspace and
 //! `apps/desktop`:
@@ -189,7 +189,7 @@ fn writes_are_confined_to_their_single_writer_and_call_sites() {
     }
     assert!(
         violations.is_empty(),
-        "write confinement (AGENTS.md rule 3) was broken:\n{}\n\n\
+        "write confinement was broken:\n{}\n\n\
          Send writes only through `crates/snob-ig/src/client/write.rs`, invoke them \
          only from `crates/snob-engine/src/actions/writes/`, and name \
          `api::writes::{{Follow, Like}}` only from a listed person's-act call site.",

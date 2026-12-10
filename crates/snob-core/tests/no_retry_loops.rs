@@ -1,6 +1,6 @@
 //! `IgError::reaction` is the single authority on retrying Instagram calls;
 //! never write a custom retry loop against Instagram
-//! (AGENTS.md rule 6; docs/instagram.md, "Push-back and retries").
+//! (docs/instagram.md, "Push-back and retries").
 //!
 //! **What this checks**, reading production code across the workspace and
 //! `apps/desktop`:
@@ -142,7 +142,7 @@ fn reaction_authority_and_no_custom_retry_loops() {
     }
     assert!(
         violations.is_empty(),
-        "retry authority (AGENTS.md rule 6) was broken:\n{}\n\n\
+        "retry authority was broken:\n{}\n\n\
          Never write a retry loop against Instagram: `IgError::reaction` in \
          `crates/snob-ig/src/pager.rs` is the single authority.",
         violations.join("\n")

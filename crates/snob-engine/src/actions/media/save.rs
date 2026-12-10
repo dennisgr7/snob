@@ -739,7 +739,7 @@ pub fn was_canceled(e: &anyhow::Error) -> bool {
 /// **A loop over files that collects its failures asks this first.** A
 /// push-back counted as one file that failed lets the files after it be asked
 /// for, and the run end as a success, against "a hard stop on the first
-/// push-back" (AGENTS.md, rule 6).
+/// push-back" (docs/instagram.md, "Hard lines").
 pub(crate) fn ends_the_run(e: &IgError) -> bool {
     e.stops_a_batch()
 }
@@ -1010,7 +1010,7 @@ pub fn save_picture(username: &str, bytes: &[u8], dir: &Path) -> Result<SavedPic
 }
 
 /// Replaces any path in `text` rooted at `dir` (as given or absolute) so an
-/// agent never sees a path on this computer (AGENTS.md, rule 9): a file
+/// agent never sees a path on this computer: a file
 /// inside `dir` becomes its name alone, and `dir` itself becomes
 /// "the destination directory".
 pub fn without_dir(text: &str, dir: &Path) -> String {

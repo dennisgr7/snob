@@ -1,5 +1,5 @@
-//! What snob records of its own use stays on this computer (AGENTS.md, rule
-//! 17). `tests/telemetry.rs` holds what is *in* a record; this holds where it
+//! What snob records of its own use stays on this computer.
+//! `tests/telemetry.rs` holds what is *in* a record; this holds where it
 //! goes: nothing sends it, because nothing that could send anything reads it.
 //!
 //! **Only [`READERS`] read the telemetry file**: its store (`store::telemetry`),

@@ -1,5 +1,5 @@
-//! What an agent is offered stays inside what an agent may have (AGENTS.md,
-//! rule 9, and "Never offered" in docs/engine.md): over every tool the server
+//! What an agent is offered stays inside what an agent may have
+//! (docs/mcp.md, "Tools"): over every tool the server
 //! registers, in every combination of its flags, no argument is a path, a file
 //! or a folder; no tool logs in, imports, updates or sets up an automation; a
 //! write takes one target, never a list; and nothing names what was recorded of

@@ -1,6 +1,6 @@
 //! Every call snob may send is a value in `snob_ig::allowlist`; call sites
 //! pass those values rather than raw Instagram API paths or Relay operation
-//! names (AGENTS.md rule 7; docs/instagram.md, "Allowlist").
+//! names (docs/instagram.md, "Allowlist").
 //!
 //! **What this checks**, reading production code of `snob-ig` and `snob-engine`:
 //! - No string literal outside [`API_PATH_FILES`] contains an Instagram API
@@ -97,8 +97,7 @@ fn api_paths_and_relay_operations_appear_only_in_allowlist_modules() {
     }
     assert!(
         violations.is_empty(),
-        "raw Instagram API path or Relay operation name outside the allowlist \
-         (AGENTS.md rule 7):\n{}\n\n\
+        "raw Instagram API path or Relay operation name outside the allowlist:\n{}\n\n\
          Pass a value of `snob_ig::allowlist` (`Operation`, `Rest`, or the `web::*` \
          constants) instead of a raw path or operation name.",
         violations.join("\n")

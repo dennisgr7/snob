@@ -227,7 +227,7 @@ fn no_spanish_is_left_in_the_repository() {
 
 /// British spellings of words this project writes the US way.
 ///
-/// AGENTS.md says "US spelling" (rule 15), and this is the test that holds it.
+/// AGENTS.md says "US spelling", and this is the test that holds it.
 ///
 /// Longer forms come first, so `neighbouring` is reported as itself rather than
 /// as `neighbour`. **`cancellation` is deliberately absent**: it is spelled

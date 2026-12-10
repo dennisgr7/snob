@@ -207,7 +207,7 @@ pub fn sign_out(paths: &AppPaths, leaving: &[Pk]) {
 }
 
 /// [`sign_out`], omitting paths on this computer from any warning when
-/// `omit_paths` is set (AGENTS.md, rule 9).
+/// `omit_paths` is set, as it is for an agent.
 pub fn sign_out_for(paths: &AppPaths, leaving: &[Pk], omit_paths: bool) {
     for pk in leaving {
         if let Err(e) = paths.account(*pk).sign_out() {

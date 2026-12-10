@@ -1,5 +1,5 @@
 //! The bottom of the stack stays pure, and one place makes HTTP clients
-//! (AGENTS.md, "Map"; `layers.rs`).
+//! (`layers.rs`).
 //!
 //! **An HTTP client is built in `snob_ig::http` and nowhere else**
 //! ([`CLIENT_BUILDERS`]): `snob_ig::http` re-exports `reqwest` so no manifest

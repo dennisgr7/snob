@@ -1,5 +1,5 @@
-//! Every channel that carries text to an agent goes through one function
-//! (AGENTS.md, rule 9): `answer::document::strip_text` leaves out each address
+//! Every channel that carries text to an agent goes through one function:
+//! `answer::document::strip_text` leaves out each address
 //! on Meta's media hosts and each path on this computer. Its builders there
 //! (`internal_error`, `invalid_params`, `text_block`, `progress_message`,
 //! `resource_text`) are how the MCP server makes a JSON-RPC error, a block of a

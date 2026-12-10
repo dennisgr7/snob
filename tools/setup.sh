@@ -73,7 +73,7 @@ if [[ -z "$root" || ! -f "$root/rust-toolchain.toml" ]]; then
 fi
 cd "$root"
 
-# A RUSTFLAGS in the environment replaces .cargo/config.toml (AGENTS.md rule 14).
+# A RUSTFLAGS in the environment replaces .cargo/config.toml (`cargo_invocations.rs`).
 if [[ -n "${RUSTFLAGS:-}" || -n "${CARGO_ENCODED_RUSTFLAGS:-}" ]]; then
   echo "setup.sh: RUSTFLAGS is set; ignoring it here, and unset it for cargo builds" >&2
   unset RUSTFLAGS CARGO_ENCODED_RUSTFLAGS

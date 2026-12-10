@@ -70,7 +70,7 @@ async fn ask_as(
     (result, spent)
 }
 
-/// The rule from AGENTS.md (rule 8): consent before enumerating someone else, **before**
+/// The rule: consent before enumerating someone else, **before**
 /// resolving. Resolving is itself a request, so asking afterwards means a "no"
 /// has already cost one.
 #[tokio::test]

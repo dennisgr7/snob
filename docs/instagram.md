@@ -2,9 +2,22 @@
 
 ## Hard lines
 
-`AGENTS.md` rules 3 to 8 are the hard lines, held by `crates/snob-core/tests/no_seen.rs`,
-`persons_pace.rs`, `snob_ig::graphql::Mutation` and `Report`, `snob_ig::allowlist` and
-`crates/snob-cli/tests/consent.rs`.
+Each is held by the code named, in `crates/snob-core/tests/` unless a path says otherwise.
+
+- **Three writes, ever: follow, unfollow, and a reel's like with taking it back.**
+  `snob_ig::graphql::Mutation` has four variants and `client/write.rs` is the only file
+  that writes. A like goes out only on a person's act, never from an automation, the
+  monitor, a webhook or a schedule (`writes.rs`).
+- **Nothing marks anything as seen but a reel the app's Reels viewer showed**
+  (`no_seen.rs`).
+- **The user's own browser is never touched**, its cookie store included
+  (`no_user_browser.rs`).
+- **A human pace, and a hard stop on the first push-back** (`persons_pace.rs`,
+  `no_retry_loops.rs`).
+- **Every call snob may send is a value in `snob_ig::allowlist`**; call sites pass those
+  values, never a path or a name (`allowlist_only.rs`).
+- **Consent before enumerating someone else's lists**, asked before the account is
+  resolved (`consent_confinement.rs`, `crates/snob-cli/tests/consent.rs`).
 
 The writes claim is stated in five places that move together: the `.deb`
 `extended-description` in `crates/snob-cli/Cargo.toml`, the winget locale manifest
@@ -46,7 +59,7 @@ sitting's rest. No test pins the second half.
 ### Push-back and retries
 
 The cooldowns are `snob_core::budget`'s, pinned by `the_cooldowns_are_the_documented_ones`;
-`IgError::reaction` is the single authority (`AGENTS.md` rule 6). Once the tab's listener
+`IgError::reaction` is the single authority (`no_retry_loops.rs`). Once the tab's listener
 hears a push-back on the app's own calls, the tab's guard fails every request the browser
 pauses, snob's own included (`guard::judge_heard`), because a fetch begun before the
 push-back can be paused after it.
@@ -54,7 +67,7 @@ push-back can be paused after it.
 ### Consent
 
 `actions::lists::list`, `actions::posts::likers` and `crates/snob-cli/tests/consent.rs`
-hold it (`AGENTS.md` rule 8).
+hold it, with `consent_confinement.rs`.
 
 ### The write regime
 
@@ -65,7 +78,7 @@ target; nothing holds the command line's `follow`, `unfollow`, `like` and `unlik
 
 ### Identity is the pk
 
-`AGENTS.md` rule 13; `snob_core::Pk` holds it.
+An account is its numeric `pk`, never its username; `snob_core::Pk` holds it.
 
 ### Stored lists
 

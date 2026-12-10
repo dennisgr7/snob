@@ -61,8 +61,8 @@ jobs:
           persist-credentials: false
       # A change confined to documentation or the website cannot alter what
       # rustc builds or tests, so the five-platform build and test matrix is
-      # skipped. `AGENTS.md` stays on the Rust side, as the index every rule is
-      # read from; the source-reading guards still run below when Rust is
+      # skipped. `AGENTS.md` stays on the Rust side, as a test of the engine
+      # reads it; the source-reading guards still run below when Rust is
       # skipped: `language.rs` scans md, yml, toml, json and the rest, and
       # `docs.rs` holds AGENTS.md to its size and to naming every file of docs/.
       - name: Check whether Rust can be affected
@@ -420,8 +420,8 @@ jobs:
           dpkg-deb --info snob-v0.0.0-check.deb | head -12
           dpkg-deb --contents snob-v0.0.0-check.deb
 
-  # What a pull request's commits must keep. AGENTS.md rule 16 on their
-  # messages, and rule 12: no field of a document is removed or retyped against
+  # What a pull request's commits must keep: `tools/ci/commits.sh` on their
+  # messages, and no field of a document is removed or retyped against
   # the pull request's base unless a commit says `Contract-break:`. Only a pull
   # request has a base to measure from: what lands on `dev` or `main` is a pull
   # request already read. A merge commit is exempt, and the history before this

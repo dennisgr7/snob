@@ -1,4 +1,4 @@
-//! Rule 9 end to end: every MCP tool is called against a sandboxed fake
+//! What an agent is never told, end to end: every MCP tool is called against a sandboxed fake
 //! Instagram and **no answer carries a media address, a `pfp_url`, or a path
 //! on this computer**, a download's included: it names its files, never
 //! their directory.
@@ -99,7 +99,7 @@ async fn call_confirmed(client: &mut McpClient, tool: &str, arguments: Value) ->
 
 /// Calls every tool `tools/list` advertises (all 32) plus failure paths that
 /// handle local directories, update errors, and sign-out warnings, and checks
-/// Rule 9 on every answer.
+/// what an agent is never told on every answer.
 #[tokio::test]
 async fn every_mcp_tool_keeps_media_addresses_and_local_paths_out_of_its_answers() {
     let tmp = tempfile::tempdir().unwrap();
@@ -327,6 +327,6 @@ async fn every_mcp_tool_keeps_media_addresses_and_local_paths_out_of_its_answers
 
     assert_eq!(
         called, advertised,
-        "every advertised MCP tool must be exercised by the Rule 9 test"
+        "every advertised MCP tool must be exercised by this test"
     );
 }

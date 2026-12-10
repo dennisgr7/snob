@@ -3,7 +3,7 @@
 //! It belongs to the operating system rather than to this process, so a test
 //! that reaches it deletes the session of whoever is developing, and on a
 //! shared CI runner somebody else's. AGENTS.md carries the rule as a standing
-//! instruction (rule 10), and this is the test that checks it.
+//! instruction, and this is the test that checks it.
 //!
 //! A test cannot check that about other tests:
 //! `tests_never_point_at_the_real_keyring` in `store/secrets.rs` sees only the store

@@ -17,7 +17,7 @@
 //! - a quote written `\"Section\"` inside a Rust string;
 //! - a chain of names, `docs/<name>.md, "Section", "Subsection"`;
 //! - in a Markdown file only, the bare name `(<name>, "Section")`, as the index
-//!   of `AGENTS.md` and its rules write it;
+//!   of `AGENTS.md` writes it;
 //! - `<name>.md "Section"` with no `docs/` before it, for the names of `docs/`.
 //!
 //! **Not read**: a doc cited with no section (`docs/<name>.md` alone, which only
@@ -29,6 +29,9 @@
 //! the name of the heading that exists, or, if the rule moved to the code, move
 //! the sentence there and drop the citation. Do not add an exception for a name
 //! that merely changed.
+//!
+//! **A rule is never cited by a number** (`rule 9`): `AGENTS.md` numbers none.
+//! Name the guard that holds it, or the doc and its section.
 //!
 //! `cargo test -p snob-core --test citations -- --nocapture` also prints how
 //! many citations each section receives, for whoever prunes a doc.
@@ -364,6 +367,63 @@ fn the_sections_agents_md_names_as_examples_exist() {
             "AGENTS.md gives \"{name}\" as a section, and no doc has a heading of that name"
         );
     }
+}
+
+/// Where `text` cites a rule by a number, `rule 9` or `rules 3 to 8`: the byte
+/// each one starts at.
+fn numbered_rules(text: &str) -> Vec<usize> {
+    let lower = text.to_ascii_lowercase();
+    let mut found = Vec::new();
+    for word in ["rule ", "rules "] {
+        for (at, _) in lower.match_indices(word) {
+            let starts_a_word = !lower[..at]
+                .chars()
+                .next_back()
+                .is_some_and(char::is_alphanumeric);
+            let a_number_follows =
+                lower[at + word.len()..].starts_with(|c: char| c.is_ascii_digit());
+            if starts_a_word && a_number_follows {
+                found.push(at);
+            }
+        }
+    }
+    found.sort_unstable();
+    found
+}
+
+/// No rule is cited by a number. `AGENTS.md` numbers none, so "rule 9" names
+/// nothing a reader can find, and a number outlives the list it counted in.
+#[test]
+fn no_rule_is_cited_by_a_number() {
+    assert_eq!(numbered_rules("(AGENTS.md, rule 9)"), [12]);
+    assert_eq!(numbered_rules("Rules 3 to 8 are the hard lines"), [0]);
+    assert!(numbered_rules("the rule on messages; a ferrule 9; rule one").is_empty());
+
+    let Some(root) = repo_root() else {
+        return;
+    };
+    let mut violations = Vec::new();
+    for file in source_files(&root, &EXTENSIONS) {
+        let name = relative(&root, &file);
+        if SAMPLES.iter().any(|(sample, _)| *sample == name) {
+            continue;
+        }
+        let Ok(contents) = std::fs::read_to_string(&file) else {
+            continue;
+        };
+        let (text, lines) = flatten(&contents);
+        for at in numbered_rules(&text) {
+            let said: String = text[at..].chars().take(40).collect();
+            violations.push(format!("{name}:{}: {said}", lines[at]));
+        }
+    }
+    assert!(
+        violations.is_empty(),
+        "{} citation(s) of a rule by its number. Name what holds the rule instead: the guard \
+         in `crates/snob-core/tests/`, or the doc and its section:\n{}",
+        violations.len(),
+        violations.join("\n")
+    );
 }
 
 /// How many citations name each heading of each doc, and how many name the doc

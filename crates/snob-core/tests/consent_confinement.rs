@@ -1,5 +1,5 @@
 //! Consent is asked before enumerating someone else's lists, before the
-//! account is resolved (AGENTS.md rule 8; docs/instagram.md, "Consent").
+//! account is resolved (docs/instagram.md, "Consent").
 //!
 //! **What this checks**, reading production code across the workspace and
 //! `apps/desktop`:
@@ -88,7 +88,7 @@ fn list_walkers_are_confined_to_consent_gated_modules() {
     }
     assert!(
         violations.is_empty(),
-        "list walker called outside a consent-gated module (AGENTS.md rule 8):\n{}\n\n\
+        "list walker called outside a consent-gated module:\n{}\n\n\
          Walk another account's lists only through `crates/snob-engine/src/actions/lists/` \
          (after `actions::lists::consent` asks before resolving) or `actions/posts/likers.rs`; \
          a call that cannot ask first needs a row in EXCEPTIONS with its reason.",

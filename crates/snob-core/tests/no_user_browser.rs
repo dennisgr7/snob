@@ -1,5 +1,5 @@
 //! The user's own browser and its cookie store are never touched
-//! (AGENTS.md rule 5; docs/instagram.md, "Hard lines").
+//! (docs/instagram.md, "Hard lines").
 //!
 //! **What this checks**:
 //! - No `Cargo.toml` manifest in the repository depends on a browser-cookie
@@ -118,7 +118,7 @@ fn no_manifest_depends_on_a_browser_cookie_crate() {
     );
     assert!(
         violations.is_empty(),
-        "a manifest depends on a browser-cookie crate (AGENTS.md rule 5):\n{}\n\n\
+        "a manifest depends on a browser-cookie crate:\n{}\n\n\
          Never read cookies from the user's own browser; sign in through snob's own profile, \
          a pasted sessionid, or `login --remote`.",
         violations.join("\n")
@@ -146,8 +146,7 @@ fn no_production_source_touches_the_users_browser_or_sets_user_data_dir_elsewher
     }
     assert!(
         violations.is_empty(),
-        "production source touches a user browser profile or misplaces --user-data-dir \
-         (AGENTS.md rule 5):\n{}\n\n\
+        "production source touches a user browser profile or misplaces --user-data-dir:\n{}\n\n\
          Snob must never read a user browser's profile or cookie store, and `--user-data-dir` \
          belongs only in `{USER_DATA_DIR_OWNER}` pointing at snob's own profile.",
         violations.join("\n")

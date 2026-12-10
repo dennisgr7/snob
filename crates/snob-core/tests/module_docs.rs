@@ -1,5 +1,5 @@
 //! Every module opens with its `//!` header, and every `unsafe` says why it
-//! is sound (AGENTS.md, rule 15).
+//! is sound.
 //!
 //! What a module does, and why, is written in that module, and an agent is told
 //! to read a file's header before changing it, so a module with no header is a

@@ -1,4 +1,4 @@
-//! How cargo is run by the repository's own scripts (AGENTS.md, rule 14).
+//! How cargo is run by the repository's own scripts.
 //!
 //! **Everything that resolves dependencies takes `--locked`** ([`RESOLVING`]),
 //! in the workflows, `xtask`, `tools/` and `packaging/`: without it cargo

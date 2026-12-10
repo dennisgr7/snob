@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Checks the messages of the commits in <base>..HEAD against AGENTS.md rule 16:
+# Checks the messages of the commits in <base>..HEAD (git, in docs/release.md):
 # the subject is an English sentence in the imperative, capitalized, with no
 # `type:` or `type(scope):` prefix and no final period, and the message carries
 # neither a Co-Authored-By trailer nor a "Generated with" line. A merge commit
@@ -112,7 +112,7 @@ while IFS= read -r -d '' sha; do
 done < <(git log --no-merges --since="$CHECKED_SINCE" --format=%H -z "$base..HEAD")
 
 if [[ "$bad" -ne 0 ]]; then
-  echo "commits: $bad of $checked commit message(s) break AGENTS.md rule 16 (git, in docs/release.md)" >&2
+  echo "commits: $bad of $checked commit message(s) break the rule on messages (git, in docs/release.md)" >&2
   exit 1
 fi
-echo "commits: $checked commit message(s) since $base keep rule 16"
+echo "commits: $checked commit message(s) since $base keep the rule on messages"

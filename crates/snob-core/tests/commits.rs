@@ -1,4 +1,4 @@
-//! `tools/ci/commits.sh`, the check of AGENTS.md rule 16 on commit messages,
+//! `tools/ci/commits.sh`, the check on commit messages,
 //! passes the messages it is meant to pass and fails the ones it is meant to
 //! fail.
 //!

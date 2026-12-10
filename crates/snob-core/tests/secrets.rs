@@ -1,4 +1,4 @@
-//! A `Secret` never reaches a log or a print (AGENTS.md, rule 9).
+//! A `Secret` never reaches a log or a print.
 //!
 //! `Secret`'s `Debug` implementation prints `<hidden>`, which keeps accidental
 //! logging safe only until a call site writes `.expose()` inside a logging or
