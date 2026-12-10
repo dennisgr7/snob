@@ -34,8 +34,12 @@ const RESOLVING: [&str; 17] = [
 ];
 
 /// Subcommands `xtask` runs that resolve nothing, each with its reason.
-const NOT_RESOLVING: [(&str, &str); 2] = [
+const NOT_RESOLVING: [(&str, &str); 3] = [
     ("fmt", "reads no dependency"),
+    (
+        "xtask",
+        "an alias in .cargo/config.toml, which carries `--locked` itself",
+    ),
     (
         "harness",
         "an alias in apps/desktop/.cargo/config.toml, which carries `--locked` itself",

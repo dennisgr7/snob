@@ -11,6 +11,7 @@ mod features;
 mod git;
 mod parts;
 mod scan;
+mod seam;
 mod step;
 
 use std::env;
@@ -92,15 +93,23 @@ adds about 5 minutes in the workspace and 6 for the app.
       While a branch is under way: ci but the two lines that build snob
       as it ships, without the testing feature (nextest without
       --all-features, snob-cli's clippy without its default features),
-      which CI still runs. With --no-desktop, after a change to the
-      engine, on a 4-core Raspberry Pi 5: 7 min, where ci took 9; the
-      app's lines are ci's.
+      which CI still runs; every test then runs with every feature. With
+      --no-desktop, after a change to the engine, on a 4-core Raspberry
+      Pi 5: 7 min, where ci took 9; the app's lines are ci's.
 
   ci [--no-desktop] [--open-browser-window]                   7.5 to 50 min
       Before a pull request: every line CI runs on this system, in CI's
       order: fmt, both clippy lines, snob-ig's doc tests, nextest as
-      shipped and with every feature (7.5 min, 16 min, with
-      --no-desktop), then the app's lints and `cargo harness quick`.
+      shipped, then `seam` (7.5 min, 16 min, with --no-desktop), then
+      the app's lints and `cargo harness quick`.
+
+  seam
+      CI's second test line, after nextest as shipped: with every
+      feature, the tests that line did not run, which are those only the
+      testing seam builds and those ignored without it. It asks nextest
+      for the tests of both builds, so it follows the suite as it grows.
+      After `--`, what listing and running both take (`--target`, a
+      filterset).
 
   docker [cli|desktop]                                         18 to 36 min
       For a change Linux may take differently: the Linux job in a
@@ -166,6 +175,15 @@ fn main() -> ExitCode {
         return ExitCode::from(2);
     }
 
+    if flow == "seam" {
+        return match args::parse(rest, &[]) {
+            Ok(asked) => seam::run(root, &asked),
+            Err(why) => {
+                eprintln!("xtask: {why}");
+                ExitCode::from(2)
+            }
+        };
+    }
     let planned = match flow.as_str() {
         "test" => {
             args::parse(rest, &[Flag::Fast, Flag::Browser, Flag::BrowserWindow]).and_then(|asked| {
@@ -222,7 +240,7 @@ fn main() -> ExitCode {
             ))
         }),
         other => Err(format!(
-            "no flow `{other}` (test, affected, verify, quick-ci, ci, docker, telemetry; `cargo \
+            "no flow `{other}` (test, affected, verify, quick-ci, ci, seam, docker, telemetry; `cargo \
              xtask` lists them)"
         )),
     };

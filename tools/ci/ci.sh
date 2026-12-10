@@ -12,6 +12,10 @@
 # fails here as it would there; then browser_pipe alone, whose login window
 # is never headless, on a display that exists nowhere (Xvfb).
 #
+# And in a second: its second test line runs every test with the seam, where
+# the runner's runs only those the first did not (`cargo xtask seam`), which
+# knows nothing of the two halves.
+#
 # Arguments are nextest's, and run one part alone: the test line with every
 # feature, and no lint (`bash tools/ci/run.sh -E 'binary(headless)'`); a
 # filterset narrows both halves.
