@@ -249,7 +249,16 @@ fn menu(
         .min(below.max(px(MENU_LEAST)));
     // The padding and the outline round the items' box.
     let round = sp(12.).to_pixels(window.rem_size()) + px(2.);
-    let shown = parts::menu("node-menu", look.tr("node-menu"), 300., look).child(
+    let shown = parts::menu_arrows(
+        parts::menu("node-menu", look.tr("node-menu"), 300., look),
+        cx.listener(|page, _: &crate::ui::MenuUp, window, cx| {
+            page.move_in_the_node_menu(false, window, cx);
+        }),
+        cx.listener(|page, _: &crate::ui::MenuDown, window, cx| {
+            page.move_in_the_node_menu(true, window, cx);
+        }),
+    )
+    .child(
         div()
             .relative()
             .flex()

@@ -751,7 +751,10 @@ impl AutomationsPage {
     ) {
         let focus = cx.focus_handle();
         let first = cx.focus_handle();
-        window.focus(if by_key { &first } else { &focus }, cx);
+        let inside = if by_key { first.clone() } else { focus.clone() };
+        window.focus(&inside, cx);
+        // Once the press that opened it has given focus to the step.
+        cx.defer_in(window, move |_, window, cx| window.focus(&inside, cx));
         if let Some(edit) = self.edit_mut() {
             edit.selected = Some(id);
             edit.grab = None;
@@ -801,6 +804,22 @@ impl AutomationsPage {
         {
             window.focus(&focus, cx);
             cx.notify();
+        }
+    }
+
+    /// The next item of the step's menu, or the one before, around its
+    /// ends: what the arrows do.
+    pub(crate) fn move_in_the_node_menu(
+        &mut self,
+        forward: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let inside = self
+            .edit_mut()
+            .and_then(|edit| edit.menu.as_ref().map(|menu| menu.focus.clone()));
+        if let Some(inside) = inside {
+            crate::ui::parts::walk_focus(&inside, forward, window, cx);
         }
     }
 
