@@ -366,6 +366,7 @@ jobs:
       # naming the version there would put the pin in six places, which is the
       # drift that caused this.
       - name: The target, on the toolchain this repository pins
+        shell: bash
         env:
           TARGET: ${{ matrix.target }}
         run: rustup target add "$TARGET"
@@ -379,10 +380,12 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y musl-tools
 
       - name: Build
+        shell: bash
         env:
           TARGET: ${{ matrix.target }}
         run: cargo build --release --locked --target "$TARGET" -p snob-cli
       - name: Check the binary runs
+        shell: bash
         env:
           TARGET: ${{ matrix.target }}
         run: cargo run --release --locked --target "$TARGET" -p snob-cli -- --version
