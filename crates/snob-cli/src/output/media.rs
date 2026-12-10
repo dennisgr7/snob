@@ -1,20 +1,16 @@
-//! How a listing of stories, highlights or posts is written, the downloads
-//! a person names by number, and a download told as a document (`-d
-//! --json`, the use cases `api::media::Download{Post,Stories,Highlights}`).
+//! How a listing of stories, highlights or posts is written, and how the
+//! download use cases (`api::media::Download{Post,Stories,Highlights}`) are
+//! called and reported, as JSON (`--json`) or as lines on standard error.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use anyhow::Result;
 use comfy_table::{ContentArrangement, Table, presets};
-use snob_core::doc::saved::Saved as Told;
+use snob_core::doc::saved::{Report, Saved as Told};
 use snob_core::outcome::Outcome;
-use snob_engine::actions::media::{
-    Holder, Saved, Selection, Story, Videos, VideosAsked, bytes_of, download_many, save_story,
-    save_story_to,
-};
+use snob_engine::actions::media::{SaveMode, Selection, VideosAsked};
 use snob_engine::foundations::exit::ExitError;
 use snob_engine::platform::files;
-use snob_engine::session::app::Acting;
 
 use crate::cli::{DownloadSelection, Format, VideoArgs};
 use crate::output::{self, Presentation, Rendered};
@@ -86,24 +82,6 @@ pub(crate) fn empty_document(
     output::write_rendered(&Rendered::Text(text), destination)
 }
 
-/// Turns a parsed selection into item numbers and refuses any the listing
-/// does not have -- before the first request, so `-d 3,9` against a listing
-/// of five downloads nothing rather than three items and an error.
-pub(crate) fn numbers_of(
-    selection: DownloadSelection,
-    len: usize,
-    no_such: impl Fn(usize) -> anyhow::Error,
-) -> Result<Vec<usize>> {
-    let numbers: Vec<usize> = match selection {
-        DownloadSelection::All => (1..=len).collect(),
-        DownloadSelection::These(numbers) => numbers,
-    };
-    match numbers.iter().find(|&&number| number > len) {
-        Some(&number) => Err(no_such(number)),
-        None => Ok(numbers),
-    }
-}
-
 /// The engine's [`Selection`] of what `-d` named.
 pub(crate) fn chosen(selection: DownloadSelection) -> Selection {
     match selection {
@@ -121,6 +99,24 @@ pub(crate) fn videos_asked(video: &VideoArgs) -> VideosAsked {
     }
 }
 
+/// Where `-o` points and how a download use case uses it: with `--json`
+/// always a directory, its document's; else `-o -` is standard output,
+/// another `-o` a file when one is saved and it is no directory, and none
+/// the working directory.
+pub(crate) fn save_target(destination: Option<&Path>, json: bool) -> (PathBuf, SaveMode) {
+    if json {
+        return (
+            destination.unwrap_or(Path::new(".")).to_path_buf(),
+            SaveMode::Directory,
+        );
+    }
+    match destination {
+        Some(path) if files::is_stdout(path) => (PathBuf::new(), SaveMode::Stdout),
+        Some(path) => (path.to_path_buf(), SaveMode::PathOrDir),
+        None => (PathBuf::from("."), SaveMode::Directory),
+    }
+}
+
 /// `-d --json`: what became of each file printed as one document, and the
 /// run failed when any file did, the document kept either way.
 pub(crate) fn told(saved: &Told) -> Result<Outcome> {
@@ -133,54 +129,65 @@ pub(crate) fn told(saved: &Told) -> Result<Outcome> {
     }
 }
 
-/// Downloads items of one listing by the numbers it printed, each video as
-/// `videos` says.
-pub(crate) async fn download_selected(
-    app: &Acting,
-    stem_base: String,
-    items: &[Story],
-    selection: DownloadSelection,
+/// Prints a download report for a person on standard error, returning an
+/// error when any file failed. A file is said with its number in the listing
+/// when there were several, as they finish in whichever order the network
+/// decides.
+pub(crate) fn print_saved(
+    report: &Report,
     destination: Option<&Path>,
-    videos: &Videos,
-    holder: &Holder<'_>,
+    mode: SaveMode,
+    noun: &str,
 ) -> Result<Outcome> {
-    let numbers = chosen(selection).numbers(holder)?;
-    let to_stdout = destination.is_some_and(files::is_stdout);
-    if to_stdout {
-        files::one_file_to_stdout(numbers.len())?;
+    if mode == SaveMode::Stdout {
+        return Ok(Outcome::Ok);
     }
-    let [number] = numbers[..] else {
-        return download_many(app, stem_base, items.to_vec(), numbers, destination, videos).await;
-    };
-    // One-based because that is what the listing shows.
-    let story = number
-        .checked_sub(1)
-        .and_then(|i| items.get(i))
-        .ok_or_else(|| holder.no_such(number))?;
-    match destination {
-        // `-o -`: the file itself, and nothing said about where it went.
-        Some(_) if to_stdout => {
-            let bytes = bytes_of(app, story).await?;
-            files::write_bytes(&bytes, None)?;
+    let total = report.asked();
+    say_saved(report, destination, mode, total > 1);
+    match report.not_downloaded(noun) {
+        None => Ok(Outcome::Ok),
+        Some(_) if total == 1 => {
+            Err(ExitError::new(Outcome::Error, report.failed[0].why.clone()).into())
         }
-        // A directory that is there already: the file goes into it under the
-        // listing's name, as several would.
-        Some(dir) if dir.is_dir() => {
-            match save_story(app, &stem_base, items, number, dir, videos).await? {
-                Saved::Now(path) => ui::info(&format!("Saved {}", path.display())),
-                Saved::Already(path) => ui::info(&format!("Already saved {}", path.display())),
+        Some(why) => Err(ExitError::new(Outcome::Error, why).into()),
+    }
+}
+
+/// The "Saved" line of each file of `report`, numbered when `numbered`.
+pub(crate) fn say_saved(
+    report: &Report,
+    destination: Option<&Path>,
+    mode: SaveMode,
+    numbered: bool,
+) {
+    let total = report.asked();
+    let single_named =
+        mode == SaveMode::PathOrDir && total == 1 && destination.is_some_and(|path| !path.is_dir());
+    let dir = destination.unwrap_or(Path::new("."));
+    for row in &report.saved {
+        if let Some(Some(note)) = &row.note {
+            ui::warn(note);
+        }
+        let path = if single_named {
+            destination
+                .expect("checked single_named")
+                .display()
+                .to_string()
+        } else {
+            match &row.file {
+                Some(name) => dir.join(name).display().to_string(),
+                None => dir.display().to_string(),
             }
+        };
+        let verb = if row.already {
+            "Already saved"
+        } else {
+            "Saved"
+        };
+        if numbered {
+            ui::info(&format!("{verb} {}: {path}", row.item));
+        } else {
+            ui::info(&format!("{verb} {path}"));
         }
-        // The user named it, so replacing what is there is their call -- and so
-        // is downloading it again.
-        Some(path) => {
-            save_story_to(app, &stem_base, items, number, path, videos).await?;
-            ui::info(&format!("Saved {}", path.display()));
-        }
-        None => match save_story(app, &stem_base, items, number, Path::new("."), videos).await? {
-            Saved::Now(path) => ui::info(&format!("Saved {}", path.display())),
-            Saved::Already(path) => ui::info(&format!("Already saved {}", path.display())),
-        },
     }
-    Ok(Outcome::Ok)
 }

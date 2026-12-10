@@ -1,12 +1,12 @@
-//! `highlights <name> <number> -d --json`, `snob_highlights_download`: what
-//! one highlight holds saved into a directory and told as one document
-//! (`doc::saved::SavedHighlight`), **kept whatever became of the files**
-//! (`Carry::Partial`); an account that keeps its tray from the viewer is the
-//! tray's own answer, and no further request. Each file named after what it
-//! is (`media::stable_stem`), never over one there, a video as the app's
-//! file. **Saving a highlight does not mark it as seen.** An agent is told
-//! the files' names and never where they are (`told_to`). Refused in a
-//! cooldown before the account is opened.
+//! `highlights <name> <number> -d`, `snob_highlights_download`: what
+//! one highlight holds saved into a directory, a named file, or standard
+//! output, and told as one document (`doc::saved::SavedHighlight`), **kept
+//! whatever became of the files** (`Carry::Partial`); an account that keeps
+//! its tray from the viewer is the tray's own answer, and no further
+//! request. Each file named after what it is (`media::stable_stem`), never
+//! over one there, a video as the app's file. **Saving a highlight does not
+//! mark it as seen.** An agent is told the files' names and never where they
+//! are (`told_to`). Refused in a cooldown before the account is opened.
 
 use std::path::PathBuf;
 
@@ -15,9 +15,9 @@ use snob_core::doc::media::HighlightRef;
 use snob_core::doc::saved::{About, SavedHighlight};
 
 use crate::actions::highlights::{self, Fetched};
-use crate::actions::media::{self, Bounds, Selection, Videos};
+use crate::actions::media::{self, Bounds, SaveMode, Selection, Videos, VideosAsked};
 use crate::actions::whose::Whose;
-use crate::api::{Cx, Entry, Failure, Fronts, Offer, Run, Sends, Spec, UseCase, WhenHeld};
+use crate::api::{Ahead, Before, Cx, Failure, Fronts, Offer, Run, Sends, Spec, UseCase, WhenHeld};
 
 pub struct DownloadHighlights;
 
@@ -30,9 +30,12 @@ pub struct Request {
     pub highlight: usize,
     /// Its items by their numbers in it.
     pub items: Selection,
-    /// The directory the files go into, made when it is not there.
+    /// Where the files go (see `mode`).
     pub into: PathBuf,
     pub bounds: Bounds,
+    /// How `into` is used: a directory, a file when one is saved, or standard
+    /// output.
+    pub mode: SaveMode,
 }
 
 impl UseCase for DownloadHighlights {
@@ -48,6 +51,16 @@ impl UseCase for DownloadHighlights {
     };
     type Request = Request;
     type Out = SavedHighlight;
+
+    fn ahead(before: &Before<'_>, request: &Request) -> Result<Ahead<SavedHighlight>, Failure> {
+        super::check_mode(
+            before.by(),
+            request.mode,
+            &request.items,
+            &VideosAsked::default(),
+        )?;
+        Ok(Ahead::Go)
+    }
 
     fn run(mut cx: Cx, request: Request) -> Run<SavedHighlight> {
         let by = cx.by();
@@ -80,12 +93,16 @@ impl UseCase for DownloadHighlights {
                     title: entry.title.clone(),
                 },
             };
-            let saved = media::save_told(&app, about, files, &request.into, request.bounds).await;
+            let saved = media::save_told_with_mode(
+                &app,
+                about,
+                files,
+                &request.into,
+                request.mode,
+                request.bounds,
+            )
+            .await;
             super::told_to(by, &request.into, saved).map(SavedHighlight::Saved)
         })
     }
-}
-
-pub(crate) fn entry() -> Option<Entry> {
-    Some(Entry::of::<DownloadHighlights>())
 }

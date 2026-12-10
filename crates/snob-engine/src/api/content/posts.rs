@@ -1,8 +1,10 @@
 //! `posts`: the posts on an account's grid, or on another of its tabs: the
 //! profile, then a page of twelve posts a request (`actions::posts`). A
 //! reader that comes back names the newest posts it has, and the read stops
-//! at the first page that holds one. **Refused in a cooldown before the
-//! account is opened** (`WhenHeld::Refuse`).
+//! at the first page that holds one. A post looked into by its number
+//! (`post`) is read up to, and a tab's read again by its info
+//! (`posts::filled`). **Refused in a cooldown before the account is opened**
+//! (`WhenHeld::Refuse`).
 
 use serde::Serialize;
 use snob_ig::client::ProfileTab;
@@ -11,7 +13,7 @@ use snob_ig::shortcode::MediaPk;
 use crate::actions::media;
 use crate::actions::posts::{self, Fetched, Listed};
 use crate::actions::whose::Whose;
-use crate::api::{Cx, Entry, Failure, Fronts, Offer, Run, Sends, Spec, UseCase, WhenHeld};
+use crate::api::{Cx, Failure, Fronts, Offer, Run, Sends, Spec, UseCase, WhenHeld};
 
 pub struct Posts;
 
@@ -30,6 +32,10 @@ pub struct Request {
     pub until: Vec<MediaPk>,
     /// A small picture of each post's first item beside the grid.
     pub pictures: bool,
+    /// A post to look into by its number in the grid (`snob posts <name>
+    /// <n>`): read up to, and on a tab read again by its info.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub post: Option<usize>,
 }
 
 fn tab_token<S: serde::Serializer>(
@@ -58,8 +64,9 @@ impl UseCase for Posts {
             let app = cx.account()?;
             let whose = Whose::of(&app, request.target.as_deref()).await?;
             let pages = posts::pages_to_read(request.pages, &request.until);
+            let at_least = request.post.unwrap_or(0);
             let viewer = app.viewer().pk;
-            let (fetched, read) = match request.tab {
+            let (mut fetched, read) = match request.tab {
                 None => {
                     posts::read_grid(
                         &app,
@@ -67,7 +74,7 @@ impl UseCase for Posts {
                         viewer,
                         whose.known,
                         pages,
-                        0,
+                        at_least,
                         &request.until,
                     )
                     .await?
@@ -80,7 +87,7 @@ impl UseCase for Posts {
                         whose.known,
                         tab,
                         pages,
-                        0,
+                        at_least,
                         &request.until,
                     )
                     .await?
@@ -88,6 +95,23 @@ impl UseCase for Posts {
             };
             if app.cancel().is_canceled() {
                 return Err(Failure::interrupted());
+            }
+            if let Some(number) = request.post
+                && let Fetched::Grid(grid) = &mut fetched
+                && !grid.posts.is_empty()
+            {
+                if number == 0 || number > grid.posts.len() {
+                    return Err(grid.holder().no_such(number).into());
+                }
+                if grid.tab.is_some() {
+                    let chosen = vec![grid.posts[number - 1].clone()];
+                    let Some(filled) = posts::filled(&app, chosen).await? else {
+                        return Err(Failure::interrupted());
+                    };
+                    if let Some(post) = filled.into_iter().next() {
+                        grid.posts[number - 1] = post;
+                    }
+                }
             }
             let pictures = match (&fetched, request.pictures) {
                 (Fetched::Grid(grid), true) => {
@@ -109,13 +133,10 @@ impl UseCase for Posts {
                 read,
                 asked_until: !request.until.is_empty(),
                 pictures,
+                selected: request.post,
             })
         })
     }
-}
-
-pub(crate) fn entry() -> Option<Entry> {
-    Some(Entry::of::<Posts>())
 }
 
 #[cfg(test)]
@@ -192,6 +213,7 @@ mod tests {
             pages: None,
             until: Vec::new(),
             pictures: false,
+            post: None,
         }
     }
 

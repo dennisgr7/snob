@@ -7,6 +7,7 @@
 //!
 //! **A picture is not a cell, and ratatui only knows cells.**
 
+use snob_engine::platform::system::sync;
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
@@ -103,9 +104,7 @@ impl Placement {
 static PLACED: Mutex<Vec<Placement>> = Mutex::new(Vec::new());
 
 fn placed() -> std::sync::MutexGuard<'static, Vec<Placement>> {
-    PLACED
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
+    sync::lock(&PLACED)
 }
 
 /// Puts `picture` over the cells of `area`, which the frame leaves blank

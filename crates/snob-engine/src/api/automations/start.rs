@@ -9,8 +9,7 @@ use serde::Serialize;
 use snob_core::doc::automations::Started;
 
 use crate::api::{
-    About, Ahead, AskAt, Before, Cx, Entry, Failure, Fronts, Question, Run, Sends, Spec, UseCase,
-    WhenHeld,
+    About, Ahead, AskAt, Before, Cx, Failure, Fronts, Question, Run, Sends, Spec, UseCase, WhenHeld,
 };
 use crate::automation::automations::library;
 
@@ -70,10 +69,6 @@ impl UseCase for AutomationStart {
             )?)
         })
     }
-}
-
-pub(crate) fn entry() -> Option<Entry> {
-    Some(Entry::of::<AutomationStart>())
 }
 
 #[cfg(test)]

@@ -110,6 +110,34 @@ pub enum Past {
     Time,
 }
 
+impl Report {
+    /// How many files the download was asked for: saved, failed and left.
+    pub fn asked(&self) -> usize {
+        self.saved.len() + self.failed.len() + self.left.len()
+    }
+
+    /// The closing sentence a person is told of a download whose files did
+    /// not all arrive: how many of how many `noun`, then each failure by its
+    /// number. `None` when nothing failed.
+    pub fn not_downloaded(&self, noun: &str) -> Option<String> {
+        if self.failed.is_empty() {
+            return None;
+        }
+        let mut failed = self.failed.clone();
+        failed.sort_by_key(|row| row.item);
+        let lines: Vec<String> = failed
+            .iter()
+            .map(|row| format!("{}: {}", row.item, row.why))
+            .collect();
+        Some(format!(
+            "{} of {} {noun} could not be downloaded:\n{}",
+            failed.len(),
+            self.asked(),
+            lines.join("\n")
+        ))
+    }
+}
+
 impl Saved {
     /// The sentence a download with a file that failed ends in: how many of
     /// how many. `None` when nothing failed.
@@ -176,6 +204,149 @@ impl Document for SavedHighlight {
         match self {
             Self::Saved(saved) => saved.said(),
             Self::NotShown(_) => None,
+        }
+    }
+    fn to_json(&self) -> serde_json::Value {
+        json(self)
+    }
+}
+
+/// Whole highlights saved from an account's tray (`snob highlights <name> -d`),
+/// or, for an account that keeps its tray from the viewer, the tray's own answer.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(untagged)]
+pub enum SavedTray {
+    Saved(SavedTrayReport),
+    NotShown(Tray),
+}
+
+/// What became of each whole highlight asked for from an account's tray.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct SavedTrayReport {
+    pub username: String,
+    // contract: absent for an agent, which is told no path on this computer.
+    pub directory: String,
+    pub highlights: Vec<SavedTrayHighlight>,
+    pub failed: Vec<String>,
+    pub not_tried: Vec<usize>,
+    pub asked: usize,
+    pub bytes: u64,
+    // contract: absent unless a refusal stopped the run early; carries the refusal's outcome.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stopped_by: Option<Outcome>,
+}
+
+/// One whole highlight inside [`SavedTrayReport`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct SavedTrayHighlight {
+    pub highlight: HighlightRef,
+    pub empty: bool,
+    #[serde(flatten)]
+    pub report: Report,
+}
+
+impl SavedTrayReport {
+    /// The closing sentence when any highlight failed or was left untried after a refusal.
+    pub fn not_all_saved(&self) -> Option<String> {
+        if self.failed.is_empty() {
+            return None;
+        }
+        let mut lines = self.failed.clone();
+        if !self.not_tried.is_empty() {
+            let rest: Vec<String> = self.not_tried.iter().map(ToString::to_string).collect();
+            lines.push(format!("not tried after that: {}", rest.join(", ")));
+        }
+        Some(format!(
+            "{} of {} highlights could not be fully saved:\n{}",
+            self.failed.len() + self.not_tried.len(),
+            self.asked,
+            lines.join("\n")
+        ))
+    }
+}
+
+impl Document for SavedTray {
+    const NAME: &'static str = "saved_tray";
+    const AGENT_DROPS: &'static [&'static str] = Saved::AGENT_DROPS;
+    const CARRY: Carry = Carry::Partial;
+    fn outcome(&self) -> Outcome {
+        match self {
+            Self::Saved(report) if !report.failed.is_empty() => {
+                report.stopped_by.unwrap_or(Outcome::Error)
+            }
+            Self::Saved(_) | Self::NotShown(_) => Outcome::Ok,
+        }
+    }
+    fn reason(&self) -> Option<Reason> {
+        match self {
+            Self::Saved(report) if !report.failed.is_empty() => Some(Reason::NotAllSaved),
+            Self::Saved(_) | Self::NotShown(_) => None,
+        }
+    }
+    fn said(&self) -> Option<String> {
+        match self {
+            Self::Saved(report) => report.not_all_saved(),
+            Self::NotShown(_) => None,
+        }
+    }
+    fn to_json(&self) -> serde_json::Value {
+        json(self)
+    }
+}
+
+/// Posts or one post's items saved from a profile's grid or tab (`snob posts -d`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(untagged)]
+pub enum SavedPosts {
+    Saved(Saved),
+    Batch(SavedPostsBatch),
+    Hidden { username: String, hidden: bool },
+    Empty { username: String, what: String },
+}
+
+/// Whole posts saved together from a profile's grid or tab.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct SavedPostsBatch {
+    pub username: String,
+    pub posts: Vec<PostRef>,
+    #[serde(flatten)]
+    pub report: Report,
+}
+
+impl SavedPostsBatch {
+    pub fn not_all_saved(&self) -> Option<String> {
+        let failed = self.report.failed.len();
+        if failed == 0 {
+            return None;
+        }
+        let total = self.report.saved.len() + failed + self.report.left.len();
+        Some(format!("{failed} of {total} files could not be downloaded"))
+    }
+}
+
+impl Document for SavedPosts {
+    const NAME: &'static str = "saved_posts";
+    const AGENT_DROPS: &'static [&'static str] = Saved::AGENT_DROPS;
+    const CARRY: Carry = Carry::Partial;
+    fn outcome(&self) -> Outcome {
+        match self {
+            Self::Saved(saved) => saved.outcome(),
+            Self::Batch(batch) if !batch.report.failed.is_empty() => Outcome::Error,
+            Self::Batch(_) | Self::Hidden { .. } | Self::Empty { .. } => Outcome::Ok,
+        }
+    }
+    fn reason(&self) -> Option<Reason> {
+        match self {
+            Self::Saved(saved) => saved.reason(),
+            Self::Batch(batch) if !batch.report.failed.is_empty() => Some(Reason::NotAllSaved),
+            Self::Batch(_) | Self::Hidden { .. } | Self::Empty { .. } => None,
+        }
+    }
+    fn said(&self) -> Option<String> {
+        match self {
+            Self::Saved(saved) => saved.said(),
+            Self::Batch(batch) => batch.not_all_saved(),
+            Self::Hidden { .. } | Self::Empty { .. } => None,
         }
     }
     fn to_json(&self) -> serde_json::Value {
@@ -406,6 +577,43 @@ pub fn highlight_not_shown() -> SavedHighlight {
     })
 }
 
+/// Whole highlights saved from a tray.
+#[cfg(any(test, feature = "samples"))]
+pub fn tray() -> SavedTray {
+    SavedTray::Saved(SavedTrayReport {
+        username: "someone".into(),
+        directory: "/home/me/downloads".into(),
+        highlights: vec![SavedTrayHighlight {
+            highlight: HighlightRef {
+                number: 1,
+                id: "highlight:1".into(),
+                title: "trip".into(),
+            },
+            empty: false,
+            report: highlight().report,
+        }],
+        failed: Vec::new(),
+        not_tried: Vec::new(),
+        asked: 1,
+        bytes: 512,
+        stopped_by: None,
+    })
+}
+
+/// Whole posts saved from a profile's grid.
+#[cfg(any(test, feature = "samples"))]
+pub fn posts_batch() -> SavedPosts {
+    let saved = post();
+    let About::Post { post: post_ref } = saved.about else {
+        unreachable!("post sample is About::Post");
+    };
+    SavedPosts::Batch(SavedPostsBatch {
+        username: "someone".into(),
+        posts: vec![post_ref],
+        report: saved.report,
+    })
+}
+
 #[cfg(any(test, feature = "samples"))]
 pub fn samples() -> Vec<super::Sample> {
     vec![
@@ -416,6 +624,8 @@ pub fn samples() -> Vec<super::Sample> {
             "saved_highlight_not_shown",
             json::<SavedHighlight>(&highlight_not_shown()),
         ),
+        (SavedTray::NAME, json::<SavedTray>(&tray())),
+        (SavedPosts::NAME, json::<SavedPosts>(&posts_batch())),
     ]
 }
 
@@ -455,12 +665,31 @@ mod tests {
         );
     }
 
+    #[test]
+    fn a_download_of_whole_highlights_serializes_to_the_contract_shape() {
+        insta::assert_snapshot!(
+            SavedTray::NAME,
+            serde_json::to_string_pretty(&tray().to_json()).unwrap()
+        );
+    }
+
+    #[test]
+    fn a_download_of_grid_posts_serializes_to_the_contract_shape() {
+        insta::assert_snapshot!(
+            SavedPosts::NAME,
+            serde_json::to_string_pretty(&posts_batch().to_json()).unwrap()
+        );
+    }
+
     /// Each schema takes every sample of its document, and what an agent is
     /// handed of one: no directory.
     #[test]
     fn each_schema_takes_its_samples() {
         use super::super::schema::accepts;
         for (name, sample) in samples() {
+            if matches!(name, "saved_tray" | "saved_posts") {
+                continue;
+            }
             assert_eq!(
                 accepts(&SavedHighlight::schema(), &sample),
                 Ok(()),

@@ -8,9 +8,7 @@ use serde::Serialize;
 
 use crate::actions::media;
 use crate::actions::posts::{self, Page, PostQuery, likers};
-use crate::api::{
-    Ahead, Before, Cx, Entry, Failure, Fronts, Offer, Run, Sends, Spec, UseCase, WhenHeld,
-};
+use crate::api::{Ahead, Before, Cx, Failure, Fronts, Offer, Run, Sends, Spec, UseCase, WhenHeld};
 
 pub struct Post;
 
@@ -97,8 +95,4 @@ impl UseCase for Post {
             })
         })
     }
-}
-
-pub(crate) fn entry() -> Option<Entry> {
-    Some(Entry::of::<Post>())
 }

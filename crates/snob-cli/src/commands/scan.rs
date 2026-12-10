@@ -8,9 +8,10 @@ use snob_core::Epoch;
 use snob_core::filters::Filter;
 use snob_core::model::{ListKind, User};
 use snob_core::outcome::Outcome;
+use snob_engine::actions::lists::cross::Counts;
 use snob_engine::actions::lists::scan::{self as scanning, Scan};
 use snob_engine::actions::lists::{self as engine, ListOutcome, people};
-use snob_engine::api::{self, Call};
+use snob_engine::api;
 use snob_engine::foundations::sentences;
 use snob_engine::local::paths::AccountPaths;
 use snob_engine::local::secrets::SecretStore;
@@ -27,32 +28,21 @@ use crate::{output, ui};
 /// How many names the opening line puts before it starts counting.
 const NAMES_SHOWN: usize = 3;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct ScanCounts {
-    followers: usize,
-    following: usize,
-    friends: usize,
-    fans: usize,
-    unfollowers: usize,
-}
-
-impl ScanCounts {
-    /// The five counts in the order every format prints them.
-    fn values(self) -> [usize; 5] {
-        [
-            self.followers,
-            self.following,
-            self.friends,
-            self.fans,
-            self.unfollowers,
-        ]
-    }
+/// The five counts in the order every format prints them.
+fn values(counts: Counts) -> [usize; 5] {
+    [
+        counts.followers,
+        counts.following,
+        counts.friends,
+        counts.fans,
+        counts.unfollowers,
+    ]
 }
 
 /// Everything the renderer needs, gathered so it can be tested as a pure
 /// function.
 struct Summary<'a> {
-    counts: ScanCounts,
+    counts: Counts,
     target: &'a str,
     /// Whether the target was named on the command line.
     explicit_target: bool,
@@ -86,13 +76,9 @@ pub async fn run(args: ScanArgs, store: SecretStore, paths: &AccountPaths) -> Re
         return browse(app, scanned, &args, &filter, &store, paths).await;
     }
 
-    let call = Call {
-        who: crate::front::who(),
-        front: crate::front::front(common::shows_progress(&args.walk)),
-        yes: common::yes(&args.walk, &args.agent, paths.pk()),
-        by: crate::front::by(),
-    };
-    let engine = crate::front::engine();
+    let who = crate::front::who();
+    let progress = common::shows_progress(&args.walk);
+    let yes = common::yes(&args.walk, &args.agent, paths.pk());
     let scanned = if args.walk.offline {
         let request = api::lists::stored_scan::Request {
             target: args.target.clone(),
@@ -100,13 +86,13 @@ pub async fn run(args: ScanArgs, store: SecretStore, paths: &AccountPaths) -> Re
             max_age: args.walk.max_age,
             is: None,
         };
-        engine.run::<api::lists::StoredScan>(call, request).await
+        crate::case::try_run_with::<api::lists::StoredScan>(who, progress, yes, request).await
     } else {
         let request = api::lists::scan::Request {
             walk: common::walk_of(&args.target, &args.walk),
             filter,
         };
-        engine.run::<api::lists::Scan>(call, request).await
+        crate::case::try_run_with::<api::lists::Scan>(who, progress, yes, request).await
     }
     .map_err(|failure| common::in_a_walks_words(failure, args.target.as_deref()))?;
 
@@ -136,21 +122,8 @@ fn not_shown(scanned: &Scan, destination: &Destination) {
 
 /// What every format prints of `scanned`.
 fn summary(scanned: &Scan, explicit_target: bool) -> Summary<'_> {
-    let engine::cross::Counts {
-        followers,
-        following,
-        friends,
-        fans,
-        unfollowers,
-    } = scanned.counts;
     Summary {
-        counts: ScanCounts {
-            followers,
-            following,
-            friends,
-            fans,
-            unfollowers,
-        },
+        counts: scanned.counts,
         target: &scanned.target,
         explicit_target,
         filtered: scanned.filtered,
@@ -240,7 +213,10 @@ fn closing_line(scanned: &Scan, whom: Option<&Viewer>) {
     if let Some(whom) = whom {
         line.push_str(&format!(" as {}", whom.label()));
     }
-    line.push_str(&format!(" - {}", report::requests(scanned.requests())));
+    line.push_str(&format!(
+        " - {}",
+        report::count(scanned.requests(), "request")
+    ));
     if scanned.filtered {
         line.push_str(" - filters active: the counts reflect them");
     }
@@ -254,21 +230,8 @@ pub(crate) const NOT_THERE: &str = "they were not there at all";
 /// first, then filter — so each derived count is exactly what the matching
 /// command prints with the same flags.
 #[cfg(test)]
-fn summarize(followers: &[User], following: &[User], filter: &Filter) -> ScanCounts {
-    let engine::cross::Counts {
-        followers,
-        following,
-        friends,
-        fans,
-        unfollowers,
-    } = engine::cross::counts(followers, following, |u| filter.allows(u));
-    ScanCounts {
-        followers,
-        following,
-        friends,
-        fans,
-        unfollowers,
-    }
+fn summarize(followers: &[User], following: &[User], filter: &Filter) -> Counts {
+    engine::cross::counts(followers, following, |u| filter.allows(u))
 }
 
 fn render_to(summary: &Summary<'_>, destination: &Destination) -> Result<()> {
@@ -281,7 +244,7 @@ fn render_to(summary: &Summary<'_>, destination: &Destination) -> Result<()> {
 fn render(summary: &Summary<'_>, format: Format, hints: bool) -> Result<Rendered> {
     #[cfg(not(feature = "xlsx"))]
     if format == Format::Xlsx {
-        anyhow::bail!("this build of snob was made without the \"xlsx\" format");
+        anyhow::bail!(output::NO_XLSX);
     }
     #[cfg(feature = "xlsx")]
     if format == Format::Xlsx {
@@ -330,8 +293,7 @@ fn followed_by_line(summary: &Summary<'_>) -> Option<String> {
 
 fn text_table(summary: &Summary<'_>, hints: bool) -> String {
     let c = summary.counts;
-    let width = c
-        .values()
+    let width = values(c)
         .into_iter()
         .map(|n| n.to_string().len())
         .max()
@@ -413,7 +375,7 @@ fn followed_by_count(summary: &Summary<'_>) -> Option<usize> {
 
 fn row_fields(summary: &Summary<'_>) -> Vec<String> {
     let mut fields = vec![summary.target.to_string(), summary.filtered.to_string()];
-    fields.extend(summary.counts.values().map(|n| n.to_string()));
+    fields.extend(values(summary.counts).map(|n| n.to_string()));
     fields.push(
         followed_by_count(summary)
             .map(|n| n.to_string())
@@ -434,12 +396,7 @@ fn row_cells(summary: &Summary<'_>) -> Vec<Cell> {
         Cell::Text(summary.target.to_string()),
         Cell::Bool(summary.filtered),
     ];
-    cells.extend(
-        summary
-            .counts
-            .values()
-            .map(|count| Cell::Number(count as f64)),
-    );
+    cells.extend(values(summary.counts).map(|count| Cell::Number(count as f64)));
     cells.push(match followed_by_count(summary) {
         Some(n) => Cell::Number(n as f64),
         None => Cell::Empty,
@@ -469,23 +426,10 @@ fn labeled(summary: &Summary<'_>) -> Vec<(&'static str, usize)> {
 /// The scan's document, built by the engine from what the other formats
 /// print (`scanning::document`).
 fn document(summary: &Summary<'_>) -> snob_core::doc::scan::Scan {
-    let ScanCounts {
-        followers,
-        following,
-        friends,
-        fans,
-        unfollowers,
-    } = summary.counts;
     scanning::document(
         summary.target,
         summary.filtered,
-        engine::cross::Counts {
-            followers,
-            following,
-            friends,
-            fans,
-            unfollowers,
-        },
+        summary.counts,
         summary
             .followed_by
             .map(|people| (people, summary.followed_by_at)),
@@ -585,7 +529,7 @@ mod tests {
     }
 
     fn summary<'a>(
-        counts: ScanCounts,
+        counts: Counts,
         explicit_target: bool,
         outcomes: &'a (ListOutcome, ListOutcome),
     ) -> Summary<'a> {
@@ -601,8 +545,8 @@ mod tests {
         }
     }
 
-    fn counts() -> ScanCounts {
-        ScanCounts {
+    fn counts() -> Counts {
+        Counts {
             followers: 301,
             following: 136,
             friends: 104,

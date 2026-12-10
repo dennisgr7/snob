@@ -6,8 +6,9 @@
 //!   the largest**, then decoded at its own size and scaled up; and the one
 //!   sound track. The decode size is the size shown, in physical pixels (the
 //!   owner's full resolution).
-//! - **A track in a codec the shipped ffmpeg decodes, where the manifest has
-//!   one** ([`plays`]): another is chosen only when it is all there is.
+//! - **A track in the codec the shipped ffmpeg decodes best, of those the
+//!   manifest has** ([`plays`]): VP9 or H.264 before AV1, and a codec it does
+//!   not decode only when it is all there is.
 //! - **Chosen again for a larger track alone** ([`chosen_again`]), once the
 //!   player says the column has grown: a smaller column keeps the track on
 //!   disk and decodes it down.
@@ -62,20 +63,32 @@ pub struct Chosen {
     pub duration_ms: Option<u64>,
 }
 
-/// Whether the ffmpeg snob ships decodes `track`: VP9 and H.264 are all it
-/// is built with (`packaging/ffmpeg/build.sh`), and all the web's manifests
-/// held (369 and 8 of 377 video tracks, the recording of 2026-11-22). A
-/// track that names no codec is taken as one of them.
-fn plays(track: &Track) -> bool {
-    track.codecs.as_deref().is_none_or(|codecs| {
-        ["vp09", "vp9", "avc1", "avc3"]
-            .iter()
-            .any(|known| codecs.starts_with(known))
-    })
+/// How far down the list a track's codec is, the lower the better, for the
+/// ffmpeg snob ships (`packaging/ffmpeg/build.sh`):
+///
+/// 0. VP9 and H.264, all the web's manifests held (369 and 8 of 377 video
+///    tracks, the recording of 2026-11-22), and the two a graphics card
+///    decodes for it on Windows. A track that names no codec is taken as one.
+/// 1. AV1, which it decodes in software alone.
+/// 2. Any other, which it does not decode.
+fn plays(track: &Track) -> u8 {
+    let starts = |known: &[&str]| {
+        track
+            .codecs
+            .as_deref()
+            .is_none_or(|codecs| known.iter().any(|known| codecs.starts_with(known)))
+    };
+    if starts(&["vp09", "vp9", "avc1", "avc3"]) {
+        0
+    } else if starts(&["av01"]) {
+        1
+    } else {
+        2
+    }
 }
 
-/// The tracks `reel` plays at `decode`: among those the shipped ffmpeg
-/// decodes ([`plays`]; all of them when none is), the smallest video track
+/// The tracks `reel` plays at `decode`: among those in the codec the shipped
+/// ffmpeg decodes best ([`plays`]), the smallest video track
 /// at least as large in both directions, else the largest, the lower
 /// bandwidth between two of one size, and the sound. `None` when its
 /// manifest reads as no video track with a size.
@@ -86,9 +99,8 @@ pub fn tracks(reel: &Reel, decode: Size) -> Option<Chosen> {
         .iter()
         .filter(|video| video.track.width.is_some() && video.track.height.is_some())
         .collect();
-    if sized.iter().any(|video| plays(&video.track)) {
-        sized.retain(|video| plays(&video.track));
-    }
+    let best = sized.iter().map(|video| plays(&video.track)).min()?;
+    sized.retain(|video| plays(&video.track) == best);
     let fits = |video: &&Representation| {
         video.track.width.unwrap_or(0) >= decode.width
             && video.track.height.unwrap_or(0) >= decode.height
@@ -375,12 +387,24 @@ mod tests {
         assert_eq!(pick(300, 500), "avc1.64001f");
         assert_eq!(pick(1080, 1920), "vp09.00.31.08", "not the larger HEVC");
 
+        let without = reel_of(&format!(
+            "<MPD><Period><AdaptationSet>{}{}</AdaptationSet></Period></MPD>",
+            video("av01.0.08M.08", 720, 900_000),
+            video("hvc1.1.6.L120.90", 720, 500_000),
+        ));
+        let chosen = tracks(&without, size(700, 1200)).unwrap();
+        assert_eq!(
+            chosen.video.codecs.as_deref(),
+            Some("av01.0.08M.08"),
+            "not the lighter HEVC"
+        );
+
         let alone = reel_of(&format!(
             "<MPD><Period><AdaptationSet>{}</AdaptationSet></Period></MPD>",
-            video("av01.0.08M.08", 720, 500_000),
+            video("hvc1.1.6.L120.90", 720, 500_000),
         ));
         let chosen = tracks(&alone, size(700, 1200)).unwrap();
-        assert_eq!(chosen.video.codecs.as_deref(), Some("av01.0.08M.08"));
+        assert_eq!(chosen.video.codecs.as_deref(), Some("hvc1.1.6.L120.90"));
     }
 
     /// A budget whose account stands in a cooldown, or not.

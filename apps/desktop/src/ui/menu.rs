@@ -42,21 +42,7 @@ fn from_the_right() -> f32 {
 
 /// One thing the menu does: a row with a drawing or pictures at its left.
 fn item(id: &'static str, label: String, look: &Look) -> Button {
-    let palette = look.palette;
-    Button::new(id)
-        .role(Role::MenuItem)
-        .accessibility_label(label)
-        .w_full()
-        .h(sp(ROW))
-        .px(sp(10.))
-        .gap(sp(10.))
-        .justify_start()
-        .rounded(px(shape::CONTROL_RADIUS))
-        .text_size(sp(14.))
-        .text_color(color(palette.text))
-        .focus_visible(parts::focus_ring(&palette))
-        .cursor_pointer()
-        .child(parts::glass::lively(look))
+    parts::menu_row(id, label, ROW, 14., look)
 }
 
 /// Who the menu is about: the picture a little larger, centered beside the
@@ -289,38 +275,32 @@ pub fn render(
     let keys = super::keys::SETTINGS;
     let separator = || parts::menu_separator(look);
 
-    let menu = div()
-        .id("account-menu")
-        .test_support()
-        .role(Role::Menu)
-        .aria_label(look.tr("account-menu"))
-        .key_context("SnobMenu")
+    let menu = parts::menu("account-menu", look.tr("account-menu"), WIDTH, look)
         // After the window has heard it: a key typed in the menu is the
         // menu's.
-        .capture_key_down(|_, _, cx| super::input::acted_by(How::Menu, cx))
-        .on_action(cx.listener(|shell, _: &super::MenuUp, window, cx| {
+        .capture_key_down(|_, _, cx| super::input::acted_by(How::Menu, cx));
+    let menu = parts::menu_arrows(
+        menu,
+        cx.listener(|shell, _: &super::MenuUp, window, cx| {
             shell.move_in_the_menu(false, window, cx);
-        }))
-        .on_action(cx.listener(|shell, _: &super::MenuDown, window, cx| {
+        }),
+        cx.listener(|shell, _: &super::MenuDown, window, cx| {
             shell.move_in_the_menu(true, window, cx);
-        }))
-        .occlude()
-        .absolute()
-        .top(px(frame::BAND - 2. + opening.off()))
-        .right(px(from_the_right()))
-        .when(opening.shown() < 1.0, |menu| menu.opacity(opening.shown()))
-        .w(sp(WIDTH))
-        .max_w(px(
-            f32::from(window.viewport_size().width) - 2. * frame::SIDE
-        ))
-        // Its items scroll where the window is too low for them all.
-        .max_h(px(f32::from(window.viewport_size().height)
-            - frame::BAND
-            - frame::SIDE))
-        .flex()
-        .flex_col()
-        .p(sp(6.));
-    let menu = parts::glass::surface(menu, look);
+        }),
+    )
+    .absolute()
+    .top(px(frame::BAND - 2. + opening.off()))
+    .right(px(from_the_right()))
+    .when(opening.shown() < 1.0, |menu| menu.opacity(opening.shown()))
+    .max_w(px(
+        f32::from(window.viewport_size().width) - 2. * frame::SIDE
+    ))
+    // Its items scroll where the window is too low for them all.
+    .max_h(px(f32::from(window.viewport_size().height)
+        - frame::BAND
+        - frame::SIDE))
+    .flex()
+    .flex_col();
     // Room round its items for their focus rings, which the scrolling clips.
     // **Its items keep their height** where the window is too low for them,
     // in a box of their own that scrolls rather than shrinks.
@@ -383,11 +363,7 @@ pub fn render(
 
     vec![
         // A press anywhere else closes it.
-        div()
-            .id("menu-backdrop")
-            .absolute()
-            .inset_0()
-            .occlude()
+        parts::menu_backdrop("menu-backdrop")
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|shell, _, window, cx| shell.close_the_menu(window, cx)),

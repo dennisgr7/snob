@@ -396,10 +396,9 @@ async fn read(
     })
 }
 
-/// The most one run fetches into an account's directory: 1 GiB, the ceiling one
-/// call of an agent has (`snob_mcp::tools::SAVE_AT_MOST`, kept apart
-/// because that module is behind the `mcp` feature).
-pub const SAVE_AT_MOST: u64 = 1 << 30;
+/// The most one run fetches into an account's directory: the ceiling one call
+/// of an agent has.
+pub const SAVE_AT_MOST: u64 = crate::agents::mcp_server::SAVE_AT_MOST;
 
 /// How long one run goes on starting files for an account: 10 minutes, under
 /// the 15 between two looks of the timer `watch unit` prints, so a run that

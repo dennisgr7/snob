@@ -38,6 +38,11 @@ impl Status {
         Self::Canceled,
         Self::Stopped,
     ];
+
+    /// Whether the job is over and will not change again.
+    pub const fn is_over(self) -> bool {
+        !matches!(self, Self::Queued | Self::Running)
+    }
 }
 
 /// Whether a job left whatever started it, and so outlives it.
@@ -126,6 +131,21 @@ impl Document for Jobs {
     }
 }
 
+/// A background job started, or an identical walk already running.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Started {
+    pub job_id: String,
+    pub reused: bool,
+    pub detached: Option<Detached>,
+}
+
+impl Document for Started {
+    const NAME: &'static str = "job_started";
+    fn to_json(&self) -> Value {
+        json(self)
+    }
+}
+
 /// [`Job`], and what a person is told of it beside the contract.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Shown {
@@ -136,6 +156,8 @@ pub struct Shown {
     pub ended: Option<String>,
     /// Whether this call asked it to stop.
     pub asked: bool,
+    /// Every `served` progress line written so far, while running or ended.
+    pub served: Vec<Value>,
 }
 
 impl Document for Shown {
@@ -150,6 +172,8 @@ impl Document for Shown {
 pub struct Listing {
     pub jobs: Jobs,
     pub lines: Vec<String>,
+    /// Resolved target pk for each running job row, parallel to `jobs.jobs`.
+    pub target_pks: Vec<Option<crate::Pk>>,
 }
 
 impl Document for Listing {
@@ -273,6 +297,24 @@ impl Described for Jobs {
     }
 }
 
+impl Described for Started {
+    fn schema() -> Value {
+        let _: fn(&Started) = |Started {
+                                   job_id: _,
+                                   reused: _,
+                                   detached: _,
+                               }| {};
+        object(&[
+            ("job_id", string()),
+            ("reused", boolean()),
+            (
+                "detached",
+                nullable(tokens(&[Detached::LeftJob, Detached::InClientJob])),
+            ),
+        ])
+    }
+}
+
 /// A scan walking, part way.
 #[cfg(any(test, feature = "samples"))]
 pub fn running() -> Row {
@@ -341,6 +383,7 @@ pub fn shown() -> Shown {
         line: "j01M8J0B0C1D2E3F4G5H6J7K8M9  succeeded  your fans, since 2026-03-15 10:00".into(),
         ended: Some("It exited ok, with 1 account.".into()),
         asked: false,
+        served: Vec::new(),
     }
 }
 
@@ -352,16 +395,27 @@ pub fn listed() -> Jobs {
 }
 
 #[cfg(any(test, feature = "samples"))]
+pub fn started() -> Started {
+    Started {
+        job_id: "j01M8J0AZBDAVSGDT3M3VEFJXA3".into(),
+        reused: false,
+        detached: Some(Detached::LeftJob),
+    }
+}
+
+#[cfg(any(test, feature = "samples"))]
 pub fn samples() -> Vec<super::Sample> {
     let listing = Listing {
         jobs: listed(),
         lines: Vec::new(),
+        target_pks: Vec::new(),
     };
     vec![
         (Job::NAME, json(&ended())),
         ("job_shown", Shown::to_json(&shown())),
         (Jobs::NAME, json(&listed())),
         ("jobs_listing", Listing::to_json(&listing)),
+        (Started::NAME, json(&started())),
     ]
 }
 
@@ -387,9 +441,19 @@ mod tests {
     }
 
     #[test]
+    fn a_started_job_serializes_to_the_contract_shape() {
+        insta::assert_snapshot!(
+            Started::NAME,
+            serde_json::to_string_pretty(&started().to_json()).unwrap()
+        );
+    }
+
+    #[test]
     fn their_schemas_take_every_sample() {
         for (name, sample) in samples() {
-            let schema = if name.starts_with(Jobs::NAME) {
+            let schema = if name == Started::NAME {
+                Started::schema()
+            } else if name.starts_with(Jobs::NAME) {
                 Jobs::schema()
             } else {
                 Job::schema()

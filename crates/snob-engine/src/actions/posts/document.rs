@@ -177,11 +177,29 @@ pub struct Listed {
     /// they were asked for (`media::small_pictures`): for a reader that
     /// looks rather than saves, and no part of the document.
     pub pictures: Vec<Value>,
+    /// The number (from 1) of the post the read was asked to look into,
+    /// whose document is [`Listed::selected_document`]; the grid's stays the
+    /// grid's.
+    pub selected: Option<usize>,
 }
 
 impl Listed {
     pub fn document(&self) -> doc::Grid {
         fetched_document(&self.fetched, self.read, self.asked_until)
+    }
+
+    /// The selected post (`snob posts <user> <n>`) as its document, when a
+    /// number was asked for and the grid holds it.
+    pub fn selected_document(&self) -> Option<doc::GridPost> {
+        let number = self.selected?;
+        let Fetched::Grid(grid) = &self.fetched else {
+            return None;
+        };
+        let post = grid.posts.get(number.checked_sub(1)?)?;
+        Some(doc::GridPost {
+            username: grid.username.clone(),
+            post: post_document(post, Some(number)),
+        })
     }
 }
 
@@ -281,6 +299,7 @@ pub fn populated_listed() -> Listed {
         read,
         asked_until: true,
         pictures: Vec::new(),
+        selected: None,
     }
 }
 

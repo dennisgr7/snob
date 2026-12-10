@@ -7,7 +7,7 @@ rules:
       # The `packaging` job's checkout of main. Its `Commit` step pushes with
       # the credentials the checkout leaves in `.git/config`, and the job
       # uploads no artifact, which is the way those credentials escape.
-      - release.yml:737
+      - release.yml:763
   adhoc-packages:
     ignore:
       # Corepack, at an exact version, before the lockfile exists to say what

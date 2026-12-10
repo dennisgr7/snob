@@ -236,12 +236,7 @@ pub(crate) fn read_words(read: (u64, u64), look: &Look) -> String {
 /// so, and its day before that.
 pub(crate) fn scanned_words(at: Epoch, now: Epoch, look: &Look) -> String {
     let time = words::clock_words(at, look);
-    let hour = time
-        .chars()
-        .take_while(char::is_ascii_digit)
-        .collect::<String>()
-        .parse()
-        .unwrap_or(0);
+    let hour = hour_written(&time);
     match words::day_of(at, now) {
         Day::Today => look.tr_count("people-scanned-today", hour, &[("time", &time)]),
         Day::Yesterday => look.tr_count("people-scanned-yesterday", hour, &[("time", &time)]),
@@ -251,6 +246,13 @@ pub(crate) fn scanned_words(at: Epoch, now: Epoch, look: &Look) -> String {
             &[("time", &time), ("date", &words::day_words(&day, look))],
         ),
     }
+}
+
+/// The hour a time of day is written with, which some languages say in the
+/// singular at one.
+fn hour_written(time: &str) -> u64 {
+    let digits: String = time.chars().take_while(char::is_ascii_digit).collect();
+    digits.parse().unwrap_or(0)
 }
 
 #[cfg(test)]
@@ -389,5 +391,55 @@ mod tests {
             going_words(None, true, now, &en),
             "Starting the scan\u{2026} \u{b7} This scan stops if the app is closed."
         );
+    }
+    #[cfg(feature = "testing")]
+    #[test]
+    fn a_scan_of_today_says_its_time_alone_and_one_of_another_day_its_day_too_in_both_languages() {
+        // A Thursday.
+        let now = at("2026-09-17 10:00");
+        let (en, es) = (speaking("en"), speaking("es"));
+        for (scanned, english, spanish) in [
+            (
+                "2026-09-17 15:05",
+                "Last scan at 15:05.",
+                "Último escaneo a las 15:05.", // i18n-allow
+            ),
+            (
+                "2026-09-17 01:05",
+                "Last scan at 01:05.",
+                "Último escaneo a la 01:05.", // i18n-allow
+            ),
+            (
+                "2026-09-16 01:05",
+                "Last scan yesterday at 01:05.",
+                "Último escaneo ayer a la 01:05.", // i18n-allow
+            ),
+            (
+                "2026-09-14 09:30",
+                "Last scan on Monday at 09:30.",
+                "Último escaneo el lunes a las 09:30.", // i18n-allow
+            ),
+            (
+                "2026-09-10 12:00",
+                "Last scan on September 10 at 12:00.",
+                "Último escaneo el 10 de septiembre a las 12:00.", // i18n-allow
+            ),
+            (
+                "2025-12-31 23:59",
+                "Last scan on December 31, 2025 at 23:59.",
+                "Último escaneo el 31 de diciembre de 2025 a las 23:59.", // i18n-allow
+            ),
+        ] {
+            assert_eq!(scanned_words(at(scanned), now, &en), english);
+            assert_eq!(scanned_words(at(scanned), now, &es), spanish);
+        }
+    }
+
+    #[test]
+    fn the_hour_is_the_digits_a_time_begins_with() {
+        assert_eq!(hour_written("01:05"), 1);
+        assert_eq!(hour_written("1:05 AM"), 1);
+        assert_eq!(hour_written("14:13"), 14);
+        assert_eq!(hour_written(""), 0);
     }
 }

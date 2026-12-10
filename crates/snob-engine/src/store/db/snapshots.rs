@@ -488,10 +488,20 @@ pub fn any_capture(conn: &Connection, account_pk: Pk, kind: ListKind) -> Result<
     Ok(found.is_some())
 }
 
+/// `?1` the account whose list it is, `?2` which list, `?3` the account
+/// asked about. The newest whole capture is sought in `snapshots_lookup` and
+/// the member in the primary key of `snapshot_members`.
+const HELD_IN_NEWEST: &str = "SELECT s.taken_at, EXISTS (
+           SELECT 1 FROM snapshot_members m
+           WHERE m.snapshot_id = s.id AND m.user_pk = ?3)
+         FROM usable_snapshots s
+         WHERE s.account_pk = ?1 AND s.kind = ?2
+         ORDER BY s.taken_at DESC, s.id DESC LIMIT 1";
+
 /// Whether the newest whole capture of `account_pk`'s `kind` list holds
 /// `member`, with when that walk ended; `None` with no whole capture. **A
-/// seek for the capture and one for the member**, as
-/// `own_writes::followed` makes them.
+/// seek for the capture and one for the member**: reading the list to look
+/// for one account read a row for every account in it.
 pub fn held_in_newest(
     conn: &Connection,
     account_pk: Pk,
@@ -500,12 +510,7 @@ pub fn held_in_newest(
 ) -> Result<Option<(Epoch, bool)>, StoreError> {
     let held = conn
         .query_row(
-            "SELECT s.taken_at, EXISTS (
-               SELECT 1 FROM snapshot_members m
-               WHERE m.snapshot_id = s.id AND m.user_pk = ?3)
-             FROM usable_snapshots s
-             WHERE s.account_pk = ?1 AND s.kind = ?2
-             ORDER BY s.taken_at DESC, s.id DESC LIMIT 1",
+            HELD_IN_NEWEST,
             params![pk_to_sql(account_pk), kind.as_str(), pk_to_sql(member)],
             |row| Ok((Epoch::new(row.get(0)?), row.get(1)?)),
         )
@@ -885,6 +890,14 @@ mod tests {
 
     fn standing(u: &User) -> (Option<bool>, Option<bool>) {
         (u.you_follow, u.you_requested)
+    }
+
+    #[test]
+    fn the_capture_and_the_member_are_sought_not_scanned_for() {
+        let db = base();
+        let plan = crate::store::db::plan(db.conn(), HELD_IN_NEWEST);
+        assert!(plan.contains("snapshots_lookup"), "{plan}");
+        assert!(!plan.contains("SCAN"), "{plan}");
     }
 
     /// The newest whole capture says who it holds; one cut short says

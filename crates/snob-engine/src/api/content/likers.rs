@@ -10,8 +10,8 @@ use snob_core::doc::likers::Likers as Read;
 
 use crate::actions::posts::{self, likers};
 use crate::api::{
-    About, Act, Ahead, AskAt, Before, By, Cx, Entry, Failure, Fronts, Offer, Question, Run, Sends,
-    Spec, UseCase, WaitKind, WhenHeld,
+    About, Act, Ahead, AskAt, Before, By, Cx, Failure, Fronts, Offer, Question, Run, Sends, Spec,
+    UseCase, WaitKind, WhenHeld,
 };
 
 pub struct Likers;
@@ -89,10 +89,6 @@ impl UseCase for Likers {
             Ok(posts::likers(&app, &post).await?)
         })
     }
-}
-
-pub(crate) fn entry() -> Option<Entry> {
-    Some(Entry::of::<Likers>())
 }
 
 #[cfg(test)]

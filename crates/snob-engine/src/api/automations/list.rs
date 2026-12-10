@@ -3,10 +3,9 @@
 //! a file that could not be read with no path on this computer.
 
 use serde::Serialize;
-use snob_core::doc::automations::Automations;
 
-use crate::api::{By, Cx, Entry, Fronts, Offer, Run, Sends, Spec, UseCase, WhenHeld, Who};
-use crate::automation::automations::library;
+use crate::api::{By, Cx, Fronts, Run, Sends, Spec, UseCase, WhenHeld, Who};
+use crate::automation::automations::library::{self, ListedAutomations};
 
 pub struct AutomationsList;
 
@@ -19,17 +18,10 @@ impl UseCase for AutomationsList {
         name: "automations",
         sends: Sends::Nothing,
         held: WhenHeld::Answer,
-        fronts: Fronts {
-            cli: Offer::Yes,
-            mcp: Offer::Yes,
-            app: Offer::No(
-                "the app edits the automations themselves (`automations::all`), their steps \
-                 and arrows, which the listing does not carry",
-            ),
-        },
+        fronts: Fronts::ALL,
     };
     type Request = Request;
-    type Out = Automations;
+    type Out = ListedAutomations;
 
     /// The account in use, or nobody when several are signed in and none
     /// is active: the listing reads no account's files.
@@ -40,21 +32,17 @@ impl UseCase for AutomationsList {
         }
     }
 
-    fn run(cx: Cx, _: Request) -> Run<Automations> {
+    fn run(cx: Cx, _: Request) -> Run<ListedAutomations> {
         let paths = cx.engine().paths().clone();
         let by = cx.by();
         Box::pin(async move {
             let listed = library::list(&paths, snob_core::clock::now())?;
             Ok(match by {
-                By::Agent => listed.document_for_an_agent(),
-                By::Person => listed.document(),
+                By::Agent => listed.listed_for_an_agent(),
+                By::Person => listed.listed(),
             })
         })
     }
-}
-
-pub(crate) fn entry() -> Option<Entry> {
-    Some(Entry::of::<AutomationsList>())
 }
 
 #[cfg(test)]
@@ -106,6 +94,21 @@ mod tests {
             .await
             .expect("the listing needs no account");
         assert_eq!(listed.automations.len(), 1);
+        assert_eq!(listed.kept.len(), 1);
+        assert_eq!(listed.kept[0].id, "abcd0000");
+
+        let for_agent = engine
+            .run::<AutomationsList>(
+                Call {
+                    by: By::Agent,
+                    ..Call::quiet(Who::Active)
+                },
+                Request {},
+            )
+            .await
+            .expect("the listing needs no account");
+        assert_eq!(for_agent.automations.len(), 1);
+        assert!(for_agent.kept.is_empty());
 
         let refused = engine
             .run::<AutomationStart>(

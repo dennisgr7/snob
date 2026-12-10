@@ -59,6 +59,15 @@ closed! {
         McpKeyChange = "mcp_key_change",
         Flags = "flags",
         FlagChange = "flag_change",
+        DownloadHighlightTray = "download_highlight_tray",
+        DownloadPosts = "download_posts",
+        ImportDyi = "import_dyi",
+        AutomationEdit = "automation_edit",
+        AutomationInspect = "automation_inspect",
+        AutomationsDue = "automations_due",
+        WatchStatus = "watch_status",
+        WatchDiff = "watch_diff",
+        JobStart = "job_start",
     }
 }
 

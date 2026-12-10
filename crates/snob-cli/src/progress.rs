@@ -12,6 +12,7 @@ use indicatif::style::ProgressTracker;
 use indicatif::{MultiProgress, ProgressBar, ProgressDrawTarget, ProgressState, ProgressStyle};
 use snob_core::model::StopReason;
 use snob_engine::foundations::pager::{Event, WaitKind};
+use snob_engine::platform::system::sync;
 
 /// The moment the wait being drawn right now ends, if one is under way.
 type Deadline = Arc<Mutex<Option<Instant>>>;
@@ -132,7 +133,7 @@ impl Progress {
         if let Some(line) = self.line(event, update, more) {
             #[cfg(test)]
             if let Some(heard) = &self.heard {
-                heard.lock().unwrap_or_else(|e| e.into_inner()).push(line);
+                sync::lock(heard).push(line);
                 return;
             }
             eprintln!("{line}");
@@ -147,7 +148,7 @@ impl Progress {
         more: serde_json::Value,
     ) -> Option<String> {
         let told = self.told.as_ref()?;
-        let mut told = told.lock().unwrap_or_else(|e| e.into_inner());
+        let mut told = sync::lock(told);
         update(&mut told);
         let mut line = serde_json::json!({
             "at": snob_core::clock::now_ms().get(),
@@ -174,7 +175,7 @@ impl Progress {
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, ProgressBar> {
-        self.bar.lock().unwrap_or_else(|e| e.into_inner())
+        sync::lock(&self.bar)
     }
 
     /// The bar events land on right now.
@@ -196,10 +197,7 @@ impl Progress {
     /// Arms the current bar's steady tick, which is what makes it draw.
     fn animate(&self) {
         if !self.quiet {
-            self.since
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .get_or_insert_with(Instant::now);
+            sync::lock(&self.since).get_or_insert_with(Instant::now);
             let rate = self.rate();
             *self.ticking() = Some(rate);
             self.current().enable_steady_tick(rate);
@@ -209,16 +207,12 @@ impl Progress {
     /// The tick the bar should run at right now: slower while a wait is being
     /// counted down. See [`WAITING_TICK`].
     fn rate(&self) -> Duration {
-        let waiting = self
-            .waiting_until
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .is_some();
+        let waiting = sync::lock(&self.waiting_until).is_some();
         if waiting { WAITING_TICK } else { TICK }
     }
 
     fn ticking(&self) -> std::sync::MutexGuard<'_, Option<Duration>> {
-        self.ticking.lock().unwrap_or_else(|e| e.into_inner())
+        sync::lock(&self.ticking)
     }
 
     /// Swaps a frozen bar for a fresh one, leaving the frozen line on screen.
@@ -258,7 +252,7 @@ impl Progress {
     /// Starts or ends the countdown, and moves a bar that is drawing to the
     /// rate that goes with it.
     fn set_deadline(&self, at: Option<Instant>) {
-        *self.waiting_until.lock().unwrap_or_else(|e| e.into_inner()) = at;
+        *sync::lock(&self.waiting_until) = at;
         let rate = self.rate();
         let mut ticking = self.ticking();
         if ticking.is_some_and(|now| now != rate) {
@@ -442,10 +436,7 @@ impl Progress {
         // length, which would draw a rate-limited walk as if it had completed.
         bar.abandon();
         *self.ticking() = None;
-        self.done
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .push(bar);
+        sync::lock(&self.done).push(bar);
         self.frozen.store(true, Ordering::Relaxed);
     }
 
@@ -485,7 +476,7 @@ impl Progress {
     /// Whose lists the walks about to start read, as the engine says it
     /// before the first (`host::Progress::begin`): nothing is drawn yet.
     pub fn about(&self, subject: &str) {
-        *self.about.lock().unwrap_or_else(|e| e.into_inner()) = Some(subject.to_string());
+        *sync::lock(&self.about) = Some(subject.to_string());
     }
 
     /// The list the walk about to start reads: its bar is named here, with
@@ -495,9 +486,9 @@ impl Progress {
     /// every line from then on (`list`), and nothing is drawn.
     pub fn walking(&self, list: snob_core::model::ListKind) {
         if let Some(told) = &self.told {
-            told.lock().unwrap_or_else(|e| e.into_inner()).list = Some(list.as_str());
+            sync::lock(told).list = Some(list.as_str());
         }
-        let about = self.about.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        let about = sync::lock(&self.about).clone();
         if let Some(subject) = about {
             self.begin(&crate::report::walking(list, &subject));
         }
@@ -530,7 +521,7 @@ impl Progress {
     pub fn finish(&self) {
         if !self.quiet {
             crate::ui::notify::progress(crate::ui::notify::Progress::Clear);
-            let since = self.since.lock().unwrap_or_else(|e| e.into_inner()).take();
+            let since = sync::lock(&self.since).take();
             if since.is_some_and(|since| since.elapsed() >= crate::ui::notify::LONG) {
                 crate::ui::notify::finished("finished reading from Instagram", false);
             }
@@ -538,12 +529,7 @@ impl Progress {
         let bar = self.current();
         bar.finish_and_clear();
         self.stack.remove(&bar);
-        for done in self
-            .done
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .drain(..)
-        {
+        for done in sync::lock(&self.done).drain(..) {
             self.stack.remove(&done);
         }
         self.stack.clear().ok();
@@ -636,7 +622,7 @@ fn countdown(deadline: &Deadline, rich: bool) -> impl ProgressTracker + 'static 
     let separator = if rich { " · " } else { " - " };
     let quiet_ink = console::Style::new().dim().for_stderr();
     move |_: &ProgressState, w: &mut dyn std::fmt::Write| {
-        let Some(end) = *deadline.lock().unwrap_or_else(|e| e.into_inner()) else {
+        let Some(end) = *sync::lock(&deadline) else {
             return;
         };
         let left = end.saturating_duration_since(Instant::now());

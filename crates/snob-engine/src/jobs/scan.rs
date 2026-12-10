@@ -276,6 +276,35 @@ pub enum Going {
     },
 }
 
+/// Resolves `target`'s pk for `account` from stored data alone: the account's
+/// own pk for `None`, or the stored account/user matching `name`.
+pub(crate) fn target_pk_of(account: &AccountPaths, target: Option<&str>) -> Result<Option<Pk>> {
+    match target {
+        None => Ok(Some(account.pk())),
+        // An account resolved before, else one seen on a list's row, as
+        // the profile a front started the walk from was.
+        Some(name) => match crate::store::db::Store::read_existing(account)? {
+            Some(store) => {
+                match crate::store::db::accounts::find_pk_by_username(store.conn(), name)? {
+                    Some(pk) => Ok(Some(pk)),
+                    None => Ok(crate::store::db::users::pk_named(store.conn(), name)?),
+                }
+            }
+            None => Ok(None),
+        },
+    }
+}
+
+/// The lists a walk command claims.
+pub fn command_kinds(command: &str) -> &'static [ListKind] {
+    match command {
+        "followers" => &[ListKind::Followers],
+        "following" => &[ListKind::Following],
+        "scan" | "unfollowers" | "fans" | "friends" => &[ListKind::Followers, ListKind::Following],
+        _ => &[],
+    }
+}
+
 /// The job of `account`'s that is not over, if there is one (one runs at a
 /// time), read through `jobs::line`, its target's pk from the store
 /// (`Store::read_existing`). **Reads files only.**
@@ -289,20 +318,7 @@ pub fn going(account: &AccountPaths) -> Result<Option<Going>> {
     let Some(walk) = seen.walk() else {
         return Ok(None);
     };
-    let target_pk = match walk.target.as_deref() {
-        None => Some(account.pk()),
-        // An account resolved before, else one seen on a list's row, as
-        // the profile a front started the walk from was.
-        Some(name) => match crate::store::db::Store::read_existing(account)? {
-            Some(store) => {
-                match crate::store::db::accounts::find_pk_by_username(store.conn(), name)? {
-                    Some(pk) => Some(pk),
-                    None => crate::store::db::users::pk_named(store.conn(), name)?,
-                }
-            }
-            None => None,
-        },
-    };
+    let target_pk = target_pk_of(account, walk.target.as_deref())?;
     Ok(Some(if walk.command == "scan" {
         Going::Scan {
             id: seen.id,
@@ -447,6 +463,26 @@ pub struct Ended {
 }
 
 impl Ended {
+    /// `jobs::show::finished`'s document as a typed [`snob_core::doc::jobs::Finished`].
+    fn of_finished(finished: &snob_core::doc::jobs::Finished) -> Self {
+        let error = finished.error.as_ref().and_then(|e| e.get("error"));
+        let exit = finished
+            .exit_number
+            .and_then(crate::foundations::exit::outcome_of)
+            .unwrap_or(Outcome::Error);
+        Self {
+            exit,
+            reason: error
+                .and_then(|e| e["reason"].as_str())
+                .map(snob_core::model::printable),
+            cooldown_until: error
+                .and_then(|e| e["cooldown_until"].as_i64())
+                .map(Epoch::new),
+            retry_at: error.and_then(|e| e["retry_at"].as_i64()).map(Epoch::new),
+            served: finished.served.iter().filter_map(ServedLine::of).collect(),
+        }
+    }
+
     /// `jobs::show::finished`'s document.
     fn of(finished: &Value) -> Self {
         let error = &finished["error"]["error"];
@@ -540,6 +576,27 @@ impl Why {
 }
 
 impl Look {
+    /// Reads a scan's view directly from an `api::jobs::JobShow` answer.
+    pub fn from_shown(shown: &snob_core::doc::jobs::Shown) -> Self {
+        use snob_core::doc::jobs::Status as DocStatus;
+        let status = match shown.job.row.status {
+            DocStatus::Queued => Status::Queued,
+            DocStatus::Running => Status::Running,
+            DocStatus::Lost => Status::Lost,
+            DocStatus::Succeeded => Status::Succeeded,
+            DocStatus::Failed => Status::Failed,
+            DocStatus::Canceled => Status::Canceled,
+            DocStatus::Stopped => Status::Stopped,
+        };
+        Self {
+            status,
+            progress: shown.job.row.progress.as_ref().and_then(Line::of),
+            served: shown.served.iter().filter_map(ServedLine::of).collect(),
+            left: shown.job.row.eta_seconds.map(|eta| (eta.least, eta.most)),
+            ended: shown.job.finished.as_ref().map(Ended::of_finished),
+        }
+    }
+
     /// How it ended, `reading` the list its walk was on; `None` while it
     /// goes. **Every end is told by what the job said**: a list served short
     /// by how its walk stopped, else the refusal's reason or exit, never

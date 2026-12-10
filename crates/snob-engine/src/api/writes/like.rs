@@ -12,8 +12,8 @@ use snob_core::doc::writes::Liked;
 
 use crate::actions::writes::like::{self, Verb};
 use crate::api::{
-    About, Act, Ahead, AskAt, Before, Cx, Entry, Failure, Fronts, Offer, Question, Run, Sends,
-    Spec, UseCase, WhenHeld,
+    About, Act, Ahead, AskAt, Before, Cx, Failure, Fronts, Offer, Question, Run, Sends, Spec,
+    UseCase, WhenHeld,
 };
 
 pub struct Like;
@@ -85,8 +85,4 @@ impl UseCase for Like {
             Ok(like::liked(request.verb, &done, app.viewer()))
         })
     }
-}
-
-pub(crate) fn entry() -> Option<Entry> {
-    Some(Entry::of::<Like>())
 }

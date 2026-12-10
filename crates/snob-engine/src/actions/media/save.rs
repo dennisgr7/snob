@@ -47,22 +47,6 @@ pub async fn save_story(
     save_file(app, file, dir).await
 }
 
-/// [`save_story`] into `path`, replacing it as `-o` does, but only with a
-/// file that arrived whole ([`save_file_to`]).
-pub async fn save_story_to(
-    app: &Acting,
-    stem_base: &str,
-    items: &[Story],
-    number: usize,
-    path: &Path,
-    videos: &Videos,
-) -> Result<()> {
-    let [file] = &story_files(stem_base, items, &[number], videos)[..] else {
-        return Err(anyhow!("story {number} has no downloadable version"));
-    };
-    save_file_to(app, file, path).await
-}
-
 /// Saves item `index` of `items` where the user works, as a view's key keeps
 /// it, into `dir` under the name `-d` gives: **a video at its best when
 /// `videos` keeps its tracks**, as `-d` saves it; otherwise the copy `seen`
@@ -238,20 +222,7 @@ pub(crate) fn already_saved(dir: &Path, stem: &str) -> Option<PathBuf> {
         .find(|candidate| candidate.is_file())
 }
 
-/// Downloads all of them into a directory, each video as `videos` says.
-pub async fn download_many(
-    app: &Acting,
-    stem_base: String,
-    items: Vec<Story>,
-    numbers: Vec<usize>,
-    destination: Option<&Path>,
-    videos: &Videos,
-) -> Result<Outcome> {
-    let files = story_files(&stem_base, &items, &numbers, videos);
-    download_named(app, files, destination, "stories").await
-}
-
-/// One file of a [`download_named`]: the number it is reported under, the
+/// One file of a download: the number it is reported under, the
 /// name it is saved as (filtered, without its extension), where it is, what
 /// a sentence calls it, and the ceiling on its size; and for a video, its
 /// best tracks and the ffmpeg that joins them, when it is to be saved from
@@ -444,14 +415,15 @@ async fn save_file_saying_with(
     Ok((saved, said))
 }
 
-/// [`save_file`] into `path`, replacing it as `-o` does, but only with a
-/// file that arrived whole.
-pub async fn save_file_to(app: &Acting, file: &Named, path: &Path) -> Result<()> {
+/// [`save_file`] into `path`, replacing it as `-o` does, with any smaller-file
+/// notice handed back instead of printed directly.
+pub(crate) async fn save_file_to_saying(
+    app: &Acting,
+    file: &Named,
+    path: &Path,
+) -> Result<Option<String>> {
     let client = app.client();
-    let (best, said) = joinable(file);
-    if let Some(said) = said {
-        host::warn(&said);
-    }
+    let (best, mut said) = joinable(file);
     if let Some(best) = best {
         let dir = path
             .parent()
@@ -468,13 +440,14 @@ pub async fn save_file_to(app: &Acting, file: &Named, path: &Path) -> Result<()>
         .await
         {
             Ok(part) => {
-                return std::fs::rename(&part, path).map_err(|e| {
+                std::fs::rename(&part, path).map_err(|e| {
                     let _ = std::fs::remove_file(&part);
                     anyhow::Error::new(e).context(format!("could not replace {}", path.display()))
-                });
+                })?;
+                return Ok(None);
             }
             Err(e) if stopped_the_run(&e) => return Err(e),
-            Err(e) => host::warn(&smaller(file, &format!("{e:#}"))),
+            Err(e) => said = Some(smaller(file, &format!("{e:#}"))),
         }
     }
     let url = file
@@ -483,21 +456,23 @@ pub async fn save_file_to(app: &Acting, file: &Named, path: &Path) -> Result<()>
         .ok_or_else(|| anyhow!("{} has no downloadable version", file.what))?;
     let mut out = files::Replacing::open(path)?;
     client.download_to(url, file.cap, out.file()).await?;
-    out.commit()
+    out.commit()?;
+    Ok(said)
 }
 
-/// Streams `file` into `sink` as it arrives, capped at `file.cap`.
-pub async fn stream_file(
+/// Streams `file` into `sink` as it arrives, capped at `file.cap`, returning
+/// the byte count streamed.
+pub(crate) async fn stream_file(
     app: &Acting,
     file: &Named,
     sink: &mut (impl std::io::Write + Send),
-) -> Result<()> {
+) -> Result<u64> {
     let url = file
         .url
         .as_deref()
         .ok_or_else(|| anyhow!("{} has no downloadable version", file.what))?;
-    app.client().download_to(url, file.cap, sink).await?;
-    Ok(())
+    let downloaded = app.client().download_to(url, file.cap, sink).await?;
+    Ok(downloaded.len)
 }
 
 /// The sentence for a video saved as the app's file because `why`.
@@ -603,102 +578,6 @@ async fn fetch_track(client: &IgClient, url: &str, cap: u64, part: &Path) -> Res
     Ok(downloaded.len)
 }
 
-/// [`download_many`] for any set of files of the CDN, each under the name it
-/// carries: into `destination`, three at a time, past the ones that fail,
-/// said at the end as so many of the `noun`.
-pub async fn download_named(
-    app: &Acting,
-    files: Vec<Named>,
-    destination: Option<&Path>,
-    noun: &str,
-) -> Result<Outcome> {
-    use tokio::sync::Semaphore;
-    use tokio::task::JoinSet;
-
-    let client = app.client_shared();
-    let dir = destination.unwrap_or(Path::new("."));
-    std::fs::create_dir_all(dir).with_context(|| format!("could not create {}", dir.display()))?;
-
-    // Several in flight rather than one after another.
-    let dir = std::sync::Arc::new(dir.to_path_buf());
-    let slots = std::sync::Arc::new(Semaphore::new(STORY_DOWNLOADS_IN_FLIGHT));
-    let total = files.len();
-    let mut tasks = JoinSet::new();
-    // Each task's number, for one that ends without saying what it saved.
-    let mut numbers = std::collections::HashMap::new();
-    for file in files {
-        let (client, dir, slots) = (
-            std::sync::Arc::clone(&client),
-            std::sync::Arc::clone(&dir),
-            std::sync::Arc::clone(&slots),
-        );
-        let number = file.number;
-        let task = tasks.spawn(async move {
-            // Nothing closes the semaphore, so this is the runtime shutting down.
-            let _slot = slots
-                .acquire_owned()
-                .await
-                .map_err(|_| anyhow!("its download could not start"))?;
-            save_file_with(&client, &file, &dir).await
-        });
-        numbers.insert(task.id(), number);
-    }
-
-    let mut failed: Vec<(usize, String)> = Vec::new();
-    while let Some(joined) = tasks.join_next_with_id().await {
-        let (number, saved) = match joined {
-            Ok((id, saved)) => (numbers.get(&id).copied().unwrap_or(0), saved),
-            // A task that panicked, in a build that unwinds, failed its file
-            // like any other failure: it is said, never skipped.
-            Err(ended) => (
-                numbers.get(&ended.id()).copied().unwrap_or(0),
-                Err(anyhow!("its download stopped unexpectedly")),
-            ),
-        };
-        match saved {
-            // Numbered, because they finish in whichever order the network
-            // decides and the listing's numbers are what the user reads.
-            Ok(Saved::Now(path)) => host::info(&format!("Saved {number}: {}", path.display())),
-            Ok(Saved::Already(path)) => {
-                host::info(&format!("Already saved {number}: {}", path.display()));
-            }
-            Err(e) if was_canceled(&e) => {
-                // The token is shared, so every download still running has
-                // already answered `Canceled` or is about to; aborting only
-                // stops their reports from arriving after "stopped".
-                tasks.abort_all();
-                return Err(ExitError::new(Outcome::Interrupted, "stopped").into());
-            }
-            // A push-back, or the cooldown it started: the run ends, with no
-            // further file asked for.
-            Err(e) if stopped_the_run(&e) => {
-                tasks.abort_all();
-                return Err(e);
-            }
-            Err(e) => failed.push((number, e.to_string())),
-        }
-    }
-
-    if failed.is_empty() {
-        return Ok(Outcome::Ok);
-    }
-    failed.sort_by_key(|(number, _)| *number);
-    let lines: Vec<String> = failed
-        .iter()
-        .map(|(number, why)| format!("{number}: {why}"))
-        .collect();
-    Err(ExitError::new(
-        Outcome::Error,
-        format!(
-            "{} of {} {noun} could not be downloaded:\n{}",
-            failed.len(),
-            total,
-            lines.join("\n")
-        ),
-    )
-    .into())
-}
-
 /// Whether a failure answers every highlight after it: anything Instagram
 /// said that is not worth retrying (`IgError::reaction`, the one authority).
 pub(crate) fn is_a_refusal(e: &anyhow::Error) -> bool {
@@ -706,25 +585,6 @@ pub(crate) fn is_a_refusal(e: &anyhow::Error) -> bool {
         .find_map(|cause| cause.downcast_ref::<IgError>())
         .is_some_and(|ig| ig.reaction() != Reaction::Retry)
 }
-
-/// The closing sentence of a download that did not save everything: the
-/// highlights that failed, and those never tried after a refusal, both
-/// counted.
-pub(crate) fn not_saved(failed: &[String], not_tried: &[usize], asked: usize) -> String {
-    let mut lines = failed.to_vec();
-    if !not_tried.is_empty() {
-        let rest: Vec<String> = not_tried.iter().map(ToString::to_string).collect();
-        lines.push(format!("not tried after that: {}", rest.join(", ")));
-    }
-    format!(
-        "{} of {asked} highlights could not be fully saved:\n{}",
-        failed.len() + not_tried.len(),
-        lines.join("\n")
-    )
-}
-
-/// How many stories download at once under `-d all` or a set.
-const STORY_DOWNLOADS_IN_FLIGHT: usize = 3;
 
 /// Whether a failed download was the user stopping it.
 pub fn was_canceled(e: &anyhow::Error) -> bool {
@@ -860,6 +720,160 @@ pub(crate) struct Listed {
     pub(crate) noted: bool,
 }
 
+/// How a download uses its destination path (`into`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SaveMode {
+    /// Always a directory (created when missing); files go inside under their
+    /// stable names, never overwriting.
+    #[default]
+    Directory,
+    /// When one file is saved and `into` is not an existing directory, replace
+    /// `into` itself; otherwise treat `into` as a directory.
+    PathOrDir,
+    /// Stream one file directly to standard output (`-o -`).
+    Stdout,
+}
+
+impl SaveMode {
+    /// Refuses a download to standard output that the request already says
+    /// cannot go there: a terminal, several files named up front, or
+    /// `--quality best`, which joins two tracks once both are whole.
+    pub fn check_ahead(&self, items: &super::Selection, videos: &VideosAsked) -> Result<()> {
+        if *self != Self::Stdout {
+            return Ok(());
+        }
+        let count = match items {
+            super::Selection::These(numbers) => Some(numbers.len()),
+            super::Selection::All => None,
+        };
+        files::stdout_download_ahead(Some(Path::new("-")), count)?;
+        if videos.quality == Some(VideoQuality::Best) {
+            anyhow::bail!(
+                "-o - streams one file as it arrives, and a video at its best is two \
+                 joined once both are whole; save it to a file, or leave out --quality best"
+            );
+        }
+        Ok(())
+    }
+
+    /// Resolves `videos` for this mode: standard output streams the
+    /// progressive file without looking for ffmpeg.
+    pub fn resolve_videos(&self, videos: &VideosAsked) -> Result<Videos> {
+        if *self == Self::Stdout {
+            return Ok(Videos::Compat { say_how: false });
+        }
+        videos.resolve()
+    }
+}
+
+/// [`keep_listed`], handling a single file to standard output or to a named
+/// path when `mode` asks for it.
+pub(crate) async fn keep_listed_with_mode(
+    app: &Acting,
+    files: Vec<Listed>,
+    dir: &Path,
+    mode: SaveMode,
+    bounds: Bounds,
+) -> Result<Report> {
+    match mode {
+        SaveMode::Stdout => {
+            files::one_file_to_stdout(files.len())?;
+            let listed = &files[0];
+            if app.cancel().is_canceled() {
+                return Err(ExitError::new(Outcome::Interrupted, "stopped").into());
+            }
+            let mut sink = files::StdoutSink::default();
+            let streamed = stream_file(app, &listed.file, &mut sink).await;
+            let bytes = streamed.as_ref().copied().unwrap_or(0);
+            sink.finish(streamed)?;
+            Ok(Report {
+                directory: String::new(),
+                saved: vec![SavedFile {
+                    item: listed.file.number,
+                    pk: listed.pk.clone(),
+                    kind: listed.kind.clone(),
+                    file: None,
+                    bytes,
+                    already: false,
+                    note: None,
+                }],
+                failed: Vec::new(),
+                left: Vec::new(),
+                bytes,
+            })
+        }
+        SaveMode::PathOrDir if files.len() == 1 && !dir.is_dir() => {
+            let Listed {
+                file,
+                pk,
+                kind,
+                tried,
+                noted,
+            } = files.into_iter().next().expect("checked len == 1");
+            if app.cancel().is_canceled() {
+                return Err(ExitError::new(Outcome::Interrupted, "stopped").into());
+            }
+            let parent = dir
+                .parent()
+                .filter(|parent| !parent.as_os_str().is_empty())
+                .unwrap_or(Path::new("."));
+            let directory = std::path::absolute(parent)
+                .unwrap_or_else(|_| parent.to_path_buf())
+                .to_string_lossy()
+                .into_owned();
+            let file_name = dir
+                .file_name()
+                .map(|name| name.to_string_lossy().into_owned());
+            match save_file_to_saying(app, &file, dir).await {
+                Ok(note) => {
+                    let bytes = std::fs::metadata(dir).map(|meta| meta.len()).unwrap_or(0);
+                    let fetched = if note.is_some() {
+                        bytes.saturating_add(tried)
+                    } else {
+                        bytes
+                    };
+                    let note = match note {
+                        Some(said) => Some(Some(without_addresses(&said))),
+                        None if noted => Some(None),
+                        None => None,
+                    };
+                    Ok(Report {
+                        directory,
+                        saved: vec![SavedFile {
+                            item: file.number,
+                            pk,
+                            kind,
+                            file: file_name,
+                            bytes,
+                            already: false,
+                            note,
+                        }],
+                        failed: Vec::new(),
+                        left: Vec::new(),
+                        bytes: fetched,
+                    })
+                }
+                Err(e) if was_canceled(&e) => {
+                    Err(ExitError::new(Outcome::Interrupted, "stopped").into())
+                }
+                Err(e) if stopped_the_run(&e) => Err(e),
+                Err(e) => Ok(Report {
+                    directory,
+                    saved: Vec::new(),
+                    failed: vec![FailedFile {
+                        item: file.number,
+                        why: without_addresses(&e.to_string()),
+                    }],
+                    left: Vec::new(),
+                    bytes: tried,
+                }),
+            }
+        }
+        SaveMode::Directory | SaveMode::PathOrDir => keep_listed(app, files, dir, bounds).await,
+    }
+}
+
 /// The loop [`save_told`] and a post's own telling share: each
 /// file in order, a rest of `bounds` stopping the ones after it, a push-back
 /// ending the run. A row carries `note` when [`Listed::noted`].
@@ -966,11 +980,29 @@ pub async fn save_told(
     dir: &Path,
     bounds: Bounds,
 ) -> Result<saved::Saved> {
-    let report = told_report(app, files, dir, bounds).await?;
+    save_told_with_mode(app, about, files, dir, SaveMode::Directory, bounds).await
+}
+
+/// [`save_told`], using `mode` for a single file to `-o FILE` or `-o -`.
+pub async fn save_told_with_mode(
+    app: &Acting,
+    about: saved::About,
+    files: Vec<Told>,
+    dir: &Path,
+    mode: SaveMode,
+    bounds: Bounds,
+) -> Result<saved::Saved> {
+    let report = told_report(app, files, dir, mode, bounds).await?;
     Ok(saved::Saved { about, report })
 }
 
-async fn told_report(app: &Acting, files: Vec<Told>, dir: &Path, bounds: Bounds) -> Result<Report> {
+async fn told_report(
+    app: &Acting,
+    files: Vec<Told>,
+    dir: &Path,
+    mode: SaveMode,
+    bounds: Bounds,
+) -> Result<Report> {
     let files = files
         .into_iter()
         .map(|Told { file, pk, kind }| Listed {
@@ -983,7 +1015,7 @@ async fn told_report(app: &Acting, files: Vec<Told>, dir: &Path, bounds: Bounds)
             file,
         })
         .collect();
-    keep_listed(app, files, dir, bounds).await
+    keep_listed_with_mode(app, files, dir, mode, bounds).await
 }
 
 /// `bytes`, the profile picture of `username`, saved into `dir`, a directory

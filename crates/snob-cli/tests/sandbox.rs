@@ -1831,7 +1831,8 @@ async fn a_highlight_item_is_saved_under_both_numbers() {
     );
     assert!(out.status.success(), "{}{}", stdout(&out), stderr(&out));
     assert_eq!(
-        std::fs::read(here.join("me-1-2.mp4")).expect("item 2 of highlight 1, written here"),
+        std::fs::read(here.join("me-highlight-2.mp4"))
+            .expect("item 2 of highlight 1, written here"),
         b"\x00\x00\x00\x18ftypisom a clip"
     );
 
@@ -1874,15 +1875,15 @@ async fn a_whole_highlight_is_saved_by_its_tray_number() {
     );
     assert!(out.status.success(), "{}{}", stdout(&out), stderr(&out));
     assert_eq!(
-        std::fs::read(here.join("me-1-1.jpg")).expect("the photo"),
+        std::fs::read(here.join("me-highlight-1.jpg")).expect("the photo"),
         b"\xff\xd8\xff\xe0 a picture"
     );
     assert_eq!(
-        std::fs::read(here.join("me-1-2.mp4")).expect("the video"),
+        std::fs::read(here.join("me-highlight-2.mp4")).expect("the video"),
         b"\x00\x00\x00\x18ftypisom a clip"
     );
     assert!(
-        !here.join("me-2-1.jpg").exists(),
+        !here.join("me-highlight-3.jpg").exists(),
         "highlight 2 was not asked for and must not be fetched"
     );
 }
@@ -2101,7 +2102,7 @@ async fn one_story_goes_to_the_file_that_was_named() {
         std::fs::write(here.join("one.jpg"), b"replaced by the next run").unwrap();
     }
     assert!(
-        !here.join("me-1.jpg").exists(),
+        !here.join("me-story-1.jpg").exists(),
         "the story also landed under the listing's name"
     );
 }
@@ -2132,7 +2133,7 @@ async fn one_highlight_item_goes_to_the_file_that_was_named() {
         std::fs::write(here.join("one.mp4"), b"replaced by the next run").unwrap();
     }
     assert!(
-        !here.join("me-1-2.mp4").exists(),
+        !here.join("me-highlight-2.mp4").exists(),
         "the item also landed under the listing's name"
     );
 }
@@ -3379,7 +3380,7 @@ async fn a_story_video_is_saved_from_its_best_tracks_as_a_post_is() {
         .output()
         .unwrap();
     assert!(out.status.success(), "{}{}", stdout(&out), stderr(&out));
-    let saved = std::fs::read(here.join("me-1.mp4")).expect("the story, here");
+    let saved = std::fs::read(here.join("me-story-7.mp4")).expect("the story, here");
     assert_eq!(saved, [BEST_VIDEO, BEST_AUDIO].concat());
     assert!(parts_in(&here).is_empty(), "{:?}", parts_in(&here));
     assert_eq!(
@@ -3839,7 +3840,8 @@ async fn a_story_is_downloaded_under_the_name_the_listing_implies() {
     );
     assert!(out.status.success(), "{}{}", stdout(&out), stderr(&out));
     assert_eq!(
-        std::fs::read(here.join("me-1.jpg")).expect("the story was written where the command ran"),
+        std::fs::read(here.join("me-story-1.jpg"))
+            .expect("the story was written where the command ran"),
         b"\xff\xd8\xff\xe0 a picture"
     );
 
@@ -3882,7 +3884,7 @@ async fn a_story_is_downloaded_under_the_name_the_listing_implies() {
         "the story was fetched again for a file already on disk"
     );
     assert_eq!(
-        std::fs::read(here.join("me-1.jpg")).unwrap(),
+        std::fs::read(here.join("me-story-1.jpg")).unwrap(),
         b"\xff\xd8\xff\xe0 a picture",
         "the file on disk was left alone"
     );
@@ -3901,7 +3903,7 @@ async fn a_leftover_part_file_is_replaced_and_never_taken_for_the_story() {
     with_downloadable_stories(&instagram).await;
     log_in(tmp.path(), &instagram);
     let here = here(&tmp);
-    let leftover = here.join("me-1.part");
+    let leftover = here.join("me-story-1.part");
     std::fs::write(&leftover, b"half of").unwrap();
     // Aged past ABANDONED_AFTER, the way a killed run's leftover really is by
     // the time somebody asks again. A fresh one is deliberately left alone.
@@ -3921,11 +3923,11 @@ async fn a_leftover_part_file_is_replaced_and_never_taken_for_the_story() {
     );
     assert!(out.status.success(), "{}{}", stdout(&out), stderr(&out));
     assert!(
-        !here.join("me-1.part").exists(),
+        !here.join("me-story-1.part").exists(),
         "the leftover was not cleaned up"
     );
     assert_eq!(
-        std::fs::read(here.join("me-1.jpg")).unwrap(),
+        std::fs::read(here.join("me-story-1.jpg")).unwrap(),
         b"\xff\xd8\xff\xe0 a picture"
     );
     assert!(
@@ -3952,10 +3954,10 @@ async fn all_stories_land_in_the_directory_that_was_named() {
         &["stories", "me", "--all", "-o", "saved"],
     );
     assert!(out.status.success(), "{}{}", stdout(&out), stderr(&out));
-    assert!(here.join("saved").join("me-1.jpg").is_file());
-    assert!(here.join("saved").join("me-2.mp4").is_file());
+    assert!(here.join("saved").join("me-story-1.jpg").is_file());
+    assert!(here.join("saved").join("me-story-2.mp4").is_file());
     assert!(
-        !here.join("me-1.jpg").exists(),
+        !here.join("me-story-1.jpg").exists(),
         "a story leaked into the working directory"
     );
 
@@ -4046,11 +4048,11 @@ async fn a_failed_story_is_reported_by_number_among_the_saved_ones() {
     );
     assert_eq!(out.status.code(), Some(1), "{}", stderr(&out));
     let said = stderr(&out);
-    assert!(here.join("me-1.jpg").is_file(), "{said}");
-    assert!(here.join("me-3.jpg").is_file(), "{said}");
-    assert!(!here.join("me-2.jpg").exists());
+    assert!(here.join("me-story-1.jpg").is_file(), "{said}");
+    assert!(here.join("me-story-3.jpg").is_file(), "{said}");
+    assert!(!here.join("me-story-2.jpg").exists());
     assert!(
-        !here.join("me-2.part").exists(),
+        !here.join("me-story-2.part").exists(),
         "a refused download left its partial behind: {said}"
     );
     assert!(

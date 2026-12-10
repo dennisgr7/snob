@@ -26,23 +26,13 @@ impl McpBackend for EngineBackend {
         let engine = self.engine.clone();
         let fixed = self.fixed_version();
         self.runtime.run(move || async move {
-            match engine
-                .run::<api::mcp::Settings>(
-                    Call::quiet(Who::Nobody),
-                    api::mcp::settings::Request::Show,
-                )
-                .await
-            {
-                Ok(settings) => Some(with_version(settings, fixed)),
-                Err(failure) => {
-                    log::failed(
-                        &failure
-                            .into_error()
-                            .context("the MCP settings could not be read"),
-                    );
-                    None
-                }
-            }
+            super::answered::<api::mcp::Settings>(
+                &engine,
+                api::mcp::settings::Request::Show,
+                "the MCP settings could not be read",
+            )
+            .await
+            .map(|settings| with_version(settings, fixed))
         })
     }
 
@@ -71,23 +61,12 @@ impl McpBackend for EngineBackend {
     fn mcp_client_config(&self, client: McpClient) -> Answer<Option<McpClientConfig>> {
         let engine = self.engine.clone();
         self.runtime.run(move || async move {
-            match engine
-                .run::<api::mcp::ClientConfig>(
-                    Call::quiet(Who::Nobody),
-                    api::mcp::client_config::Request::starting(client),
-                )
-                .await
-            {
-                Ok(config) => Some(config),
-                Err(failure) => {
-                    log::failed(
-                        &failure
-                            .into_error()
-                            .context("a client's MCP configuration could not be made"),
-                    );
-                    None
-                }
-            }
+            super::answered::<api::mcp::ClientConfig>(
+                &engine,
+                api::mcp::client_config::Request::starting(client),
+                "a client's MCP configuration could not be made",
+            )
+            .await
         })
     }
 

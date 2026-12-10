@@ -6,7 +6,7 @@ use std::time::Duration;
 use serde::Serialize;
 use snob_core::doc::jobs::Shown;
 
-use crate::api::{Cx, Entry, Fronts, Offer, Run, Sends, Spec, UseCase, WhenHeld};
+use crate::api::{Cx, Fronts, Run, Sends, Spec, UseCase, WhenHeld};
 use crate::jobs::{Status, show};
 
 pub struct JobShow;
@@ -23,11 +23,7 @@ impl UseCase for JobShow {
         name: "job_show",
         sends: Sends::Nothing,
         held: WhenHeld::Answer,
-        fronts: Fronts {
-            cli: Offer::Yes,
-            mcp: Offer::Yes,
-            app: super::NOT_IN_THE_APP,
-        },
+        fronts: Fronts::ALL,
     };
     type Request = Request;
     type Out = Shown;
@@ -43,8 +39,4 @@ impl UseCase for JobShow {
             super::shown(&seen, false)
         })
     }
-}
-
-pub(crate) fn entry() -> Option<Entry> {
-    Some(Entry::of::<JobShow>())
 }

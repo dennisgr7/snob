@@ -10,13 +10,11 @@ use std::time::Duration;
 
 use serde_json::{Map, Value};
 use snob_core::filters::{Attribute, Filter};
+use snob_engine::agents::mcp_server::{LEAST_MAX_AGE, MOST_MAX_AGE};
 use snob_engine::api;
 
 use crate::tools::cases::Found;
 use crate::tools::{Offer, Unplannable, count, echoed, flag, wait_seconds};
-
-const LEAST_MAX_AGE: Duration = Duration::from_secs(60);
-const MOST_MAX_AGE: Duration = Duration::from_secs(365 * 24 * 3600);
 
 /// The first of this area's files that takes the call.
 pub fn parse(

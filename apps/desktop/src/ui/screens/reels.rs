@@ -17,14 +17,12 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Instant;
 
-use gpui_kit::base::{
-    Align, Button, FocusTrapElement as _, Placement, Positioner, TestSupportExt as _,
-};
+use gpui_kit::base::{Align, Button, FocusTrapElement as _, Placement, TestSupportExt as _};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, Bounds, Context, Div, Entity, FocusHandle, FontWeight, KeyDownEvent, MouseButton,
     MouseDownEvent, ObjectFit, Pixels, RenderImage, Role, ScrollDelta, ScrollEvent, Toggled,
-    TouchPhase, Window, deferred, div, img, linear_color_stop, linear_gradient, px, relative, svg,
+    TouchPhase, Window, div, img, linear_color_stop, linear_gradient, px, relative, svg,
 };
 
 use super::reels_comments;
@@ -1170,38 +1168,30 @@ fn share_menu(
 
     let avail = (f32::from(window.viewport_size().width) - f32::from(anchor.get().right()) - 16.0)
         .max(160.0);
-    let menu = div()
-        .id("reels-share-menu")
-        .test_support()
-        .role(Role::Menu)
-        .aria_label(look.tr("reels-share-menu"))
-        .key_context("SnobMenu")
-        .on_action(cx.listener(|shell, _: &crate::ui::MenuUp, window, cx| {
+    let menu = parts::menu("reels-share-menu", look.tr("reels-share-menu"), 220., look);
+    let menu = parts::menu_arrows(
+        menu,
+        cx.listener(|shell, _: &crate::ui::MenuUp, window, cx| {
             shell.move_in_the_menu(false, window, cx);
-        }))
-        .on_action(cx.listener(|shell, _: &crate::ui::MenuDown, window, cx| {
+        }),
+        cx.listener(|shell, _: &crate::ui::MenuDown, window, cx| {
             shell.move_in_the_menu(true, window, cx);
-        }))
-        .occlude()
-        .w(sp(220.))
-        .max_w(px(avail))
-        .p(sp(6.));
-    let menu = parts::glass::surface(menu, look)
-        .relative()
-        .top(px(moved.travels * (1.0 - came)))
-        .opacity(came)
-        .child(items.focus_trap("reels-share-items", trap));
-
-    deferred(
-        Positioner::side(anchor.get())
-            .placement(Placement::Right)
-            .align(Align::End)
-            .offset(px(8.))
-            .margin(px(8.))
-            .child(menu),
+        }),
     )
-    .with_priority(SHARE_MENU_PRIORITY)
-    .into_any_element()
+    .max_w(px(avail))
+    .relative()
+    .top(px(moved.travels * (1.0 - came)))
+    .opacity(came)
+    .child(items.focus_trap("reels-share-items", trap));
+
+    parts::menu_beside(
+        anchor.get(),
+        Placement::Right,
+        Align::End,
+        8.,
+        SHARE_MENU_PRIORITY,
+        menu,
+    )
 }
 
 fn round_control(
@@ -1317,72 +1307,80 @@ fn loading_stage(col_w: f32, col_h: f32, look: &Look, window: &mut Window) -> An
         .into_any_element()
 }
 
-fn no_ffmpeg(command: &str, look: &Look, cx: &mut Context<Shell>) -> AnyElement {
+/// What the section says in place of the video: a drawing over its words and
+/// what there is to press, in a column at most `width` wide at the default
+/// text size.
+fn notice(
+    width: f32,
+    drawing: &'static str,
+    id: &'static str,
+    text: String,
+    button: Option<Button>,
+    look: &Look,
+) -> AnyElement {
     let palette = look.palette;
-    let text = look.tr_with("reels-no-ffmpeg", &[("command", command)]);
     div()
-        .max_w(sp(460.))
+        .max_w(sp(width))
         .flex()
         .flex_col()
         .items_center()
         .gap(sp(16.))
-        .child(icon(assets::ERROR, 28.0).text_color(color(palette.secondary)))
+        .child(icon(drawing, 28.0).text_color(color(palette.secondary)))
         .child(
             div()
                 .text_size(sp(15.))
                 .line_height(sp(22.))
                 .text_color(color(palette.secondary))
                 .text_center()
-                .child(label_node("reels-no-ffmpeg-text", text)),
+                .child(label_node(id, text)),
         )
-        .child(
-            parts::button(
-                "reels-look-again",
-                look.tr("reels-look-again"),
-                Kind::Primary,
-                true,
-                look,
-            )
-            .on_click(cx.listener(|shell, _, window, cx| {
-                shell.retry_reels(window, cx);
-            })),
-        )
+        .children(button)
         .into_any_element()
 }
 
+/// A button that asks for the section again.
+fn asking_again(
+    id: &'static str,
+    label: &str,
+    kind: Kind,
+    look: &Look,
+    cx: &mut Context<Shell>,
+) -> Button {
+    parts::button(id, look.tr(label), kind, true, look).on_click(cx.listener(
+        |shell, _, window, cx| {
+            shell.retry_reels(window, cx);
+        },
+    ))
+}
+
+fn no_ffmpeg(command: &str, look: &Look, cx: &mut Context<Shell>) -> AnyElement {
+    let again = asking_again(
+        "reels-look-again",
+        "reels-look-again",
+        Kind::Primary,
+        look,
+        cx,
+    );
+    notice(
+        460.,
+        assets::ERROR,
+        "reels-no-ffmpeg-text",
+        look.tr_with("reels-no-ffmpeg", &[("command", command)]),
+        Some(again),
+        look,
+    )
+}
+
 fn feed_failed(look: &Look, cx: &mut Context<Shell>) -> AnyElement {
-    let palette = look.palette;
-    div()
-        .max_w(sp(420.))
-        .flex()
-        .flex_col()
-        .items_center()
-        .gap(sp(16.))
-        .child(icon(assets::ERROR, 28.0).text_color(color(palette.secondary)))
-        .child(
-            div()
-                .text_size(sp(15.))
-                .line_height(sp(22.))
-                .text_color(color(palette.secondary))
-                .text_center()
-                .child(label_node(
-                    "reels-feed-failed-text",
-                    look.tr("reels-feed-failed"),
-                )),
-        )
-        .child(
-            parts::button(
-                "reels-retry",
-                look.tr("reels-try-again"),
-                Kind::Primary,
-                true,
-                look,
-            )
-            .on_click(cx.listener(|shell, _, window, cx| {
-                shell.retry_reels(window, cx);
-            })),
-        )
-        .into_any_element()
+    let again = asking_again("reels-retry", "reels-try-again", Kind::Primary, look, cx);
+    notice(
+        420.,
+        assets::ERROR,
+        "reels-feed-failed-text",
+        look.tr("reels-feed-failed"),
+        Some(again),
+        look,
+    )
 }
 
 fn paused_until(
@@ -1390,97 +1388,52 @@ fn paused_until(
     look: &Look,
     cx: &mut Context<Shell>,
 ) -> AnyElement {
-    let palette = look.palette;
     let text = match until {
         Some(at) => look.tr_with("reels-paused-until", &[("time", &clock(at))]),
         None => look.tr("reels-paused"),
     };
-    div()
-        .max_w(sp(420.))
-        .flex()
-        .flex_col()
-        .items_center()
-        .gap(sp(16.))
-        .child(icon(assets::PAUSED, 28.0).text_color(color(palette.secondary)))
-        .child(
-            div()
-                .text_size(sp(15.))
-                .line_height(sp(22.))
-                .text_color(color(palette.secondary))
-                .text_center()
-                .child(label_node("reels-paused-text", text)),
-        )
-        .child(
-            parts::button(
-                "reels-retry",
-                look.tr("reels-try-again"),
-                Kind::Secondary,
-                true,
-                look,
-            )
-            .on_click(cx.listener(|shell, _, window, cx| {
-                shell.retry_reels(window, cx);
-            })),
-        )
-        .into_any_element()
+    let again = asking_again("reels-retry", "reels-try-again", Kind::Secondary, look, cx);
+    notice(
+        420.,
+        assets::PAUSED,
+        "reels-paused-text",
+        text,
+        Some(again),
+        look,
+    )
 }
 
 fn end_of_feed(page_entity: &Entity<ReelsPage>, look: &Look) -> AnyElement {
-    let palette = look.palette;
-    div()
-        .max_w(sp(420.))
-        .flex()
-        .flex_col()
-        .items_center()
-        .gap(sp(16.))
-        .child(icon(assets::REELS, 28.0).text_color(color(palette.secondary)))
-        .child(
-            div()
-                .text_size(sp(15.))
-                .line_height(sp(22.))
-                .text_color(color(palette.secondary))
-                .text_center()
-                .child(label_node("reels-end-text", look.tr("reels-end"))),
-        )
-        .child(
-            parts::button(
-                "reels-back-to-first",
-                look.tr("reels-back-to-first"),
-                Kind::Primary,
-                true,
-                look,
-            )
-            .on_click({
-                let page = page_entity.clone();
-                move |_, window, cx| {
-                    page.update(cx, |page, cx| page.back_to_first(window, cx));
-                }
-            }),
-        )
-        .into_any_element()
+    let page = page_entity.clone();
+    let back = parts::button(
+        "reels-back-to-first",
+        look.tr("reels-back-to-first"),
+        Kind::Primary,
+        true,
+        look,
+    )
+    .on_click(move |_, window, cx| {
+        page.update(cx, |page, cx| page.back_to_first(window, cx));
+    });
+    notice(
+        420.,
+        assets::REELS,
+        "reels-end-text",
+        look.tr("reels-end"),
+        Some(back),
+        look,
+    )
 }
 
 fn no_session(look: &Look) -> AnyElement {
-    let palette = look.palette;
-    div()
-        .max_w(sp(420.))
-        .flex()
-        .flex_col()
-        .items_center()
-        .gap(sp(16.))
-        .child(icon(assets::ERROR, 28.0).text_color(color(palette.secondary)))
-        .child(
-            div()
-                .text_size(sp(15.))
-                .line_height(sp(22.))
-                .text_color(color(palette.secondary))
-                .text_center()
-                .child(label_node(
-                    "reels-no-session-text",
-                    look.tr("reels-no-session"),
-                )),
-        )
-        .into_any_element()
+    notice(
+        420.,
+        assets::ERROR,
+        "reels-no-session-text",
+        look.tr("reels-no-session"),
+        None,
+        look,
+    )
 }
 
 /// Text node registered with test support and an accessible label so both

@@ -13,16 +13,17 @@ use std::sync::OnceLock;
 use std::time::Instant;
 
 use gpui_kit::base::{
-    Align, Button, ElementExt as _, ObservedElement, POPUP_PRIORITY, Placement, Positioner,
-    Scrollbar, ScrollbarHandle, ScrollbarMode, TestSupportExt as _,
+    Align, Button, ElementExt as _, FocusTrapElement as _, ObservedElement, POPUP_PRIORITY,
+    Placement, Positioner, Scrollbar, ScrollbarHandle, ScrollbarMode, TestSupportExt as _,
 };
 use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, AnyView, App, Bounds, BoxShadow, Context, Div, ElementId, Entity, FocusHandle,
-    FontWeight, MouseDownEvent, PathBuilder, Pixels, Point, Rems, Role, ScrollHandle, SharedString,
-    Stateful, StyleRefinement, Text, Toggled, Window, canvas, deferred, div, img, point, px, svg,
+    Anchor, AnyElement, AnyView, App, Bounds, BoxShadow, Context, Div, ElementId, Entity,
+    FocusHandle, FontWeight, MouseDownEvent, PathBuilder, Pixels, Point, Rems, Role, ScrollHandle,
+    SharedString, Stateful, StyleRefinement, Text, Toggled, Window, anchored, canvas, deferred,
+    div, img, point, px, svg,
 };
 
 pub mod dialog;
@@ -34,6 +35,7 @@ use super::keys::Keys;
 use super::lively::Lively;
 use super::look::{Look, color, color_at, sp};
 use super::turns::Shift;
+use super::{MenuDown, MenuUp};
 use crate::backend::Account;
 use crate::theme::fonts::SANS;
 use crate::theme::motion::RING_TURN;
@@ -71,6 +73,29 @@ pub fn focus_ring(palette: &Palette) -> impl Fn(StyleRefinement) -> StyleRefinem
             contour(outer, shape::FOCUS_INNER + shape::FOCUS_RING),
             contour(inner, shape::FOCUS_INNER),
         ])
+    }
+}
+
+/// Moves focus to the next control inside `inside`, or the one before, around
+/// its ends: what the arrows do in a menu.
+pub fn walk_focus(inside: &FocusHandle, forward: bool, window: &mut Window, cx: &mut App) {
+    // The tab order is the window's: walked until it is back inside.
+    let mut seen = Vec::new();
+    loop {
+        if forward {
+            window.focus_next(cx);
+        } else {
+            window.focus_prev(cx);
+        }
+        if inside.contains_focused(window, cx) {
+            break;
+        }
+        let focused = window.focused(cx);
+        if seen.contains(&focused) {
+            window.focus(inside, cx);
+            break;
+        }
+        seen.push(focused);
     }
 }
 
@@ -763,6 +788,33 @@ pub fn drawn_at(drawn: &Rc<Cell<Bounds<Pixels>>>, open: bool, opener: impl IntoE
         .child(opener)
 }
 
+/// A row of a menu: a button across it named `label`, `height` tall with
+/// words of `text`, both at the default text size. What it shows is the
+/// caller's.
+pub fn menu_row(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    height: f32,
+    text: f32,
+    look: &Look,
+) -> Button {
+    let palette = look.palette;
+    Button::new(id)
+        .role(Role::MenuItem)
+        .accessibility_label(label)
+        .w_full()
+        .h(sp(height))
+        .px(sp(10.))
+        .gap(sp(10.))
+        .justify_start()
+        .rounded(px(shape::CONTROL_RADIUS))
+        .text_size(sp(text))
+        .text_color(color(palette.text))
+        .focus_visible(focus_ring(&palette))
+        .cursor_pointer()
+        .child(glass::lively(look))
+}
+
 /// An item of a small menu: a button across it, a drawing before its words.
 pub fn menu_item(
     id: impl Into<ElementId>,
@@ -770,24 +822,89 @@ pub fn menu_item(
     drawing: &'static str,
     look: &Look,
 ) -> Button {
-    let palette = look.palette;
     let label = label.into();
-    Button::new(id)
-        .role(Role::MenuItem)
-        .accessibility_label(label.clone())
-        .w_full()
-        .h(sp(40.))
-        .px(sp(10.))
-        .gap(sp(10.))
-        .justify_start()
-        .rounded(px(shape::CONTROL_RADIUS))
-        .text_size(sp(14.))
-        .text_color(color(palette.text))
-        .focus_visible(focus_ring(&palette))
-        .cursor_pointer()
-        .child(glass::lively(look))
-        .child(icon(drawing, 16.).text_color(color(palette.text)))
+    menu_row(id, label.clone(), 40., 14., look)
+        .child(icon(drawing, 16.).text_color(color(look.palette.text)))
         .child(label)
+}
+
+/// A menu's box on the glass, named `label` and `width` wide at the default
+/// text size: it keeps the pointer from what is under it. Where it is and
+/// what it holds are the caller's.
+pub fn menu(
+    id: &'static str,
+    label: impl Into<SharedString>,
+    width: f32,
+    look: &Look,
+) -> ObservedElement<Stateful<Div>> {
+    let menu = div()
+        .id(id)
+        .test_support()
+        .role(Role::Menu)
+        .aria_label(label)
+        .occlude()
+        .w(sp(width))
+        .p(sp(6.));
+    glass::surface(menu, look)
+}
+
+/// `menu` with its items walked by the arrows: `up` and `down` do the walking.
+pub fn menu_arrows<E: InteractiveElement>(
+    menu: E,
+    up: impl Fn(&MenuUp, &mut Window, &mut App) + 'static,
+    down: impl Fn(&MenuDown, &mut Window, &mut App) + 'static,
+) -> E {
+    menu.key_context("SnobMenu").on_action(up).on_action(down)
+}
+
+/// A menu's items in a column that keeps focus inside it (`trap`).
+pub fn menu_items(
+    id: &'static str,
+    items: Vec<AnyElement>,
+    trap: &FocusHandle,
+) -> impl IntoElement + use<> {
+    div().flex().flex_col().children(items).focus_trap(id, trap)
+}
+
+/// What lies under a menu and over the screen, for a press on it to close
+/// the menu.
+pub fn menu_backdrop(id: &'static str) -> Stateful<Div> {
+    div().id(id).absolute().inset_0().occlude()
+}
+
+/// `menu` beside `under`, where what opened it was drawn, over everything
+/// under it.
+pub fn menu_beside(
+    under: Bounds<Pixels>,
+    placement: Placement,
+    align: Align,
+    offset: f32,
+    priority: usize,
+    menu: impl IntoElement,
+) -> AnyElement {
+    deferred(
+        Positioner::side(under)
+            .placement(placement)
+            .align(align)
+            .offset(px(offset))
+            .margin(px(8.))
+            .child(menu),
+    )
+    .with_priority(priority)
+    .into_any_element()
+}
+
+/// `menu` at the point `at` of the window, over everything and kept inside it.
+pub fn menu_at(at: Point<Pixels>, menu: impl IntoElement) -> AnyElement {
+    deferred(
+        anchored()
+            .position(at)
+            .anchor(Anchor::TopLeft)
+            .snap_to_window_with_margin(px(8.))
+            .child(menu),
+    )
+    .with_priority(POPUP_PRIORITY)
+    .into_any_element()
 }
 
 /// The line between two groups of a menu's items.

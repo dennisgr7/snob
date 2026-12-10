@@ -728,7 +728,7 @@ async fn dispatch(cli: Cli, store: SecretStore, paths: &AppPaths) -> anyhow::Res
             };
             boxed(|| commands::watch::run(args, store, paths, account)).await
         }
-        Command::Import(command) => commands::import::run(command),
+        Command::Import(command) => boxed(|| commands::import::run(command)).await,
         Command::Fetch(args) => boxed(|| commands::fetch::run(args)).await,
         Command::Telemetry(args) => boxed(|| commands::telemetry::run(args)).await,
         Command::Flags(args) => boxed(|| commands::flags::run(args)).await,
@@ -834,7 +834,7 @@ async fn serve_mcp(
         trust,
         helper: Some(Helper {
             program,
-            globals: snob_cli::jobs::start::settings(cli)?,
+            globals: snob_cli::jobs::argv::settings(cli)?,
             owner_globals: detached_globals(cli)?,
         }),
         transport: Transport::from_env(),
@@ -890,7 +890,7 @@ fn mcp_globals(
         args.push("--account".into());
         args.push(account.into());
     }
-    args.extend(snob_cli::jobs::start::settings(cli)?);
+    args.extend(snob_cli::jobs::argv::settings(cli)?);
     // Whole seconds, which is all `--max-wait` can be written in. **Zero
     // stays zero**: it means "never wait for the budget", and a floor of one
     // second here would hand every child a wait the person did not allow.

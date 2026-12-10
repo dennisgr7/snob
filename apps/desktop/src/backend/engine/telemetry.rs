@@ -9,8 +9,7 @@ use std::path::PathBuf;
 
 use snob_core::doc::telemetry::{Exported, Recorded, Telemetry};
 use snob_core::telemetry::{Depth, Event, Front, OfferAfter, OfferAnswer};
-use snob_engine::api::{self, Call, Who};
-use snob_engine::platform::log;
+use snob_engine::api;
 use tokio::sync::watch;
 
 use super::EngineBackend;
@@ -25,30 +24,14 @@ impl EngineBackend {
         request: api::telemetry::settings::Request,
     ) -> Answer<Option<Telemetry>> {
         let engine = self.engine.clone();
-        self.runtime
-            .run(move || async move { settings(&engine, request).await })
-    }
-}
-
-/// What `api::telemetry::Settings` answers `request`; `None`, logged, when
-/// it failed.
-async fn settings(
-    engine: &api::Engine,
-    request: api::telemetry::settings::Request,
-) -> Option<Telemetry> {
-    match engine
-        .run::<api::telemetry::Settings>(Call::quiet(Who::Nobody), request)
-        .await
-    {
-        Ok(told) => Some(told),
-        Err(failure) => {
-            log::failed(
-                &failure
-                    .into_error()
-                    .context("what snob records could not be read or changed"),
-            );
-            None
-        }
+        self.runtime.run(move || async move {
+            super::answered::<api::telemetry::Settings>(
+                &engine,
+                request,
+                "what snob records could not be read or changed",
+            )
+            .await
+        })
     }
 }
 
@@ -75,7 +58,12 @@ impl TelemetryBackend for EngineBackend {
         if self.fixed_storage {
             let engine = self.engine.clone();
             return self.runtime.run(move || async move {
-                let mut told = settings(&engine, api::telemetry::settings::Request::Show).await?;
+                let mut told = super::answered::<api::telemetry::Settings>(
+                    &engine,
+                    api::telemetry::settings::Request::Show,
+                    "what snob records could not be read or changed",
+                )
+                .await?;
                 told.kept = fixed_kept();
                 Some(told)
             });
@@ -102,52 +90,34 @@ impl TelemetryBackend for EngineBackend {
     }
 
     fn remember_diagnostics_level(&self, depth: Depth) {
-        let paths = self.paths.clone();
-        drop(self.runtime.run(move || async move {
-            Prefs::change(&paths, |prefs| prefs.diagnostics = depth);
-        }));
+        self.remember(move |prefs| prefs.diagnostics = depth);
     }
 
     fn recorded(&self, last: u32) -> Answer<Option<Recorded>> {
         let engine = self.engine.clone();
         self.runtime.run(move || async move {
-            engine
-                .run::<api::telemetry::Recorded>(
-                    Call::quiet(Who::Nobody),
-                    api::telemetry::recorded::Request { last },
-                )
-                .await
-                .map_err(|failure| {
-                    log::failed(
-                        &failure
-                            .into_error()
-                            .context("what snob recorded could not be read"),
-                    );
-                })
-                .ok()
+            super::answered::<api::telemetry::Recorded>(
+                &engine,
+                api::telemetry::recorded::Request { last },
+                "what snob recorded could not be read",
+            )
+            .await
         })
     }
 
     fn export_recorded(&self, depth: Depth, folder: PathBuf) -> Answer<Result<Exported, NotKept>> {
         let engine = self.engine.clone();
         self.runtime.run(move || async move {
-            engine
-                .run::<api::telemetry::Export>(
-                    Call::quiet(Who::Nobody),
-                    api::telemetry::export::Request {
-                        depth,
-                        into: api::telemetry::export::Place::Folder(folder),
-                    },
-                )
-                .await
-                .map_err(|failure| {
-                    log::failed(
-                        &failure
-                            .into_error()
-                            .context("what snob recorded was not exported"),
-                    );
-                    NotKept
-                })
+            super::answered::<api::telemetry::Export>(
+                &engine,
+                api::telemetry::export::Request {
+                    depth,
+                    into: api::telemetry::export::Place::Folder(folder),
+                },
+                "what snob recorded was not exported",
+            )
+            .await
+            .ok_or(NotKept)
         })
     }
 

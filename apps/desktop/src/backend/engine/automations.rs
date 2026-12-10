@@ -2,7 +2,9 @@
 
 use snob_core::Pk;
 use snob_core::doc::error::Reason;
+use snob_engine::api::automations::inspect::Request as Inspect;
 use snob_engine::api::{self, Call, Who};
+use snob_engine::automation::automations::inspect::Inspected;
 use snob_engine::platform::log;
 
 use super::EngineBackend;
@@ -14,41 +16,95 @@ use crate::state::prefs::Prefs;
 
 impl AutomationsBackend for EngineBackend {
     fn automations(&self) -> Answer<Vec<Automation>> {
-        let paths = self.paths.clone();
+        let engine = self.engine.clone();
         self.runtime.run(move || async move {
-            let kept = snob_engine::automation::automations::all(&paths);
-            for sentence in &kept.unreadable {
-                tracing::warn!(why = %sentence, "an automation could not be read");
+            match engine
+                .run::<api::automations::AutomationsList>(
+                    Call::quiet(Who::Nobody),
+                    api::automations::list::Request {},
+                )
+                .await
+            {
+                Ok(listed) => {
+                    for sentence in &listed.document.unreadable {
+                        tracing::warn!(why = %sentence, "an automation could not be read");
+                    }
+                    listed.kept
+                }
+                Err(refused) => {
+                    tracing::warn!(
+                        why = %refused.doc.message,
+                        "automations could not be listed"
+                    );
+                    Vec::new()
+                }
             }
-            kept.automations
         })
     }
 
     fn automation_problems(&self, automation: Automation) -> Answer<Vec<Problem>> {
-        let paths = self.paths.clone();
+        let engine = self.engine.clone();
         self.runtime.run(move || async move {
-            snob_engine::automation::automations::problems(&paths, &automation)
+            match inspected(
+                &engine,
+                Inspect::Problems {
+                    automation: automation.into(),
+                },
+            )
+            .await
+            {
+                Some(Inspected::Problems(problems)) => problems,
+                _ => Vec::new(),
+            }
         })
     }
 
     fn save_automation(&self, automation: Automation) -> Answer<Result<(), NotKept>> {
-        let (paths, secrets) = (self.paths.clone(), self.secrets.clone());
+        let engine = self.engine.clone();
         self.runtime.run(move || async move {
-            snob_engine::automation::automations::save(&paths, &secrets, &automation).map_err(|e| {
-                log::failed(&e.context("an automation could not be kept"));
-                NotKept
-            })
+            engine
+                .run::<api::automations::AutomationEdit>(
+                    Call::quiet(Who::Nobody),
+                    api::automations::edit::Request::Save {
+                        automation: automation.into(),
+                    },
+                )
+                .await
+                .map(drop)
+                .map_err(|refused| {
+                    log::failed(
+                        &refused
+                            .into_error()
+                            .context("an automation could not be kept"),
+                    );
+                    NotKept
+                })
         })
     }
 
     fn remove_automation(&self, id: String) -> Answer<bool> {
-        let (paths, secrets) = (self.paths.clone(), self.secrets.clone());
+        let engine = self.engine.clone();
         self.runtime.run(move || async move {
-            snob_engine::automation::automations::remove_with(&paths, Some(&secrets), &id)
-                .unwrap_or_else(|e| {
-                    log::failed(&e.context("an automation could not be removed"));
+            match engine
+                .run::<api::automations::AutomationEdit>(
+                    Call::quiet(Who::Nobody),
+                    api::automations::edit::Request::Remove { id },
+                )
+                .await
+            {
+                Ok(snob_core::doc::automations::AutomationEdited::Removed { removed, .. }) => {
+                    removed
+                }
+                Ok(_) => false,
+                Err(refused) => {
+                    log::failed(
+                        &refused
+                            .into_error()
+                            .context("an automation could not be removed"),
+                    );
                     false
-                })
+                }
+            }
         })
     }
 
@@ -57,11 +113,14 @@ impl AutomationsBackend for EngineBackend {
     }
 
     fn webhook_secrets(&self, id: String, node: u32) -> Answer<WebhookSecrets> {
-        let secrets = self.secrets.clone();
+        let engine = self.engine.clone();
         self.runtime.run(move || async move {
-            let (token, signing_key) =
-                snob_engine::automation::automations::webhook_secrets(&secrets, &id, node);
-            WebhookSecrets { token, signing_key }
+            match inspected(&engine, Inspect::WebhookKept { id, node }).await {
+                Some(Inspected::WebhookSecrets {
+                    token, signing_key, ..
+                }) => WebhookSecrets { token, signing_key },
+                _ => WebhookSecrets::default(),
+            }
         })
     }
 
@@ -89,16 +148,36 @@ impl AutomationsBackend for EngineBackend {
     }
 
     fn new_automation_id(&self) -> Answer<String> {
-        let paths = self.paths.clone();
-        self.runtime
-            .run(move || async move { snob_engine::automation::automations::new_id(&paths) })
+        let engine = self.engine.clone();
+        self.runtime.run(move || async move {
+            match engine
+                .run::<api::automations::AutomationEdit>(
+                    Call::quiet(Who::Nobody),
+                    api::automations::edit::Request::NewId,
+                )
+                .await
+            {
+                Ok(snob_core::doc::automations::AutomationEdited::Id { id }) => id,
+                Ok(_) => String::new(),
+                Err(refused) => {
+                    log::failed(
+                        &refused
+                            .into_error()
+                            .context("a new automation id could not be made"),
+                    );
+                    String::new()
+                }
+            }
+        })
     }
 
     fn automation_runs(&self, id: String) -> Answer<Vec<Run>> {
-        let paths = self.paths.clone();
+        let engine = self.engine.clone();
         self.runtime.run(move || async move {
-            snob_engine::automation::automations::runs(&paths, &id, 50, snob_core::clock::now())
-                .unwrap_or_default()
+            match inspected(&engine, Inspect::Runs { id, limit: 50 }).await {
+                Some(Inspected::Runs { runs, .. }) => runs,
+                _ => Vec::new(),
+            }
         })
     }
 
@@ -121,14 +200,19 @@ impl AutomationsBackend for EngineBackend {
     }
 
     fn next_automation_run(&self, automation: Automation) -> Answer<Next> {
-        let paths = self.paths.clone();
+        let engine = self.engine.clone();
         self.runtime.run(move || async move {
-            snob_engine::automation::automations::next_run(
-                &paths,
-                &automation,
-                snob_core::clock::now(),
+            match inspected(
+                &engine,
+                Inspect::NextRun {
+                    automation: automation.into(),
+                },
             )
-            .map_or(Next::Never, |(next, _)| next)
+            .await
+            {
+                Some(Inspected::NextRun(next)) => next,
+                _ => Next::Never,
+            }
         })
     }
 
@@ -182,15 +266,23 @@ impl AutomationsBackend for EngineBackend {
         })
     }
 
+    /// `AutomationsDue`'s use case: `snob watch once --when-due` started
+    /// apart, which decides what is due.
     fn run_due_automations(&self) {
-        let paths = self.paths.clone();
+        let engine = self.engine.clone();
         drop(self.runtime.run(move || async move {
             // A test build's files are a sandbox's: nothing is started.
             if cfg!(feature = "testing") {
                 return;
             }
-            if let Err(e) = snob_engine::automation::automations::run_when_due(&paths) {
-                tracing::info!(error = %e, "the schedules were not run");
+            if let Err(refused) = engine
+                .run::<api::automations::AutomationsDue>(
+                    Call::quiet(Who::Nobody),
+                    api::automations::due::Request {},
+                )
+                .await
+            {
+                tracing::info!(why = %refused.doc.message, "the schedules were not run");
             }
         }));
     }
@@ -228,10 +320,7 @@ impl AutomationsBackend for EngineBackend {
     }
 
     fn remember_keeps_in_tray(&self, on: bool) {
-        let paths = self.paths.clone();
-        drop(self.runtime.run(move || async move {
-            Prefs::change(&paths, |prefs| prefs.keeps_in_tray = on);
-        }));
+        self.remember(move |prefs| prefs.keeps_in_tray = on);
     }
 
     fn offered_start_with_system(&self) -> Answer<bool> {
@@ -241,27 +330,36 @@ impl AutomationsBackend for EngineBackend {
     }
 
     fn remember_offered_start_with_system(&self) {
-        let paths = self.paths.clone();
-        drop(self.runtime.run(move || async move {
-            Prefs::change(&paths, |prefs| prefs.offered_start_with_system = true);
-        }));
+        self.remember(|prefs| prefs.offered_start_with_system = true);
     }
 
     fn scheduler_alive(&self) -> Answer<bool> {
-        let paths = self.paths.clone();
+        let engine = self.engine.clone();
         self.runtime.run(move || async move {
-            snob_engine::automation::automations::scheduler_alive(&paths, snob_core::clock::now())
+            matches!(
+                inspected(&engine, Inspect::SchedulerAlive).await,
+                Some(Inspected::SchedulerAlive(true))
+            )
         })
     }
 
     fn remember_introduced(&self, pk: Pk) {
-        let paths = self.paths.clone();
-        drop(self.runtime.run(move || async move {
-            Prefs::change(&paths, |prefs| {
-                if !prefs.introduced.contains(&pk) {
-                    prefs.introduced.push(pk);
-                }
-            });
-        }));
+        self.remember(move |prefs| {
+            if !prefs.introduced.contains(&pk) {
+                prefs.introduced.push(pk);
+            }
+        });
     }
+}
+
+/// `AutomationInspect`'s answer to `request`, from files alone; a refusal
+/// is said in the log and answered with nothing.
+async fn inspected(engine: &snob_engine::Engine, request: Inspect) -> Option<Inspected> {
+    engine
+        .run::<api::automations::AutomationInspect>(Call::quiet(Who::Nobody), request)
+        .await
+        .inspect_err(|refused| {
+            tracing::warn!(why = %refused.doc.message, "an automation could not be inspected");
+        })
+        .ok()
 }

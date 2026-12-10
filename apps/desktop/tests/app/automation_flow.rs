@@ -318,6 +318,13 @@ async fn the_menu_of_a_step_disables_joins_and_removes(cx: &mut TestAppContext) 
             Some("Disconnect from Followers and following")
         );
     });
+    // The arrows walk it, around its ends, as they do every other menu.
+    app.press(cx, "down");
+    assert!(focused(&app, cx, "node-menu-enabled"), "the first item");
+    app.press(cx, "up");
+    assert!(focused(&app, cx, "node-menu-remove"), "around to the last");
+    app.press(cx, "down");
+    assert!(focused(&app, cx, "node-menu-enabled"), "and back");
     app.click(cx, "node-menu-enabled");
     settle(&app, cx);
     assert!(!backend.automations()[0].nodes[0].enabled);

@@ -8,7 +8,7 @@ use serde::Serialize;
 use snob_core::doc::mcp::{KeyHeld, McpKey};
 
 use crate::agents::mcp_server::key::{self, Looked};
-use crate::api::{Cx, Entry, Fronts, Offer, Run, Sends, Spec, UseCase, WhenHeld};
+use crate::api::{Cx, Fronts, Offer, Run, Sends, Spec, UseCase, WhenHeld};
 
 pub struct Key;
 
@@ -44,8 +44,4 @@ impl UseCase for Key {
             })
         })
     }
-}
-
-pub(crate) fn entry() -> Option<Entry> {
-    Some(Entry::of::<Key>())
 }

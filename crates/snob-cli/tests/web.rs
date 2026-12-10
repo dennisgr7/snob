@@ -3348,7 +3348,7 @@ async fn tick_saving(
     let mut tick = snob_engine::automation::monitor::tick(&mut app, watched)
         .await
         .unwrap();
-    snob_cli::commands::watch::posts::save_new(&app, &mut tick, watched)
+    snob_engine::automation::monitor::posts::save_new(&app, &mut tick, watched)
         .await
         .unwrap();
     if commit {

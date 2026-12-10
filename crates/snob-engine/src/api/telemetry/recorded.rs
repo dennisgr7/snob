@@ -5,7 +5,7 @@
 use serde::Serialize;
 use snob_core::doc::telemetry::Recorded as Told;
 
-use crate::api::{Cx, Entry, Fronts, Offer, Run, Sends, Spec, UseCase, WhenHeld, Who};
+use crate::api::{Cx, Fronts, Offer, Run, Sends, Spec, UseCase, WhenHeld, Who};
 use crate::telemetry;
 
 pub struct Recorded;
@@ -48,10 +48,6 @@ impl UseCase for Recorded {
             Ok(told)
         })
     }
-}
-
-pub(crate) fn entry() -> Option<Entry> {
-    Some(Entry::of::<Recorded>())
 }
 
 #[cfg(test)]

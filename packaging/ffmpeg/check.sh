@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 #
 # Checks the ffmpeg `build.sh` made, before it is packaged: that it is the
-# pinned version under the LGPL alone, reads nothing but files and pipes, and
-# runs each command line snob gives it (listed in `build.sh`) on the clips in
+# pinned version under the LGPL alone with no library but dav1d in it, reads
+# nothing but files and pipes, and runs each command line snob gives it
+# (listed in `build.sh`) on the clips in
 # `check/`, each one second of 64x96 at 30 frames a second or of 44.1 kHz
 # sound.
 #
@@ -33,7 +34,8 @@ export MSYS2_ARG_CONV_EXCL='*'
 
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT INT TERM
-cp "$script_dir/check/vp9.mp4" "$script_dir/check/h264.mp4" "$script_dir/check/aac.m4a" "$work/"
+clips=(vp9 h264 av1)
+cp "$script_dir"/check/*.mp4 "$script_dir/check/aac.m4a" "$work/"
 cd "$work"
 
 fail() {
@@ -44,6 +46,13 @@ fail() {
 said() {
   "$ffmpeg" -hide_banner "$@" 2>&1 | tr -d '\r'
 }
+
+# What goes to people beside it names what it was built from.
+for pinned in "FFmpeg $FFMPEG_VERSION" "$FFMPEG_URL" "$FFMPEG_SHA256" \
+  "dav1d $DAV1D_VERSION" "$DAV1D_URL" "$DAV1D_SHA256"; do
+  grep -qF -- "$pinned" "$script_dir/FFMPEG-SOURCE.txt" \
+    || fail "is not what FFMPEG-SOURCE.txt says: it has no \"$pinned\""
+done
 
 version="$(said -version | head -n 1)"
 case "$version" in
@@ -62,6 +71,9 @@ for flag in --enable-gpl --enable-nonfree --enable-version3; do
     *"$flag"*) fail "was configured with $flag" ;;
   esac
 done
+libraries="$(printf '%s\n' "$config" | tr ' ' '\n' | grep -e '^--enable-lib' | sort -u | tr '\n' ' ' | sed 's/ $//')"
+[ "$libraries" = "--enable-libdav1d" ] \
+  || fail "links \"$libraries\", not dav1d alone"
 
 # Everything it was built with, so that a codec or a protocol more is a
 # decision made in `build.sh` and here, never something configure found.
@@ -69,7 +81,8 @@ listed() {
   sort -u | tr '\n' ' ' | sed 's/ $//'
 }
 decoders="$(said -decoders | sed '1,/^ ------/d' | awk 'NF {print $2}' | listed)"
-[ "$decoders" = "aac h264 vp9" ] || fail "decodes \"$decoders\", not aac, h264 and vp9 alone"
+[ "$decoders" = "aac h264 libdav1d vp9" ] \
+  || fail "decodes \"$decoders\", not aac, h264, vp9 and AV1 through dav1d alone"
 protocols="$(said -protocols | sed '1,/^Input:/d' | grep -v ':$' | awk 'NF {print $1}' | listed)"
 [ "$protocols" = "file pipe" ] || fail "reads \"$protocols\", not files and pipes alone"
 
@@ -89,7 +102,7 @@ local_only=(-protocol_whitelist file,pipe)
 
 # 2. A reel's video, whole and from a frame on at another size: 30 frames of
 #    64x96 in 4:2:0, then 15 of 32x48.
-for clip in vp9 h264; do
+for clip in "${clips[@]}"; do
   for layout in yuv420p nv12; do
     "$ffmpeg" "${quiet[@]}" "${local_only[@]}" -i "$clip.mp4" -an \
       -pix_fmt "$layout" -fps_mode cfr -r 30 -avioflags direct -f rawvideo pipe:1 > frames
@@ -119,7 +132,7 @@ half="$(sound -ss 0.500000)"
 near "$half" 192000 || fail "decoded $half bytes of sound from its middle, not half a second"
 
 # 1. A video's best tracks joined, and the file it wrote played.
-for clip in vp9 h264; do
+for clip in "${clips[@]}"; do
   "$ffmpeg" "${quiet[@]}" -y -i "$clip.mp4" -i aac.m4a \
     -map 0:v:0 -map 1:a:0 -c copy -movflags +faststart -f mp4 joined.part
   "$ffmpeg" "${quiet[@]}" "${local_only[@]}" -i joined.part -an \

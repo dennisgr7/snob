@@ -1,6 +1,8 @@
-//! Followers, following and their crossings: walked, served from storage, priced.
+//! Followers, following and their crossings: walked, served from storage,
+//! priced, or read from an archive Instagram handed over.
 
 pub mod dry_run;
+pub mod import_dyi;
 pub mod list;
 pub mod scan;
 pub mod stored_list;
@@ -11,6 +13,7 @@ use std::time::Duration;
 use serde::Serialize;
 
 pub use dry_run::DryRun;
+pub use import_dyi::ImportDyi;
 pub use list::List;
 pub use scan::Scan;
 pub use stored_list::StoredList;
@@ -68,7 +71,7 @@ impl Walk {
 /// and not signed out of, then the walk's own rule
 /// (`actions::lists::consent::ahead`). `asked` is the one list or crossing
 /// its question names; `None` is a scan's two lists.
-pub(super) fn ahead<D>(
+pub(in crate::api) fn ahead<D>(
     before: &crate::api::Before<'_>,
     kinds: &[snob_core::model::ListKind],
     walk: &Walk,

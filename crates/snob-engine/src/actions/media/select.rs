@@ -40,6 +40,12 @@ pub enum Holder<'a> {
         number: usize,
         items: usize,
     },
+    /// The posts read from an account's grid or tab.
+    Grid {
+        username: &'a str,
+        posts: usize,
+        more: bool,
+    },
 }
 
 impl Selection {
@@ -72,6 +78,7 @@ impl Holder<'_> {
             Holder::Post { items, .. } | Holder::Highlight { items, .. } => items,
             Holder::Stories { stories, .. } => stories,
             Holder::Tray { highlights, .. } => highlights,
+            Holder::Grid { posts, .. } => posts,
         }
     }
 
@@ -110,6 +117,22 @@ impl Holder<'_> {
                 printable(username),
                 counted(items, "items")
             ),
+            Holder::Grid {
+                username,
+                posts,
+                more,
+            } => {
+                let tail = if more {
+                    " in the pages read; --pages reads further"
+                } else {
+                    ""
+                };
+                anyhow!(
+                    "there is no post {asked}: the grid of @{} holds {}{tail}",
+                    printable(username),
+                    counted(posts, "posts")
+                )
+            }
         }
     }
 }

@@ -8,7 +8,7 @@ use snob_core::doc::flags::{Done, Flags as Listed};
 use snob_core::flags::Flag;
 
 use crate::api::{
-    Ahead, Before, Cx, Entry, Failure, Fronts, Offer, Run, Sends, Spec, UseCase, WhenHeld, Who,
+    Ahead, Before, Cx, Failure, Fronts, Offer, Run, Sends, Spec, UseCase, WhenHeld, Who,
 };
 use crate::local::flags;
 
@@ -63,10 +63,6 @@ impl UseCase for FlagChange {
             Ok(Listed::of(&engine.read_flags_again(), done))
         })
     }
-}
-
-pub(crate) fn entry() -> Option<Entry> {
-    Some(Entry::of::<FlagChange>())
 }
 
 #[cfg(test)]

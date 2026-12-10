@@ -79,6 +79,22 @@ impl Document for Grid {
     }
 }
 
+/// One post of a grid or a tab looked into by its number in it
+/// (`snob posts <name> <n> --format json`): the account, as Instagram spells
+/// it, and the post with that number.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct GridPost {
+    pub username: String,
+    pub post: Post,
+}
+
+impl Document for GridPost {
+    const NAME: &'static str = "grid_post";
+    fn to_json(&self) -> serde_json::Value {
+        json(self)
+    }
+}
+
 /// One post as it was opened: the post, the comments read and, for the
 /// comments named by their pk, their threads.
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -141,6 +157,17 @@ impl Described for Grid {
                 ),
             ],
         )
+    }
+}
+
+impl Described for GridPost {
+    fn schema() -> serde_json::Value {
+        // As in `Grid`.
+        let _: fn(&GridPost) = |GridPost {
+                                    username: _,
+                                    post: _,
+                                }| {};
+        object(&[("username", string()), ("post", post())])
     }
 }
 
@@ -512,11 +539,24 @@ pub fn populated_post_page() -> PostPage {
     }
 }
 
+/// Post 1 of the populated grid, looked into by its number.
+#[cfg(any(test, feature = "samples"))]
+pub fn populated_grid_post() -> GridPost {
+    let Grid::Shown(grid) = populated_grid() else {
+        unreachable!("the populated grid is shown");
+    };
+    GridPost {
+        username: grid.username,
+        post: grid.posts[0].clone(),
+    }
+}
+
 #[cfg(any(test, feature = "samples"))]
 pub fn samples() -> Vec<super::Sample> {
     vec![
         (Grid::NAME, json(&populated_grid())),
         ("grid_hidden", json(&Grid::hidden("someone"))),
+        (GridPost::NAME, json(&populated_grid_post())),
         (PostPage::NAME, json(&populated_post_page())),
     ]
 }
@@ -540,11 +580,20 @@ mod tests {
         for (name, sample) in samples() {
             let schema = match name {
                 "grid" | "grid_hidden" => Grid::schema(),
+                "grid_post" => GridPost::schema(),
                 "post" => PostPage::schema(),
                 other => panic!("{other} has no schema"),
             };
             assert_eq!(accepts(&schema, &sample), Ok(()), "{name}");
         }
+    }
+
+    #[test]
+    fn a_post_of_a_grid_serializes_to_the_contract_shape() {
+        insta::assert_snapshot!(
+            GridPost::NAME,
+            serde_json::to_string_pretty(&populated_grid_post().to_json()).unwrap()
+        );
     }
 
     #[test]

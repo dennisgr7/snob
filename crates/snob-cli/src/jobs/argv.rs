@@ -186,7 +186,7 @@ pub(crate) fn globals(cli: &Cli, account: Pk) -> std::io::Result<Vec<OsString>> 
 
 /// [`globals`] but the account: where files are, what TLS trusts and, in a
 /// test build, where Instagram is.
-pub(crate) fn settings(cli: &Cli) -> std::io::Result<Vec<OsString>> {
+pub fn settings(cli: &Cli) -> std::io::Result<Vec<OsString>> {
     let mut args: Vec<OsString> = Vec::new();
     if cli.no_keyring {
         args.push("--no-keyring".into());

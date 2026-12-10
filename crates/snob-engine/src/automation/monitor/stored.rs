@@ -2,11 +2,13 @@
 //! reads without sending anything.
 
 use anyhow::Result;
-use snob_core::Pk;
 use snob_core::model::ListKind;
 use snob_core::watch::{Basis, ListDiff, Rename};
+use snob_core::{Epoch, Pk};
 
-use super::{Acting, Compared, ListReport, WatchReport, accounts, snapshots, store, target, users};
+use super::{
+    Acting, Compared, ListReport, Viewer, WatchReport, accounts, snapshots, store, target, users,
+};
 
 /// Reads the report without touching the network, and without recording it.
 ///
@@ -235,4 +237,107 @@ fn resolve(app: &Acting, typed: Option<&str>) -> Result<(Pk, Option<String>)> {
     };
 
     Ok((pk, users::name(app.db().conn(), pk)?))
+}
+
+/// What changed of one account since the monitor last reported it, read out
+/// of storage as `watch diff` is answered: by `viewer`, at `at`.
+#[derive(Debug)]
+pub struct Unreported {
+    pub viewer: Viewer,
+    pub report: WatchReport,
+    pub at: Epoch,
+}
+
+/// [`from_store`] as `app`'s viewer reads it now.
+pub fn unreported(app: &Acting, typed: Option<&str>) -> Result<Unreported> {
+    Ok(Unreported {
+        viewer: app.viewer().clone(),
+        report: from_store(app, typed)?,
+        at: snob_core::clock::now(),
+    })
+}
+
+impl snob_core::doc::Document for Unreported {
+    const NAME: &'static str = "watch_diff";
+
+    fn to_json(&self) -> serde_json::Value {
+        super::payload::stored_json(&self.viewer, &self.report, self.at)
+    }
+}
+
+/// Read by no code: it exists for the documents guard (`snob-core`'s
+/// `tests/documents.rs`), which wants a sample beside every `impl Document`.
+#[cfg(any(test, feature = "samples"))]
+pub fn samples() -> Vec<snob_core::doc::Sample> {
+    use snob_core::doc::Document as _;
+    vec![(Unreported::NAME, populated().to_json())]
+}
+
+/// Who came and went of the viewer's followers, and a rename.
+#[cfg(any(test, feature = "samples"))]
+fn populated() -> Unreported {
+    let user = |pk: u64, username: &str| snob_core::model::User {
+        pk: Pk::new(pk),
+        username: username.into(),
+        full_name: Some(format!("Full {username}")),
+        is_private: Some(false),
+        is_verified: Some(true),
+        pfp_url: None,
+        pfp_anonymous: None,
+        you_follow: Some(true),
+        you_requested: Some(false),
+    };
+    Unreported {
+        viewer: Viewer {
+            pk: Pk::new(42),
+            username: Some("me".into()),
+        },
+        report: WatchReport {
+            account_pk: Pk::new(42),
+            username: Some("me".into()),
+            is_self: true,
+            followers: Some(ListReport {
+                kind: ListKind::Followers,
+                basis: Basis::Compare {
+                    before: 3,
+                    after: 4,
+                },
+                since: Some(Epoch::new(1_000)),
+                until: Epoch::new(2_000),
+                diff: ListDiff {
+                    gained: vec![user(1, "arrived"), user(3, "also_arrived")],
+                    lost: vec![user(2, "left")],
+                },
+                total: 4,
+            }),
+            following: None,
+            renamed: vec![Rename {
+                pk: Pk::new(7),
+                history_id: 7,
+                from: "before".into(),
+                to: "after".into(),
+                at: Epoch::new(1_500),
+            }],
+            posts: None,
+        },
+        at: Epoch::new(1_700_000_000),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_populated_diff_serializes_to_the_contract_shape() {
+        use snob_core::doc::Document as _;
+        assert_eq!(samples().len(), 1);
+        let mut body = populated().to_json();
+        // Keep release version bumps from invalidating the snapshot.
+        body["run"]["tool"]["version"] = serde_json::json!("0.0.0");
+        insta::assert_snapshot!(
+            Unreported::NAME,
+            serde_json::to_string_pretty(&body).unwrap()
+        );
+    }
 }

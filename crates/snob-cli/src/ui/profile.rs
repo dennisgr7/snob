@@ -1168,7 +1168,7 @@ async fn list_open(
         }
         return Ok(After::Stay(format!(
             "{}, from the stored list",
-            report::accounts(people.len())
+            report::count(people.len(), "account")
         )));
     }
     state.ask = Ask::List(kind);
@@ -1217,8 +1217,8 @@ async fn walk_and_open(
     }
     Ok(After::Stay(format!(
         "{} · {}{short}",
-        report::accounts(people.len()),
-        report::requests(outcome.requests)
+        report::count(people.len(), "account"),
+        report::count(outcome.requests, "request")
     )))
 }
 
@@ -1274,7 +1274,10 @@ async fn scan_and_open(
     }
     Ok(After::Stay(format!(
         "Scanned · {}",
-        report::requests(followers_outcome.requests + following_outcome.requests)
+        report::count(
+            followers_outcome.requests + following_outcome.requests,
+            "request"
+        )
     )))
 }
 
@@ -1332,7 +1335,7 @@ async fn followed_by_open(
     }
     Ok(After::Stay(format!(
         "{} you follow",
-        report::accounts(people.len())
+        report::count(people.len(), "account")
     )))
 }
 

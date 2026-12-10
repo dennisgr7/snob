@@ -9,7 +9,7 @@ pub use snob_engine::actions::profile::{
     Mutual, MutualPolicy, Profile, Reads, Relation, Visibility, fetch, read,
 };
 use snob_engine::actions::whose::Whose;
-use snob_engine::api::{Call, Document, Failure, WhenHeld};
+use snob_engine::api::{Document, Failure, WhenHeld};
 use snob_engine::foundations::sentences;
 use snob_engine::local::paths::AccountPaths;
 use snob_engine::local::secrets::SecretStore;
@@ -48,24 +48,15 @@ pub async fn run(args: ProfileArgs, store: SecretStore, paths: &AccountPaths) ->
     }
 
     // No bar: a bar is the browser's, whose clicks can start real walks.
-    let call = Call {
-        who: crate::front::who(),
-        front: crate::front::front(false),
-        yes: None,
-        by: crate::front::by(),
-    };
-    let read = crate::front::engine()
-        .run::<snob_engine::api::content::Profile>(
-            call,
-            snob_engine::api::content::profile::Request {
-                target: args.target.clone(),
-                mutual: MutualPolicy::WalkNow,
-                stories: true,
-                known: None,
-            },
-        )
-        .await
-        .map_err(Failure::into_error)?;
+    let read = crate::case::run_quiet::<snob_engine::api::content::Profile>(
+        snob_engine::api::content::profile::Request {
+            target: args.target.clone(),
+            mutual: MutualPolicy::WalkNow,
+            stories: true,
+            known: None,
+        },
+    )
+    .await?;
     let profile = &read.profile;
 
     let presentation = Presentation::detect(args.output.as_deref());
@@ -76,7 +67,7 @@ pub async fn run(args: ProfileArgs, store: SecretStore, paths: &AccountPaths) ->
     let mut line = format!(
         "profile of @{} - {}",
         profile.username,
-        report::requests(read.requests)
+        report::count(read.requests, "request")
     );
     if let Some(mutual) = &profile.mutual
         && !mutual.complete
@@ -183,7 +174,7 @@ async fn browse(
             ui::info(&format!(
                 "profile of @{}{whom} - {}",
                 s.profile.username,
-                report::requests(spent)
+                report::count(spent, "request")
             ));
         },
     )

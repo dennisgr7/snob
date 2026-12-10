@@ -1,33 +1,30 @@
-//! `snob highlights`: the reels an account chose to keep on its profile, and how
+//! `snob highlights`: the reels an account kept on its profile, and how
 //! to keep a copy.
 //!
 //! docs/cli.md ("Terminal UI") says why the two are not one command with a flag. **The
-//! listings, the tray's and a highlight's, are the use case
-//! `api::media::Highlights`, and a highlight's download told as a document
-//! (`-d --json`) `api::media::DownloadHighlights`**; a person's `-d` and the
-//! view read through an account kept open for them
-//! (`snob_engine::actions::highlights`, `save_highlights` for
-//! whole highlights), with the rules they keep.
+//! listings, the tray's and a highlight's, are `api::media::Highlights`, a
+//! highlight's download (`<number> -d`) is `api::media::DownloadHighlights`,
+//! and whole highlights (`-d`) are `api::media::DownloadHighlightTray`**; the
+//! view reads through an account kept open for it.
 
 use std::path::Path;
 
 use anyhow::{Result, anyhow};
 use comfy_table::Cell;
-use snob_core::doc::saved::SavedHighlight;
+use snob_core::doc::saved::{SavedHighlight, SavedTray, SavedTrayReport};
 use snob_core::model::printable;
 use snob_core::outcome::Outcome;
 use snob_engine::actions::highlights::{self, Fetched, Listed, Tray};
 use snob_engine::actions::lists::target;
-use snob_engine::actions::media::{self, Story};
+use snob_engine::actions::media::{self, SaveMode, Story};
 use snob_engine::api;
 use snob_engine::foundations::exit::ExitError;
 use snob_engine::foundations::sentences;
 use snob_engine::local::paths::AccountPaths;
 use snob_engine::local::secrets::SecretStore;
-use snob_engine::platform::files;
 use snob_engine::session::app::{Acting, Viewer};
 
-use crate::cli::{DownloadSelection, Format, HighlightsArgs, StoryFormat};
+use crate::cli::{Format, HighlightsArgs, StoryFormat};
 use crate::commands::common::{self, Switched};
 use crate::output::Presentation;
 use crate::output::media::empty_document;
@@ -39,12 +36,6 @@ pub async fn run(
     paths: &AccountPaths,
 ) -> Result<Outcome> {
     args.action.refuse_stdout_download_early()?;
-    if args.highlight.is_none()
-        && args.action.selection().is_some()
-        && args.action.output.as_deref().is_some_and(files::is_stdout)
-    {
-        return Err(whole_highlights_to_stdout());
-    }
     if args.tell.json {
         common::refuse_json_to_stdout(args.action.output.as_deref())?;
         if args.highlight.is_none() {
@@ -56,33 +47,67 @@ pub async fn run(
             .into());
         }
     }
+    if let (None, Some(selection)) = (args.highlight, args.action.selection()) {
+        let destination = args.action.output.as_deref();
+        let (into, mode) = crate::output::media::save_target(destination, false);
+        let request = api::media::download_highlight_tray::Request {
+            target: args.target.clone(),
+            highlights: crate::output::media::chosen(selection),
+            into,
+            mode,
+            bounds: args.tell.bounds(),
+        };
+        return match crate::case::run::<api::media::DownloadHighlightTray>(request, None).await? {
+            SavedTray::NotShown(tray) => not_shown(&tray.username, &args),
+            SavedTray::Saved(report) => said_saved(&report, destination),
+        };
+    }
     // Decided once for both levels: the browser is the default for a person at
     // a terminal, and every explicit flag beats detection.
     let browses = args.action.browses(
         args.list.format.is_some(),
         ui::a_human_would_watch_the_listing_scroll_by(),
     );
-    if args.tell.json
-        && let (Some(number), Some(selection)) = (args.highlight, args.action.selection())
-    {
+    if let (Some(number), Some(selection)) = (args.highlight, args.action.selection()) {
+        let destination = args.action.output.as_deref();
+        let (into, mode) = crate::output::media::save_target(destination, args.tell.json);
         let request = api::media::download_highlights::Request {
             target: args.target.clone(),
             highlight: number as usize,
             items: crate::output::media::chosen(selection),
-            into: args
-                .action
-                .output
-                .as_deref()
-                .unwrap_or(Path::new("."))
-                .to_path_buf(),
+            into,
             bounds: args.tell.bounds(),
+            mode,
         };
         return match crate::case::run::<api::media::DownloadHighlights>(request, None).await? {
-            SavedHighlight::Saved(saved) => crate::output::media::told(&saved),
+            SavedHighlight::Saved(saved) if args.tell.json => crate::output::media::told(&saved),
+            SavedHighlight::Saved(saved) => {
+                if saved.report.saved.is_empty()
+                    && saved.report.failed.is_empty()
+                    && saved.report.left.is_empty()
+                    && let snob_core::doc::saved::About::Highlight {
+                        username,
+                        highlight,
+                    } = &saved.about
+                {
+                    let title = if highlight.title.is_empty() {
+                        String::new()
+                    } else {
+                        format!("(\"{}\") ", highlight.title)
+                    };
+                    ui::info(&format!(
+                        "highlight {} of @{} {title}is empty.",
+                        highlight.number,
+                        printable(username)
+                    ));
+                    return Ok(Outcome::Ok);
+                }
+                crate::output::media::print_saved(&saved.report, destination, mode, "stories")
+            }
             SavedHighlight::NotShown(tray) => not_shown(&tray.username, &args),
         };
     }
-    if !browses && args.action.selection().is_none() {
+    if !browses {
         let request = api::media::highlights::Request {
             target: args.target.clone(),
             highlight: args.highlight.map(|number| number as usize),
@@ -149,13 +174,45 @@ pub async fn run(
         return Err(tray.holder().no_such(number as usize));
     }
 
-    if browses {
-        let start = args.highlight.map(|number| number as usize - 1);
-        return browse(app, tray, start, &store, paths).await;
+    let start = args.highlight.map(|number| number as usize - 1);
+    browse(app, tray, start, &store, paths).await
+}
+
+/// Whole highlights saved (`DownloadHighlightTray`), said as each was: its
+/// number, title and items, then each file, numbered; and the highlights
+/// that failed, or were never tried after a refusal, at the end.
+fn said_saved(report: &SavedTrayReport, destination: Option<&Path>) -> Result<Outcome> {
+    if report.asked == 0 {
+        ui::info(&format!(
+            "@{} has no highlights.",
+            printable(&report.username)
+        ));
+        return Ok(Outcome::Ok);
     }
-    match args.highlight {
-        None => at_the_tray(&app, &tray, &args).await,
-        Some(number) => inside_one(&app, &tray, number as usize, &args).await,
+    for entry in &report.highlights {
+        let number = entry.highlight.number;
+        let title = if entry.highlight.title.is_empty() {
+            String::new()
+        } else {
+            format!("(\"{}\") ", entry.highlight.title)
+        };
+        if entry.empty {
+            ui::info(&format!(
+                "highlight {number} of @{} {title}is empty.",
+                printable(&report.username)
+            ));
+            continue;
+        }
+        let items = match entry.report.asked() {
+            1 => "1 item".to_string(),
+            n => format!("{n} items"),
+        };
+        ui::info(&format!("Highlight {number} {title}- {items}"));
+        crate::output::media::say_saved(&entry.report, destination, SaveMode::Directory, true);
+    }
+    match report.not_all_saved() {
+        Some(why) => Err(ExitError::new(report.stopped_by.unwrap_or(Outcome::Error), why).into()),
+        None => Ok(Outcome::Ok),
     }
 }
 
@@ -276,83 +333,10 @@ fn nothing_inside(
     Ok(Outcome::Ok)
 }
 
-/// The commands that act on the tray listing: download whole entries by
-/// their numbers, or print it.
-async fn at_the_tray(app: &Acting, tray: &Tray, args: &HighlightsArgs) -> Result<Outcome> {
-    if let Some(selection) = args.action.selection() {
-        return download_entries(app, tray, selection, args.action.output.as_deref()).await;
-    }
-
-    list_tray(tray, args.list.format, args.action.output.as_deref())
-}
-
-/// The commands that act inside one entry, named by its tray number, which
-/// `run` has checked against the tray.
-async fn inside_one(
-    app: &Acting,
-    tray: &Tray,
-    number: usize,
-    args: &HighlightsArgs,
-) -> Result<Outcome> {
-    let items = highlights::items(app, tray, &tray.entries[number - 1]).await?;
-    if app.cancel().is_canceled() {
-        return Ok(Outcome::Interrupted);
-    }
-    if items.is_empty() {
-        return nothing_inside(tray, number, &items, args);
-    }
-
-    if let Some(selection) = args.action.selection() {
-        return crate::output::media::download_selected(
-            app,
-            stem_of(tray, number),
-            &items,
-            selection,
-            args.action.output.as_deref(),
-            &media::Videos::Compat { say_how: false },
-            &tray.items_holder(number, &items),
-        )
-        .await;
-    }
-
-    list_items(
-        tray,
-        number,
-        &items,
-        args.list.format,
-        args.action.output.as_deref(),
-    )
-}
-
 /// `someone-2`, the stem every file of highlight 2 is named under
 /// (`highlights::stem_of`).
 pub(crate) fn stem_of(tray: &Tray, number: usize) -> String {
     highlights::stem_of(tray, number)
-}
-
-/// Why `-o -` takes no whole highlight: it is as many files as it holds.
-fn whole_highlights_to_stdout() -> anyhow::Error {
-    anyhow::anyhow!(
-        "-o - writes one file to standard output, and a whole highlight may hold \
-         several; name one of its items, as in \"snob highlights someone 2 -d 1 -o -\""
-    )
-}
-
-/// Downloads whole highlights by their numbers in the tray
-/// (`highlights::save_highlights`), into one directory.
-async fn download_entries(
-    app: &Acting,
-    tray: &Tray,
-    selection: DownloadSelection,
-    destination: Option<&Path>,
-) -> Result<Outcome> {
-    let numbers = crate::output::media::chosen(selection).numbers(&tray.holder())?;
-    // A whole highlight is as many files as it holds, which is not known until
-    // it is read: refused before that read rather than after it.
-    if destination.is_some_and(files::is_stdout) {
-        return Err(whole_highlights_to_stdout());
-    }
-    highlights::save_highlights(app, tray, &numbers, destination).await
 }
 
 /// Prints the tray.

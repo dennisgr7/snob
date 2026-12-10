@@ -11,7 +11,7 @@ use snob_core::doc::Document as _;
 use snob_core::doc::telemetry::Exported;
 use snob_core::telemetry::{Depth, Event, OfferAnswer};
 
-use crate::api::{Cx, Entry, Fronts, Offer, Run, Sends, Spec, UseCase, WhenHeld, Who};
+use crate::api::{Cx, Fronts, Offer, Run, Sends, Spec, UseCase, WhenHeld, Who};
 use crate::platform::files;
 use crate::telemetry;
 
@@ -101,10 +101,6 @@ fn stem(depth: Depth) -> String {
         .to_datetime(jiff::Timestamp::now())
         .date();
     format!("snob-telemetry-{today}-{}", depth.as_str())
-}
-
-pub(crate) fn entry() -> Option<Entry> {
-    Some(Entry::of::<Export>())
 }
 
 #[cfg(test)]

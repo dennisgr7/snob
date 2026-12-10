@@ -1,9 +1,8 @@
 //! `snob stories`: what an account has up right now, and how to keep a copy.
 //!
-//! **The listing is the use case `api::media::Stories`, and a download told
-//! as a document (`-d --json`) `api::media::DownloadStories`**; a person's
-//! `-d` and the view read through an account kept open for them
-//! (`snob_engine::actions::stories`), with the rules it keeps.
+//! **The listing is `api::media::Stories`, and every download (`-d`) is
+//! `api::media::DownloadStories`**; the terminal view reads through an
+//! account kept open for it (`snob_engine::actions::stories`).
 //! **Downloading a story does not mark it as seen.**
 
 use std::path::Path;
@@ -31,27 +30,34 @@ pub async fn run(args: StoriesArgs, store: SecretStore, paths: &AccountPaths) ->
     if args.tell.json {
         common::refuse_json_to_stdout(args.action.output.as_deref())?;
     }
-    // `--json` requires `-d`. A program asked for a document, and `-d all`
-    // of an empty tray is an empty one.
-    if args.tell.json
-        && let Some(selection) = args.action.selection()
-    {
+    if let Some(selection) = args.action.selection() {
+        let destination = args.action.output.as_deref();
+        let (into, mode) = crate::output::media::save_target(destination, args.tell.json);
         let request = api::media::download_stories::Request {
             target: args.target.clone(),
             items: crate::output::media::chosen(selection),
             videos: crate::output::media::videos_asked(&args.video),
-            into: args
-                .action
-                .output
-                .as_deref()
-                .unwrap_or(Path::new("."))
-                .to_path_buf(),
+            into,
             bounds: args.tell.bounds(),
+            mode,
         };
         let saved = crate::case::run::<api::media::DownloadStories>(request, None).await?;
-        return crate::output::media::told(&saved);
+        if args.tell.json {
+            return crate::output::media::told(&saved);
+        }
+        if saved.report.saved.is_empty()
+            && saved.report.failed.is_empty()
+            && saved.report.left.is_empty()
+            && let snob_core::doc::saved::About::Stories { username } = &saved.about
+        {
+            ui::info(&format!(
+                "@{} has no stories up right now.",
+                printable(username)
+            ));
+            return Ok(Outcome::Ok);
+        }
+        return crate::output::media::print_saved(&saved.report, destination, mode, "stories");
     }
-    let videos = crate::commands::posts::videos_of(&args.video, &args.action)?;
 
     // The browser is the default for a person at a terminal; every explicit
     // flag beats detection. `MediaActionArgs::browses` is the whole rule.
@@ -59,7 +65,7 @@ pub async fn run(args: StoriesArgs, store: SecretStore, paths: &AccountPaths) ->
         args.list.format.is_some(),
         ui::a_human_would_watch_the_listing_scroll_by(),
     );
-    if !browses && args.action.selection().is_none() {
+    if !browses {
         let request = api::media::stories::Request {
             target: args.target.clone(),
             pictures: false,
@@ -89,24 +95,7 @@ pub async fn run(args: StoriesArgs, store: SecretStore, paths: &AccountPaths) ->
         return none_up(&stories, &args);
     }
 
-    if browses {
-        return browse(app, stories, &store, paths).await;
-    }
-
-    if let Some(selection) = args.action.selection() {
-        return crate::output::media::download_selected(
-            &app,
-            printable(&stories.username),
-            &stories.items,
-            selection,
-            args.action.output.as_deref(),
-            &videos,
-            &stories.holder(),
-        )
-        .await;
-    }
-
-    list(&stories, args.list.format, args.action.output.as_deref())
+    browse(app, stories, &store, paths).await
 }
 
 /// An account with nothing up: said, and for a run that prints a document

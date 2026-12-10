@@ -5,7 +5,7 @@
 use serde::Serialize;
 use snob_core::doc::automations::{Kept, KeptKind, Library};
 
-use crate::api::{Cx, Entry, Fronts, Offer, Run, Sends, Spec, UseCase, WhenHeld, Who};
+use crate::api::{Cx, Fronts, Offer, Run, Sends, Spec, UseCase, WhenHeld, Who};
 use crate::automation::automations::{results, run};
 
 pub struct AutomationLibrary;
@@ -77,8 +77,4 @@ fn document(kept: results::Kept) -> Kept {
         count: kept.count,
         available: kept.available,
     }
-}
-
-pub(crate) fn entry() -> Option<Entry> {
-    Some(Entry::of::<AutomationLibrary>())
 }

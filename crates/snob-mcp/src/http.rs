@@ -49,6 +49,7 @@ use snob_core::secret::Secret;
 use snob_core::watch::sign;
 use snob_engine::agents::mcp_server::{Writes, key};
 use snob_engine::api::CancelToken;
+use snob_engine::platform::system::sync;
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::task::{AbortHandle, JoinSet};
@@ -870,7 +871,7 @@ struct Lately {
 
 impl Activity {
     fn seen(&self) -> std::sync::MutexGuard<'_, HashMap<Arc<str>, Lately>> {
-        self.0.lock().unwrap_or_else(|e| e.into_inner())
+        sync::lock(&self.0)
     }
 
     /// Notes that session `id` was asked something now; for a call, the
@@ -941,7 +942,7 @@ struct Call {
 
 impl Drop for Call {
     fn drop(&mut self) {
-        let mut seen = self.of.lock().unwrap_or_else(|e| e.into_inner());
+        let mut seen = sync::lock(&self.of);
         if let Some(lately) = seen.get_mut(&self.id) {
             lately.calls = lately.calls.saturating_sub(1);
             lately.last = Instant::now();

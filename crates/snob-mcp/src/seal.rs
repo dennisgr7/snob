@@ -6,7 +6,7 @@
 //!   longer redeems, and the first 128 bits of an HMAC-SHA256, under a key this
 //!   process drew at start and never shows, over its kind (a form the client
 //!   shows, a question put in the chat, or a card the client draws), the nonce, `until` and the binding,
-//!   which is the command line the question was about (`tools::Plan::binding`).
+//!   which is the call the question was about (`tools::case::Case::binding`).
 //! - **Once.** A ticket that verifies and is in time is spent: its nonce goes
 //!   into a set kept until the ticket would have expired anyway.
 //! - **On the monotonic clock.** `until` counts from when the sealer was made,
@@ -17,6 +17,7 @@
 //!   ([`Spoiled::Crowded`]) rather than one of them forgotten, which would let
 //!   it be used twice.
 
+use snob_engine::platform::system::sync;
 use std::collections::HashMap;
 use std::sync::Mutex;
 use std::time::{Duration, Instant, SystemTime};
@@ -169,10 +170,7 @@ impl Sealer {
         }
         // Never held across an await (there is none here), so of two calls
         // redeeming one ticket at once exactly one gets it.
-        let mut spent = self
-            .spent
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut spent = sync::lock(&self.spent);
         // What is past its time is refused as expired before it is looked up,
         // so forgetting it lets nothing through twice.
         spent.retain(|_, until| *until >= now);

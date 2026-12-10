@@ -11,7 +11,7 @@ use snob_core::doc::saved;
 
 use super::{Post, post_document};
 pub use crate::actions::media::Videos;
-use crate::actions::media::{Bounds, Holder, Named, Saved, save_file_saying, save_named};
+use crate::actions::media::{Bounds, Holder, Named, SaveMode, Saved, save_file_saying, save_named};
 use crate::platform::files;
 use crate::session::app::Acting;
 
@@ -109,6 +109,18 @@ pub async fn save_told(
     dir: &Path,
     bounds: Bounds,
 ) -> Result<saved::Saved> {
+    save_told_with_mode(app, post, files, dir, SaveMode::Directory, bounds).await
+}
+
+/// [`save_told`], using `mode` for a single file to `-o FILE` or `-o -`.
+pub async fn save_told_with_mode(
+    app: &Acting,
+    post: &Post,
+    files: Vec<Named>,
+    dir: &Path,
+    mode: SaveMode,
+    bounds: Bounds,
+) -> Result<saved::Saved> {
     let files = files
         .into_iter()
         .map(|file| {
@@ -124,21 +136,57 @@ pub async fn save_told(
             }
         })
         .collect();
-    let report = crate::actions::media::keep_listed(app, files, dir, bounds).await?;
-    let about = post_document(post, None);
+    let report =
+        crate::actions::media::keep_listed_with_mode(app, files, dir, mode, bounds).await?;
     Ok(saved::Saved {
         about: saved::About::Post {
-            post: saved::PostRef {
-                pk: about.pk,
-                code: about.code,
-                url: about.url,
-                owner: about.owner,
-                kind: about.kind,
-                taken_at: about.taken_at,
-            },
+            post: post_ref(post),
         },
         report,
     })
+}
+
+/// Saves every item of `posts` (from a grid or tab download) under `mode`.
+pub async fn save_batch_with_mode(
+    app: &Acting,
+    username: &str,
+    posts: &[&Post],
+    files: Vec<Named>,
+    dir: &Path,
+    mode: SaveMode,
+    bounds: Bounds,
+) -> Result<saved::SavedPostsBatch> {
+    let mut listed = Vec::with_capacity(files.len());
+    let mut items = posts.iter().flat_map(|post| post.items.iter());
+    for file in files {
+        let item = items.next();
+        listed.push(crate::actions::media::Listed {
+            tried: crate::actions::media::best_weight(&file),
+            pk: item.and_then(|item| item.pk.clone()),
+            kind: item.map(|item| item.kind.label().to_string()),
+            noted: true,
+            file,
+        });
+    }
+    let report =
+        crate::actions::media::keep_listed_with_mode(app, listed, dir, mode, bounds).await?;
+    Ok(saved::SavedPostsBatch {
+        username: username.to_string(),
+        posts: posts.iter().map(|post| post_ref(post)).collect(),
+        report,
+    })
+}
+
+fn post_ref(post: &Post) -> saved::PostRef {
+    let about = post_document(post, None);
+    saved::PostRef {
+        pk: about.pk,
+        code: about.code,
+        url: about.url,
+        owner: about.owner,
+        kind: about.kind,
+        taken_at: about.taken_at,
+    }
 }
 
 impl Post {

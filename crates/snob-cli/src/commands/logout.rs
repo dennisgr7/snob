@@ -5,7 +5,7 @@
 use anyhow::Result;
 use snob_core::outcome::Outcome;
 use snob_engine::accounts::logout::Leaving;
-use snob_engine::api::{self, Call, Failure, Who};
+use snob_engine::api::{self, Who};
 
 use crate::cli::LogoutArgs;
 use crate::ui;
@@ -27,16 +27,13 @@ pub async fn run(args: LogoutArgs) -> Result<Outcome> {
         };
         (who, Leaving::One(named))
     };
-    let call = Call {
+    let signed_out = crate::case::run_with::<api::accounts::SignOut>(
         who,
-        front: crate::front::front(false),
-        yes: None,
-        by: crate::front::by(),
-    };
-    let signed_out = crate::front::engine()
-        .run::<api::accounts::SignOut>(call, api::accounts::sign_out::Request { leaving })
-        .await
-        .map_err(Failure::into_error)?;
+        false,
+        None,
+        api::accounts::sign_out::Request { leaving },
+    )
+    .await?;
 
     let stopped = signed_out.jobs_stopped;
     if stopped > 0 {

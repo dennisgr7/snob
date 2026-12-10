@@ -96,6 +96,19 @@ impl Document for Started {
     }
 }
 
+/// The schedules' runs started: what is due is theirs to decide.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct DueRuns {
+    pub started: bool,
+}
+
+impl Document for DueRuns {
+    const NAME: &'static str = "automations_due";
+    fn to_json(&self) -> Value {
+        json(self)
+    }
+}
+
 /// What an automation kept of its runs: its library, the newest first.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Library {
@@ -138,6 +151,55 @@ pub enum KeptKind {
 
 impl Document for Library {
     const NAME: &'static str = "automation_library";
+    fn to_json(&self) -> Value {
+        json(self)
+    }
+}
+
+/// What creating an id for, saving, or removing an automation did.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "done", rename_all = "snake_case")]
+pub enum AutomationEdited {
+    Id { id: String },
+    Saved { id: String },
+    Removed { id: String, removed: bool },
+}
+
+impl Document for AutomationEdited {
+    const NAME: &'static str = "automation_edited";
+    fn to_json(&self) -> Value {
+        json(self)
+    }
+}
+
+/// What inspecting an automation, its runs, its schedule or its webhook's
+/// keyring entries answered.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(tag = "checked", rename_all = "snake_case")]
+pub enum AutomationInspected {
+    Problems {
+        problems: Vec<String>,
+    },
+    Runs {
+        id: String,
+        runs: Vec<Run>,
+    },
+    NextRun {
+        next: Next,
+    },
+    SchedulerAlive {
+        alive: bool,
+    },
+    WebhookSecrets {
+        id: String,
+        node: u32,
+        token: bool,
+        signing_key: bool,
+    },
+}
+
+impl Document for AutomationInspected {
+    const NAME: &'static str = "automation_inspected";
     fn to_json(&self) -> Value {
         json(self)
     }
@@ -406,11 +468,96 @@ pub fn library() -> Library {
 }
 
 #[cfg(any(test, feature = "samples"))]
+pub fn edited_id() -> AutomationEdited {
+    AutomationEdited::Id {
+        id: "abcd5678".into(),
+    }
+}
+
+#[cfg(any(test, feature = "samples"))]
+pub fn edited_saved() -> AutomationEdited {
+    AutomationEdited::Saved {
+        id: "abcd5678".into(),
+    }
+}
+
+#[cfg(any(test, feature = "samples"))]
+pub fn edited_removed() -> AutomationEdited {
+    AutomationEdited::Removed {
+        id: "abcd5678".into(),
+        removed: true,
+    }
+}
+
+#[cfg(any(test, feature = "samples"))]
+pub fn inspected_problems() -> AutomationInspected {
+    AutomationInspected::Problems {
+        problems: vec![crate::automation::Problem::NoAction.to_string()],
+    }
+}
+
+#[cfg(any(test, feature = "samples"))]
+pub fn inspected_runs() -> AutomationInspected {
+    AutomationInspected::Runs {
+        id: "abcd0000".into(),
+        runs: vec![Run {
+            started_at: Epoch::new(1_773_568_800),
+            ended_at: Some(Epoch::new(1_773_568_860)),
+            outcome: Some("ok".into()),
+            requests: 3,
+            summary: "@someone: 2 new followers.".into(),
+            running: false,
+            found: Some(serde_json::json!([{ "kind": "cannot_run" }])),
+        }],
+    }
+}
+
+#[cfg(any(test, feature = "samples"))]
+pub fn inspected_next() -> AutomationInspected {
+    AutomationInspected::NextRun {
+        next: Next {
+            when: When::At,
+            at: Some(Epoch::new(1_773_590_400)),
+        },
+    }
+}
+
+#[cfg(any(test, feature = "samples"))]
+pub fn inspected_scheduler() -> AutomationInspected {
+    AutomationInspected::SchedulerAlive { alive: true }
+}
+
+#[cfg(any(test, feature = "samples"))]
+pub fn inspected_webhook_secrets() -> AutomationInspected {
+    AutomationInspected::WebhookSecrets {
+        id: "abcd0000".into(),
+        node: 4,
+        token: true,
+        signing_key: false,
+    }
+}
+
+#[cfg(any(test, feature = "samples"))]
 pub fn samples() -> Vec<super::Sample> {
     vec![
         (Automations::NAME, json(&listed())),
         (Started::NAME, json(&started())),
         (Library::NAME, json(&library())),
+        (AutomationEdited::NAME, json(&edited_saved())),
+        ("automation_edited_id", json(&edited_id())),
+        ("automation_edited_removed", json(&edited_removed())),
+        (AutomationInspected::NAME, json(&inspected_problems())),
+        (DueRuns::NAME, json(&DueRuns { started: true })),
+        ("automation_inspected_runs", json(&inspected_runs())),
+        ("automation_inspected_next", json(&inspected_next())),
+        (
+            "automation_inspected_scheduler",
+            json(&inspected_scheduler()),
+        ),
+        (
+            "automation_inspected_webhook_secrets",
+            json(&inspected_webhook_secrets()),
+        ),
     ]
 }
 
@@ -444,8 +591,53 @@ mod tests {
     }
 
     #[test]
+    fn an_edit_serializes_to_the_contract_shape() {
+        for (name, edited) in [
+            (AutomationEdited::NAME, edited_saved()),
+            ("automation_edited_id", edited_id()),
+            ("automation_edited_removed", edited_removed()),
+        ] {
+            insta::assert_snapshot!(
+                name,
+                serde_json::to_string_pretty(&edited.to_json()).unwrap()
+            );
+        }
+    }
+
+    #[test]
+    fn the_schedules_started_serialize_to_the_contract_shape() {
+        insta::assert_snapshot!(
+            DueRuns::NAME,
+            serde_json::to_string_pretty(&DueRuns { started: true }.to_json()).unwrap()
+        );
+    }
+
+    #[test]
+    fn an_inspection_serializes_to_the_contract_shape() {
+        for (name, inspected) in [
+            (AutomationInspected::NAME, inspected_problems()),
+            ("automation_inspected_runs", inspected_runs()),
+            ("automation_inspected_next", inspected_next()),
+            ("automation_inspected_scheduler", inspected_scheduler()),
+            (
+                "automation_inspected_webhook_secrets",
+                inspected_webhook_secrets(),
+            ),
+        ] {
+            insta::assert_snapshot!(
+                name,
+                serde_json::to_string_pretty(&inspected.to_json()).unwrap()
+            );
+        }
+    }
+
+    #[test]
     fn their_schemas_take_every_sample() {
-        for (name, sample) in samples() {
+        for (name, sample) in [
+            (Automations::NAME, json(&listed())),
+            (Started::NAME, json(&started())),
+            (Library::NAME, json(&library())),
+        ] {
             let schema = if name == Started::NAME {
                 Started::schema()
             } else if name == Library::NAME {

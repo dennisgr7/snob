@@ -1,10 +1,10 @@
 //! The background walks of an account: the tools of this area that run as use cases.
 //!
 //! `snob_job` and `snob_job_cancel` are answered on the server's own path
-//! (`lib.rs`, `Run::Show` and `Run::Cancel`, and a task's): **their answer is
-//! not the job but the walk's**, a page of the list it ended with, or how it
-//! stands. Their files read the job through its use case ([`show::job`],
-//! [`cancel::job`]) and plan nothing.
+//! (`lib.rs`, `Server::answer_call`, and a task's), planned by `tools/jobs.rs`:
+//! **their answer is not the job but the walk's**, a page of the list it ended
+//! with, or how it stands. Their files read the job through its use case
+//! ([`show::job`], [`cancel::job`]).
 
 pub mod cancel;
 pub mod list;
@@ -25,9 +25,7 @@ pub fn parse(
     args: &Map<String, Value>,
     offer: Offer<'_>,
 ) -> Option<Result<Found, Unplannable>> {
-    show::parse(name, args, offer)
-        .or_else(|| list::parse(name, args, offer))
-        .or_else(|| cancel::parse(name, args, offer))
+    list::parse(name, args, offer)
 }
 
 /// The job `U` reads, as `acting` (the active account when it names none),

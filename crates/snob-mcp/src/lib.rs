@@ -738,7 +738,7 @@ impl Server {
         let mut arguments = request.arguments.clone().unwrap_or_default();
         // How a yes comes back, not part of the command (`tools::Plan`).
         let offered = arguments.remove(tools::CONFIRMATION);
-        let tools::PreparedCall { action, mut plan } =
+        let tools::PreparedCall { action, plan } =
             match tools::prepare(&request.name, &arguments, self.offer()) {
                 Ok(prepared) => prepared,
                 // The name is the client's, and the message goes back to a model.
@@ -752,15 +752,16 @@ impl Server {
                     return Ok(refusal("invalid_arguments", &why).into());
                 }
             };
-        let action = match action {
+        // What is left is a job read back or asked to stop (`tools/jobs.rs`),
+        // which asks nothing and sends nothing.
+        let call = match action {
             tools::ToolAction::Case(case) => {
                 return self.call_case(case, plan, offered, &request, context).await;
             }
-            action => action,
+            tools::ToolAction::Jobs(call) => call,
         };
-        let offered = match offered {
-            None | Some(Value::Null) => None,
-            Some(Value::String(token)) if plan.ask.is_some() => Some(token),
+        match offered {
+            None | Some(Value::Null) => {}
             // Refused rather than ignored: an agent that believes a call
             // was confirmed when it needed no yes has the wrong idea of
             // what the yes was for.
@@ -778,30 +779,14 @@ impl Server {
                 )
                 .into());
             }
-        };
-        // A later page of a list this server read: handed back from what it
-        // read, with nothing run.
-        if let Some(page) = plan.page.as_ref().filter(|page| page.offset > 0) {
-            if let Some(whole) = self.pages.get(&page.of) {
-                let told = match plan.run {
-                    Run::Show { .. } => job::held(&whole, page.offset),
-                    _ => answer::held(&whole, page.offset, page.limit, page.brief),
-                };
-                return Ok(result(told, &request.name).into());
-            }
-            if page.held_only {
-                return Ok(refusal(
-                    "page_unavailable",
-                    "this server no longer holds the list this page is of, and a walk given \
-                     max_pages may have stopped short, which is not stored as a whole list; \
-                     call again without an offset for its first page",
-                )
-                .into());
-            }
         }
-        // **Every refusal that costs nothing to know comes before the person is
-        // asked**, in this order: a yes to a call that will not run is a
-        // question wasted, and its ticket would be spent on nothing.
+        // A later page of a walk's list this server read: handed back from
+        // what it read, with nothing run.
+        if let Some(page) = plan.page.as_ref().filter(|page| page.offset > 0)
+            && let Some(whole) = self.pages.get(&page.of)
+        {
+            return Ok(result(job::held(&whole, page.offset), &request.name).into());
+        }
         if self.launch.upgraded() {
             return Ok(refusal("upgraded", UPGRADED).into());
         }
@@ -810,9 +795,6 @@ impl Server {
             Ok(permits) => permits,
             Err(busy) => return Ok(refusal("busy", &busy.why()).into()),
         };
-        // Before anything reads the engine's process-wide wiring: the checks
-        // ahead and a dry run ask whether a request would go from the
-        // browser, which is so only once the owner is installed.
         if let Err(error) = self.env.engine().await {
             return Ok(result(answer::from_error(&error, &[], None), &request.name).into());
         }
@@ -826,38 +808,8 @@ impl Server {
         {
             return Ok(refusal("account_not_exposed", &why).into());
         }
-        // **The account a call that asks acts as is resolved once, now**: the
-        // yes is bound to it and the call runs as it, by its pk, so a yes
-        // given while one account was active is no yes once another is.
-        let tool: &str = &request.name;
-        let bound = (plan.ask.is_some() && !tools::ACCOUNT_TOOLS.contains(&tool))
-            .then(|| self.env.resolve_pk(acting.as_deref()).ok().flatten())
-            .flatten();
-        let acting = bound.map(|pk| pk.to_string()).or(acting);
-        let mut via = None;
-        if let Some(question) = &plan.ask {
-            // So that a token printed in one conversation is no yes in
-            // another, over a transport that has them.
-            let session = session_of(&context);
-            let asked = Asked {
-                tool: &request.name,
-                question,
-                binding: tools::bound_as(plan.binding(&request.name), bound),
-                offered: offered.as_deref(),
-                session: session.as_deref(),
-                target: card::target_of(&request),
-                pk: bound,
-            };
-            match self.consent(&asked, &request, &context).await? {
-                Consent::Given(how) => via = Some(how),
-                Consent::Pending(asking) => return Ok(asking.into()),
-                Consent::InChat(asking) | Consent::OnCard(asking) => return Ok(asking.into()),
-                Consent::Refused { code, why, .. } => return Ok(refusal(code, &why).into()),
-            }
-        }
-
-        // A call canceled while the person was being asked starts nothing,
-        // and neither does one on a server that is stopping.
+        // A call canceled before it started starts nothing, and neither does
+        // one on a server that is stopping.
         let canceled = context.ct.is_cancelled(); // spelling-allow: the SDK's name
         if canceled || self.closing.is_canceled() {
             return Ok(refusal("canceled", "the call was canceled before it started").into());
@@ -865,55 +817,27 @@ impl Server {
         // Held by the handler: one count a call.
         let _running = self.in_flight.enter();
 
-        // What the call records before its first request: the client as it
-        // named itself, on this request or at the handshake.
-        let client = context
-            .client_info()
-            .and_then(|info| tools::client_label(&info.name, &info.version));
-        let confirmed = via.map(|via| tools::Confirmed {
-            via,
-            client: client.as_deref(),
-        });
-
-        let response = match plan.run {
-            Run::Job { .. } => {
-                self.walk_as_a_job(
-                    &request.name,
-                    &arguments,
-                    &mut plan,
-                    confirmed.as_ref(),
-                    client.as_deref(),
-                    bound,
-                    &context,
-                )
-                .await?
-            }
-            Run::Show { offset } => {
-                let (id, wait_seconds) = match action {
-                    tools::ToolAction::Jobs(tools::jobs::JobCall::Show {
-                        id,
-                        wait_seconds,
-                        ..
-                    }) => (id, wait_seconds),
-                    _ => {
-                        return Err(answer::document::internal_error(
-                            "unexpected action for Run::Show",
-                            None,
-                        ));
-                    }
-                };
-                let res = tokio::select! {
-                    res = tools::cases::jobs::show::job(
+        let failed = |error: anyhow::Error| -> CallToolResponse {
+            result(answer::from_error(&error, &[], None), &request.name).into()
+        };
+        Ok(match call {
+            tools::jobs::JobCall::Show {
+                id,
+                wait_seconds,
+                offset,
+            } => {
+                let read = tokio::select! {
+                    read = tools::cases::jobs::show::job(
                         &self.env,
                         acting.as_deref(),
                         id.as_str(),
                         Duration::from_secs(wait_seconds),
-                    ) => res,
+                    ) => read,
                     () = self.stopped(&context) => {
                         Err(snob_engine::foundations::ig::IgError::Canceled.into())
                     }
                 };
-                match res {
+                match read {
                     Ok(doc) => match job::finished_of(&doc) {
                         None => {
                             let (told, said) = job::standing(&doc, false);
@@ -925,62 +849,30 @@ impl Server {
                                 .into()
                         }
                     },
-                    Err(error) => {
-                        result(answer::from_error(&error, &[], None), &request.name).into()
-                    }
+                    Err(error) => failed(error),
                 }
             }
-            Run::Cancel => {
-                let id = match action {
-                    tools::ToolAction::Jobs(tools::jobs::JobCall::Cancel { id }) => id,
-                    _ => {
-                        return Err(answer::document::internal_error(
-                            "unexpected action for Run::Cancel",
-                            None,
-                        ));
-                    }
-                };
-                let res = tokio::select! {
-                    res = tools::cases::jobs::cancel::job(
+            tools::jobs::JobCall::Cancel { id } => {
+                let stopped = tokio::select! {
+                    stopped = tools::cases::jobs::cancel::job(
                         &self.env,
                         acting.as_deref(),
                         id.as_str(),
                         Duration::from_secs(tools::CANCEL_WAIT_SECONDS),
-                    ) => res,
+                    ) => stopped,
                     () = self.stopped(&context) => {
                         Err(snob_engine::foundations::ig::IgError::Canceled.into())
                     }
                 };
-                match res {
+                match stopped {
                     Ok(doc) => {
                         let (told, said) = job::standing(&doc, true);
                         saying(told, Some(said)).into()
                     }
-                    Err(error) => {
-                        result(answer::from_error(&error, &[], None), &request.name).into()
-                    }
+                    Err(error) => failed(error),
                 }
             }
-            // Every tool that runs in-process is a use case
-            // (`call_case`), answered before the plan is read here.
-            Run::Inline => {
-                return Err(answer::document::internal_error(
-                    "a call that runs in-process is a use case's",
-                    None,
-                ));
-            }
-        };
-
-        // Whatever the call answered: a list read as an account is not
-        // handed back from memory after the call that signs one out.
-        if plan
-            .ask
-            .as_ref()
-            .is_some_and(|ask| matches!(ask.about, tools::About::SignOut | tools::About::Accounts))
-        {
-            self.pages.clear();
-        }
-        Ok(response)
+        })
     }
 
     /// A walk started as a job (`snob __job start`) and waited for as long
@@ -1551,7 +1443,7 @@ struct Asked<'a> {
     /// The tool it was made as.
     tool: &'a str,
     question: &'a tools::Question,
-    /// The command the yes would be for (`tools::Plan::binding`).
+    /// The call the yes would be for (`tools::case::Case::binding`).
     binding: String,
     /// The token a yes given in the chat came back with, if one did.
     offered: Option<&'a str>,

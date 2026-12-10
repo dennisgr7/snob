@@ -156,7 +156,7 @@ pub(crate) fn opening(sentence: &str) -> String {
 /// nothing was.
 pub fn spent(n: u32) -> String {
     if n > 0 {
-        format!(" - {}", requests(n))
+        format!(" - {}", count(n, "request"))
     } else {
         " - without touching the network".to_string()
     }
@@ -252,30 +252,19 @@ pub fn counted(shown: usize, kept: usize, total: usize, one: &str, many: &str) -
     line
 }
 
-/// "1 answer", "12 answers": how many answers of the API `snob status`
-/// counted.
-pub fn answers(n: u32) -> String {
-    match n {
-        1 => "1 answer".to_string(),
-        n => format!("{n} answers"),
-    }
+/// "1 request", "7 requests": `n` and `noun`, in the plural ([`plural`])
+/// but for one.
+pub fn count<N>(n: N, noun: &str) -> String
+where
+    N: std::fmt::Display + PartialEq + From<u8> + Copy,
+{
+    format!("{n} {noun}{}", plural(n))
 }
 
-/// "1 account" / "12 accounts", for the headings and notes of the views.
-pub fn accounts(n: usize) -> String {
-    match n {
-        1 => "1 account".to_string(),
-        n => format!("{n} accounts"),
-    }
-}
-
-/// "1 request" / "7 requests".
-pub fn requests(n: u32) -> String {
-    if n == 1 {
-        "1 request".to_string()
-    } else {
-        format!("{n} requests")
-    }
+/// The "s" a noun takes after `n`: none after one, one after any other
+/// count, nought included.
+pub fn plural<N: PartialEq + From<u8>>(n: N) -> &'static str {
+    if n == N::from(1) { "" } else { "s" }
 }
 
 /// The closing advice for a message about an incomplete walk.

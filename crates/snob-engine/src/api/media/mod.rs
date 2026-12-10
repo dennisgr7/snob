@@ -1,15 +1,19 @@
 //! Stories, highlights, profile pictures and files from the CDN, read and saved.
 
+pub mod download_highlight_tray;
 pub mod download_highlights;
 pub mod download_post;
+pub mod download_posts;
 pub mod download_stories;
 pub mod fetch;
 pub mod highlights;
 pub mod pfp;
 pub mod stories;
 
+pub use download_highlight_tray::DownloadHighlightTray;
 pub use download_highlights::DownloadHighlights;
 pub use download_post::DownloadPost;
+pub use download_posts::DownloadPosts;
 pub use download_stories::DownloadStories;
 pub use fetch::Fetch;
 pub use highlights::Highlights;
@@ -20,8 +24,23 @@ use std::path::Path;
 
 use snob_core::doc::saved::Saved;
 
-use crate::actions::media;
+use crate::actions::media::{self, SaveMode, Selection, VideosAsked};
 use crate::api::{By, Failure};
+
+/// Refuses an agent that asked for anything but a directory, and checks a
+/// stdout download before an account is opened.
+pub(super) fn check_mode(
+    by: By,
+    mode: SaveMode,
+    items: &Selection,
+    videos: &VideosAsked,
+) -> Result<(), Failure> {
+    if by == By::Agent && mode != SaveMode::Directory {
+        return Err(anyhow::anyhow!("an agent saves only into its downloads directory").into());
+    }
+    mode.check_ahead(items, videos)?;
+    Ok(())
+}
 
 /// A download saved into `dir`, as the caller is told it. **An agent is told
 /// no path on this computer**: a failure's sentence and the error a download

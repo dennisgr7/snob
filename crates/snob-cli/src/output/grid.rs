@@ -203,7 +203,7 @@ impl Grid {
             )?))
         }
         #[cfg(not(feature = "xlsx"))]
-        anyhow::bail!("this build of snob was made without the \"xlsx\" format");
+        anyhow::bail!(super::NO_XLSX);
     }
 }
 

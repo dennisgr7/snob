@@ -23,17 +23,17 @@
 //! answer), and the names typed in a form are suggested from the account's
 //! database (`cache::known_named`): neither sends anything.
 //!
-//! **A scan is `snob scan` as a job** (`jobs::scan`), started through the
-//! `snob` beside the app after the app's question, its cost the dry run's
-//! (`estimate::estimate_for`) and its progress read from the job's files.
+//! **A scan is `snob scan` as a job** (`api::jobs::JobStart`), started
+//! through the `snob` beside the app after the app's question, its cost the
+//! dry run's (`api::lists::DryRun`) and its progress read from the job's
+//! files (`api::jobs::JobShow`).
 //! What it stored is the engine's pair of one moment, read through the pairs
 //! the engine last crossed (`api::lists::StoredScan`), its sets and counts
 //! crossed and filtered there (`Scanned::set`, `tallies`), none of it sending
 //! anything; Home's scans are `api::history::Scans`, the same pairs with the
 //! same counts.
 
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex};
 
 use snob_core::doc::error::{ErrorDoc, Reason};
 use snob_core::outcome::Outcome;
@@ -52,6 +52,7 @@ use snob_engine::{EngineConfig, Helper, Layout, Transport};
 use super::{Account, Unread};
 use crate::runtime::Runtime;
 use crate::state::flow::Named;
+use crate::state::prefs::Prefs;
 
 mod auth;
 mod automations;
@@ -69,8 +70,6 @@ type Engine = EngineBackend;
 /// the runtime that engine runs on.
 pub struct EngineBackend {
     engine: snob_engine::Engine,
-    /// Which of `opened_here`'s entries is this backend's.
-    id: u64,
     runtime: Arc<Runtime>,
     paths: AppPaths,
     secrets: SecretStore,
@@ -100,6 +99,15 @@ pub struct EngineBackend {
 }
 
 impl EngineBackend {
+    /// Changes what the app remembers between runs (`Prefs`): a small file
+    /// replaced off the window's thread, and nobody waits for it.
+    fn remember(&self, change: impl FnOnce(&mut Prefs) + Send + 'static) {
+        let paths = self.paths.clone();
+        drop(self.runtime.run(move || async move {
+            Prefs::change(&paths, change);
+        }));
+    }
+
     /// The backend on `engine`, which `runtime` runs.
     pub fn new(
         engine: snob_engine::Engine,
@@ -110,15 +118,10 @@ impl EngineBackend {
         let (paths, secrets) = (engine.paths().clone(), engine.secrets().clone());
         let reels = Arc::new(reels::EngineReels::new(
             Arc::clone(&runtime),
-            paths.clone(),
-            secrets.clone(),
+            engine.clone(),
         ));
-        static NEXT: AtomicU64 = AtomicU64::new(0);
-        let id = NEXT.fetch_add(1, Ordering::Relaxed);
-        opened_here().push((id, engine.clone()));
         Self {
             engine,
-            id,
             runtime,
             paths,
             secrets,
@@ -152,12 +155,7 @@ impl EngineBackend {
     #[must_use]
     pub fn still_reels(mut self) -> Self {
         self.reels = Arc::new(
-            reels::EngineReels::new(
-                Arc::clone(&self.runtime),
-                self.paths.clone(),
-                self.secrets.clone(),
-            )
-            .still_reels(),
+            reels::EngineReels::new(Arc::clone(&self.runtime), self.engine.clone()).still_reels(),
         );
         self
     }
@@ -288,33 +286,47 @@ fn say_settled(settled: &Settled) {
     }
 }
 
-/// The engines this process's backends act on: the app's one, or one per
-/// sandbox in a test.
-fn opened_here() -> MutexGuard<'static, Vec<(u64, snob_engine::Engine)>> {
-    static OPENED: Mutex<Vec<(u64, snob_engine::Engine)>> = Mutex::new(Vec::new());
-    OPENED.lock().unwrap_or_else(PoisonError::into_inner)
+/// What `U`, run as nobody, answered; `None` once its failure is logged
+/// with what `failed`.
+async fn answered<U: snob_engine::api::UseCase>(
+    engine: &snob_engine::Engine,
+    request: U::Request,
+    failed: &'static str,
+) -> Option<U::Out> {
+    engine
+        .run::<U>(snob_engine::api::Call::quiet(Who::Nobody), request)
+        .await
+        .map_err(|failure| log::failed(&failure.into_error().context(failed)))
+        .ok()
 }
 
-/// The engine a backend acts on for the data directory of `paths`.
-fn engine_of(paths: &AppPaths) -> Option<snob_engine::Engine> {
-    opened_here()
-        .iter()
-        .rev()
-        .find(|(_, engine)| engine.paths().data_dir() == paths.data_dir())
-        .map(|(_, engine)| engine.clone())
-}
-
-impl Drop for EngineBackend {
-    fn drop(&mut self) {
-        opened_here().retain(|(id, _)| *id != self.id);
-    }
-}
-
-/// Every account signed in here, the one in use first, and which that is.
-/// **From the list of accounts and each one's `signed-in` list**: no keyring
-/// is read and nothing is sent, so this is what a start can afford.
-fn signed_in(paths: &AppPaths) -> Vec<Account> {
-    account::signed_in_accounts(paths)
+/// Every account signed in here, the one in use first, and the registered
+/// active account (even when signed out), read through `api::accounts::Accounts`
+/// without reading the system keyring or sending anything.
+async fn accounts_here(engine: &snob_engine::Engine) -> (Vec<Account>, Option<Named>) {
+    let request = snob_engine::api::accounts::accounts::Request { cards: true };
+    let Ok(listed) = engine
+        .run::<snob_engine::api::accounts::Accounts>(
+            snob_engine::api::Call::quiet(Who::Active),
+            request,
+        )
+        .await
+    else {
+        return (Vec::new(), None);
+    };
+    let active = listed.doc.active.and_then(|pk| {
+        listed
+            .doc
+            .accounts
+            .iter()
+            .find(|account| account.pk == pk)
+            .map(|account| Named {
+                pk: account.pk,
+                username: Some(snob_core::model::printable(&account.username)),
+            })
+    });
+    let signed_in = listed
+        .signed_in
         .into_iter()
         .map(|entry| Account {
             named: Named {
@@ -327,7 +339,13 @@ fn signed_in(paths: &AppPaths) -> Vec<Account> {
             picture_kept_at: entry.picture_kept_at,
             active: entry.active,
         })
-        .collect()
+        .collect();
+    (signed_in, active)
+}
+
+/// Every account signed in here, the one in use first.
+async fn signed_in(engine: &snob_engine::Engine) -> Vec<Account> {
+    accounts_here(engine).await.0
 }
 
 /// Until when the account `pk` may send nothing, from its budget: read, and
@@ -368,29 +386,23 @@ fn acting_as(paths: &AppPaths, viewer: Pk) -> Option<Pk> {
 /// and in a pause, before anything is sent. There is no way to open it as
 /// whoever the account pointer names: a view always says whom it acts as.
 fn opened_as(
-    paths: &AppPaths,
-    secrets: &SecretStore,
+    engine: &snob_engine::Engine,
     viewer: Pk,
     stop: Option<CancelToken>,
     progress: Option<Arc<dyn host::Progress>>,
 ) -> Result<(Pk, Acting), Unread> {
-    let viewer = acting_as(paths, viewer).ok_or(Unread::NoSession)?;
-    open_as(paths, secrets, viewer, stop, progress)
+    let viewer = acting_as(engine.paths(), viewer).ok_or(Unread::NoSession)?;
+    open_as(engine, viewer, stop, progress)
 }
 
 /// [`opened_as`] once `viewer` was found to be the account in use.
 fn open_as(
-    paths: &AppPaths,
-    _secrets: &SecretStore,
+    engine: &snob_engine::Engine,
     viewer: Pk,
     stop: Option<CancelToken>,
     progress: Option<Arc<dyn host::Progress>>,
 ) -> Result<(Pk, Acting), Unread> {
-    let engine = engine_of(paths).ok_or_else(|| {
-        Unread::Failed(log::failed(&anyhow::anyhow!(
-            "no engine was opened for this data directory"
-        )))
-    })?;
+    let paths = engine.paths();
     let quiet = host::Front::quiet();
     let front = host::Front {
         progress: progress.unwrap_or(quiet.progress),

@@ -1,0 +1,23 @@
+---
+source: crates/snob-core/src/doc/automations.rs
+expression: "serde_json::to_string_pretty(&inspected.to_json()).unwrap()"
+---
+{
+  "checked": "runs",
+  "id": "abcd0000",
+  "runs": [
+    {
+      "ended_at": 1773568860,
+      "found": [
+        {
+          "kind": "cannot_run"
+        }
+      ],
+      "outcome": "ok",
+      "requests": 3,
+      "running": false,
+      "started_at": 1773568800,
+      "summary": "@someone: 2 new followers."
+    }
+  ]
+}

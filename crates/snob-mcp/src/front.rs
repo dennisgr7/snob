@@ -36,6 +36,7 @@ use snob_engine::foundations::sentences;
 use snob_engine::foundations::tls::Trust;
 use snob_engine::local::paths::{AccountPaths, AppPaths};
 use snob_engine::local::secrets::SecretStore;
+use snob_engine::platform::system::sync;
 use snob_engine::session::account::{Registry, resolve_if_any};
 use snob_engine::session::app::OpenConfig;
 use snob_engine::{Engine, EngineConfig, Helper, Layout, Transport};
@@ -238,17 +239,11 @@ impl McpNotices {
     }
 
     fn held(&self) -> Vec<(bool, String)> {
-        self.lines
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .clone()
+        sync::lock(&self.lines).clone()
     }
 
     fn push(&self, warning: bool, line: &str) {
-        self.lines
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .push((warning, line.to_string()));
+        sync::lock(&self.lines).push((warning, line.to_string()));
     }
 }
 
@@ -289,17 +284,12 @@ impl McpProgress {
     }
 
     fn read(&self) -> std::sync::MutexGuard<'_, (usize, Option<u64>)> {
-        self.read
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+        sync::lock(&self.read)
     }
 
     /// Returns every [`ServedRecord`] announced during the run.
     pub fn served_records(&self) -> Vec<ServedRecord> {
-        self.served
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .clone()
+        sync::lock(&self.served).clone()
     }
 
     fn emit(&self, progress: f64, total: Option<f64>, message: Option<String>) {
@@ -311,15 +301,9 @@ impl McpProgress {
     }
 
     fn bump(&self, message: String) {
-        let mut count = self
-            .step_count
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut count = sync::lock(&self.step_count);
         *count = count.saturating_add(1);
-        let total = *self
-            .seen_total
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let total = *sync::lock(&self.seen_total);
         self.emit(*count as f64, total, Some(message));
     }
 }
@@ -330,10 +314,7 @@ impl Progress for McpProgress {
             Event::Started { estimated, resumed } => {
                 *self.read() = (0, *estimated);
                 let total = estimated.map(|n| n as f64);
-                *self
-                    .seen_total
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner) = total;
+                *sync::lock(&self.seen_total) = total;
                 let msg = if *resumed {
                     "resumed walk".to_string()
                 } else {
@@ -347,10 +328,7 @@ impl Progress for McpProgress {
                 ..
             } => {
                 self.read().0 = *running_total;
-                let total = *self
-                    .seen_total
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                let total = *sync::lock(&self.seen_total);
                 self.emit(
                     *running_total as f64,
                     total,
@@ -380,10 +358,7 @@ impl Progress for McpProgress {
             }
             Event::Finished { pages, users, .. } => {
                 self.read().0 = *users;
-                let total = *self
-                    .seen_total
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                let total = *sync::lock(&self.seen_total);
                 self.emit(
                     *users as f64,
                     total,
@@ -419,20 +394,17 @@ impl Progress for McpProgress {
 
     fn served(&self, served: &Served<'_>) {
         let (accounts, of) = std::mem::take(&mut *self.read());
-        self.served
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .push(ServedRecord {
-                list: served.list,
-                from: served.from.to_string(),
-                taken_at: served.taken_at,
-                cooldown_until: served.cooldown_until,
-                reason: served.reason,
-                own_changes: served.own_changes,
-                limited: served.limited,
-                accounts,
-                of,
-            });
+        sync::lock(&self.served).push(ServedRecord {
+            list: served.list,
+            from: served.from.to_string(),
+            taken_at: served.taken_at,
+            cooldown_until: served.cooldown_until,
+            reason: served.reason,
+            own_changes: served.own_changes,
+            limited: served.limited,
+            accounts,
+            of,
+        });
     }
 
     fn finish(&self) {}

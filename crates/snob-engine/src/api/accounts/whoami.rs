@@ -6,7 +6,7 @@
 use serde::Serialize;
 
 use crate::accounts::session::{self, Checked, Look};
-use crate::api::{Cx, Entry, Fronts, Run, Sends, Spec, UseCase, WhenHeld};
+use crate::api::{Cx, Fronts, Run, Sends, Spec, UseCase, WhenHeld};
 use crate::platform::system::interrupt;
 
 pub struct Whoami;
@@ -53,10 +53,6 @@ impl UseCase for Whoami {
             .await?)
         })
     }
-}
-
-pub(crate) fn entry() -> Option<Entry> {
-    Some(Entry::of::<Whoami>())
 }
 
 #[cfg(test)]

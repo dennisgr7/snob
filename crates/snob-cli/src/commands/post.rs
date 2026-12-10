@@ -1,8 +1,7 @@
 //! `snob post LINK` (and `snob reel LINK`): one post or reel by its address,
-//! and how to keep a copy. **The printed post is the use case
-//! `api::content::Post`, and a download told as a document (`-d --json`)
-//! `api::media::DownloadPost`**; the view and a person's `-d` read through an
-//! account kept open for them.
+//! and how to keep a copy. **The printed post is `api::content::Post`, and
+//! every download (`-d`) is `api::media::DownloadPost`**; the view reads
+//! through an account kept open for it.
 
 use std::path::Path;
 
@@ -19,7 +18,7 @@ use snob_engine::platform::files;
 
 use crate::cli::{Format, PostArgs, StoryFormat};
 use crate::commands::common;
-use crate::commands::posts::{download_items, post_text, videos_of};
+use crate::commands::posts::post_text;
 use crate::output::Presentation;
 use crate::ui;
 
@@ -50,25 +49,27 @@ pub async fn run(args: PostArgs, store: SecretStore, paths: &AccountPaths) -> Re
     }
     .checked()?;
     let destination = args.action.output.as_deref();
-    if args.tell.json
-        && let Some(selection) = args.action.selection()
-    {
+    if let Some(selection) = args.action.selection() {
+        let (into, mode) = crate::output::media::save_target(destination, args.tell.json);
         let request = api::media::download_post::Request {
             link: format!("https://www.instagram.com{}", link.page()),
             items: crate::output::media::chosen(selection),
             videos: crate::output::media::videos_asked(&args.video),
-            into: destination.unwrap_or(Path::new(".")).to_path_buf(),
+            into,
             bounds: args.tell.bounds(),
+            mode,
         };
         let saved = crate::case::run::<api::media::DownloadPost>(request, None).await?;
-        return crate::output::media::told(&saved);
+        if args.tell.json {
+            return crate::output::media::told(&saved);
+        }
+        return crate::output::media::print_saved(&saved.report, destination, mode, "files");
     }
-    let videos = videos_of(&args.video, &args.action)?;
     let browses = args.action.browses(
         args.list.format.is_some(),
         ui::a_human_would_watch_the_listing_scroll_by(),
     );
-    if !browses && args.action.selection().is_none() {
+    if !browses {
         let request = api::content::post::Request::of(&link, query, false);
         let page = crate::case::run::<api::content::Post>(request, None).await?;
         return list_post(&page, args.list.format, destination);
@@ -84,14 +85,7 @@ pub async fn run(args: PostArgs, store: SecretStore, paths: &AccountPaths) -> Re
         return Ok(Outcome::Interrupted);
     }
 
-    if browses {
-        return crate::ui::posts::browse_post(&app, post, first, paths).await;
-    }
-    first?;
-    let Some(selection) = args.action.selection() else {
-        return Ok(Outcome::Ok);
-    };
-    download_items(&app, &post, selection, destination, &videos).await
+    crate::ui::posts::browse_post(&app, post, first, paths).await
 }
 
 /// Prints the post, its items numbered, its comments, and the threads of

@@ -2,19 +2,68 @@
 //! this run's account and front, its failure kept as the command line's error
 //! chain, and its document printed as `--json` prints it (`to_json`).
 
-use snob_engine::api::{Call, Document, Failure, UseCase, Yes};
+use snob_engine::Engine;
+use snob_engine::api::{Call, Document, Failure, UseCase, Who, Yes};
+
+/// Builds the [`Call`] for a use case from this run's caller and front.
+pub fn call(who: Who, progress: bool, yes: Option<Yes>) -> Call {
+    Call {
+        who,
+        front: crate::front::front(progress),
+        yes,
+        by: crate::front::by(),
+    }
+}
 
 /// Runs `U` on this run's engine, as the account it acts as, with the bars
 /// and the terminal's question, and `yes` when one was given ahead (`-y`).
 pub async fn run<U: UseCase>(request: U::Request, yes: Option<Yes>) -> anyhow::Result<U::Out> {
-    let call = Call {
-        who: crate::front::who(),
-        front: crate::front::front(true),
-        yes,
-        by: crate::front::by(),
-    };
+    run_with::<U>(crate::front::who(), true, yes, request).await
+}
+
+/// Runs `U` on this run's engine, as the account it acts as, with no progress
+/// bar and no advance yes.
+pub async fn run_quiet<U: UseCase>(request: U::Request) -> anyhow::Result<U::Out> {
+    run_with::<U>(crate::front::who(), false, None, request).await
+}
+
+/// Runs `U` on this run's engine with an explicit `who`, progress setting and
+/// `yes`, turning its failure into the command line's error chain.
+pub async fn run_with<U: UseCase>(
+    who: Who,
+    progress: bool,
+    yes: Option<Yes>,
+    request: U::Request,
+) -> anyhow::Result<U::Out> {
+    try_run_with::<U>(who, progress, yes, request)
+        .await
+        .map_err(Failure::into_error)
+}
+
+/// Runs `U` on this run's engine, keeping the structured [`Failure`] so a
+/// command can reword a known reason (`ConsentRequired`, `Incomplete`).
+pub async fn try_run_with<U: UseCase>(
+    who: Who,
+    progress: bool,
+    yes: Option<Yes>,
+    request: U::Request,
+) -> Result<U::Out, Failure> {
     crate::front::engine()
-        .run::<U>(call, request)
+        .run::<U>(call(who, progress, yes), request)
+        .await
+}
+
+/// Runs `U` on an explicit `engine` (used by commands with testable entry
+/// points such as `purge::run_on`).
+pub async fn run_on<U: UseCase>(
+    engine: &Engine,
+    who: Who,
+    progress: bool,
+    yes: Option<Yes>,
+    request: U::Request,
+) -> anyhow::Result<U::Out> {
+    engine
+        .run::<U>(call(who, progress, yes), request)
         .await
         .map_err(Failure::into_error)
 }

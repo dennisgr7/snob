@@ -10,7 +10,7 @@
 
 use anyhow::Result;
 use snob_core::outcome::Outcome;
-use snob_engine::api::{Call, Document, Failure, Yes};
+use snob_engine::api::{Document, Failure, Yes};
 
 use crate::cli::FollowArgs;
 use crate::ui;
@@ -25,16 +25,14 @@ pub async fn run(args: FollowArgs, verb: Verb) -> Result<Outcome> {
     // No progress bar: two requests, and the write may sit on the write
     // budget for a quarter of an hour, which is a wait to be told about in a
     // sentence rather than animated.
-    let call = Call {
-        who: crate::front::who(),
-        front: crate::front::front(false),
-        yes: args.consent.yes.then_some(Yes::Person),
-        by: crate::front::by(),
-    };
-    let followed = crate::front::engine()
-        .run::<snob_engine::api::writes::Follow>(call, request)
-        .await
-        .map_err(|failure| in_advance(failure, &format!("{}ed", verb.present())))?;
+    let followed = crate::case::try_run_with::<snob_engine::api::writes::Follow>(
+        crate::front::who(),
+        false,
+        args.consent.yes.then_some(Yes::Person),
+        request,
+    )
+    .await
+    .map_err(|failure| in_advance(failure, &format!("{}ed", verb.present())))?;
     if args.output.json {
         crate::case::print_json(&followed)?;
     } else {

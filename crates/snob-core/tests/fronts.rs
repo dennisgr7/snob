@@ -136,15 +136,12 @@ const BOUNDS: &[(&str, &str, usize)] = &[
         "Acting::open_with",
         1,
     ),
-    ("crates/snob-cli/src/commands/highlights.rs", "json!(", 1),
-    ("crates/snob-cli/src/commands/import.rs", "json!(", 1),
     (
         "crates/snob-cli/src/commands/login.rs",
         "interrupt::install",
         2,
     ),
     ("crates/snob-cli/src/commands/login.rs", "json!(", 1),
-    ("crates/snob-cli/src/commands/posts.rs", "json!(", 1),
     (
         "crates/snob-cli/src/commands/watch/deliver.rs",
         "interrupt::install",

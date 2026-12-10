@@ -4,7 +4,7 @@
 
 use snob_core::doc::flags::{Done, Flags as Listed};
 
-use crate::api::{Cx, Entry, Fronts, Offer, Run, Sends, Spec, UseCase, WhenHeld, Who};
+use crate::api::{Cx, Fronts, Offer, Run, Sends, Spec, UseCase, WhenHeld, Who};
 
 pub struct Flags;
 
@@ -16,7 +16,7 @@ impl UseCase for Flags {
         fronts: Fronts {
             cli: Offer::Yes,
             mcp: Offer::No(super::NOT_AN_AGENTS),
-            app: Offer::No(super::THE_APP_FOLLOWS_THEM),
+            app: Offer::Yes,
         },
     };
     type Request = ();
@@ -31,8 +31,4 @@ impl UseCase for Flags {
         let engine = cx.engine().clone();
         Box::pin(async move { Ok(Listed::of(&engine.read_flags_again(), Done::Shown)) })
     }
-}
-
-pub(crate) fn entry() -> Option<Entry> {
-    Some(Entry::of::<Flags>())
 }

@@ -10,7 +10,7 @@ use snob_core::Pk;
 
 use crate::actions::profile::{self, MutualPolicy, Page, Read, Reads};
 use crate::actions::whose::Whose;
-use crate::api::{Cx, Entry, Failure, Fronts, Offer, Run, Sends, Spec, UseCase, WhenHeld};
+use crate::api::{Cx, Failure, Fronts, Offer, Run, Sends, Spec, UseCase, WhenHeld};
 
 pub struct ProfilePage;
 
@@ -63,8 +63,4 @@ impl UseCase for ProfilePage {
             Ok(profile::page(&app, read).await)
         })
     }
-}
-
-pub(crate) fn entry() -> Option<Entry> {
-    Some(Entry::of::<ProfilePage>())
 }

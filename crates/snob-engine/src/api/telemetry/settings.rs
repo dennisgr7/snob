@@ -7,7 +7,7 @@ use serde::Serialize;
 use snob_core::doc::telemetry::{Done, Keeps, OffBy, Telemetry};
 use snob_core::telemetry::Event;
 
-use crate::api::{Cx, Entry, Fronts, Offer, Run, Sends, Spec, UseCase, WhenHeld, Who};
+use crate::api::{Cx, Fronts, Offer, Run, Sends, Spec, UseCase, WhenHeld, Who};
 use crate::store::paths::AppPaths;
 use crate::store::telemetry::{AT_MOST, KEPT_FOR};
 use crate::telemetry::{self, setting};
@@ -113,10 +113,6 @@ fn state(paths: &AppPaths, done: Done) -> anyhow::Result<Telemetry> {
         offer: telemetry::offer::pending(paths),
         done,
     })
-}
-
-pub(crate) fn entry() -> Option<Entry> {
-    Some(Entry::of::<Settings>())
 }
 
 #[cfg(test)]

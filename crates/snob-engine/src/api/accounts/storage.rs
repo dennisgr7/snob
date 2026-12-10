@@ -6,7 +6,7 @@
 use serde::Serialize;
 use snob_core::Pk;
 
-use crate::api::{Cx, Entry, Fronts, Offer, Run, Sends, Spec, UseCase, WhenHeld};
+use crate::api::{Cx, Fronts, Offer, Run, Sends, Spec, UseCase, WhenHeld};
 use crate::local::storage::{self, Outcome};
 
 pub struct Storage;
@@ -60,10 +60,6 @@ impl UseCase for Storage {
             Ok(done)
         })
     }
-}
-
-pub(crate) fn entry() -> Option<Entry> {
-    Some(Entry::of::<Storage>())
 }
 
 #[cfg(test)]

@@ -392,11 +392,18 @@ jobs:
             libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev
             libxcb1-dev libx11-xcb-dev libfontconfig1-dev libfreetype6-dev
             libasound2-dev gcc libc6-dev make xz-utils
+            meson ninja-build pkg-config
           )
           if [ "$TARGET" = x86_64-unknown-linux-gnu ]; then
             packages+=(nasm)
           fi
           sudo apt-get install -y --no-install-recommends "${packages[@]}"
+      - name: What ffmpeg builds with on macOS
+        if: runner.os == 'macOS'
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: 1
+          HOMEBREW_NO_INSTALL_CLEANUP: 1
+        run: brew install meson ninja pkgconf
       # As in `build`: the app's debug symbols apart, in their own archive.
       - name: Keep the debug symbols apart
         shell: bash
@@ -442,16 +449,21 @@ jobs:
             exit 1
           fi
           bash packaging/package.sh desktop-symbols "$VERSION" "$TARGET" "$symbols"
-      # Minimal LGPL ffmpeg from the source archive pinned in
-      # `packaging/ffmpeg/source.env`, verified by SHA-256.
+      # Minimal LGPL ffmpeg from the source archives pinned in
+      # `packaging/ffmpeg/source.env`, verified by SHA-256 and left in
+      # `ffmpeg-sources` for the release to publish beside what was built
+      # from them.
       - name: Build ffmpeg (Linux, macOS)
         if: runner.os != 'Windows'
         env:
           TARGET: ${{ matrix.target }}
+          SOURCES: ffmpeg-sources
         run: bash packaging/ffmpeg/build.sh "$TARGET" ffmpeg-out/ffmpeg
       # Minimal LGPL ffmpeg built with MSVC (`--toolchain=msvc`) inside
       # GitHub's preinstalled MSYS2 shell (`C:\msys64`), so it links the static
-      # CRT (`-MT`) and DXVA2 without adding a new action.
+      # CRT (`-MT`) and DXVA2 without adding a new action. dav1d builds with
+      # Meson and Ninja as Windows programs, at pinned versions in an
+      # environment of their own: MSYS2's hand MSVC paths it cannot read.
       - name: Build ffmpeg (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
@@ -480,10 +492,16 @@ jobs:
               [System.Environment]::SetEnvironmentVariable($matches[1], $matches[2], 'Process')
             }
           }
-          $packages = @('make', 'diffutils', 'tar', 'xz', 'curl')
-          if ($env:TARGET -eq 'x86_64-pc-windows-msvc') { $packages += 'nasm' }
+          $packages = @('make', 'diffutils', 'tar', 'xz', 'curl', 'pkgconf')
+          $packages += if ($env:TARGET -eq 'x86_64-pc-windows-msvc') { 'nasm' } else { 'perl' }
           & 'C:\msys64\usr\bin\pacman.exe' -Sy --noconfirm --needed @packages
           if ($LASTEXITCODE -ne 0) { throw "pacman failed ($LASTEXITCODE)" }
+          $tools = Join-Path $env:RUNNER_TEMP 'ffmpeg-tools'
+          python -m venv $tools
+          if ($LASTEXITCODE -ne 0) { throw "python -m venv failed ($LASTEXITCODE)" }
+          & "$tools\Scripts\python.exe" -m pip install --disable-pip-version-check meson==1.12.1 ninja==1.13.2
+          if ($LASTEXITCODE -ne 0) { throw "pip failed ($LASTEXITCODE)" }
+          $env:PATH = "$tools\Scripts;$env:PATH"
           $env:MSYS2_PATH_TYPE = 'inherit'
           $env:MSYSTEM = 'MSYS'
           $workspace = (& 'C:\msys64\usr\bin\cygpath.exe' -u $PWD.Path).Trim()
@@ -572,6 +590,14 @@ jobs:
             snob-desktop-v*.tar.gz
             snob-desktop-v*-setup.exe
             snob-desktop-v*.dmg
+          if-no-files-found: error
+      # The source of the ffmpeg in every archive above, once: the LGPL's
+      # offer (`FFMPEG-SOURCE.txt`) points at the release for it.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: matrix.target == 'x86_64-unknown-linux-gnu'
+        with:
+          name: ffmpeg-sources
+          path: ffmpeg-sources/*.tar.xz
           if-no-files-found: error
 
   # Everything a release publishes, put together with read-only permissions:

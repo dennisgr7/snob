@@ -18,7 +18,7 @@ pub mod run;
 pub mod schedule;
 pub mod scheduled;
 pub mod status;
-mod stored;
+pub mod stored;
 #[cfg(test)]
 mod test_fixtures;
 mod tick;
@@ -37,10 +37,10 @@ use crate::session::app::{Acting, Viewer};
 use snob_core::outcome::Outcome;
 
 use stored::compare;
-pub use stored::from_store;
 #[cfg(any(test, feature = "fixtures"))]
 #[doc(hidden)]
 pub use stored::record_from_store;
+pub use stored::{Unreported, from_store, unreported};
 #[cfg(test)]
 use tick::refusal;
 use tick::refused_outcome;

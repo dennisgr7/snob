@@ -5,16 +5,18 @@
 pub mod cancel;
 pub mod list;
 pub mod show;
+pub mod start;
 
 pub use cancel::JobCancel;
 pub use list::JobList;
 pub use show::JobShow;
+pub use start::JobStart;
 
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 use snob_core::doc::jobs::{Job, Shown};
 
-use crate::api::{Cx, Failure, Offer};
+use crate::api::{Cx, Failure};
 use crate::engine::Engine;
 use crate::jobs::show as record;
 use crate::jobs::{Seen, sweep_if_free};
@@ -24,11 +26,6 @@ use crate::store::paths::AccountPaths;
 use crate::store::paths::JobId;
 use snob_core::Pk;
 use snob_ig::pace::CancelToken;
-
-/// Why the app offers none of them: its scans are its jobs, and it reads
-/// them as the scans they are (`jobs::scan`).
-const NOT_IN_THE_APP: Offer =
-    Offer::No("the app shows a scan's job as the scan it runs (`jobs::scan`), never as a job");
 
 /// The account signed in here whose jobs hold `id`, from files alone: how a
 /// front that may act as any of them (`snob mcp --any-account`) reads a
@@ -84,6 +81,7 @@ fn shown(seen: &Seen, asked: bool) -> Result<Shown, Failure> {
         line: record::line(seen, now),
         ended,
         asked,
+        served: record::served_lines(&seen.dir),
     })
 }
 

@@ -17,6 +17,7 @@ use snob_engine::session::budget::DAILY_EMISSION_MS;
 use crate::cli::{Format, OutputArgs, WalkArgs};
 use crate::commands::common;
 use crate::output::{self, Rendered};
+use crate::report;
 
 /// Estimates the walks of `walks`, in the order the command makes them, of
 /// `target` or of the viewer, and prints the estimate where the result would
@@ -65,7 +66,7 @@ fn as_text(estimate: &Estimate, subject: &str) -> String {
         0 => "Finding the account: nothing, it is yours.".to_string(),
         n => format!(
             "Finding the account and opening its profile: {}.",
-            requests(n)
+            report::count(n, "request")
         ),
     });
     for list in &estimate.lists {
@@ -82,19 +83,19 @@ fn as_text(estimate: &Estimate, subject: &str) -> String {
             Fate::ReusedUnlessMoved => format!(
                 "{name}: stored {}; {} if its count has not moved, {} if it has ({walk}).",
                 list.taken_at.map_or("earlier".into(), sentences::stored_on),
-                requests(list.requests.0),
-                requests(list.requests.1)
+                report::count(list.requests.0, "request"),
+                report::count(list.requests.1, "request")
             ),
             Fate::Walked => format!("{name}: a walk, {walk}; {}.", range(list.requests)),
             Fate::Unknown => format!(
                 "{name}: never read here, so its size is not known; a walk of every page it \
                  has, {} for its first.",
-                requests(list.requests.0)
+                report::count(list.requests.0, "request")
             ),
             Fate::Refused => format!(
                 "{name}: another snob is walking it right now; a run would spend {} and stop \
                  rather than walk it twice.",
-                requests(list.requests.0)
+                report::count(list.requests.0, "request")
             ),
             Fate::NotReached => {
                 format!("{name}: not reached, since the run stops at the list before it.")
@@ -179,19 +180,12 @@ fn capitalized(sentence: &str) -> String {
     })
 }
 
-fn requests(n: u64) -> String {
-    match n {
-        1 => "1 request".to_string(),
-        n => format!("{n} requests"),
-    }
-}
-
 /// "12 requests", or "12 to 18 requests".
 fn range((least, most): (u64, u64)) -> String {
     if least == most {
-        requests(most)
+        report::count(most, "request")
     } else {
-        format!("{least} to {}", requests(most))
+        format!("{least} to {}", report::count(most, "request"))
     }
 }
 

@@ -6,8 +6,8 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use snob_core::{Epoch, Pk};
+use snob_engine::api;
 use snob_engine::api::accounts::storage::Request;
-use snob_engine::api::{self, Call, Who};
 use snob_engine::local::storage::Outcome;
 use snob_engine::platform::log;
 use snob_engine::platform::update::app as update;
@@ -71,31 +71,19 @@ fn fixed(accounts: &[Account]) -> Storage {
 /// The storage page's question to the engine (`api::accounts::Storage`),
 /// answered; a failure to answer at all is logged, and is `None`.
 async fn asked(engine: &snob_engine::Engine, request: Request) -> Option<Outcome> {
-    match engine
-        .run::<api::accounts::Storage>(Call::quiet(Who::Nobody), request)
+    super::answered::<api::accounts::Storage>(engine, request, "the storage page was not answered")
         .await
-    {
-        Ok(outcome) => Some(outcome),
-        Err(failure) => {
-            log::failed(
-                &failure
-                    .into_error()
-                    .context("the storage page was not answered"),
-            );
-            None
-        }
-    }
 }
 
 impl StorageBackend for EngineBackend {
     fn storage(&self) -> Answer<Storage> {
         let engine = self.engine.clone();
         #[cfg(feature = "testing")]
-        let (fixed_storage, paths) = (self.fixed_storage, self.paths.clone());
+        let fixed_storage = self.fixed_storage;
         self.runtime.run(move || async move {
             #[cfg(feature = "testing")]
             if fixed_storage {
-                return fixed(&signed_in(&paths));
+                return fixed(&signed_in(&engine).await);
             }
             let Some(Outcome::Kept(kept)) = asked(&engine, Request::Measure).await else {
                 return Storage::default();
@@ -177,20 +165,14 @@ impl StorageBackend for EngineBackend {
     }
 
     fn remember_window(&self, placement: Placement) {
-        let paths = self.paths.clone();
-        drop(self.runtime.run(move || async move {
-            Prefs::change(&paths, |prefs| prefs.window = Some(placement));
-        }));
+        self.remember(move |prefs| prefs.window = Some(placement));
     }
 
     fn remember_appearance(&self, appearance: Appearance) {
-        let paths = self.paths.clone();
-        drop(self.runtime.run(move || async move {
-            Prefs::change(&paths, |prefs| {
-                prefs.theme = appearance.theme;
-                prefs.language = appearance.language;
-            });
-        }));
+        self.remember(move |prefs| {
+            prefs.theme = appearance.theme;
+            prefs.language = appearance.language;
+        });
     }
 
     fn check_for_update(&self) -> Answer<Update> {

@@ -42,6 +42,7 @@ use crate::theme::motion;
 use crate::theme::tokens::frame;
 use crate::ui::input::act;
 use crate::ui::look::Look;
+use crate::ui::parts;
 use snob_core::telemetry::AppAction;
 
 /// How a tab's first page stands.
@@ -1378,23 +1379,7 @@ impl PeopleList {
         let Some(inside) = self.menu.as_ref().map(|menu| menu.focus.clone()) else {
             return;
         };
-        let mut seen = Vec::new();
-        loop {
-            if forward {
-                window.focus_next(cx);
-            } else {
-                window.focus_prev(cx);
-            }
-            if inside.contains_focused(window, cx) {
-                break;
-            }
-            let focused = window.focused(cx);
-            if seen.contains(&focused) {
-                window.focus(&inside, cx);
-                break;
-            }
-            seen.push(focused);
-        }
+        parts::walk_focus(&inside, forward, window, cx);
     }
 
     /// Starts choosing rows, from its options: **nothing is sent for it**.

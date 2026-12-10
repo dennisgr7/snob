@@ -208,6 +208,7 @@ fn a_download_goes_where_the_server_was_told_and_nowhere_else() {
             "videos": {"quality": "compat", "ffmpeg": null},
             "into": super::DOWNLOADS,
             "bounds": held_to(),
+            "mode": "directory",
         })
     );
     let some = request(
@@ -276,6 +277,7 @@ fn a_trays_items_are_saved_where_the_server_was_told_and_nowhere_else() {
             "videos": {"quality": "compat", "ffmpeg": null},
             "into": super::DOWNLOADS,
             "bounds": held_to(),
+            "mode": "directory",
         })
     );
     let own = request(
@@ -296,6 +298,7 @@ fn a_trays_items_are_saved_where_the_server_was_told_and_nowhere_else() {
             "items": {"these": [1]},
             "into": super::DOWNLOADS,
             "bounds": held_to(),
+            "mode": "directory",
         })
     );
 

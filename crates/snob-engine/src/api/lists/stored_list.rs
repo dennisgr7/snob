@@ -8,7 +8,7 @@ use snob_core::doc::lists::ListAsk;
 use snob_core::filters::Filter;
 
 use crate::actions::lists::{self, ListQuery, Read};
-use crate::api::{Cx, Entry, Fronts, Run, Sends, Spec, UseCase, WhenHeld};
+use crate::api::{Cx, Fronts, Run, Sends, Spec, UseCase, WhenHeld};
 
 pub struct StoredList;
 
@@ -42,8 +42,4 @@ impl UseCase for StoredList {
             Ok(read)
         })
     }
-}
-
-pub(crate) fn entry() -> Option<Entry> {
-    Some(Entry::of::<StoredList>())
 }

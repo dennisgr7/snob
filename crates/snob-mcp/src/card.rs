@@ -20,7 +20,7 @@
 //! for a card, and no reel is marked seen.
 
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant, SystemTime};
 
 use base64::Engine as _;
@@ -36,6 +36,7 @@ use snob_core::Pk;
 use snob_core::doc::Document as _;
 use snob_core::doc::confirm::{CardAction, ConfirmCard};
 use snob_engine::api::{Ahead, By, Call, Who};
+use snob_engine::platform::system::sync;
 use tokio::sync::Notify;
 
 use crate::{ANSWER_WITHIN, Server, answer, refusal, result, seal, tools};
@@ -314,7 +315,7 @@ pub struct Pending {
 
 impl Pending {
     fn lock(&self) -> MutexGuard<'_, HashMap<String, Waiting>> {
-        self.waiting.lock().unwrap_or_else(PoisonError::into_inner)
+        sync::lock(&self.waiting)
     }
 
     /// A new card waiting for an answer, good for `life`, under a new id.

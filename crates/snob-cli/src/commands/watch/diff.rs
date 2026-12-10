@@ -1,37 +1,42 @@
-//! `snob watch diff`: what changed, out of storage, changing nothing.
+//! `snob watch diff`: what changed, out of storage, changing nothing: the use
+//! case `api::automations::WatchDiff`.
 
 use anyhow::Result;
+use snob_core::doc::Document;
 use snob_core::outcome::Outcome;
-use snob_engine::automation::monitor;
-use snob_engine::foundations::sentences;
+use snob_engine::api::{self, Call, Failure, Who};
 use snob_engine::local::paths::AccountPaths;
-use snob_engine::local::secrets::SecretStore;
 
 use crate::cli::WatchDiffArgs;
-use crate::commands::common;
 
 use super::say::describe;
-use super::wire::stored_json;
 
-/// Shows what changed, and changes nothing.
-pub(super) fn diff(
-    args: WatchDiffArgs,
-    secrets: SecretStore,
-    account: Option<&AccountPaths>,
-) -> Result<Outcome> {
-    let account = account.ok_or_else(sentences::no_session)?;
-    // Nothing is fetched here, so there is no bar to draw.
-    let app = common::app(&secrets.session_of(account), account, false)?;
-
-    let report = monitor::from_store(&app, args.target.as_deref())?;
+/// Shows what changed, and changes nothing, as the account this command
+/// resolved: with none, the refusal every command gives with no session.
+pub(super) async fn diff(args: WatchDiffArgs, account: Option<&AccountPaths>) -> Result<Outcome> {
+    let call = Call {
+        who: account.map_or(Who::Nobody, |account| Who::Pk(account.pk())),
+        // Nothing is fetched here, so there is no bar to draw.
+        front: crate::front::front(false),
+        yes: None,
+        by: crate::front::by(),
+    };
+    let unreported = crate::front::engine()
+        .run::<api::automations::WatchDiff>(
+            call,
+            api::automations::watch_diff::Request {
+                target: args.target,
+            },
+        )
+        .await
+        .map_err(Failure::into_error)?;
 
     if args.output.json {
-        let out = stored_json(app.viewer(), &report, snob_core::clock::now());
-        crate::ui::say!("{}", serde_json::to_string_pretty(&out)?);
+        crate::ui::say!("{}", serde_json::to_string_pretty(&unreported.to_json())?);
         return Ok(Outcome::Ok);
     }
 
-    for line in describe(&report, false) {
+    for line in describe(&unreported.report, false) {
         crate::ui::say!("{line}");
     }
     Ok(Outcome::Ok)

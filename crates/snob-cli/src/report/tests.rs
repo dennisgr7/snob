@@ -569,9 +569,11 @@ fn a_count_of_one_reads_as_one() {
 
 #[test]
 fn the_request_count_is_pluralized() {
-    assert_eq!(requests(0), "0 requests");
-    assert_eq!(requests(1), "1 request");
-    assert_eq!(requests(2), "2 requests");
+    assert_eq!(count(0_u32, "request"), "0 requests");
+    assert_eq!(count(1_u32, "request"), "1 request");
+    assert_eq!(count(2_usize, "request"), "2 requests");
+    assert_eq!(plural(1_u64), "");
+    assert_eq!(plural(0_u64), "s");
 }
 
 #[test]
