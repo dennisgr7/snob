@@ -320,10 +320,7 @@ impl AutomationsBackend for EngineBackend {
     }
 
     fn remember_keeps_in_tray(&self, on: bool) {
-        let paths = self.paths.clone();
-        drop(self.runtime.run(move || async move {
-            Prefs::change(&paths, |prefs| prefs.keeps_in_tray = on);
-        }));
+        self.remember(move |prefs| prefs.keeps_in_tray = on);
     }
 
     fn offered_start_with_system(&self) -> Answer<bool> {
@@ -333,10 +330,7 @@ impl AutomationsBackend for EngineBackend {
     }
 
     fn remember_offered_start_with_system(&self) {
-        let paths = self.paths.clone();
-        drop(self.runtime.run(move || async move {
-            Prefs::change(&paths, |prefs| prefs.offered_start_with_system = true);
-        }));
+        self.remember(|prefs| prefs.offered_start_with_system = true);
     }
 
     fn scheduler_alive(&self) -> Answer<bool> {
@@ -350,14 +344,11 @@ impl AutomationsBackend for EngineBackend {
     }
 
     fn remember_introduced(&self, pk: Pk) {
-        let paths = self.paths.clone();
-        drop(self.runtime.run(move || async move {
-            Prefs::change(&paths, |prefs| {
-                if !prefs.introduced.contains(&pk) {
-                    prefs.introduced.push(pk);
-                }
-            });
-        }));
+        self.remember(move |prefs| {
+            if !prefs.introduced.contains(&pk) {
+                prefs.introduced.push(pk);
+            }
+        });
     }
 }
 
