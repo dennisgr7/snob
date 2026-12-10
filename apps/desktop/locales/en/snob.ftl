@@ -524,6 +524,7 @@ notify-expired-body = Sign in again as { $account } to keep using snob.
 notify-expired-body-unnamed = Sign in again to keep using snob.
 notify-update-title = A new version of snob is available
 notify-update-body = Update it the way you installed it.
+notify-update-ready-body = It is put in place the next time snob starts.
 
 ## A profile, its lists and its picture. Nothing here opens a post or a
 ## story, or marks anything as seen.

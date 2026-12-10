@@ -90,7 +90,8 @@ the `//!` header and `leave` of `accounts/logout.rs`.
 ## Updates
 
 How snob was installed decides how it is updated, and an install is updated as the edition
-it is: `platform/update/` (`how.rs`, `edition.rs`, `apply.rs`) holds the rules.
+it is: `platform/update/` (`how.rs`, `edition.rs`, `apply.rs`) holds the rules, and `app.rs`
+the desktop app's part.
 
 ## Flags
 

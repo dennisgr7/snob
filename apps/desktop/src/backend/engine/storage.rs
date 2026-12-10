@@ -10,6 +10,7 @@ use snob_engine::api::accounts::storage::Request;
 use snob_engine::api::{self, Call, Who};
 use snob_engine::local::storage::Outcome;
 use snob_engine::platform::log;
+use snob_engine::platform::update::app as update;
 use tokio::sync::watch;
 
 use super::EngineBackend;
@@ -17,9 +18,7 @@ use super::EngineBackend;
 use super::signed_in;
 #[cfg(feature = "testing")]
 use crate::backend::Account;
-use crate::backend::{
-    AccountStorage, Answer, Cleared, Forgotten, Storage, StorageBackend, answered,
-};
+use crate::backend::{AccountStorage, Answer, Cleared, Forgotten, Storage, StorageBackend};
 use crate::report;
 use crate::state::flow::Update;
 use crate::state::prefs::{Appearance, Placement, Prefs};
@@ -194,14 +193,34 @@ impl StorageBackend for EngineBackend {
         }));
     }
 
-    // The app's own update comes with its packaging: until there is a
-    // release of the app to fetch, there is nothing newer to say.
     fn check_for_update(&self) -> Answer<Update> {
-        answered(Update::None)
+        let paths = self.paths.clone();
+        self.runtime.run(move || async move {
+            match update::check(&paths, cfg!(feature = "testing")).await {
+                Ok(update::Offer::Nothing) => Update::None,
+                Ok(update::Offer::Ready) => Update::Ready,
+                Ok(update::Offer::Elsewhere) => Update::ByItsManager,
+                Err(e) => {
+                    log::failed(&e.context("the update check failed"));
+                    Update::None
+                }
+            }
+        })
     }
 
-    fn fetch_update(&self, _: watch::Sender<Option<u8>>) -> Answer<bool> {
-        answered(false)
+    fn fetch_update(&self, progress: watch::Sender<Option<u8>>) -> Answer<bool> {
+        let paths = self.paths.clone();
+        self.runtime.run(move || async move {
+            let told = move |percent| {
+                progress.send_if_modified(|was| std::mem::replace(was, percent) != percent);
+            };
+            update::fetch(&paths, cfg!(feature = "testing"), &told)
+                .await
+                .unwrap_or_else(|e| {
+                    log::failed(&e.context("the update could not be fetched"));
+                    false
+                })
+        })
     }
 
     fn detailed_until(&self) -> Option<Epoch> {

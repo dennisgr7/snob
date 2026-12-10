@@ -147,6 +147,38 @@ attest() {
   echo "Build provenance verified"
 }
 
+# Puts the Linux app in the person's applications menu: the desktop entry
+# and the hicolor icons the archive carries in share/ (docs/icons.md), under
+# $XDG_DATA_HOME, the entry starting the app by its full path, since a
+# session's PATH need not hold the install directory. Skipped, and said so,
+# for a path the entry's Exec cannot quote.
+integrate() {
+  from="$1/share"
+  [ -d "$from" ] || return 0
+  app="$(cd "$2" && pwd)/snob-desktop"
+  case "$app" in
+    *[\"\`\$\\%]* | *"
+"*)
+      echo "note: $app cannot be named in a desktop entry, so snob is not in the applications menu"
+      return 0
+      ;;
+  esac
+  data="${XDG_DATA_HOME:-$HOME/.local/share}"
+  entry=dev.dennisgr7.snob.desktop
+  mkdir -p "$data/applications" "$data/icons"
+  cp -R "$from/icons/." "$data/icons/"
+  awk -v exec="Exec=\"$app\"" '/^Exec=/ {print exec; next} {print}' \
+    "$from/applications/$entry" >"$data/applications/$entry.new"
+  chmod 644 "$data/applications/$entry.new"
+  mv -f "$data/applications/$entry.new" "$data/applications/$entry"
+  # Icon caches compare the theme directory's time with their own.
+  touch "$data/icons/hicolor"
+  if command -v update-desktop-database >/dev/null 2>&1; then
+    update-desktop-database -q "$data/applications" 2>/dev/null || true
+  fi
+  echo "Added snob to the applications menu ($data/applications/$entry)"
+}
+
 main() {
   t=$(target)
 
@@ -216,6 +248,9 @@ main() {
   install -m 755 "$work/$name/snob" "$INSTALL_DIR/snob"
 
   echo "Installed $("$INSTALL_DIR/snob" --version) to $INSTALL_DIR"
+  if [ "$edition" = desktop ]; then
+    integrate "$work/$name" "$INSTALL_DIR"
+  fi
 
   # Which profile file to write is a question only the user's shell can
   # answer, so this prints the line rather than guessing at one. What it must

@@ -18,7 +18,8 @@ Platform code compiles only on that OS's CI job. The engine's is under
    description to the three writes**, in the `.deb`'s words: CI renders the released
    version's manifests and fails on any difference, and 0.9.0's say two. The places that
    state what snob writes move together (docs/instagram.md, "Hard lines").
-2. `packaging/winget/` goes to `microsoft/winget-pkgs` by hand.
+2. A tag `vX.Y.Z` on `main` starts `release.yml`, which waits for a person to approve
+   the environment `release` before publishing, and sends WinGet its packages ("WinGet").
 
 `packaging/package.sh` alone archives both editions; it rebuilt 0.9.0's archives byte for
 byte. **The cli archive keeps its name**, which every released snob updates from and
@@ -26,11 +27,22 @@ Homebrew, Scoop and WinGet install from; five places build it independently
 (`package.sh`, `platform::update::edition`, `render.sh`, `install.sh`/`install.ps1`, the
 image's `Dockerfile`), and changing one breaks self-update.
 
+### WinGet
+
+Two packages, one per edition: `dennisgr7.snob` (the cli zip, portable `snob.exe`) and
+`dennisgr7.snob.Desktop` (the Windows installer). The first version of each goes to
+`microsoft/winget-pkgs` by hand, checked with `winget validate --manifest
+packaging/winget/<identifier>` and the CLA signed. Every later one is sent by
+`release.yml`'s job `winget` with the secret `WINGET_TOKEN` of the environment
+`winget-pkgs`: a classic token with `public_repo` alone, of an account kept for this
+(Komac forks winget-pkgs into it; a fine-grained token cannot open the pull request).
+
 ### The Windows installer
 
 The data directory and the automations' scheduled task stay on uninstall: they are the
 person's (`snob watch unit --remove` removes the task). The installer is unsigned, as the
-archives are: SmartScreen warns about a download few have run.
+archives are: SmartScreen warns about a download few have run. Signing is to come from
+SignPath Foundation, or not at all.
 
 ### The macOS bundle
 

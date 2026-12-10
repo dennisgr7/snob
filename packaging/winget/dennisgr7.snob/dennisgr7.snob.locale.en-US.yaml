@@ -1,4 +1,4 @@
-# yaml-language-server: $schema=https://aka.ms/winget-manifest.defaultLocale.1.6.0.schema.json
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.defaultLocale.1.28.0.schema.json
 PackageIdentifier: dennisgr7.snob
 PackageVersion: 0.9.0
 PackageLocale: en-US
@@ -16,6 +16,7 @@ Description: |-
   two things, one account per command and after asking, which are following an
   account and unfollowing one. It never blocks, never removes a follower, and
   never marks a story as seen.
+Moniker: snob
 Tags:
   - instagram
   - cli
@@ -23,4 +24,4 @@ Tags:
   - unfollowers
 ReleaseNotesUrl: https://github.com/dennisgr7/snob/releases/tag/v0.9.0
 ManifestType: defaultLocale
-ManifestVersion: 1.6.0
+ManifestVersion: 1.28.0
