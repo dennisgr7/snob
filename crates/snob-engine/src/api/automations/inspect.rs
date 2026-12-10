@@ -4,8 +4,8 @@
 //! an agent never inspects drafts or keyring entries.
 
 use serde::Serialize;
-use snob_core::automation::Automation;
 
+use crate::api::automations::Draft;
 use crate::api::{Cx, Fronts, Offer, Run, Sends, Spec, UseCase, WhenHeld, Who};
 use crate::automation::automations::{self, Next, inspect::Inspected};
 
@@ -16,11 +16,11 @@ pub struct AutomationInspect;
 #[serde(tag = "check", rename_all = "snake_case")]
 pub enum Request {
     /// What keeps `automation` from running among the others kept here.
-    Problems { automation: Automation },
+    Problems { automation: Draft },
     /// The newest `limit` runs of the automation `id`, newest first.
     Runs { id: String, limit: usize },
     /// When `automation` is next due, from its schedules and last run.
-    NextRun { automation: Automation },
+    NextRun { automation: Draft },
     /// Whether any scheduler asked within the last 30 minutes.
     SchedulerAlive,
     /// Whether the keyring holds a token and signing key for webhook `node`
@@ -96,7 +96,7 @@ impl UseCase for AutomationInspect {
 #[cfg(test)]
 mod tests {
     use snob_core::Epoch;
-    use snob_core::automation::{Account, Problem, Read, Step};
+    use snob_core::automation::{Account, Automation, Problem, Read, Step};
 
     use super::*;
     use crate::api::{Call, Engine, Who};
@@ -128,7 +128,7 @@ mod tests {
             .run::<AutomationInspect>(
                 Call::quiet(Who::Nobody),
                 Request::Problems {
-                    automation: empty.clone(),
+                    automation: empty.clone().into(),
                 },
             )
             .await
@@ -152,7 +152,9 @@ mod tests {
         let Inspected::NextRun(next) = engine
             .run::<AutomationInspect>(
                 Call::quiet(Who::Nobody),
-                Request::NextRun { automation: manual },
+                Request::NextRun {
+                    automation: manual.into(),
+                },
             )
             .await
             .unwrap()

@@ -45,7 +45,14 @@ impl AutomationsBackend for EngineBackend {
     fn automation_problems(&self, automation: Automation) -> Answer<Vec<Problem>> {
         let engine = self.engine.clone();
         self.runtime.run(move || async move {
-            match inspected(&engine, Inspect::Problems { automation }).await {
+            match inspected(
+                &engine,
+                Inspect::Problems {
+                    automation: automation.into(),
+                },
+            )
+            .await
+            {
                 Some(Inspected::Problems(problems)) => problems,
                 _ => Vec::new(),
             }
@@ -58,7 +65,9 @@ impl AutomationsBackend for EngineBackend {
             engine
                 .run::<api::automations::AutomationEdit>(
                     Call::quiet(Who::Nobody),
-                    api::automations::edit::Request::Save { automation },
+                    api::automations::edit::Request::Save {
+                        automation: automation.into(),
+                    },
                 )
                 .await
                 .map(drop)
@@ -193,7 +202,14 @@ impl AutomationsBackend for EngineBackend {
     fn next_automation_run(&self, automation: Automation) -> Answer<Next> {
         let engine = self.engine.clone();
         self.runtime.run(move || async move {
-            match inspected(&engine, Inspect::NextRun { automation }).await {
+            match inspected(
+                &engine,
+                Inspect::NextRun {
+                    automation: automation.into(),
+                },
+            )
+            .await
+            {
                 Some(Inspected::NextRun(next)) => next,
                 _ => Next::Never,
             }

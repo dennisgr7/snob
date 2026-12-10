@@ -3,9 +3,9 @@
 //! `snob watch setup`, and an agent never changes an automation.
 
 use serde::Serialize;
-use snob_core::automation::Automation;
 use snob_core::doc::automations::AutomationEdited;
 
+use crate::api::automations::Draft;
 use crate::api::{Cx, Fronts, Offer, Run, Sends, Spec, UseCase, WhenHeld, Who};
 use crate::automation::automations;
 
@@ -19,7 +19,7 @@ pub enum Request {
     NewId,
     /// Keeps `automation` in its file, or back in `watch.toml` when it can
     /// hold it.
-    Save { automation: Automation },
+    Save { automation: Draft },
     /// Removes the automation `id`, its history, its library and its webhooks'
     /// secrets; `watch.toml` is refused.
     Remove { id: String },
@@ -59,7 +59,9 @@ impl UseCase for AutomationEdit {
                 }),
                 Request::Save { automation } => {
                     automations::save(engine.paths(), engine.secrets(), &automation)?;
-                    Ok(AutomationEdited::Saved { id: automation.id })
+                    Ok(AutomationEdited::Saved {
+                        id: automation.0.id,
+                    })
                 }
                 Request::Remove { id } => {
                     let removed =
@@ -73,7 +75,7 @@ impl UseCase for AutomationEdit {
 
 #[cfg(test)]
 mod tests {
-    use snob_core::automation::{Read, Step, WATCH_TOML};
+    use snob_core::automation::{Automation, Read, Step, WATCH_TOML};
 
     use super::*;
     use crate::api::{Call, Engine, Who};
@@ -122,7 +124,7 @@ mod tests {
             .run::<AutomationEdit>(
                 Call::quiet(Who::Nobody),
                 Request::Save {
-                    automation: automation.clone(),
+                    automation: automation.clone().into(),
                 },
             )
             .await
