@@ -93,7 +93,7 @@ jobs:
                 # AGENTS.md is cited by the code; README.md is read by a test
                 # (the monitor's payload it publishes).
                 AGENTS.md|README.md) rust=true ;;
-                docs/*|web/*|.agents/*|skills-lock.json|LICENSE|.gitignore|.gitattributes|*.md) ;;
+                docs/*|web/*|LICENSE|.gitignore|.gitattributes|*.md) ;;
                 *) rust=true ;;
               esac
             done <<<"$changed"

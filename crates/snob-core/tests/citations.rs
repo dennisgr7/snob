@@ -45,10 +45,6 @@ const EXTENSIONS: [&str; 17] = [
     "ps1", "rb", "css", "html",
 ];
 
-/// Where nothing is read: third-party skills installed for agents, whose text
-/// is nobody's citation of ours.
-const NOT_READ: [&str; 1] = [".agents/"];
-
 /// Files that name the forms on purpose, not cite them.
 const SAMPLES: [(&str, &str); 1] = [(
     "crates/snob-core/tests/citations.rs",
@@ -281,9 +277,7 @@ fn read_repository(root: &std::path::Path) -> Read {
     let mut citations = Vec::new();
     for file in source_files(root, &EXTENSIONS) {
         let name = relative(root, &file);
-        if NOT_READ.iter().any(|dir| name.starts_with(dir))
-            || SAMPLES.iter().any(|(sample, _)| *sample == name)
-        {
+        if SAMPLES.iter().any(|(sample, _)| *sample == name) {
             continue;
         }
         if let Ok(contents) = std::fs::read_to_string(&file) {
