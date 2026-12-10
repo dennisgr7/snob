@@ -45,3 +45,10 @@ overrides:
   # and can be made to run out of memory (GHSA-37g9-w4hg-h9qr, December 2026).
   # Remove this once `miniflare` asks for a `ws` at or past 8.23.0.
   ws: 8.23.1
+  # `svgo`, which Astro brings, asks for `css-what` 7, and every `css-what`
+  # before 8.1.0 overflows the stack on a deeply nested selector and passes
+  # structural delimiters through (GHSA-4x64-245j-54h4, GHSA-2xp8-p559-r942,
+  # GHSA-9j36-46c5-8qff, December 2026). The built site is the same, byte for
+  # byte, with 8.1.0. Remove this once `svgo` and `css-select` ask for a
+  # `css-what` at or past 8.1.0.
+  css-what: 8.1.0
