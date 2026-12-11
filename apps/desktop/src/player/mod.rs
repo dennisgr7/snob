@@ -69,6 +69,12 @@ impl Player {
         let _ = self.cmds.send(Command::SetMuted(muted));
     }
 
+    /// Whether a reel plays again at its end, or ends there
+    /// ([`PlayerEvent::Ended`]).
+    pub fn set_loops(&self, loops: bool) {
+        let _ = self.cmds.send(Command::SetLoops(loops));
+    }
+
     pub fn resize(&self, column: (u32, u32)) {
         let _ = self.cmds.send(Command::Resize { column });
     }

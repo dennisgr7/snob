@@ -711,12 +711,14 @@ impl ReelsPage {
                 self.announce_on_shell(said, cx);
                 cx.notify();
             }
+            // A reel of the feed plays again at its end, and never ends.
             PlayerEvent::State { .. }
             | PlayerEvent::Released { .. }
             | PlayerEvent::AudioReopened { .. }
             | PlayerEvent::AudioFailed
             | PlayerEvent::Silent
-            | PlayerEvent::Played(_) => {}
+            | PlayerEvent::Played(_)
+            | PlayerEvent::Ended { .. } => {}
         }
         true
     }
