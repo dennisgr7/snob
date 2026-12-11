@@ -33,6 +33,13 @@ const AGENTS_MD_TEST: &str = "package(snob-engine) & test(agents_md_lists_every_
 const README_TEST: &str =
     "package(snob-engine) & test(the_readme_publishes_the_body_that_goes_out)";
 
+/// The tests that read snob's Agent Skills (`plugins/`): the tools and the
+/// commands they name against `tools/list` and the command line.
+const SKILLS_TEST: &str = "package(snob-cli) & binary(skills)";
+
+/// Where the plugins and their skills are.
+const PLUGINS_DIR: &str = "plugins/";
+
 /// snob-core's tests, the guards among them: what a change to its
 /// integration tests alone reaches.
 const CORE_FILTER: &str = "package(snob-core)";
@@ -565,6 +572,12 @@ fn plan_for(paths: &[&str], workspace: &Workspace) -> Plan {
             alone.push((AGENTS_MD_TEST, "snob-engine"));
             continue;
         }
+        if path.starts_with(PLUGINS_DIR) {
+            if !alone.contains(&(SKILLS_TEST, "snob-cli")) {
+                alone.push((SKILLS_TEST, "snob-cli"));
+            }
+            continue;
+        }
         if let Some((prefix, rest)) = PACKAGE_ROOTS
             .iter()
             .find_map(|prefix| path.strip_prefix(prefix).map(|rest| (*prefix, rest)))
@@ -958,6 +971,22 @@ mod tests {
                 "(package(snob-engine) & test(the_readme_publishes_the_body_that_goes_out)) \
                  | (package(snob-core) & kind(test))"
             )
+        );
+    }
+
+    #[test]
+    fn a_skill_reaches_the_tests_that_hold_it_to_the_tools_and_the_commands() {
+        let ws = sample_workspace();
+        assert_eq!(
+            filter_for(
+                &[
+                    "plugins/snob/skills/snob/SKILL.md",
+                    "plugins/snob/skills/snob-setup/references/tunnels.md"
+                ],
+                &ws
+            )
+            .as_deref(),
+            Some("(package(snob-cli) & binary(skills)) | (package(snob-core) & kind(test))")
         );
     }
 
