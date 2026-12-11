@@ -1778,6 +1778,7 @@ fn cannot_confirm(about: About) -> String {
         About::SignOut => ("signing an account out", "all"),
         About::Accounts => ("changing the accounts signed in here", "all"),
         About::Automation => ("starting an automation's run", "all"),
+        About::Settings => ("changing what snob is set to do", "all"),
     };
     format!(
         "this client cannot ask, and this server takes no yes from the chat for {what}, so \
@@ -2051,8 +2052,8 @@ mod tests {
             .collect()
     }
 
-    /// The writes, a sign-out and a purge, each of which already asks a
-    /// yes, and nothing else: Claude Code asks the person before each call
+    /// The writes, a sign-out, a purge and a change of what snob is set to
+    /// do, each of which may ask a yes, and nothing else: Claude Code asks the person before each call
     /// of them, whatever their allow rules.
     #[test]
     fn what_changes_something_on_a_yes_asks_a_person_every_time() {
@@ -2072,6 +2073,7 @@ mod tests {
                 "snob_like",
                 "snob_unlike",
                 "snob_logout",
+                "snob_config_change",
                 "snob_logout_all",
                 "snob_purge",
             ]
@@ -2102,6 +2104,10 @@ mod tests {
         // `outputSchema`. Every other use-case tool must declare one.
         const MULTI_SHAPE: &[&str] = &[
             "snob_changes",
+            // Its areas' documents, with the accounts only where a call may
+            // name one; a change answers with the area it changed.
+            "snob_config",
+            "snob_config_change",
             "snob_highlights",
             "snob_job",
             "snob_job_cancel",

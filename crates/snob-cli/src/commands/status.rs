@@ -265,11 +265,26 @@ fn format_text(report: &Report) -> String {
         }
         blocks.push(lines);
     }
+    if let Some(waiting) = report.doc.update.as_ref().and_then(update_waiting) {
+        blocks.push(vec![field("Update", &waiting)]);
+    }
     blocks
         .iter()
         .map(|block| block.join("\n"))
         .collect::<Vec<_>>()
         .join("\n\n")
+}
+
+/// The release waiting, in the words of `snob update --status`: `None` when
+/// none is.
+fn update_waiting(update: &serde_json::Value) -> Option<String> {
+    let available = update["available"].as_str()?;
+    let staged = update["staged"]["version"].as_str() == Some(available);
+    Some(match (staged, update["by_hand"].as_str()) {
+        (true, _) => format!("snob {available} is downloaded and waiting to be applied"),
+        (false, Some(command)) => format!("snob {available} is out; update with: {command}"),
+        (false, None) => format!("snob {available} is out"),
+    })
 }
 
 /// The answers of the day, as the text form says them.
@@ -355,6 +370,10 @@ fn told_yes(act: &Act) -> String {
         .map(|name| format!("@{name}"));
     let code = act.reel.as_ref().map(|reel| reel.code.as_str());
     let what = match (act.action.as_str(), &who, code) {
+        ("mcp_settings", _, _) => "change the MCP server's settings".to_string(),
+        ("flag_change", _, _) => "change the development flags".to_string(),
+        ("recording_on", _, _) => "turn on snob's record of its own use".to_string(),
+        ("recording_off", _, _) => "turn off snob's record of its own use".to_string(),
         (verb, _, Some(code)) => format!("{verb} the reel {code}"),
         (verb @ ("follow" | "unfollow"), Some(who), None) => format!("{verb} {who}"),
         (list, Some(who), None) => format!("read {who}'s {}", printable(list)),
@@ -426,7 +445,8 @@ mod tests {
                 "Lists",
                 "Monitor",
                 "Agents",
-                "Jobs"
+                "Jobs",
+                field("Update", "snob 0.9.1 is out; update with: snob update").as_str()
             ],
             "{text}"
         );
@@ -443,6 +463,30 @@ mod tests {
         assert!(text.contains("; a walk is left to resume"), "{text}");
         assert!(text.contains("@someone  ok "), "{text}");
         assert!(text.contains("  j0123456789ABCDEFGHJKMNPQRS"), "{text}");
+    }
+
+    /// A release waiting is said once the updater was read, and nothing is
+    /// said with none waiting.
+    #[test]
+    fn a_release_waiting_is_said_in_a_line() {
+        let mut staged = doc::an_update();
+        staged["staged"] = serde_json::json!({ "at": 1, "at_iso": null, "version": "0.9.1" });
+        assert_eq!(
+            update_waiting(&staged).as_deref(),
+            Some("snob 0.9.1 is downloaded and waiting to be applied")
+        );
+        let mut by_itself = doc::an_update();
+        by_itself["by_hand"] = serde_json::Value::Null;
+        assert_eq!(
+            update_waiting(&by_itself).as_deref(),
+            Some("snob 0.9.1 is out")
+        );
+        let mut current = doc::an_update();
+        current["available"] = serde_json::Value::Null;
+        assert_eq!(update_waiting(&current), None);
+        let mut report = with(Found::default());
+        report.doc.update = Some(current);
+        assert_eq!(format_text(&report), "");
     }
 
     /// The text says only what was asked for.

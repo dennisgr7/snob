@@ -57,6 +57,25 @@ pub fn record(
     }
 }
 
+/// Records what an agent was told yes to that sends nothing and changes what
+/// is kept here (`Cx::record_act`): never a write, so no cap applies.
+pub fn record_unsent(
+    paths: &AccountPaths,
+    confirmation: Confirmation<'_>,
+    action: &str,
+    target: Option<&str>,
+) -> Result<()> {
+    let mut store = Store::open(paths)?;
+    let act = NewAct {
+        action,
+        target,
+        via: confirmation.via,
+        client: confirmation.client.filter(|client| !client.is_empty()),
+    };
+    mcp_acts::record(&mut store, &act, None, snob_core::clock::now_ms())?;
+    Ok(())
+}
+
 /// Records the resolved account pk on an already-recorded agent act, so an
 /// act whose write later fails is still audited by the account it was about.
 pub fn resolved(app: &Acting, act_id: Option<i64>, pk: Pk) {

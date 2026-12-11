@@ -298,6 +298,8 @@ closed! {
         Purge = "snob_purge",
         Card = "snob_card",
         CardAnswer = "snob_card_answer",
+        Config = "snob_config",
+        ConfigChange = "snob_config_change",
     }
 }
 
@@ -345,6 +347,10 @@ closed! {
         Target = "target",
         Ticket = "ticket",
         Yes = "yes",
+        Sections = "sections",
+        Mcp = "mcp",
+        Flags = "flags",
+        Recording = "recording",
     }
 }
 

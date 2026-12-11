@@ -232,6 +232,9 @@ pub enum About {
     SignOut,
     Accounts,
     Automation,
+    /// What snob is set to do: the MCP server's settings, the development
+    /// flags, whether snob records its own use.
+    Settings,
 }
 
 /// What `ahead` sees: files only.

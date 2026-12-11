@@ -47,6 +47,7 @@ pub struct Row {
 pub fn differs() -> impl Iterator<Item = &'static Row> {
     [
         crate::autojobs::DIFFERS,
+        crate::config::DIFFERS,
         crate::failures::DIFFERS,
         crate::likers::DIFFERS,
         crate::lists::DIFFERS,
@@ -67,6 +68,7 @@ pub fn differs() -> impl Iterator<Item = &'static Row> {
 pub fn known_divergence() -> impl Iterator<Item = &'static Row> {
     [
         crate::autojobs::KNOWN_DIVERGENCE,
+        crate::config::KNOWN_DIVERGENCE,
         crate::failures::KNOWN_DIVERGENCE,
         crate::likers::KNOWN_DIVERGENCE,
         crate::lists::KNOWN_DIVERGENCE,

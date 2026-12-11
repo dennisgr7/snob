@@ -1,7 +1,8 @@
 //! The MCP server's settings as this computer keeps them, what a client adds
 //! to its configuration to start or reach the server, and the key a person
-//! copies. **For a person alone**: no agent is handed any of these, since
-//! they hold paths on this computer and say what an agent may do.
+//! copies. **A client's configuration and the key are for a person alone**,
+//! since they hold paths on this computer and the key; an agent is handed
+//! the settings without the key's state or any path (`AGENT_DROPS`).
 
 use serde::{Deserialize, Serialize};
 
@@ -150,6 +151,9 @@ pub struct McpSettings {
 
 impl Document for McpSettings {
     const NAME: &'static str = "mcp_settings";
+    /// The key's state and where downloads go: an agent is shown neither a
+    /// secret's trace nor a place on this computer.
+    const AGENT_DROPS: &'static [&'static str] = &["downloads_dir", "key"];
     fn to_json(&self) -> serde_json::Value {
         json(self)
     }

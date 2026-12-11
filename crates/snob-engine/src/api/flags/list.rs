@@ -15,7 +15,7 @@ impl UseCase for Flags {
         held: WhenHeld::Answer,
         fronts: Fronts {
             cli: Offer::Yes,
-            mcp: Offer::No(super::NOT_AN_AGENTS),
+            mcp: Offer::Yes,
             app: Offer::Yes,
         },
     };

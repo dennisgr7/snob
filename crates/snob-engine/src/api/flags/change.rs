@@ -1,14 +1,17 @@
 //! `flag_change`: development flags turned on, off, or back to what the
 //! build ships, kept in `flags.json` (`local::flags`). **Refused in a
 //! released build** (`flags_fixed`) before anything is written. Sends
-//! nothing and acts as nobody.
+//! nothing and acts as nobody, but **an agent's change needs a yes**, bound
+//! to the account its front resolved and recorded as its act: a flag changes
+//! what the person is offered.
 
 use serde::Serialize;
 use snob_core::doc::flags::{Done, Flags as Listed};
 use snob_core::flags::Flag;
 
 use crate::api::{
-    Ahead, Before, Cx, Failure, Fronts, Offer, Run, Sends, Spec, UseCase, WhenHeld, Who,
+    About, Ahead, AskAt, Before, By, Cx, Failure, Fronts, Offer, Question, Run, Sends, Spec,
+    UseCase, WhenHeld, Who,
 };
 use crate::local::flags;
 
@@ -32,23 +35,64 @@ impl UseCase for FlagChange {
         held: WhenHeld::Answer,
         fronts: Fronts {
             cli: Offer::Yes,
-            mcp: Offer::No(super::NOT_AN_AGENTS),
+            mcp: Offer::Yes,
             app: Offer::No(super::THE_APP_FOLLOWS_THEM),
         },
     };
     type Request = Request;
     type Out = Listed;
 
-    /// It reads no account's files.
-    fn who(_: &Request, _: Who) -> Who {
-        Who::Nobody
+    /// It reads no account's files: nobody, but the account a front
+    /// resolved for an agent's yes to be bound to.
+    fn who(_: &Request, given: Who) -> Who {
+        match given {
+            Who::Pk(pk) => Who::Pk(pk),
+            _ => Who::Nobody,
+        }
     }
 
-    fn ahead(before: &Before<'_>, _: &Request) -> Result<Ahead<Listed>, Failure> {
+    fn ahead(before: &Before<'_>, request: &Request) -> Result<Ahead<Listed>, Failure> {
         if before.engine().flags().fixed() {
             return Err(anyhow::Error::from(flags::fixed()).into());
         }
-        Ok(Ahead::Go)
+        if before.by() != By::Agent {
+            return Ok(Ahead::Go);
+        }
+        let ids = |named: &[Flag]| {
+            named
+                .iter()
+                .map(|flag| flag.id())
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
+        let text = match request {
+            Request::TurnOn(named) => format!(
+                "Turn on the development flags {} of snob on this computer?",
+                ids(named)
+            ),
+            Request::TurnOff(named) => format!(
+                "Turn off the development flags {} of snob on this computer?",
+                ids(named)
+            ),
+            Request::Reset(named) if named.is_empty() => {
+                "Set every development flag of snob on this computer back to what this build \
+                 ships?"
+                    .to_string()
+            }
+            Request::Reset(named) => format!(
+                "Set the development flags {} of snob on this computer back to what this build \
+                 ships?",
+                ids(named)
+            ),
+        };
+        Ok(Ahead::Ask {
+            question: Question {
+                text,
+                warning: None,
+                about: About::Settings,
+            },
+            at: AskAt::OfAnAgent,
+        })
     }
 
     fn run(cx: Cx, request: Request) -> Run<Listed> {
@@ -59,6 +103,7 @@ impl UseCase for FlagChange {
                 Request::TurnOff(named) => (named, Some(false), Done::TurnedOff),
                 Request::Reset(named) => (named, None, Done::Reset),
             };
+            cx.record_act()?;
             flags::change(engine.paths(), named, to)?;
             Ok(Listed::of(&engine.read_flags_again(), done))
         })
@@ -122,5 +167,66 @@ mod tests {
         assert_eq!(reset.done, Done::Reset);
         assert_eq!(reset.flags[0].from, Source::Build);
         assert_eq!(engine.flags().on(Flag::Search), Flag::Search.ships());
+    }
+
+    /// An agent's change is asked about, bound to the account its front
+    /// resolved, and recorded where that account's agents' acts are; it is
+    /// no write, so the write cap never counts it.
+    #[tokio::test]
+    async fn an_agent_changes_a_flag_only_after_a_yes_and_it_is_recorded() {
+        use snob_core::doc::error::Reason;
+        use snob_core::{Epoch, Pk};
+
+        use crate::api::{AgentYes, By, Via, Yes};
+        use crate::store::db::{Store, mcp_acts};
+        use crate::store::registry::Registry;
+
+        const A: Pk = Pk::new(11);
+        let (_tmp, paths, engine) = engine().await;
+        if std::env::var_os("SNOB_FLAGS").is_some() {
+            return;
+        }
+        Registry::update(&paths, |registry| {
+            registry.upsert(A, "alice", Epoch::new(1));
+            registry.active = Some(A);
+        })
+        .unwrap();
+        let agent = |yes: Option<Yes>| {
+            let call = Call::quiet(Who::Pk(A));
+            Call {
+                by: By::Agent,
+                ..match yes {
+                    Some(yes) => call.with_yes(yes),
+                    None => call,
+                }
+            }
+        };
+
+        let asked = engine
+            .run::<FlagChange>(agent(None), Request::TurnOn(vec![Flag::Search]))
+            .await
+            .unwrap_err();
+        assert_eq!(asked.reason(), Some(Reason::ConsentRequired));
+        assert!(!flags::file(&paths).is_file(), "nothing changed");
+
+        let yes = Yes::Agent(AgentYes {
+            via: Via::Chat,
+            client: Some("tester 1.0".into()),
+            bound_to: A,
+        });
+        let on = engine
+            .run::<FlagChange>(agent(Some(yes)), Request::TurnOn(vec![Flag::Search]))
+            .await
+            .unwrap();
+        assert_eq!(on.done, Done::TurnedOn);
+        let store = Store::open(&paths.account(A)).unwrap();
+        let acts = mcp_acts::last_day(store.conn(), snob_core::clock::now_ms()).unwrap();
+        assert_eq!(acts.len(), 1, "{acts:?}");
+        assert_eq!(acts[0].action, "flag_change");
+        assert_eq!(acts[0].via, "chat");
+        assert_eq!(
+            mcp_acts::writes_in_the_day(store.conn(), snob_core::clock::now_ms()).unwrap(),
+            0
+        );
     }
 }

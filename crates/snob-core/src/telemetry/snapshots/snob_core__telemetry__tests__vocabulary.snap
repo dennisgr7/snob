@@ -257,6 +257,8 @@ McpTool
   snob_purge
   snob_card
   snob_card_answer
+  snob_config
+  snob_config_change
 McpArg
   account
   address
@@ -299,6 +301,10 @@ McpArg
   target
   ticket
   yes
+  sections
+  mcp
+  flags
+  recording
 Screen
   splash
   start
@@ -513,6 +519,7 @@ About
   sign_out
   accounts
   automation
+  settings
 Reaction
   retry
   cooldown

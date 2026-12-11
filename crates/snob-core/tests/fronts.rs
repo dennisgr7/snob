@@ -165,6 +165,7 @@ const BOUNDS: &[(&str, &str, usize)] = &[
     ),
     ("crates/snob-cli/src/ui/tui.rs", "owner::attended", 1),
     ("crates/snob-mcp/src/tools/accounts.rs", "json!(", 7),
+    ("crates/snob-mcp/src/tools/config.rs", "json!(", 3),
     ("crates/snob-mcp/src/tools/content.rs", "json!(", 17),
     ("crates/snob-mcp/src/tools/jobs.rs", "json!(", 4),
     ("crates/snob-mcp/src/tools/lists.rs", "json!(", 8),

@@ -17,6 +17,7 @@
 pub mod accounts;
 pub mod case;
 pub mod cases;
+pub mod config;
 pub mod content;
 pub mod jobs;
 pub mod lists;
@@ -319,6 +320,8 @@ pub enum About {
     Accounts,
     /// Starting an automation's run.
     Automation,
+    /// Changing what snob is set to do.
+    Settings,
 }
 
 impl About {
@@ -332,6 +335,7 @@ impl About {
             Asked::SignOut => Self::SignOut,
             Asked::Accounts => Self::Accounts,
             Asked::Automation => Self::Automation,
+            Asked::Settings => Self::Settings,
         }
     }
 }
@@ -403,6 +407,7 @@ pub fn specs(offer: Offer<'_>) -> Vec<Spec> {
         }
     }));
     specs.push(accounts::logout_spec());
+    specs.extend(config::specs());
     if offer.accounts || offer.naming {
         specs.push(accounts::accounts_list_spec());
         if offer.accounts {
@@ -411,7 +416,11 @@ pub fn specs(offer: Offer<'_>) -> Vec<Spec> {
         for spec in &mut specs {
             if matches!(
                 spec.name,
-                "snob_accounts" | "snob_logout" | "snob_automations"
+                "snob_accounts"
+                    | "snob_logout"
+                    | "snob_automations"
+                    | "snob_config"
+                    | "snob_config_change"
             ) || ACCOUNT_TOOLS.contains(&spec.name)
             {
                 continue;

@@ -7,6 +7,7 @@
 mod client;
 
 mod autojobs;
+mod config;
 mod failures;
 mod flags;
 mod likers;

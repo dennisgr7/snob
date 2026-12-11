@@ -197,6 +197,7 @@ fn about(about: About) -> telemetry::About {
         About::SignOut => telemetry::About::SignOut,
         About::Accounts => telemetry::About::Accounts,
         About::Automation => telemetry::About::Automation,
+        About::Settings => telemetry::About::Settings,
     }
 }
 

@@ -38,8 +38,9 @@ the instructions.
   and a no, dismissal or timeout in a form or on a card is never a reason to ask another
   way. What can be refused for nothing is refused before asking, sending nothing.
 - **`--confirm-in-chat none|lists|all`** (`all` on stdio, `lists` with `--listen`)
-  limits **the chat route only**; signing out, changing the accounts here and starting
-  an automation's run go through the chat only under `all`.
+  limits **the chat route only**; signing out, changing the accounts here, starting
+  an automation's run and changing what snob is set to do go through the chat only under
+  `all`.
 - **The yes comes from the client, not provably from the person**, so the gate on a
   write is the client's own prompt: keep the writes on "ask". Nobody can prove who said
   yes, so the person sees what was done (`mcp_acts`) and the volume stays human.
@@ -74,6 +75,42 @@ the instructions.
   accounts, or several and none active) they are refused, with nothing removed, where the
   command line's `logout --all` and `purge` act as no account (`Who::Nobody`).
 
+## Configuration
+
+`snob_config` reads what snob is set to do; `snob_status` is how things stand.
+`snob_config_change` changes one area a call through the use case that keeps it:
+`mcp` (`api::mcp::Settings`), `flags` (`api::flags::FlagChange`) and `recording`
+(`api::telemetry::Settings`). The yes is bound to the account the server resolves and
+recorded among that account's agents' acts (`Cx::record_act`); with no account signed in,
+a change that needs one is `no_session`. What a yes was given for is never a write: the
+day's cap does not count it.
+
+| Change | Yes |
+| --- | --- |
+| `allow_writes`, `allow_follows`, `allow_likes` turned on | asked |
+| `max_writes_per_day` raised, or back to the default from below it | asked |
+| `confirm_in_chat` wider (unset is what the transport gives, read as `all`) | asked |
+| `any_account` on | asked |
+| `card` off | asked |
+| `expose` of an account hidden now | asked |
+| any change of `flags`, `recording` on or off | asked |
+| the writes off, fewer writes a day, a narrower chat, the card on, `any_account` off, `hide` | none |
+
+The question names each thing that loosens (`mcp_server::loosened`).
+
+- **Never shown**: the key, any path on this computer (where downloads go), what was
+  recorded of the person's use (only whether snob records, and what turned it off), and
+  the accounts signed in here where no call may name one.
+- **Never changed by an agent**: where the server listens, its public address, where
+  downloads go, the key, and forgetting or exporting what was recorded.
+- **When it applies**: a server reads its settings when it starts, so `mcp` is kept for
+  the next start (`applies: "next_start"`), but for the accounts hidden from agents, which
+  every call reads from the file. Flags and recording apply now in this server, and in the
+  app and any other snob when they start.
+- **Left out**: the app's own settings (theme, language, the tray, starting with the
+  system, how much diagnostics say) are the app's (`desktop.json` and the system's
+  autostart), written by the app alone.
+
 ## Over HTTP
 
 - **The server does not prove itself to its clients**: whoever binds the port while snob
@@ -93,4 +130,5 @@ the instructions.
 
 **The server never shows, exports or forgets what was recorded**: what was recorded of a
 person's use is theirs to read and hand over, and an agent never names a file on this
-computer.
+computer. An agent sees whether snob records and turns it on or off, after a yes
+("Configuration").
