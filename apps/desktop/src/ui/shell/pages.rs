@@ -10,7 +10,7 @@
 //! handed out, and stopped when the page is left; **the engine sets the
 //! pace**, which the page only shows.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use std::path::PathBuf;
@@ -186,6 +186,10 @@ pub(crate) struct ProfilePage {
     /// What the page's scrolling left in sight where the picture was last
     /// drawn.
     pub picture_clip: Rc<Cell<Bounds<Pixels>>>,
+    /// What opens each highlight, by its id, and where its cover was last
+    /// drawn: where focus goes back, and where its viewer comes from.
+    highlight_buttons: RefCell<HashMap<String, FocusHandle>>,
+    highlights_drawn: RefCell<HashMap<String, Rc<Cell<Bounds<Pixels>>>>>,
     /// Its scan stored, read again each time the page is shown: **nothing
     /// is sent for it** (`Backend::scan_kept`).
     pub scan: Option<Scan>,
@@ -223,10 +227,30 @@ impl ProfilePage {
             picture_drawn: Rc::default(),
             options_drawn: Rc::default(),
             picture_clip: Rc::default(),
+            highlight_buttons: RefCell::default(),
+            highlights_drawn: RefCell::default(),
             scan: None,
             backend,
             shell,
         }
+    }
+
+    /// What opens the highlight `id`.
+    pub(crate) fn highlight_button(&self, id: &str, cx: &App) -> FocusHandle {
+        self.highlight_buttons
+            .borrow_mut()
+            .entry(id.to_owned())
+            .or_insert_with(|| cx.focus_handle())
+            .clone()
+    }
+
+    /// Where the cover of the highlight `id` was last drawn.
+    pub(crate) fn highlight_drawn(&self, id: &str) -> Rc<Cell<Bounds<Pixels>>> {
+        self.highlights_drawn
+            .borrow_mut()
+            .entry(id.to_owned())
+            .or_default()
+            .clone()
     }
 
     /// Whether the profile or the tab shown of it is still being read.
@@ -1642,6 +1666,10 @@ impl Shell {
         if !self.has_a_menu() {
             return;
         }
+        if self.stories.is_some() {
+            self.close_the_stories(window, cx);
+            return;
+        }
         if self.is_editing() {
             self.leave_the_editor(window, cx);
         } else if self.has_an_automation_open() {
@@ -1714,6 +1742,7 @@ impl Shell {
         self.pages.viewer = None;
         self.pages.leaving = None;
         self.pages.about = None;
+        self.leave_stories(window, cx);
         match self.shown.clone() {
             Screen::Profile(who) if !self.pages.profiles.contains_key(&who.pk) => {
                 self.read_the_profile(who, window, cx);
@@ -1953,15 +1982,6 @@ impl Shell {
             window.focus(&back, cx);
         }
         cx.notify();
-    }
-
-    /// The story's way in: **not opened yet, and nothing of it is read or
-    /// marked as seen**. Says so.
-    pub(crate) fn open_the_story(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        act!(cx, self.backend, AppAction::OpenStory);
-        self.close_the_popup(window, cx);
-        let said = Look::now(cx).tr("profile-story-later");
-        self.announce(said, cx);
     }
 
     /// Copies something the options offer: the username, the address of the
@@ -2766,6 +2786,9 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
+        if self.dismiss_the_stories(window, cx) {
+            return true;
+        }
         if self
             .pages
             .viewer
@@ -2796,6 +2819,7 @@ impl Shell {
     /// options included.
     pub(super) fn a_page_overlay_is_open(&self, cx: &App) -> bool {
         self.pages.viewer.is_some()
+            || self.stories.is_some()
             || self.pages.asking.is_some()
             || self.scans.read(cx).asking.is_some()
             || self.pages.popup.is_some()

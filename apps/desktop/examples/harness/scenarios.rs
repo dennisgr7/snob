@@ -274,6 +274,11 @@ pub fn all() -> Vec<Scenario> {
             reels_privacy_and_scratch
         ),
         scenario!(
+            "watching the stories and the highlights of a profile by name and by keys",
+            "F",
+            stories_and_highlights
+        ),
+        scenario!(
             "the keyboard alone reads the notice, chooses the diagnostic data's level and exports it",
             "8 9",
             telemetry_settings_by_keys
@@ -641,9 +646,9 @@ async fn results_of_a_pair(stage: &mut Stage<'_>) -> anyhow::Result<()> {
     )
 }
 
-/// The account's own profile from its menu, its story's way in reading
-/// nothing, its own list read without a question, and another account's
-/// list asked about first: **a no sends nothing**, a yes reads it.
+/// The account's own profile from its menu, its picture opened, its own
+/// list read without a question, and another account's list asked about
+/// first: **a no sends nothing**, a yes reads it.
 async fn profile_and_lists(stage: &mut Stage<'_>) -> anyhow::Result<()> {
     let world = stage.lab.world.clone();
     stage.open().await?;
@@ -658,8 +663,7 @@ async fn profile_and_lists(stage: &mut Stage<'_>) -> anyhow::Result<()> {
     })?;
     // The fake Instagram's REST profile, which a build with no browser
     // reads, says nothing of stories: the ring is shown only where the
-    // profile query is (`tests/app/profile.rs` has it on the script). Either
-    // way the picture opens, and no story is read.
+    // profile query is (`stories_and_highlights` starts the app on it).
     let story = label(&seen, "profile-picture")?.ends_with("with a story");
     let seen = app.click("profile-picture").await?;
     if story {
@@ -670,10 +674,18 @@ async fn profile_and_lists(stage: &mut Stage<'_>) -> anyhow::Result<()> {
             || "a story up offers the story".to_string(),
         )?;
         app.click("profile-open-story").await?;
-        let seen = app.look().await?;
-        expect(seen.announced.contains("Nothing was read"), || {
-            format!("the story's way in said {:?}", seen.announced)
-        })?;
+        let seen = app
+            .until("the story viewer", |seen| {
+                node(seen, "stories-viewer").is_ok()
+            })
+            .await?;
+        let viewer = node(&seen, "stories-viewer")?;
+        expect_eq(viewer.role.as_deref(), Some("Dialog"), "the story viewer")?;
+        app.press("escape").await?;
+        app.until("the story viewer closed", |seen| {
+            node(seen, "stories-viewer").is_err()
+        })
+        .await?;
     } else {
         let viewer = node(&seen, "photo-viewer")?;
         expect_eq(viewer.role.as_deref(), Some("Dialog"), "the picture large")?;
@@ -2344,6 +2356,187 @@ async fn automations_introduced_once(stage: &mut Stage<'_>) -> anyhow::Result<()
     app.press("escape").await?;
     app.until("the list again", |seen| {
         node(seen, "automations-create").is_ok()
+    })
+    .await
+    .map(drop)
+}
+
+/// Whether the story viewer shows the card named `name`, its controls there
+/// to press.
+fn story_shown(seen: &Answer, name: &str) -> bool {
+    label(seen, "stories-card").is_ok_and(|card| card == name)
+        && node(seen, "stories-play-pause").is_ok()
+}
+
+/// The stories of the account in use from its picture's menu and a highlight
+/// from its cover, by name and by keys: each item named as it comes, the
+/// highlight beside the one shown, the options under their button, focus
+/// back where the viewer was opened from, and stories going on by
+/// themselves until the viewer closes after the last.
+async fn stories_and_highlights(stage: &mut Stage<'_>) -> anyhow::Result<()> {
+    let start = Start {
+        reduce_motion: false,
+        still_reels: true,
+        through_the_browser: true,
+        ..stage.start.clone()
+    };
+    stage.open_with(start).await?;
+    stage.sign_in(world::SOMEONE, "stories").await?;
+    let app = stage.app()?;
+    app.click("account").await?;
+    app.click("menu-profile").await?;
+    app.until("the own profile read", profile_read).await?;
+    app.until("the story's ring", |seen| {
+        label(seen, "profile-picture").is_ok_and(|picture| picture.ends_with("with a story"))
+    })
+    .await?;
+
+    app.click("profile-picture").await?;
+    app.click("profile-open-story").await?;
+    let seen = app
+        .until("the viewer over the profile", |seen| {
+            node(seen, "stories-play-pause").is_ok()
+        })
+        .await?;
+    let viewer = node(&seen, "stories-viewer")?;
+    expect_eq(viewer.role.as_deref(), Some("Dialog"), "the story viewer")?;
+    // Held at once, so that no wait of what follows moves a story.
+    app.click("stories-play-pause").await?;
+    app.until("the story held", |seen| {
+        label(seen, "stories-play-pause").is_ok_and(|control| control == "Play")
+    })
+    .await?;
+    app.press("left").await?;
+    let seen = app
+        .until("the first story", |seen| story_shown(seen, "Story 1 of 2"))
+        .await?;
+    expect(node(&seen, "stories-previous").is_err(), || {
+        "the first story offers one before it".to_string()
+    })?;
+    expect(
+        label(&seen, "stories-account")?.contains("@someone"),
+        || "the viewer does not say whose stories these are".to_string(),
+    )?;
+
+    app.press("right").await?;
+    let seen = app
+        .until("the second story", |seen| story_shown(seen, "Story 2 of 2"))
+        .await?;
+    expect_eq(
+        label(&seen, "stories-previous")?,
+        "Previous story".to_string(),
+        "the way back",
+    )?;
+    expect_eq(
+        node(&seen, "stories-advance")?.checked,
+        Some(true),
+        "stories go on by themselves unless told",
+    )?;
+
+    app.click("stories-options").await?;
+    let seen = app
+        .until("the story's options", |seen| {
+            node(seen, "stories-menu").is_ok()
+        })
+        .await?;
+    expect_eq(
+        node(&seen, "stories-menu")?.role.as_deref(),
+        Some("Menu"),
+        "the options",
+    )?;
+    for row in [
+        "stories-save",
+        "stories-save-to",
+        "stories-save-all",
+        "stories-copy-link",
+        "stories-open-browser",
+    ] {
+        expect_eq(
+            node(&seen, row)?.role.as_deref(),
+            Some("MenuItem"),
+            &format!("the row {row}"),
+        )?;
+    }
+    expect(
+        label(&seen, "stories-open-browser")?.contains("counts it as seen"),
+        || "opening on Instagram does not say what Instagram counts".to_string(),
+    )?;
+    app.click("stories-copy-link").await?;
+    app.until("the link copied", |seen| {
+        seen.announced.contains("Link copied") && node(seen, "stories-menu").is_err()
+    })
+    .await?;
+
+    app.press("escape").await?;
+    app.until("the viewer closed, focus back on the picture", |seen| {
+        node(seen, "stories-viewer").is_err()
+            && node(seen, "profile-picture").is_ok_and(|picture| picture.focused == Some(true))
+    })
+    .await?;
+
+    app.click("profile-highlight#0").await?;
+    app.until("the first highlight", |seen| {
+        story_shown(seen, "Trips, story 1 of 2")
+    })
+    .await?;
+    app.click("stories-play-pause").await?;
+    let seen = app
+        .until("the highlight held", |seen| {
+            label(seen, "stories-play-pause").is_ok_and(|control| control == "Play")
+                && node(seen, "stories-beside#1").is_ok()
+        })
+        .await?;
+    let beside = label(&seen, "stories-beside#1")?;
+    expect(beside.starts_with("Highlight: Food"), || {
+        format!("the highlight beside is named {beside:?}")
+    })?;
+    app.click("stories-options").await?;
+    let seen = app
+        .until("the highlight's options", |seen| {
+            node(seen, "stories-menu").is_ok()
+        })
+        .await?;
+    expect_eq(
+        label(&seen, "stories-save-all")?,
+        "Save this highlight to Downloads".to_string(),
+        "what saves the highlight whole",
+    )?;
+    expect_eq(
+        node(&seen, "stories-save-tray")?.role.as_deref(),
+        Some("MenuItem"),
+        "what saves every highlight",
+    )?;
+    app.press("escape").await?;
+    app.until("the options closed, the highlight still there", |seen| {
+        node(seen, "stories-menu").is_err() && node(seen, "stories-viewer").is_ok()
+    })
+    .await?;
+    app.press("down").await?;
+    let seen = app
+        .until("the second highlight", |seen| {
+            story_shown(seen, "Food, story 1 of 1") && node(seen, "stories-beside#0").is_ok()
+        })
+        .await?;
+    let beside = label(&seen, "stories-beside#0")?;
+    expect(beside.starts_with("Highlight: Trips"), || {
+        format!("the highlight before is named {beside:?}")
+    })?;
+    app.click("stories-close").await?;
+    app.until("the highlights closed", |seen| {
+        node(seen, "stories-viewer").is_err()
+    })
+    .await?;
+
+    // Left alone, each photo stays its five seconds and the viewer closes
+    // after the last: well within what a wait lasts.
+    app.click("profile-picture").await?;
+    app.click("profile-open-story").await?;
+    app.until("the stories again", |seen| {
+        node(seen, "stories-play-pause").is_ok()
+    })
+    .await?;
+    app.until("the viewer closing after the last story", |seen| {
+        node(seen, "stories-viewer").is_err()
     })
     .await
     .map(drop)

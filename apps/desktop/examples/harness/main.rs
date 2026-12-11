@@ -229,12 +229,31 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    match runtime.block_on(suites::run(asked)) {
-        Ok(true) => ExitCode::SUCCESS,
-        Ok(false) => ExitCode::FAILURE,
-        Err(e) => {
+    // On a thread of its own: a debug build polls the suites in frames that
+    // hold every screen's step at once, past the megabyte Windows gives the
+    // main thread.
+    let ran = std::thread::Builder::new()
+        .name("suites".into())
+        .stack_size(SUITES_STACK)
+        .spawn(move || runtime.block_on(suites::run(asked)))
+        .map(std::thread::JoinHandle::join);
+    match ran {
+        Ok(Ok(Ok(true))) => ExitCode::SUCCESS,
+        Ok(Ok(Ok(false))) => ExitCode::FAILURE,
+        Ok(Ok(Err(e))) => {
             eprintln!("the harness could not run: {e:#}");
+            ExitCode::FAILURE
+        }
+        Ok(Err(_)) => {
+            eprintln!("the harness could not run: its suites panicked");
+            ExitCode::FAILURE
+        }
+        Err(e) => {
+            eprintln!("no thread for the suites: {e}");
             ExitCode::FAILURE
         }
     }
 }
+
+/// The stack the suites run on: what Linux gives a main thread.
+const SUITES_STACK: usize = 8 * 1024 * 1024;

@@ -56,10 +56,12 @@ directories = "6"
 # exactly, Apache-2.0, default features off (no ASIO, JACK, PulseAudio or
 # PipeWire extras).
 cpal = { version = "=0.18.2", default-features = false }
-# `RenderImage` is built from `image::Frame` values (`player/mod.rs`), and
-# the tray's picture is read from a PNG (`system/tray.rs`): the version
-# GPUI already locks, with PNG alone.
-image = { version = "0.25", default-features = false, features = ["png"] }
+# `RenderImage` is built from `image::Frame` values (`player/mod.rs`), the
+# tray's picture is read from a PNG (`system/tray.rs`), and the story viewer
+# decodes what it shows itself, a photo as the CDN serves one (JPEG, WebP)
+# and a cover to blur (`ui/shell/stories.rs`): the version GPUI already
+# locks, with the three codecs it already builds.
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp"] }
 # The icon next to the clock (`system/tray.rs`): `Shell_NotifyIconW` on
 # Windows, `NSStatusItem` on macOS, a StatusNotifierItem over D-Bus on
 # Linux (`ksni`, so no GTK and no libappindicator is linked or needed).

@@ -381,6 +381,8 @@ closed! {
         RecordedView = "recorded_view",
         SettingsTelemetry = "settings_telemetry",
         McpConnect = "mcp_connect",
+        Stories = "stories",
+        StoriesMenu = "stories_menu",
     }
 }
 
@@ -498,5 +500,20 @@ closed! {
         NewMcpKey = "new_mcp_key",
         RevokeMcpKey = "revoke_mcp_key",
         GoToSettingsSection = "go_to_settings_section",
+        OpenHighlight = "open_highlight",
+        StoriesStep = "stories_step",
+        StoriesStepCard = "stories_step_card",
+        StoriesTogglePause = "stories_toggle_pause",
+        StoriesToggleMute = "stories_toggle_mute",
+        StoriesToggleAdvance = "stories_toggle_advance",
+        StoriesOpenMenu = "stories_open_menu",
+        StoriesCloseMenu = "stories_close_menu",
+        StoriesCopyLink = "stories_copy_link",
+        StoriesOpenInBrowser = "stories_open_in_browser",
+        StoriesSave = "stories_save",
+        StoriesSaveAll = "stories_save_all",
+        StoriesStopSaving = "stories_stop_saving",
+        StoriesRetry = "stories_retry",
+        StoriesClose = "stories_close",
     }
 }

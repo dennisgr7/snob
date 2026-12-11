@@ -329,6 +329,8 @@ Screen
   recorded_view
   settings_telemetry
   mcp_connect
+  stories
+  stories_menu
 FlowEvent
   loaded
   chose
@@ -436,6 +438,21 @@ AppAction
   new_mcp_key
   revoke_mcp_key
   go_to_settings_section
+  open_highlight
+  stories_step
+  stories_step_card
+  stories_toggle_pause
+  stories_toggle_mute
+  stories_toggle_advance
+  stories_open_menu
+  stories_close_menu
+  stories_copy_link
+  stories_open_in_browser
+  stories_save
+  stories_save_all
+  stories_stop_saving
+  stories_retry
+  stories_close
 EventKind
   started
   ended

@@ -26,5 +26,6 @@ mod profile;
 mod reels;
 mod results;
 mod scan;
+mod stories;
 mod telemetry;
 mod ui;

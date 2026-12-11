@@ -535,7 +535,6 @@ profile-picture-story = Profile picture of @{ $username }, with a story
 profile-picture-menu = Story or profile picture
 profile-open-story = Open story
 profile-open-picture = Open profile picture
-profile-story-later = Stories cannot be opened yet. Nothing was read or marked as seen.
 profile-options = More options
 profile-options-menu = Options
 profile-copy-username = Copy username
@@ -1151,6 +1150,54 @@ reels-already-saved = Already in Downloads
 reels-no-downloads = There is no Downloads folder. Choose where to save it.
 reels-choose-folder = Choose folder…
 reels-save-failed = Could not save this reel.
+
+## The story viewer: what an account has up now, and its highlights.
+
+stories-title = Stories of @{ $username }
+stories-close = Close the stories
+stories-loading = Loading stories…
+stories-failed = These stories could not be loaded.
+stories-empty = There is nothing to show here now.
+stories-no-session = Sign in again to watch stories.
+stories-item-failed = This story could not be shown.
+stories-no-ffmpeg = Videos need ffmpeg to play. Install it with { $command }, then restart snob.
+stories-previous = Previous story
+stories-next = Next story
+stories-story-of = Story { $n } of { $m }
+stories-highlight-story-of = { $title }, story { $n } of { $m }
+stories-card = Highlight: { $title }
+stories-card-aged = Highlight: { $title }, { $age }
+stories-age-now = now
+stories-age-minutes = { $n } min
+stories-age-hours = { $n } h
+stories-age-days = { $n } d
+stories-age-weeks = { $n } w
+stories-song = Song: { $song }
+stories-reshared = Reshared from @{ $user }
+stories-mention = Mentions @{ $user }
+stories-made-with = Made with { $device }
+stories-advance = Go on by itself
+stories-advance-on = Stories go on by themselves
+stories-advance-off = Each story stays until you go on
+stories-options = Options
+stories-menu = Story options
+stories-save = Save this story to Downloads
+stories-save-to = Save this story to…
+stories-save-all = Save every story to Downloads
+stories-save-highlight = Save this highlight to Downloads
+stories-save-tray = Save every highlight to Downloads
+stories-open-browser = Open on Instagram
+stories-open-browser-note = In your browser, where Instagram counts it as seen.
+stories-saving = Saving story…
+stories-saving-all = Saving every story…
+stories-saving-tray = Saving every highlight. This takes a while.
+stories-stop-saving = Cancel
+stories-saving-stopped = Saving stopped.
+stories-saved = Saved as { $name }
+stories-already-saved = Already saved there
+stories-saved-all = { $saved } saved
+stories-saved-some = { $saved } saved, { $failed } could not be saved
+stories-save-failed = Could not save it.
 
 ## The agents' section of the settings: the MCP server snob runs for an
 ## agent's client.

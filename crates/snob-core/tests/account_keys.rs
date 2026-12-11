@@ -33,7 +33,7 @@ const NAMES: [&str; 4] = ["username", "user_name", "handle", "screen_name"];
 /// count of today and its reason: **no row keys an account in the store**.
 /// Rows marked "under review" key accounts by a name on purpose today, and are
 /// the places to move to `Pk`.
-const HOLDS: [(&str, usize, &str); 21] = [
+const HOLDS: [(&str, usize, &str); 23] = [
     (
         "apps/desktop/src/backend/engine/stories.rs",
         1,
@@ -70,6 +70,16 @@ const HOLDS: [(&str, usize, &str); 21] = [
         "apps/desktop/src/ui/automations.rs",
         1,
         "where each automation's card was last drawn, by the automation's id",
+    ),
+    (
+        "apps/desktop/src/ui/shell/pages.rs",
+        2,
+        "a profile's highlight covers: each one's focus and where it was last drawn, by the highlight's id",
+    ),
+    (
+        "apps/desktop/src/ui/shell/stories.rs",
+        2,
+        "the story viewer's highlight covers and their blurred copies, by the highlight's id",
     ),
     (
         "crates/snob-cli/src/ui/preview.rs",

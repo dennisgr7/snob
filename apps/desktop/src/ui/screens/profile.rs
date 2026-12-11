@@ -2,9 +2,11 @@
 //! out. The picture, with a ring while a story is up; the names; the bio;
 //! the two lists' counters, which open them; the highlights; and the posts
 //! of three tabs, seen from afar as a grid or a list. **Nothing here opens
-//! a post, a highlight or a story, and nothing is marked as seen**: the
-//! page draws what the profile and the pages of each tab said, a tab read
-//! on a page at a time as its end comes near (`state::profile::reads_on`).
+//! a post, and nothing is marked as seen**: the page draws what the profile
+//! and the pages of each tab said, a tab read on a page at a time as its
+//! end comes near (`state::profile::reads_on`). A highlight's cover and the
+//! picture's small menu open the story viewer (`screens::stories`), which
+//! reads what it shows then and not before.
 //!
 //! Two layouts (`state::profile::Layout`): the card above the posts, the
 //! whole page scrolling, or the card standing at the left and the posts at
@@ -187,6 +189,9 @@ struct Shown {
     picture_drawn: Rc<Cell<Bounds<Pixels>>>,
     options_drawn: Rc<Cell<Bounds<Pixels>>>,
     picture_clip: Rc<Cell<Bounds<Pixels>>>,
+    /// What opens each highlight and where its cover is drawn, in the
+    /// highlights' order.
+    highlight_spots: Vec<(gpui_kit::FocusHandle, Rc<Cell<Bounds<Pixels>>>)>,
     /// What the band takes its light from: the posts and the highlights'
     /// covers, as they go under it.
     glow: Glow,
@@ -228,6 +233,18 @@ pub fn render(
             picture_drawn: page.picture_drawn.clone(),
             options_drawn: page.options_drawn.clone(),
             picture_clip: page.picture_clip.clone(),
+            highlight_spots: page.profile.as_ref().map_or_else(Vec::new, |profile| {
+                profile
+                    .highlights
+                    .iter()
+                    .map(|highlight| {
+                        (
+                            page.highlight_button(&highlight.id, cx),
+                            page.highlight_drawn(&highlight.id),
+                        )
+                    })
+                    .collect()
+            }),
             glow: shell.glow.clone(),
         }
     };
@@ -738,7 +755,7 @@ fn card(
     let highlights_came = shown.highlights_since.map_or(1.0, |since| {
         eased(since, look.moved(motion::ENTER, 0.0, 1.0).lasts, window)
     });
-    let highlights = highlights(shown, highlights_came, look, window);
+    let highlights = highlights(shown, highlights_came, look, window, cx);
     let failed = shown.failed.as_ref().map(|why| {
         let said = unread_words(why, look);
         div()
@@ -810,7 +827,7 @@ fn card(
 
 /// The picture: a button that opens it large, or, with a story up, asks
 /// which. **The ring says a story is up and that is all**: nothing of the
-/// story is read.
+/// story is read until its viewer opens.
 #[expect(
     clippy::too_many_arguments,
     reason = "the picture's state, whether it is away in its viewer, and the view"
@@ -1602,9 +1619,16 @@ fn counters(
 }
 
 /// The highlights in a row that scrolls sideways: their covers, rounded
-/// upright rectangles, and their titles under them, none opened. The wheel
-/// turned over them moves them while they can move.
-fn highlights(shown: &Shown, came: f32, look: &Look, window: &mut Window) -> Option<AnyElement> {
+/// upright rectangles, and their titles under them, each a button that
+/// opens it in the story viewer. The wheel turned over them moves them
+/// while they can move.
+fn highlights(
+    shown: &Shown,
+    came: f32,
+    look: &Look,
+    window: &mut Window,
+    cx: &mut Context<Shell>,
+) -> Option<AnyElement> {
     let palette = look.palette;
     let profile = shown.profile.as_ref()?;
     if profile.highlights.is_empty() {
@@ -1673,13 +1697,22 @@ fn highlights(shown: &Shown, came: f32, look: &Look, window: &mut Window) -> Opt
                 ),
                 None => cover,
             };
-            div()
-                .id(("profile-highlight", at))
-                .test_support()
-                .role(Role::Image)
-                .aria_label(look.tr_with("profile-highlight", &[("title", &highlight.title)]))
+            let label = look.tr_with("profile-highlight", &[("title", &highlight.title)]);
+            let id = highlight.id.clone();
+            let spot = shown.highlight_spots.get(at);
+            let cover = match spot {
+                Some((_, drawn)) => parts::drawn_at(drawn, false, cover).into_any_element(),
+                None => cover.into_any_element(),
+            };
+            Button::new(("profile-highlight", at))
+                .accessibility_label(label.clone())
+                .tooltip(parts::tip(label))
+                .when_some(spot, |button, (focus, _)| button.track_focus(focus))
                 .flex_none()
                 .w(sp(HIGHLIGHT_WIDTH))
+                .h_auto()
+                .p(px(0.))
+                .rounded(px(HIGHLIGHT_RADIUS))
                 .flex()
                 .flex_col()
                 .items_center()
@@ -1687,12 +1720,21 @@ fn highlights(shown: &Shown, came: f32, look: &Look, window: &mut Window) -> Opt
                 .relative()
                 .top(px(moved.travels * (1.0 - here)))
                 .opacity(here * came.max(0.0001))
+                .focus_visible(parts::focus_ring(&palette))
+                .cursor_pointer()
+                .hover(|style| style.opacity(0.9))
+                .on_click(cx.listener(move |shell, _, window, cx| {
+                    shell.open_a_highlight(id.clone(), window, cx);
+                }))
                 .child(cover)
                 .child(
                     div()
                         .w_full()
                         .text_center()
                         .text_size(sp(12.))
+                        // A button's line is as tall as its text: the title
+                        // keeps the page's.
+                        .line_height(gpui_kit::phi())
                         .text_color(color(palette.text))
                         .truncate()
                         .child(highlight.title.clone()),
