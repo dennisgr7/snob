@@ -1,0 +1,42 @@
+---
+source: crates/snob-core/src/doc/mcp.rs
+expression: "serde_json::to_string_pretty(&told).unwrap()"
+---
+{
+  "approved": {
+    "agent": "grok",
+    "approved": false,
+    "asked_at": 1796000700000,
+    "client_id": "snob_dc_Zm9vYmFyYmF6cXV4MTIzNA",
+    "expires_at": 1796001300000,
+    "loopback": false,
+    "sends_to": "grok.com"
+  },
+  "denied": null,
+  "now": {
+    "asking": [
+      {
+        "agent": "grok",
+        "approved": false,
+        "asked_at": 1796000700000,
+        "client_id": "snob_dc_Zm9vYmFyYmF6cXV4MTIzNA",
+        "expires_at": 1796001300000,
+        "loopback": false,
+        "sends_to": "grok.com"
+      }
+    ],
+    "grants": [
+      {
+        "agent": "claude",
+        "client_id": "https://claude.ai/oauth/mcp-oauth-client-metadata",
+        "expires_at": 1801184600000,
+        "granted_at": 1796000000000,
+        "id": "4f2a9c1e",
+        "last_used_at": 1796000600000,
+        "resource": "https://snob.example.com/mcp",
+        "sends_to": "claude.ai"
+      }
+    ]
+  },
+  "revoked": []
+}
