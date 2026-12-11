@@ -33,8 +33,14 @@ that kind goes in this list in the same change:
 - **The Reels section is the app's alone** (the engine's `reels/`): the feed is a queue
   handed out to be watched, and every page past its first and every play report tells
   Instagram what the viewer showed, which only a front with a screen can say.
-- **MCP never offers `login`**: signing in is the person's act, in snob's own browser
-  window or with a session they paste.
+- **An agent starts a sign-in and never does one**: `login` is a use case
+  (`api::accounts::SignIn`) whose request names an account or nothing and holds no
+  credential; the person signs in, in snob's own browser. MCP offers it as `snob_login`
+  (docs/mcp.md, "Signing in").
+- **A pasted session is the command line's and the app's alone** (`snob login --paste`):
+  it is a secret, which a request never holds and an agent never sees.
+- **The app does not offer the `login` use case**: its sign-in is a flow of screens of its
+  own on `accounts::login`, which draws each step and takes a pasted session too.
 - **MCP never offers `import dyi`**: its argument is a path, and an agent never names a
   file.
 - **MCP never offers `update`**: it replaces the binary the server runs, which then
