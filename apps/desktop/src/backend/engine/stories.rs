@@ -362,7 +362,15 @@ impl EngineStories {
             .run::<api::media::Fetch>(call, request)
             .await
             .map(|_| to)
-            .map_err(|failure| self.said(viewer, &failure))
+            .map_err(|failure| {
+                // The visit ended or the person went past the item, and what
+                // was being written may have gone with it: nothing failed.
+                if cancel.is_canceled() {
+                    StoriesError::Failed(String::new())
+                } else {
+                    self.said(viewer, &failure)
+                }
+            })
     }
 
     /// What `id` is shown from, fetched into the visit's scratch files when
