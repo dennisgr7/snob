@@ -234,6 +234,19 @@ and one comparison of the REST and Relay tokens' hashes.
   profile, with a reel). The gallery's first window holds up to two reels
   before `initial_reel_id` and three from it (2026-11-21), and is read for
   the one asked for wherever it sits (`client/ask.rs`'s `in_the_window`);
+- what the app sends as a person goes along a profile's highlights: the
+  desktop app reads one window for the highlight opened and one more for
+  each highlight outside it the person gets to (`highlights_window`), where
+  the app's viewer pages the tray with a query of its own that no capture
+  holds;
+- what a story viewer shows beyond its picture, read from the captures of
+  2026-11-21 alone (`model::ReelItem`): `wearable_attribution_info` on 1
+  item of 289, its title in the viewer's language, so whether other glasses
+  say another `attribution_type` is not recorded; a music sticker's
+  `should_mute_audio` `true` on 1 of 51, which snob takes as a video with
+  no sound to play (`actions/media/story.rs`), without having heard what
+  the app plays then; and how long the app shows a photo, never measured:
+  the desktop app's five seconds are chosen (`state::stories::PHOTO_LASTS`);
 - the second page of a thread of replies, never captured: a short REST
   thread says `has_more_head_child_comments` with a `next_min_child_cursor`
   (`AQHT...`, 2026-11-21), and snob reads the first page and logs the
