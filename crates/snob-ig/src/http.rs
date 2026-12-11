@@ -163,6 +163,30 @@ pub fn plain_direct(
         .build()
 }
 
+/// [`plain_direct`] for an address a stranger named, which must be reached
+/// where the caller checked it is and nowhere else: `host` is connected to at
+/// `addresses` alone, whatever a resolver would say a moment later, no
+/// redirect is followed, and no proxy is asked, since a proxy resolves the
+/// name itself. `https` only.
+pub fn plain_pinned(
+    user_agent: &str,
+    host: &str,
+    addresses: &[std::net::SocketAddr],
+    within: Duration,
+) -> reqwest::Result<reqwest::Client> {
+    builder(
+        user_agent,
+        reqwest::redirect::Policy::none(),
+        within,
+        Deadline::Whole(within),
+        &Trust::Platform,
+    )?
+    .no_proxy()
+    .https_only(true)
+    .resolve_to_addrs(host, addresses)
+    .build()
+}
+
 /// Reads a response body, stopping at `cap`, so the far end cannot decide how
 /// much memory this process uses. Lossy: it is for showing a person the bytes.
 pub async fn read_capped(

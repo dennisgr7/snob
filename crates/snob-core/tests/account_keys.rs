@@ -33,7 +33,7 @@ const NAMES: [&str; 4] = ["username", "user_name", "handle", "screen_name"];
 /// count of today and its reason: **no row keys an account in the store**.
 /// Rows marked "under review" key accounts by a name on purpose today, and are
 /// the places to move to `Pk`.
-const HOLDS: [(&str, usize, &str); 19] = [
+const HOLDS: [(&str, usize, &str); 20] = [
     (
         "apps/desktop/src/backend/scripted/mod.rs",
         1,
@@ -131,6 +131,11 @@ const HOLDS: [(&str, usize, &str); 19] = [
         "crates/snob-mcp/src/card.rs",
         2,
         "the writes waiting on a card, by their ids",
+    ),
+    (
+        "crates/snob-mcp/src/http/oauth.rs",
+        2,
+        "OAuth clients' redirect addresses by their client id, and the fields of one request by name",
     ),
 ];
 

@@ -20,6 +20,8 @@ pub mod logout;
 #[cfg(feature = "mcp")]
 pub mod mcp;
 #[cfg(feature = "mcp-http")]
+pub mod mcp_grants;
+#[cfg(feature = "mcp-http")]
 pub mod mcp_key;
 pub mod pfp;
 pub mod post;

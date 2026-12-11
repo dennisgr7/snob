@@ -12,8 +12,10 @@
 //! **A server reads them when it starts**, and keeps what it read until its
 //! client starts it again.
 
+pub mod client_document;
 pub mod clients;
 pub mod key;
+pub mod oauth;
 
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::time::Duration;

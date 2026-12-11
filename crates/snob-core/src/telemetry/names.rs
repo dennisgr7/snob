@@ -69,6 +69,8 @@ closed! {
         WatchDiff = "watch_diff",
         JobStart = "job_start",
         Login = "login",
+        McpGrants = "mcp_grants",
+        McpGrantChange = "mcp_grant_change",
     }
 }
 
@@ -239,6 +241,10 @@ closed! {
         FlagsOn = "flags_on",
         FlagsOff = "flags_off",
         FlagsReset = "flags_reset",
+        McpGrants = "mcp_grants",
+        McpGrantsApprove = "mcp_grants_approve",
+        McpGrantsDeny = "mcp_grants_deny",
+        McpGrantsRevoke = "mcp_grants_revoke",
     }
 }
 

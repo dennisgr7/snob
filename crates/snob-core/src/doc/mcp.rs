@@ -7,8 +7,8 @@
 use serde::{Deserialize, Serialize};
 
 use super::{Document, json};
-use crate::Pk;
 use crate::secret::Secret;
+use crate::{EpochMs, Pk};
 
 /// What a yes the agent relays from the chat may confirm, for a client that
 /// cannot show a form (`--confirm-in-chat`).
@@ -306,6 +306,119 @@ impl Document for McpKeyChanged {
     }
 }
 
+/// Which agent a client of `snob mcp --listen` is, **as far as it can be
+/// checked** (`agents::mcp_server::oauth::identify`): never by the name a
+/// client gives itself.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AgentKind {
+    /// Grok Bot, grok.com and Grok Build.
+    Grok,
+    Claude,
+    /// ChatGPT and Codex.
+    Chatgpt,
+    /// Any other, and any that cannot be checked.
+    Agent,
+}
+
+impl AgentKind {
+    pub const ALL: [Self; 4] = [Self::Grok, Self::Claude, Self::Chatgpt, Self::Agent];
+
+    /// As a document and a stored act spell it.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Grok => "grok",
+            Self::Claude => "claude",
+            Self::Chatgpt => "chatgpt",
+            Self::Agent => "agent",
+        }
+    }
+
+    pub fn parse(word: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|kind| kind.as_str() == word)
+    }
+
+    /// As a person reads it.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Grok => "Grok",
+            Self::Claude => "Claude",
+            Self::Chatgpt => "ChatGPT",
+            Self::Agent => "Agent",
+        }
+    }
+}
+
+/// A client the person allowed to reach `snob mcp --listen` over OAuth. **No
+/// token is in it**: the tokens are the client's, and snob keeps their
+/// digests alone.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct McpGrant {
+    /// What `snob mcp grants revoke` names it by.
+    pub id: String,
+    pub agent: AgentKind,
+    /// The client's identifier: the address of its metadata document, or
+    /// the one snob gave it when it registered.
+    pub client_id: String,
+    /// The host its authorization code was sent to.
+    pub sends_to: String,
+    /// The server address its tokens are good for.
+    pub resource: String,
+    pub granted_at: EpochMs,
+    pub last_used_at: Option<EpochMs>,
+    /// When it ends if the client does not come back before.
+    pub expires_at: EpochMs,
+}
+
+/// A client asking to be allowed, waiting for the person's answer. **The
+/// code its consent page shows is not in it**: the person reads that code on
+/// the page their own client opened, and whoever is allowed is whoever's
+/// page it was, so no list hands one over to be picked from.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct McpGrantAsked {
+    pub agent: AgentKind,
+    pub client_id: String,
+    /// The host its authorization code would be sent to.
+    pub sends_to: String,
+    /// Whether that host is the computer the browser runs on, where any
+    /// program may be the one listening.
+    pub loopback: bool,
+    pub asked_at: EpochMs,
+    pub expires_at: EpochMs,
+    /// Allowed already, its code not yet collected by the client.
+    pub approved: bool,
+}
+
+/// The clients allowed over OAuth, and those asking.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct McpGrants {
+    pub grants: Vec<McpGrant>,
+    pub asking: Vec<McpGrantAsked>,
+}
+
+impl Document for McpGrants {
+    const NAME: &'static str = "mcp_grants";
+    fn to_json(&self) -> serde_json::Value {
+        json(self)
+    }
+}
+
+/// What allowing, refusing or revoking left.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct McpGrantChanged {
+    pub approved: Option<McpGrantAsked>,
+    pub denied: Option<McpGrantAsked>,
+    pub revoked: Vec<McpGrant>,
+    pub now: McpGrants,
+}
+
+impl Document for McpGrantChanged {
+    const NAME: &'static str = "mcp_grant_changed";
+    fn to_json(&self) -> serde_json::Value {
+        json(self)
+    }
+}
+
 /// Settings with every field filled.
 #[cfg(any(test, feature = "samples"))]
 pub fn settings() -> McpSettings {
@@ -387,6 +500,44 @@ pub fn key_changed() -> McpKeyChanged {
     }
 }
 
+/// A client allowed, and one asking.
+#[cfg(any(test, feature = "samples"))]
+pub fn grants() -> McpGrants {
+    McpGrants {
+        grants: vec![McpGrant {
+            id: "4f2a9c1e".into(),
+            agent: AgentKind::Claude,
+            client_id: "https://claude.ai/oauth/mcp-oauth-client-metadata".into(),
+            sends_to: "claude.ai".into(),
+            resource: "https://snob.example.com/mcp".into(),
+            granted_at: EpochMs::new(1_796_000_000_000),
+            last_used_at: Some(EpochMs::new(1_796_000_600_000)),
+            expires_at: EpochMs::new(1_801_184_600_000),
+        }],
+        asking: vec![McpGrantAsked {
+            agent: AgentKind::Grok,
+            client_id: "snob_dc_Zm9vYmFyYmF6cXV4MTIzNA".into(),
+            sends_to: "grok.com".into(),
+            loopback: false,
+            asked_at: EpochMs::new(1_796_000_700_000),
+            expires_at: EpochMs::new(1_796_001_300_000),
+            approved: false,
+        }],
+    }
+}
+
+/// A client just allowed.
+#[cfg(any(test, feature = "samples"))]
+pub fn grant_changed() -> McpGrantChanged {
+    let now = grants();
+    McpGrantChanged {
+        approved: now.asking.first().cloned(),
+        denied: None,
+        revoked: Vec::new(),
+        now,
+    }
+}
+
 #[cfg(any(test, feature = "samples"))]
 pub fn samples() -> Vec<super::Sample> {
     vec![
@@ -394,6 +545,8 @@ pub fn samples() -> Vec<super::Sample> {
         (McpClientConfig::NAME, client_config().to_json()),
         (McpKey::NAME, key().to_json()),
         (McpKeyChanged::NAME, key_changed().to_json()),
+        (McpGrants::NAME, grants().to_json()),
+        (McpGrantChanged::NAME, grant_changed().to_json()),
     ]
 }
 
@@ -439,6 +592,13 @@ mod tests {
                 serde_json::to_value(client).unwrap(),
                 serde_json::json!(client.as_str())
             );
+        }
+        for kind in AgentKind::ALL {
+            assert_eq!(
+                serde_json::to_value(kind).unwrap(),
+                serde_json::json!(kind.as_str())
+            );
+            assert_eq!(AgentKind::parse(kind.as_str()), Some(kind));
         }
         for yes in [ChatYes::None, ChatYes::Lists, ChatYes::All] {
             assert_eq!(

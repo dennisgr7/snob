@@ -43,7 +43,7 @@ The use cases there are (`api::entries()`; a test holds this list to it):
   `content::{Likers, Post, Posts, Profile, ProfilePage}`, `flags::{FlagChange, Flags}`,
   `history::{Changes, Scans, Snapshots}`, `jobs::{JobCancel, JobList, JobShow, JobStart}`,
   `lists::{DryRun, ImportDyi, List, Scan, StoredList, StoredScan}`,
-  `mcp::{ClientConfig, Key, KeyChange, Settings}`,
+  `mcp::{ClientConfig, GrantChange, Grants, Key, KeyChange, Settings}`,
   `media::{DownloadHighlightTray, DownloadHighlights, DownloadPost, DownloadPosts, DownloadStories, Fetch, Highlights, Pfp, Stories}`,
   `telemetry::{Export, Recorded, Settings}`, `writes::{Card, Follow, Like}`.
   <!-- end of api::entries() -->

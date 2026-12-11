@@ -72,6 +72,8 @@ pub fn entries() -> Vec<Entry> {
         Entry::of::<lists::StoredList>(),
         Entry::of::<lists::StoredScan>(),
         Entry::of::<mcp::ClientConfig>(),
+        Entry::of::<mcp::GrantChange>(),
+        Entry::of::<mcp::Grants>(),
         Entry::of::<mcp::Key>(),
         Entry::of::<mcp::KeyChange>(),
         Entry::of::<mcp::Settings>(),
