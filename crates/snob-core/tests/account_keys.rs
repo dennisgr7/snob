@@ -33,11 +33,22 @@ const NAMES: [&str; 4] = ["username", "user_name", "handle", "screen_name"];
 /// count of today and its reason: **no row keys an account in the store**.
 /// Rows marked "under review" key accounts by a name on purpose today, and are
 /// the places to move to `Pk`.
-const HOLDS: [(&str, usize, &str); 19] = [
+const HOLDS: [(&str, usize, &str); 23] = [
+    (
+        "apps/desktop/src/backend/engine/stories.rs",
+        1,
+        "the title of each reel a story viewer's visit read, by the reel's id (an account's pk as text, or \
+         `highlight:<id>`)",
+    ),
     (
         "apps/desktop/src/backend/scripted/mod.rs",
         1,
         "what each automation kept of its runs, by the automation's id, in the scripted backend",
+    ),
+    (
+        "apps/desktop/src/backend/scripted/stories.rs",
+        2,
+        "the scripted story viewer's highlights and their titles, by the highlight's id",
     ),
     (
         "apps/desktop/src/report.rs",
@@ -59,6 +70,16 @@ const HOLDS: [(&str, usize, &str); 19] = [
         "apps/desktop/src/ui/automations.rs",
         1,
         "where each automation's card was last drawn, by the automation's id",
+    ),
+    (
+        "apps/desktop/src/ui/shell/pages.rs",
+        2,
+        "a profile's highlight covers: each one's focus and where it was last drawn, by the highlight's id",
+    ),
+    (
+        "apps/desktop/src/ui/shell/stories.rs",
+        2,
+        "the story viewer's highlight covers and their blurred copies, by the highlight's id",
     ),
     (
         "crates/snob-cli/src/ui/preview.rs",

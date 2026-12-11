@@ -17,7 +17,7 @@ use snob_core::doc::saved::{About, SavedHighlight};
 use crate::actions::highlights::{self, Fetched};
 use crate::actions::media::{self, Bounds, SaveMode, Selection, Videos, VideosAsked};
 use crate::actions::whose::Whose;
-use crate::api::{Ahead, Before, Cx, Failure, Fronts, Offer, Run, Sends, Spec, UseCase, WhenHeld};
+use crate::api::{Ahead, Before, Cx, Failure, Fronts, Run, Sends, Spec, UseCase, WhenHeld};
 
 pub struct DownloadHighlights;
 
@@ -43,11 +43,7 @@ impl UseCase for DownloadHighlights {
         name: "download_highlights",
         sends: Sends::Reads,
         held: WhenHeld::Refuse,
-        fronts: Fronts {
-            cli: Offer::Yes,
-            mcp: Offer::Yes,
-            app: Offer::No("the app keeps a highlight's item from the view that shows it"),
-        },
+        fronts: Fronts::ALL,
     };
     type Request = Request;
     type Out = SavedHighlight;

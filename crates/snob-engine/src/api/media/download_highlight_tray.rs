@@ -48,7 +48,7 @@ impl UseCase for DownloadHighlightTray {
                 "an agent downloads one highlight's items at a time (snob_highlights_download), \
                  bounded by bytes and time",
             ),
-            app: Offer::No("the app keeps a highlight's item from the view that shows it"),
+            app: Offer::Yes,
         },
     };
     type Request = Request;

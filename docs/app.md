@@ -62,6 +62,38 @@ only starts `snob watch once --when-due` (`background::Asks`).
   left off by `snob telemetry off` the section turns it on again on a press; while
   `SNOB_TELEMETRY=0` or `DO_NOT_TRACK=1` is set it says so and offers nothing.
 
+### Stories and highlights
+
+A profile's picture with a story up offers the story or the picture, and each
+highlight's cover opens it: the viewer lies over the page under the band
+(`ui/screens/stories.rs`, `ui/shell/stories.rs`). Closed, it goes back to what opened
+it, or to the cover of the highlight it shows by then, which takes focus.
+
+- **Nothing it sends marks a story as seen.** The one way that does is its own row,
+  "Open on Instagram", which says so: the person's browser is Instagram's own app.
+- **One request opens it, and the profile is not read again** (`api::media::StoryViewer`):
+  the stories up, or a highlight with those the same window holds, in the order of the
+  tray the page already has. A highlight outside what was read is one more request, when
+  the person gets to it and no sooner.
+- **Only the item shown is fetched**, into files of the visit's own that closing the
+  viewer, signing out or switching accounts removes; at most eight items' files are kept
+  (`backend::stories::KEPT_FILES`), so a step back shows at once and a long highlight
+  never fills the disk. What was coming for an item the person went past stops there.
+  Saving the story shown keeps that copy and sends nothing.
+- **A photo stays five seconds** (`state::stories::PHOTO_LASTS`, chosen), a video to its
+  end, and the viewer closes after the last item. With "Go on by itself" off, remembered
+  with the other preferences, a video plays again and a photo stays until the person
+  goes on.
+- **Its sound is the Reels section's**: muted in one is muted in the other, and a video
+  Instagram says has no sound shows no control for it. A video left stops as the step is
+  made, its sound with it: none is heard over a photo, or while the next is fetched.
+- **A song, whose story it shares, whom it tags and what it was made with are labels**:
+  none opens a profile, and no sticker, reply or reaction is drawn.
+- **Reduced motion opens it paused**, and the window hidden, minimized, locked or asleep
+  pauses it: no story goes by unseen.
+- **A video needs `ffmpeg`**, as a reel does; without it the viewer shows the video's
+  cover and the command that installs it, and photos as ever.
+
 ### What it does not offer
 
 Each is a use case's `Offer::No` (docs/engine.md, "One engine, every front"), said here
@@ -75,9 +107,8 @@ with what the app shows instead:
   (a reel's comments in the Reels section are read as `/reels/` reads them, with
   `edited` shown): `snob post` and `snob_post` read a post's comments, `snob likers` and
   `snob_post_likers` the likers. A post's `ai_label` shows on its tile ("AI info").
-- **No story or highlight opened**, so none saved: a profile's page shows only that a
-  story is up and the highlights' covers. `snob stories`, `snob highlights` and their MCP
-  tools read and save them.
+- **No reply or reaction to a story, and none of the home tray's stories**: the viewer
+  opens the stories and highlights of the profile shown. `snob stories` reads the tray.
 - **No capture listed and nobody named who came or went**: Home says how many moved of
   each list since the scan before; `snob snapshots`, `snob changes` and their MCP tools
   list the captures and name who.

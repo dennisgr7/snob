@@ -461,6 +461,7 @@ pub fn populated_items() -> Listed {
         mentions: mentions.iter().map(ToString::to_string).collect(),
         thumb: Some("https://cdn.example/thumb.jpg".into()),
         best: None,
+        viewed: Default::default(),
     };
     Listed::Items {
         tray,
@@ -605,6 +606,7 @@ mod tests {
             mentions: mentions.iter().map(ToString::to_string).collect(),
             thumb: Some("https://cdn.example/thumb.jpg".into()),
             best: None,
+            viewed: Default::default(),
         };
         let items = [item(1, Kind::Photo, &["a"]), item(2, Kind::Video, &[])];
         assert_eq!(

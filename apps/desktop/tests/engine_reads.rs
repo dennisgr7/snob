@@ -2,7 +2,8 @@
 //! the fake Instagram: a tab read on a page at a time from the cursor the
 //! engine handed out, a list served from what was stored and how its rows
 //! stood when it was walked, the names the account already knows, and a
-//! list's row pictures from the CDN.
+//! list's row pictures from the CDN, and a story viewer's one request a
+//! reel, its files of a visit and what is left of them when it closes.
 //!
 //! **Every request leaves from a tab with no browser behind it**
 //! (`snob_fake_ig::tab`), as a profile's posts are only read from a page:
@@ -21,8 +22,8 @@ use snob_core::session::Session;
 use snob_desktop::backend::engine::EngineBackend as Engine;
 use snob_desktop::backend::{
     AuthBackend, Crossable, Fate, Going, Listed, Mutuals, Narrow, Person, ProfileBackend,
-    ReelsBackend, Scan, ScanEnd, ScanSet, ScansBackend, SignIn, StorageBackend, Tiles, Unread,
-    Walked,
+    ReelsBackend, Scan, ScanEnd, ScanSet, ScansBackend, SignIn, StorageBackend, StoriesBackend,
+    Tiles, Unread, Walked,
 };
 use snob_desktop::runtime::Runtime;
 use snob_desktop::state::flow::Named;
@@ -1747,4 +1748,131 @@ fn make_current_records_shown_synchronously_before_played_is_dispatched() {
         "every played() dispatched right after make_current() must send a play report"
     );
     reels.leave();
+}
+
+/// The files a story viewer's visit keeps, by name.
+fn viewer_scratch(sandbox: &Sandbox) -> Vec<String> {
+    let scratch = sandbox
+        .paths
+        .stories_root()
+        .join(format!("viewer-{}", std::process::id()));
+    let mut names: Vec<String> = std::fs::read_dir(scratch)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|entry| entry.file_name().to_string_lossy().into_owned())
+        .collect();
+    names.sort();
+    names
+}
+
+#[test]
+fn a_story_viewer_reads_a_reel_in_one_request_and_leaves_no_file_when_it_closes() {
+    use snob_desktop::backend::stories::{Open, Shown};
+
+    let Some((_alone, _root, sandbox, engine)) = signed_in_as_me("story-viewer") else {
+        return;
+    };
+    let engine = engine.still_reels();
+    let stories = engine.stories();
+    let someone = named(world::SOMEONE, "someone");
+    let me = Pk::new(world::ME);
+    let page = engine
+        .profile(someone.clone(), me)
+        .blocking_recv()
+        .expect("the engine answers")
+        .expect("the profile is read");
+    let tray: Vec<String> = page.highlights.iter().map(|each| each.id.clone()).collect();
+    assert_eq!(tray.len(), 2, "{tray:?}");
+
+    // The stories up: one request, and the profile is not read again.
+    let before = requests();
+    let opened = stories
+        .open(someone.clone(), me, Open::Stories, tray.clone())
+        .blocking_recv()
+        .expect("the engine answers")
+        .expect("the stories open");
+    assert_eq!(requests(), before + 1, "a viewer opened is one request");
+    let [reel] = opened.reels.as_slice() else {
+        panic!("one reel of stories: {opened:?}");
+    };
+    assert!(reel.title.is_empty());
+    assert_eq!(reel.items.len(), 2);
+    assert!(reel.items.iter().all(|item| !item.video));
+    assert!(
+        viewer_scratch(&sandbox).is_empty(),
+        "nothing is fetched ahead"
+    );
+
+    // An item shown is its one file, fetched once into the visit's own.
+    let first = reel.items[0].id;
+    let prepare = |id| {
+        stories
+            .prepare(id)
+            .blocking_recv()
+            .expect("the engine answers")
+            .expect("the item is fetched")
+    };
+    let shown = prepare(first);
+    let Shown::Photo(file) = &shown else {
+        panic!("a photo: {shown:?}");
+    };
+    assert!(file.is_file(), "{}", file.display());
+    assert_eq!(requests(), before + 2, "a photo is one file");
+    assert!(!viewer_scratch(&sandbox).is_empty());
+    assert_eq!(prepare(first), shown);
+    assert_eq!(requests(), before + 2, "an item kept is not fetched again");
+
+    // A highlight and the one beside it in the tray: one request for both,
+    // and the visit before closed first.
+    let before = requests();
+    let opened = stories
+        .open(
+            someone.clone(),
+            me,
+            Open::Highlight(tray[0].clone()),
+            tray.clone(),
+        )
+        .blocking_recv()
+        .expect("the engine answers")
+        .expect("the highlight opens");
+    assert_eq!(
+        requests(),
+        before + 1,
+        "a window of highlights is one request"
+    );
+    assert!(viewer_scratch(&sandbox).is_empty(), "the stories' files");
+    let titles: Vec<&str> = opened
+        .reels
+        .iter()
+        .map(|reel| reel.title.as_str())
+        .collect();
+    assert_eq!(titles, ["Trips", "Food"]);
+    let ids: Vec<&str> = opened.reels.iter().map(|reel| reel.id.as_str()).collect();
+    assert_eq!(ids, tray);
+    let beside = opened.reels[1].items[0].id;
+    assert!(matches!(prepare(beside), Shown::Photo(_)));
+    assert_eq!(
+        requests(),
+        before + 2,
+        "the one beside it asks for its file alone"
+    );
+
+    // As an account no longer in use: refused, nothing sent.
+    let before = requests();
+    let refused = stories
+        .open(someone, Pk::new(world::SOMEONE), Open::Stories, tray)
+        .blocking_recv()
+        .expect("the engine answers");
+    assert_eq!(
+        refused,
+        Err(snob_desktop::backend::stories::StoriesError::NoSession)
+    );
+    assert_eq!(requests(), before);
+
+    stories.close();
+    assert!(
+        viewer_scratch(&sandbox).is_empty(),
+        "closing removes every file"
+    );
 }

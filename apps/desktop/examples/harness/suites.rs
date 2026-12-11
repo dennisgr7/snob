@@ -386,7 +386,7 @@ const STDERR_LINES: usize = 40;
 
 /// The screens a picture is taken of and an audit made of, and how each is
 /// reached from the screen before it.
-const SCREENS: [&str; 68] = [
+const SCREENS: [&str; 71] = [
     "start",
     "paste",
     "failed",
@@ -445,6 +445,9 @@ const SCREENS: [&str; 68] = [
     "automation-suggestions",
     "failure-offer",
     "paste-browsers",
+    "stories",
+    "stories-menu",
+    "stories-highlights",
     "reels-paused",
     "reels",
     "reels-comments",
@@ -1226,6 +1229,79 @@ async fn reach(stage: &mut Stage<'_>, screen: &str) -> anyhow::Result<()> {
             .await?;
             app.click("paste-browser").await?;
         }
+        "stories" => {
+            // The stories of the account in use over its profile, held at
+            // the first as reduced motion opens them, with everything a
+            // viewer shows of a story. The ring that offers them comes with
+            // the profile query, which only the browser sends.
+            stage.close().await?;
+            stage.lab.world.story_shows(
+                "3000000000000000001",
+                world::Shows {
+                    song: Some(("Night Drive".into(), "The Invented".into())),
+                    reshared_from: Some("user3".into()),
+                    mentions: vec!["user3".into(), "user4".into()],
+                    made_with: Some("Ray-Ban Meta glasses".into()),
+                    ..world::Shows::default()
+                },
+            );
+            let start = Start {
+                still_reels: true,
+                through_the_browser: true,
+                ..stage.start.clone()
+            };
+            let app = stage.open_with(start).await?;
+            app.until_screen("home").await?;
+            app.click("account").await?;
+            app.click("menu-profile").await?;
+            app.until_screen("profile").await?;
+            app.until("the profile read, its story up", |seen| {
+                scenarios::profile_read(seen)
+                    && label(seen, "profile-picture")
+                        .is_ok_and(|picture| picture.ends_with("with a story"))
+            })
+            .await?;
+            app.click("profile-picture").await?;
+            app.click("profile-open-story").await?;
+            app.until("the first story held", |seen| {
+                label(seen, "stories-card").is_ok_and(|card| card == "Story 1 of 2")
+                    && node(seen, "stories-waits").is_ok()
+                    && node(seen, "stories-made-with").is_ok()
+            })
+            .await?;
+            pictures_settled(stage).await;
+        }
+        "stories-menu" => {
+            let app = stage.app()?;
+            app.click("stories-options").await?;
+            app.until("the story's options", |seen| {
+                node(seen, "stories-open-browser").is_ok()
+            })
+            .await?;
+        }
+        "stories-highlights" => {
+            // The options and the stories closed first, then the first
+            // highlight from its cover: the other one beside it.
+            let app = stage.app()?;
+            app.press("escape").await?;
+            app.until("the options closed", |seen| {
+                node(seen, "stories-menu").is_err()
+            })
+            .await?;
+            app.press("escape").await?;
+            app.until("the stories closed", |seen| {
+                node(seen, "stories-viewer").is_err() && node(seen, "stories-leaving").is_err()
+            })
+            .await?;
+            app.click("profile-highlight#0").await?;
+            app.until("the first highlight held", |seen| {
+                label(seen, "stories-card").is_ok_and(|card| card == "Trips, story 1 of 2")
+                    && node(seen, "stories-waits").is_ok()
+                    && node(seen, "stories-beside#1").is_ok()
+            })
+            .await?;
+            pictures_settled(stage).await;
+        }
         "reels-loading" => {
             // Hold the reels feed's first page so the loading spinner and label
             // stay visible across every look. Kept last in SCREENS so no later
@@ -1914,7 +1990,7 @@ fn acted_on(role: Option<&str>) -> bool {
 /// while it is open, and nothing under it. A list of suggestions or a
 /// select's options is no such thing: **the arrows walk them, not Tab**,
 /// and Tab leaves the field they hang from, which closes them.
-const OVER: [&str; 16] = [
+const OVER: [&str; 18] = [
     "account-menu",
     "sign-out",
     "palette",
@@ -1931,6 +2007,8 @@ const OVER: [&str; 16] = [
     "reels-comments-panel",
     "reels-share-menu",
     "settings-mcp-connect",
+    "stories-viewer",
+    "stories-menu",
 ];
 
 /// What is wrong with a screen for somebody who does not see it, does not
@@ -2144,7 +2222,26 @@ async fn accessibility(lab: &Lab, asked: &Asked) -> Vec<Outcome> {
                     )
             });
             if over {
-                wanted.retain(|path| path.iter().any(|above| OVER.contains(&above.as_str())));
+                // Of two, one open inside the other, the inner one holds Tab.
+                let open: Vec<&str> = seen
+                    .nodes
+                    .iter()
+                    .filter(|node| node.visible && OVER.contains(&node.id.as_str()))
+                    .map(|node| node.id.as_str())
+                    .collect();
+                let inner = seen.nodes.iter().find(|node| {
+                    open.contains(&node.id.as_str())
+                        && node
+                            .inside
+                            .iter()
+                            .any(|above| open.contains(&above.as_str()))
+                });
+                wanted.retain(|path| {
+                    path.iter().any(|above| match inner {
+                        Some(inner) => *above == inner.id,
+                        None => OVER.contains(&above.as_str()),
+                    })
+                });
             }
             // Twice around everything Tab can stop at, a list's rows
             // included, and what a list turned to its middle holds out of

@@ -116,6 +116,7 @@ impl AuthBackend for Scripted {
             introduced: state.introduced.clone(),
             filters_open: state.filters_open,
             reels_muted: state.reels_muted,
+            stories_advance: state.stories_advance,
             flags: state.flags,
         })
     }

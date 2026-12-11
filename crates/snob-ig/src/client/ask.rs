@@ -507,6 +507,23 @@ impl IgClient {
         tray: &[String],
         name: &str,
     ) -> Result<Option<Reel>, IgError> {
+        Ok(self
+            .highlights_window(id, tray, name)
+            .await?
+            .into_iter()
+            .find(|reel| reel.id.as_deref() == Some(id)))
+    }
+
+    /// Every highlight of the window the highlights viewer reads when it
+    /// opens at `id`: that one, up to two of `tray` before it and two after
+    /// ([`in_the_window`]), each with its items. The one read
+    /// [`Self::highlight_window`] makes, with nothing of it left out.
+    pub(crate) async fn highlights_window(
+        &self,
+        id: &str,
+        tray: &[String],
+        name: &str,
+    ) -> Result<Vec<Reel>, IgError> {
         let ask = Ask::Query {
             operation: Operation::HighlightsPage,
             variables: crate::web::reel_variables(id, tray),
@@ -519,7 +536,7 @@ impl IgClient {
             &answered(&endpoint, answer),
             Operation::HighlightsPage.root_field(),
         )?;
-        in_the_window(page.highlights(), id, "highlight")
+        window_holding(page.highlights(), id, "highlight")
     }
 }
 
@@ -601,20 +618,24 @@ impl IgClient {
 /// 1st, the first three), so one that does not is an answer this client does
 /// not read.
 fn in_the_window(reels: Vec<Reel>, id: &str, what: &str) -> Result<Option<Reel>, IgError> {
-    let held = reels.len();
-    match reels
+    Ok(window_holding(reels, id, what)?
         .into_iter()
-        .find(|reel| reel.id.as_deref() == Some(id))
-    {
-        Some(reel) => Ok(Some(reel)),
-        None if held == 0 => Ok(None),
-        None => Err(IgError::Unexpected {
-            status: 200,
-            body: format!(
-                "the viewer's window of reels did not hold the {what} asked for ({held} others)"
-            ),
-        }),
+        .find(|reel| reel.id.as_deref() == Some(id)))
+}
+
+/// A viewer's window of `reels` whole, held to [`in_the_window`]'s rule: it
+/// holds the reel `id`, or nothing.
+fn window_holding(reels: Vec<Reel>, id: &str, what: &str) -> Result<Vec<Reel>, IgError> {
+    let held = reels.len();
+    if held == 0 || reels.iter().any(|reel| reel.id.as_deref() == Some(id)) {
+        return Ok(reels);
     }
+    Err(IgError::Unexpected {
+        status: 200,
+        body: format!(
+            "the viewer's window of reels did not hold the {what} asked for ({held} others)"
+        ),
+    })
 }
 
 impl IgClient {

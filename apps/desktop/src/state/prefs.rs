@@ -220,6 +220,10 @@ pub struct Prefs {
     /// remembered across visits and restarts.
     #[serde(default = "default_true")]
     pub reels_muted: bool,
+    /// Whether the story viewer goes on to the next story by itself: `true`
+    /// until turned off, and remembered like the sound.
+    #[serde(default = "default_true")]
+    pub stories_advance: bool,
     /// Whether closing the window leaves the app running in the
     /// notification area, where the automations go on: `true` until turned
     /// off.
@@ -248,6 +252,7 @@ impl Default for Prefs {
             introduced: Vec::new(),
             filters_open: false,
             reels_muted: true,
+            stories_advance: true,
             keeps_in_tray: true,
             offered_start_with_system: false,
             diagnostics: least_diagnostics(),
@@ -409,6 +414,7 @@ mod tests {
             introduced: vec![42.into()],
             filters_open: true,
             reels_muted: false,
+            stories_advance: false,
             keeps_in_tray: false,
             offered_start_with_system: true,
             diagnostics: Depth::Full,
@@ -442,6 +448,10 @@ mod tests {
         assert_eq!(prefs.appearance(), Appearance::default());
         assert!(prefs.introduced.is_empty(), "nobody was introduced yet");
         assert!(prefs.reels_muted, "reels start muted until unmuted");
+        assert!(
+            prefs.stories_advance,
+            "stories go on by themselves until told not to"
+        );
 
         Prefs::change(&paths, |prefs| prefs.theme = ThemeChoice::Light);
         let text = std::fs::read_to_string(file(&paths)).unwrap();

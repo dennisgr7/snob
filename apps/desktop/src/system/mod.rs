@@ -282,15 +282,56 @@ pub fn reel_address(code: &str) -> Option<String> {
     (parsed.code() == code).then(|| format!("{PROFILES}reel/{code}/"))
 }
 
+/// Where Instagram shows the story numbered `media` of `username`:
+/// `https://www.instagram.com/stories/<username>/<media>/` and nothing
+/// else. None for a name that cannot be a username, or a number that is
+/// not one.
+pub fn story_address(username: &str, media: &str) -> Option<String> {
+    let name = username.strip_prefix('@').unwrap_or(username);
+    (snob_core::model::possible_username(name) && is_a_number(media))
+        .then(|| format!("{PROFILES}stories/{name}/{media}/"))
+}
+
+/// Where Instagram shows the highlight `id` (`highlight:<number>`, or the
+/// number alone): `https://www.instagram.com/stories/highlights/<number>/`
+/// and nothing else.
+pub fn highlight_address(id: &str) -> Option<String> {
+    let number = id.strip_prefix("highlight:").unwrap_or(id);
+    is_a_number(number).then(|| format!("{PROFILES}stories/highlights/{number}/"))
+}
+
+/// Whether `text` is one of Instagram's numbers: digits alone, and no more
+/// of them than one has.
+fn is_a_number(text: &str) -> bool {
+    (1..=24).contains(&text.len()) && text.bytes().all(|byte| byte.is_ascii_digit())
+}
+
 /// What every address the app opens begins with.
 const PROFILES: &str = "https://www.instagram.com/";
 
 /// Whether `url` is one the app may open: an account's address on
-/// Instagram, as [`profile_address`] writes it, and nothing more.
+/// Instagram, a story's or a highlight's, as [`profile_address`],
+/// [`story_address`] and [`highlight_address`] write them, and nothing
+/// more.
 pub fn opens(url: &str) -> bool {
-    url.strip_prefix(PROFILES)
+    let Some(rest) = url
+        .strip_prefix(PROFILES)
         .and_then(|rest| rest.strip_suffix('/'))
-        .is_some_and(|name| !name.starts_with('@') && profile_address(name).as_deref() == Some(url))
+    else {
+        return false;
+    };
+    let parts: Vec<&str> = rest.split('/').collect();
+    let made = match parts.as_slice() {
+        [name] if !name.starts_with('@') => profile_address(name),
+        // An account called "highlights" has its stories at the same
+        // address a highlight has, so either way it is one of the two.
+        ["stories", "highlights", number] => {
+            highlight_address(number).filter(|_| !number.starts_with("highlight:"))
+        }
+        ["stories", name, media] if !name.starts_with('@') => story_address(name, media),
+        _ => None,
+    };
+    made.as_deref() == Some(url)
 }
 
 #[cfg(test)]
@@ -362,6 +403,63 @@ mod tests {
     }
 
     #[test]
+    fn a_storys_and_a_highlights_address_are_made_of_a_username_and_numbers_alone() {
+        assert_eq!(
+            story_address("@some.one", "3800000000000000001").as_deref(),
+            Some("https://www.instagram.com/stories/some.one/3800000000000000001/")
+        );
+        assert_eq!(
+            highlight_address("highlight:17900000000000001").as_deref(),
+            Some("https://www.instagram.com/stories/highlights/17900000000000001/")
+        );
+        assert_eq!(
+            highlight_address("17900000000000001"),
+            highlight_address("highlight:17900000000000001")
+        );
+        for (name, media) in [
+            ("someone", ""),
+            ("someone", "12a"),
+            ("someone", "12/34"),
+            ("someone", "-12"),
+            ("someone", "1234567890123456789012345"),
+            ("some/one", "12"),
+            ("", "12"),
+        ] {
+            assert_eq!(story_address(name, media), None, "{name:?} {media:?}");
+        }
+        for wrong in [
+            "",
+            "highlight:",
+            "highlight:1a",
+            "highlights:12",
+            "12/",
+            "../12",
+        ] {
+            assert_eq!(highlight_address(wrong), None, "{wrong:?}");
+        }
+
+        for opened in [
+            "https://www.instagram.com/stories/someone/3800000000000000001/",
+            "https://www.instagram.com/stories/highlights/17900000000000001/",
+            "https://www.instagram.com/stories/",
+        ] {
+            assert!(opens(opened), "{opened}");
+        }
+        for refused in [
+            "https://www.instagram.com/stories/someone/",
+            "https://www.instagram.com/stories/someone/12/34/",
+            "https://www.instagram.com/stories/someone/12a/",
+            "https://www.instagram.com/stories/@someone/12/",
+            "https://www.instagram.com/stories/highlights/highlight:12/",
+            "https://www.instagram.com/stories/highlights/12/?next=x",
+            "https://www.instagram.com/reel/DYflVZABgAL/",
+            "https://www.instagram.com/stories/a%2Fb/12/",
+        ] {
+            assert!(!opens(refused), "{refused}");
+        }
+    }
+
+    #[test]
     fn a_reel_address_is_made_of_a_bare_shortcode_alone() {
         assert_eq!(
             reel_address("DYflVZABgAL").as_deref(),
@@ -406,6 +504,36 @@ mod tests {
                 assert!(!url.contains('?'));
                 assert!(!url.contains('#'));
                 assert!(snob_engine::foundations::shortcode::Shortcode::parse(&input).is_ok());
+            }
+        }
+
+        #[test]
+        fn a_story_or_a_highlight_address_never_panics_and_is_always_one_the_app_opens(
+            name in prop_oneof![any::<String>(), "[A-Za-z0-9_.@/:?#%-]{0,40}"],
+            number in prop_oneof![any::<String>(), "[0-9a-z:/?#.-]{0,30}", "[0-9]{1,24}"],
+        ) {
+            for url in [story_address(&name, &number), highlight_address(&number)]
+                .into_iter()
+                .flatten()
+            {
+                assert!(opens(&url), "{url}");
+                assert!(!url.contains('?') && !url.contains('#') && !url.contains(".."));
+                assert_eq!(url.matches('/').count(), 6, "{url}");
+            }
+        }
+
+        #[test]
+        fn nothing_is_opened_but_what_an_address_of_the_app_writes(
+            url in prop_oneof![
+                any::<String>(),
+                "https://www\\.instagram\\.com/[A-Za-z0-9_.@/:?#%-]{0,60}",
+            ],
+        ) {
+            if opens(&url) {
+                let rest = url.strip_prefix("https://www.instagram.com/").unwrap();
+                assert!(rest.ends_with('/'));
+                assert!(rest.bytes().all(|b| b.is_ascii_alphanumeric() || b"_./".contains(&b)), "{url}");
+                assert!(!rest.contains("..") || profile_address(rest.trim_end_matches('/')).is_some());
             }
         }
     }

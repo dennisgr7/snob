@@ -138,7 +138,8 @@ pub fn trouble(event: &PlayerEvent) -> Option<PlayerProblem> {
         PlayerEvent::Frame(_)
         | PlayerEvent::Peek { .. }
         | PlayerEvent::State { .. }
-        | PlayerEvent::Played(_) => None,
+        | PlayerEvent::Played(_)
+        | PlayerEvent::Ended { .. } => None,
     }
 }
 

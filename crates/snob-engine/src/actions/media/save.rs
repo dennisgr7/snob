@@ -1,5 +1,6 @@
 //! A download from the CDN: one story, the files of a post, and the document
-//! that says what became of each.
+//! that says what became of each; and the copy of a story a viewer already
+//! fetched, kept with no download ([`keep_shown`]).
 
 use std::path::{Path, PathBuf};
 
@@ -12,6 +13,7 @@ use snob_core::model::printable;
 use snob_ig::client::IgClient;
 use snob_ig::error::{IgError, Reaction};
 use snob_ig::model::dash::Track;
+use snob_ig::pace::CancelToken;
 
 use super::{Kind, MAX_STORY_BYTES, Story};
 use crate::foundations::exit::ExitError;
@@ -79,6 +81,97 @@ pub async fn keep_story(
         (Saved::Now(path), said) => Ok((path, said)),
         (Saved::Already(path), _) => Err(anyhow!("{} is already here", path.display())),
     }
+}
+
+/// The copy of a story a viewer fetched to show it, as files on this
+/// computer: what [`keep_shown`] keeps.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Shown {
+    /// A photo, or a video's one file.
+    File(PathBuf),
+    /// A video's best tracks, its sound apart when it has some.
+    Tracks {
+        video: PathBuf,
+        audio: Option<PathBuf>,
+    },
+}
+
+/// Keeps `shown`, the copy of a story a viewer fetched to show it, in `dir`,
+/// made when it is not there, as `<stem>.<extension>`: a file as it is,
+/// named by what its bytes are, and a video's tracks joined by `ffmpeg` into
+/// one MP4 as a download joins them, or its video track alone when it has
+/// no sound. **Nothing is fetched**: a viewer shows a photo's own file, and
+/// plays a video's widest tracks (`Viewed::tracks`), which are the ones a
+/// download joins at its best. Never over a file that is there: one kept
+/// under `stem` before is answered as it is.
+pub async fn keep_shown(
+    shown: &Shown,
+    stem: &str,
+    dir: &Path,
+    ffmpeg: Option<&Ffmpeg>,
+    cancel: &CancelToken,
+) -> Result<Saved> {
+    files::usable_stem(stem)?;
+    std::fs::create_dir_all(dir).with_context(|| format!("could not create {}", dir.display()))?;
+    if let Some(existing) = already_saved(dir, stem) {
+        return Ok(Saved::Already(existing));
+    }
+    sweep_stale_parts(dir, stem);
+    let part = dir.join(format!("{stem}.{}.part", std::process::id()));
+    let (from, extension) = match shown {
+        Shown::Tracks {
+            video,
+            audio: Some(audio),
+        } => {
+            let ffmpeg = ffmpeg.ok_or_else(|| {
+                anyhow!(
+                    "a video's picture and its sound are joined with ffmpeg, and none was found"
+                )
+            })?;
+            let part = files::Part(part);
+            ffmpeg.join(video, audio, &part.0, cancel).await?;
+            return files::place_new(&part.0, dir, stem, "mp4").map(Saved::Now);
+        }
+        Shown::Tracks { video, audio: None } => (video.clone(), Some("mp4")),
+        Shown::File(file) => (file.clone(), None),
+    };
+    // A video is megabytes, copied while the engine's one thread has other
+    // calls to answer.
+    let (dir, stem) = (dir.to_path_buf(), stem.to_string());
+    tokio::task::spawn_blocking(move || copied(&from, part, &dir, &stem, extension))
+        .await
+        .map_err(anyhow::Error::from)?
+}
+
+/// `from` copied whole to `part` and put into `dir` as `<stem>.<extension>`,
+/// the extension being what its bytes say when none is given.
+fn copied(
+    from: &Path,
+    part: PathBuf,
+    dir: &Path,
+    stem: &str,
+    extension: Option<&'static str>,
+) -> Result<Saved> {
+    use std::io::Read as _;
+    let mut copy = files::create_new(&part)?;
+    // Only once the file is this copy's own: one found there is not.
+    let part = files::Part(part);
+    let mut source =
+        std::fs::File::open(from).with_context(|| format!("could not read {}", from.display()))?;
+    // As much of it as `extension_of` reads.
+    let mut head = Vec::with_capacity(16);
+    (&mut source)
+        .take(16)
+        .read_to_end(&mut head)
+        .with_context(|| format!("could not read {}", from.display()))?;
+    std::io::Write::write_all(&mut copy, &head)
+        .and_then(|()| std::io::copy(&mut source, &mut copy).map(drop))
+        .and_then(|()| copy.sync_all())
+        .with_context(|| format!("could not write {}", part.0.display()))?;
+    drop(copy);
+    let extension = extension.unwrap_or_else(|| extension_of(&head));
+    files::place_new(&part.0, dir, stem, extension).map(Saved::Now)
 }
 
 /// Stories `numbers` of `items` (counted from one) as files to save, each

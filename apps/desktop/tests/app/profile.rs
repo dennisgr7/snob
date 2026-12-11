@@ -82,7 +82,7 @@ async fn the_account_s_own_profile_opens_from_its_menu_with_its_names_counters_a
         );
         assert_eq!(
             window.find(("profile-highlight", 0usize)).role(),
-            Some(Role::Image)
+            Some(Role::Button)
         );
         assert_eq!(
             window.find(("profile-tile", 0usize)).label(),
@@ -597,10 +597,11 @@ async fn under_less_motion_the_picture_does_not_move_and_fades_in_where_it_fits(
 }
 
 #[gpui_kit::test]
-async fn a_story_up_offers_the_story_or_the_picture_and_reads_nothing_of_the_story(
+async fn a_story_up_offers_the_story_or_the_picture_and_the_picture_reads_nothing_of_the_story(
     cx: &mut TestAppContext,
 ) {
-    let app = own_profile(cx, Scripted::with(vec![account(9001, "someone", true)])).await;
+    let backend = Scripted::with(vec![account(9001, "someone", true)]);
+    let app = own_profile(cx, backend.clone()).await;
     assert_eq!(
         app.label_of(cx, "profile-picture"),
         "Profile picture of @someone, with a story"
@@ -614,18 +615,12 @@ async fn a_story_up_offers_the_story_or_the_picture_and_reads_nothing_of_the_sto
             Some(Role::MenuItem)
         );
     });
-    let before = app.backend.asked().len();
-    app.click(cx, "profile-open-story");
-    assert!(!shown(&app, cx, "profile-menu"));
-    assert!(
-        app.label_of(cx, "announcements")
-            .contains("Nothing was read or marked as seen")
-    );
-    assert_eq!(app.backend.asked().len(), before, "nothing was asked");
-
-    app.click(cx, "profile-picture");
     app.click(cx, "profile-open-picture");
     assert!(shown(&app, cx, "photo-viewer"));
+    assert!(
+        backend.stories_script().asked().is_empty(),
+        "nothing of the story is read until it is opened (`stories`)"
+    );
 }
 
 #[gpui_kit::test]

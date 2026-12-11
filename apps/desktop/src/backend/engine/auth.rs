@@ -164,6 +164,7 @@ impl AuthBackend for EngineBackend {
                 introduced: prefs.introduced,
                 filters_open: prefs.filters_open,
                 reels_muted: prefs.reels_muted,
+                stories_advance: prefs.stories_advance,
                 flags,
             }
         })

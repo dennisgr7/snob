@@ -567,6 +567,7 @@ mod tests {
             mentions: Vec::new(),
             thumb: None,
             best: None,
+            viewed: Default::default(),
         }
     }
 
@@ -805,6 +806,7 @@ mod tests {
             mentions: vec!["friend".into()],
             thumb: Some("https://cdn.example/story-thumb.jpg".into()),
             best: None,
+            viewed: Default::default(),
         }]));
         let printed = render(&profile, Format::Json, true, false).unwrap();
         let pinned = snob_core::doc::profile::populated();

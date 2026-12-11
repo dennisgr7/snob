@@ -28,6 +28,7 @@ mod profile;
 pub mod reels;
 mod scans;
 mod storage;
+pub mod stories;
 mod telemetry;
 
 pub use profile::profile_of;
@@ -60,6 +61,7 @@ pub enum Asked {
     RememberIntroduced(Pk),
     RememberFiltersOpen(bool),
     RememberReelsMuted(bool),
+    RememberStoriesAdvance(bool),
     RunDueAutomations,
     StartWithSystem(bool),
     RememberKeepsInTray(bool),
@@ -168,6 +170,8 @@ struct State {
     filters_open: bool,
     /// Whether the Reels section starts muted.
     reels_muted: bool,
+    /// Whether the story viewer goes on by itself.
+    stories_advance: bool,
     /// The engine's flags, which a load answers.
     flags: Flags,
     /// Whether the app starts with the system.
@@ -181,6 +185,8 @@ struct State {
     scheduler_alive: bool,
     /// Scripted Reels backend shared with views.
     reels: Arc<reels::ScriptedReels>,
+    /// Scripted story viewer shared with views.
+    stories: Arc<stories::ScriptedStories>,
     /// How many accounts each list holds; the people are invented.
     list_size: usize,
     /// The account whose profile answers as kept from the viewer.
@@ -339,12 +345,14 @@ impl Scripted {
             introduced: Vec::new(),
             filters_open: false,
             reels_muted: true,
+            stories_advance: true,
             flags: Flags::shipped(Build::Development),
             starts_with_system: false,
             keeps_in_tray: true,
             offered_start_with_system: false,
             scheduler_alive: false,
             reels: Arc::new(reels::ScriptedReels::default()),
+            stories: Arc::new(stories::ScriptedStories::default()),
             list_size: 30,
             private: None,
             kept_trays: HashMap::new(),

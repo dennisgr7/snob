@@ -31,6 +31,7 @@ pub mod scanning;
 pub mod settings;
 mod splash;
 mod start;
+pub mod stories;
 mod waiting;
 mod welcome;
 pub mod words;

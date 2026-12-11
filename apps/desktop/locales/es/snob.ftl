@@ -534,7 +534,6 @@ profile-picture-story = Foto de perfil de @{ $username }, con una historia
 profile-picture-menu = Historia o foto de perfil
 profile-open-story = Abrir historia
 profile-open-picture = Abrir foto de perfil
-profile-story-later = Las historias aún no se pueden abrir. No se ha leído ni marcado nada como visto.
 profile-options = Más opciones
 profile-options-menu = Opciones
 profile-copy-username = Copiar nombre de usuario
@@ -1149,6 +1148,54 @@ reels-already-saved = Ya está en Descargas
 reels-no-downloads = No hay carpeta de Descargas. Elige dónde guardarlo.
 reels-choose-folder = Elegir carpeta…
 reels-save-failed = No se pudo guardar este reel.
+
+## El visor de historias: lo que una cuenta tiene subido ahora y sus destacadas.
+
+stories-title = Historias de @{ $username }
+stories-close = Cerrar las historias
+stories-loading = Cargando historias…
+stories-failed = No se pudieron cargar estas historias.
+stories-empty = Ahora no hay nada que mostrar aquí.
+stories-no-session = Inicia sesión de nuevo para ver historias.
+stories-item-failed = No se pudo mostrar esta historia.
+stories-no-ffmpeg = Los vídeos necesitan ffmpeg para reproducirse. Instálalo con { $command } y reinicia snob.
+stories-previous = Historia anterior
+stories-next = Historia siguiente
+stories-story-of = Historia { $n } de { $m }
+stories-highlight-story-of = { $title }, historia { $n } de { $m }
+stories-card = Destacada: { $title }
+stories-card-aged = Destacada: { $title }, { $age }
+stories-age-now = ahora
+stories-age-minutes = { $n } min
+stories-age-hours = { $n } h
+stories-age-days = { $n } d
+stories-age-weeks = { $n } sem
+stories-song = Canción: { $song }
+stories-reshared = Resubida de @{ $user }
+stories-mention = Menciona a @{ $user }
+stories-made-with = Hecha con { $device }
+stories-advance = Avanzar sola
+stories-advance-on = Las historias avanzan solas
+stories-advance-off = Cada historia se queda hasta que avances
+stories-options = Opciones
+stories-menu = Opciones de la historia
+stories-save = Guardar esta historia en Descargas
+stories-save-to = Guardar esta historia en…
+stories-save-all = Guardar todas las historias en Descargas
+stories-save-highlight = Guardar esta destacada en Descargas
+stories-save-tray = Guardar todas las destacadas en Descargas
+stories-open-browser = Abrir en Instagram
+stories-open-browser-note = En tu navegador, donde Instagram la cuenta como vista.
+stories-saving = Guardando la historia…
+stories-saving-all = Guardando todas las historias…
+stories-saving-tray = Guardando todas las destacadas. Esto tarda un rato.
+stories-stop-saving = Cancelar
+stories-saving-stopped = Se dejó de guardar.
+stories-saved = Guardada como { $name }
+stories-already-saved = Ya estaba guardada ahí
+stories-saved-all = { $saved } guardadas
+stories-saved-some = { $saved } guardadas, { $failed } no se pudieron guardar
+stories-save-failed = No se pudo guardar.
 
 ## La sección de agentes de los ajustes: el servidor MCP que snob ejecuta para
 ## el cliente de un agente.

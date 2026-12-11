@@ -659,6 +659,7 @@ mod tests {
             mentions: mentions.iter().map(|m| (*m).to_string()).collect(),
             thumb: None,
             best: None,
+            viewed: Default::default(),
         }
     }
 

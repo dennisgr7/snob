@@ -23,6 +23,14 @@
 //! answer), and the names typed in a form are suggested from the account's
 //! database (`cache::known_named`): neither sends anything.
 //!
+//! **The story viewer reads what it shows and nothing ahead of it**
+//! (`stories`): one `api::media::StoryViewer` for what an account has up or
+//! for a highlight and those beside it in the tray the page already holds,
+//! an item's files through `api::media::Fetch` once it is the one shown,
+//! kept in a scratch folder emptied as the viewer closes, and a copy through
+//! `api::media::KeepStory` and the three downloads. **None of it marks a
+//! story as seen.**
+//!
 //! **A scan is `snob scan` as a job** (`api::jobs::JobStart`), started
 //! through the `snob` beside the app after the app's question, its cost the
 //! dry run's (`api::lists::DryRun`) and its progress read from the job's
@@ -57,10 +65,12 @@ use crate::state::prefs::Prefs;
 mod auth;
 mod automations;
 mod mcp;
+mod playing;
 mod profile;
 mod reels;
 mod scans;
 mod storage;
+mod stories;
 mod telemetry;
 
 /// The name the other files of this backend still give it.
@@ -81,6 +91,8 @@ pub struct EngineBackend {
     cursors: Arc<Mutex<profile::Cursors>>,
     /// The Reels section's backend: feed, scratch files, play reports, opener.
     reels: Arc<reels::EngineReels>,
+    /// The story viewer's backend: its reads, its scratch files, its opener.
+    stories: Arc<stories::EngineStories>,
     /// Where the app is started with the system from: none where the
     /// system has no place for it, and a test build's never written.
     autostart: Option<crate::system::autostart::Autostart>,
@@ -120,6 +132,10 @@ impl EngineBackend {
             Arc::clone(&runtime),
             engine.clone(),
         ));
+        let stories = Arc::new(stories::EngineStories::new(
+            Arc::clone(&runtime),
+            engine.clone(),
+        ));
         Self {
             engine,
             runtime,
@@ -130,6 +146,7 @@ impl EngineBackend {
             about,
             cursors: Arc::default(),
             reels,
+            stories,
             autostart: if cfg!(feature = "testing") {
                 Some(crate::system::autostart::Autostart::simulated())
             } else {
@@ -156,6 +173,9 @@ impl EngineBackend {
     pub fn still_reels(mut self) -> Self {
         self.reels = Arc::new(
             reels::EngineReels::new(Arc::clone(&self.runtime), self.engine.clone()).still_reels(),
+        );
+        self.stories = Arc::new(
+            stories::EngineStories::new(Arc::clone(&self.runtime), self.engine.clone()).still(),
         );
         self
     }

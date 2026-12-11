@@ -91,6 +91,10 @@ icons! {
     PAUSE = "pause.svg";
     SOUND = "sound.svg";
     MUTED = "muted.svg";
+    MUSIC = "music.svg";
+    GLASSES = "glasses.svg";
+    ADVANCE = "advance.svg";
+    LOOP = "loop.svg";
     HEART = "heart.svg";
     HEART_FILLED = "heart-filled.svg";
     COMMENT = "comment.svg";
@@ -137,7 +141,7 @@ mod tests {
 
     #[test]
     fn every_drawing_named_is_built_in_and_is_a_drawing() {
-        assert_eq!(ALL.len(), 78);
+        assert_eq!(ALL.len(), 82);
         for (name, bytes) in ALL {
             let loaded = Assets.load(name).unwrap().expect("built in");
             assert_eq!(&*loaded, *bytes);

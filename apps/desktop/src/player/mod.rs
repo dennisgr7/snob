@@ -69,6 +69,12 @@ impl Player {
         let _ = self.cmds.send(Command::SetMuted(muted));
     }
 
+    /// Whether a reel plays again at its end, or ends there
+    /// ([`PlayerEvent::Ended`]).
+    pub fn set_loops(&self, loops: bool) {
+        let _ = self.cmds.send(Command::SetLoops(loops));
+    }
+
     pub fn resize(&self, column: (u32, u32)) {
         let _ = self.cmds.send(Command::Resize { column });
     }
@@ -77,6 +83,12 @@ impl Player {
     /// [`Played`] comes on the event stream.
     pub fn close(&self, ended: Ended) {
         let _ = self.cmds.send(Command::Close(ended));
+    }
+
+    /// What is shown is no reel any more: the one playing stops, its sound
+    /// with it, until the next [`Self::play`].
+    pub fn stop(&self) {
+        let _ = self.cmds.send(Command::Stop);
     }
 
     /// Stops the pacing thread synchronously, ensuring every backing process

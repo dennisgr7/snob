@@ -227,6 +227,7 @@ mod tests {
             mentions: mentions.iter().map(ToString::to_string).collect(),
             thumb: None,
             best: None,
+            viewed: Default::default(),
         };
         Stories {
             username: "someone".into(),

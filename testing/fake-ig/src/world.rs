@@ -171,6 +171,27 @@ pub struct Story {
     pub video: bool,
 }
 
+/// What a viewer shows of a story beside its picture
+/// ([`World::story_shows`]): nothing of it unless a test says so.
+#[derive(Debug, Clone, Default)]
+pub struct Shows {
+    /// Its song: the title, and the artist.
+    pub song: Option<(String, String)>,
+    /// The account whose story it shares, which it mentions too.
+    pub reshared_from: Option<String>,
+    /// The accounts it tags.
+    pub mentions: Vec<String>,
+    /// What it was made with, as Instagram names it.
+    pub made_with: Option<String>,
+    /// A video's length in seconds, [`STORY_SECONDS`] when none is said.
+    pub seconds: Option<f64>,
+    /// A video with no sound.
+    pub silent: bool,
+}
+
+/// How long a video story lasts when no test says ([`Shows::seconds`]).
+pub const STORY_SECONDS: f64 = 10.0;
+
 /// One highlight under a bio, with its items.
 #[derive(Debug, Clone)]
 pub struct Highlight {
@@ -308,6 +329,9 @@ struct State {
     /// Whether a video item of a Relay viewer carries its tracks
     /// ([`World::give_video_stories_their_tracks`]).
     story_tracks: bool,
+    /// What a viewer shows of a story, by the story's pk
+    /// ([`World::story_shows`]).
+    story_shows: HashMap<String, Shows>,
     /// The reels feed's calls answered ([`World::clips_calls`]).
     clips: crate::clips::Clips,
     base: String,
@@ -404,6 +428,7 @@ impl World {
             slow_lists: None,
             likers_query_retired: false,
             story_tracks: false,
+            story_shows: HashMap::new(),
             clips: crate::clips::Clips::default(),
             base: String::new(),
         })))
@@ -666,6 +691,14 @@ impl World {
     /// with an ffmpeg on the machine stays the one file it was.
     pub fn give_video_stories_their_tracks(&self) {
         self.state().story_tracks = true;
+    }
+
+    /// What a viewer shows of the story or the highlight's item `pk` beside
+    /// its picture, as the Relay viewers' items say it: its song, whose
+    /// story it shares, whom it tags, what it was made with, and a video's
+    /// length and whether it has sound.
+    pub fn story_shows(&self, pk: &str, shows: Shows) {
+        self.state().story_shows.insert(pk.into(), shows);
     }
 
     /// A session Instagram no longer takes: its documents are logged out,
@@ -2915,45 +2948,56 @@ impl State {
         }
     }
 
-    /// A video item's manifest: its widest track and its sound, each with
-    /// the keys every Representation carried on 2026-11-21 (`mimeType`,
-    /// `width`, `FBContentLength`), wider than its progressive file.
-    fn manifest_of(&self, pk: &str) -> String {
+    /// A video item's manifest: its widest track and, with `sound`, its
+    /// sound track, each with the keys every Representation carried on
+    /// 2026-11-21 (`mimeType`, `width`, `FBContentLength`), wider than its
+    /// progressive file. A video with no sound has no sound track (6 of 6).
+    fn manifest_of(&self, pk: &str, sound: bool) -> String {
         let at = |track| format!("{}{}", self.base, best_track(pk, track));
+        let audio = if sound {
+            format!(
+                concat!(
+                    r#"<AdaptationSet contentType="audio">"#,
+                    r#"<Representation bandwidth="64" codecs="mp4a.40.5" mimeType="audio/mp4" "#,
+                    r#"FBContentLength="21"><BaseURL>{}</BaseURL></Representation></AdaptationSet>"#,
+                ),
+                at("audio")
+            )
+        } else {
+            String::new()
+        };
         format!(
             concat!(
                 r#"<?xml version="1.0"?><MPD><Period><AdaptationSet contentType="video">"#,
                 r#"<Representation bandwidth="3000" codecs="vp09.00.40.08" mimeType="video/mp4" "#,
                 r#"width="1080" height="1920" FBContentLength="21"><BaseURL>{}</BaseURL>"#,
-                r#"</Representation></AdaptationSet><AdaptationSet contentType="audio">"#,
-                r#"<Representation bandwidth="64" codecs="mp4a.40.5" mimeType="audio/mp4" "#,
-                r#"FBContentLength="21"><BaseURL>{}</BaseURL></Representation></AdaptationSet>"#,
-                r#"</Period></MPD>"#
+                r#"</Representation></AdaptationSet>{}</Period></MPD>"#
             ),
             at("video"),
-            at("audio")
+            audio
         )
     }
 
     /// The reel `id` names, a pk or `highlight:<id>`, when `viewer` may see
     /// one. `graph` shapes its items as the Relay answers do.
     fn reel(&self, id: &str, viewer: u64, graph: bool) -> Option<Value> {
-        let (owner, items) = match id.strip_prefix("highlight:") {
+        let (owner, title, items) = match id.strip_prefix("highlight:") {
             Some(bare) => self.people.values().find_map(|p| {
                 p.highlights
                     .iter()
                     .find(|h| h.id == bare)
-                    .map(|h| (p.pk, h.items.clone()))
+                    .map(|h| (p.pk, Some(h.title.clone()), h.items.clone()))
             })?,
             None => {
                 let pk: u64 = id.parse().ok()?;
-                (pk, self.account(pk).stories)
+                (pk, None, self.account(pk).stories)
             }
         };
         if items.is_empty() || !self.may_see(viewer, owner) {
             return None;
         }
         let owner = self.account(owner);
+        let latest = items.iter().map(|item| item.taken_at).max();
         let items: Vec<Value> = items
             .iter()
             .map(|item| {
@@ -2974,16 +3018,23 @@ impl State {
                 } else if graph {
                     shaped["video_versions"] = Value::Null;
                 }
+                let silent = self
+                    .story_shows
+                    .get(&item.pk)
+                    .is_some_and(|shows| shows.silent);
                 if item.video && graph && self.story_tracks {
-                    shaped["video_dash_manifest"] = json!(self.manifest_of(&item.pk));
+                    shaped["video_dash_manifest"] = json!(self.manifest_of(&item.pk, !silent));
                 }
                 if graph || !id.starts_with("highlight:") {
                     shaped["expiring_at"] = json!(item.taken_at + 86_400);
                 }
+                if graph {
+                    self.shows_of(item, &mut shaped);
+                }
                 shaped
             })
             .collect();
-        Some(json!({
+        let mut reel = json!({
             "id": id,
             "items": items,
             // The Relay reel names its owner's pk as a string (captures of
@@ -2992,7 +3043,76 @@ impl State {
                 "pk": if graph { json!(owner.pk.to_string()) } else { json!(owner.pk) },
                 "username": owner.username,
             },
-        }))
+        });
+        // What a viewer's reel says of itself (the captures of 2026-11-21):
+        // a highlight its title and its cover, an account's own reel `null`.
+        if graph {
+            reel["title"] = json!(title);
+            reel["latest_reel_media"] = json!(latest);
+            reel["cover_media"] = match id.strip_prefix("highlight:") {
+                Some(bare) => json!({ "cropped_image_version": { "url": self.media(bare) } }),
+                None => Value::Null,
+            };
+        }
+        Some(reel)
+    }
+
+    /// What a viewer shows of `item` beside its picture, under the keys of
+    /// the viewers' items of 2026-11-21: `null` where it has none, and a
+    /// photo neither sound nor length.
+    fn shows_of(&self, item: &Story, shaped: &mut Value) {
+        let shows = self.story_shows.get(&item.pk).cloned().unwrap_or_default();
+        if let Ok(pk) = item.pk.parse() {
+            shaped["code"] = json!(snob_ig::shortcode::code_of(
+                snob_ig::shortcode::MediaPk::new(pk)
+            ));
+        }
+        shaped["original_width"] = json!(1080);
+        shaped["original_height"] = json!(1920);
+        shaped["has_audio"] = if item.video {
+            json!(!shows.silent)
+        } else {
+            Value::Null
+        };
+        shaped["video_duration"] = if item.video {
+            json!(shows.seconds.unwrap_or(STORY_SECONDS))
+        } else {
+            Value::Null
+        };
+        shaped["story_music_stickers"] = match &shows.song {
+            Some((title, artist)) => json!([{ "music_asset_info": {
+                "title": title,
+                "display_artist": artist,
+                "should_mute_audio": false,
+            }}]),
+            None => Value::Null,
+        };
+        shaped["reshared_story_media_author"] = match &shows.reshared_from {
+            Some(name) => json!({
+                "username": name,
+                "profile_pic_url": self.media(&format!("{name}-small")),
+            }),
+            None => Value::Null,
+        };
+        shaped["wearable_attribution_info"] = match &shows.made_with {
+            Some(title) => json!({
+                "attribution_title": title,
+                "attribution_type": "greathammerhead",
+            }),
+            None => Value::Null,
+        };
+        // A story that shares another's mentions its account too (17 of 17).
+        let tagged: Vec<Value> = shows
+            .reshared_from
+            .iter()
+            .chain(&shows.mentions)
+            .map(|name| {
+                json!({ "bloks_sticker": { "sticker_data": { "ig_mention": { "username": name } } } })
+            })
+            .collect();
+        if !tagged.is_empty() {
+            shaped["story_bloks_stickers"] = json!(tagged);
+        }
     }
 }
 

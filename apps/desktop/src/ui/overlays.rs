@@ -1,8 +1,10 @@
 //! What opens over a profile, the frame included: the press anywhere that
 //! closes a small menu, the question a list of another account asks first,
 //! the question a scan asks before it starts,
-//! "About this account", and the picture large over a dark backdrop, which
-//! grows from where the page draws it and goes back there once closed.
+//! "About this account", the picture large over a dark backdrop, which
+//! grows from where the page draws it and goes back there once closed, and
+//! the story viewer (`screens::stories`), which does the same from the
+//! picture or the highlight that opened it.
 //! **Each keeps focus inside it while it is open, closes on Escape or a
 //! press outside, and hands focus back to what opened it**
 //! (`Shell::dismiss`).
@@ -82,6 +84,8 @@ pub fn render(
     over.extend(about(shell, look, window, cx));
     over.extend(viewer(shell, look, window, cx));
     over.extend(leaving(shell, look, window));
+    over.extend(super::screens::stories::leaving(shell, look, window));
+    over.extend(super::screens::stories::render(shell, look, window, cx));
     over.extend(super::screens::automation_dialogs(shell, look, window, cx));
     over
 }
