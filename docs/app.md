@@ -56,6 +56,11 @@ only starts `snob watch once --when-due` (`background::Asks`).
 
 ### Settings
 
+- **Its own settings are the engine's** (`api::app::Settings`, docs/mcp.md,
+  "Configuration"): the theme, the language, the notification area, starting with the
+  system and how much the diagnostic data holds are read and changed through it, so
+  `snob app` and an agent change the ones the app shows. The theme and the language are
+  read when it starts; the rest each time it is needed.
 - **The MCP card has no switch**: it is always on in the app, and `api::mcp::Settings`
   still keeps and reports it for `snob mcp settings --card`.
 - **The app has no switch to stop recording**: the counts are the least it keeps, and

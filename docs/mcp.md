@@ -79,8 +79,9 @@ the instructions.
 
 `snob_config` reads what snob is set to do; `snob_status` is how things stand.
 `snob_config_change` changes one area a call through the use case that keeps it:
-`mcp` (`api::mcp::Settings`), `flags` (`api::flags::FlagChange`) and `recording`
-(`api::telemetry::Settings`). The yes is bound to the account the server resolves and
+`mcp` (`api::mcp::Settings`), `flags` (`api::flags::FlagChange`), `recording`
+(`api::telemetry::Settings`) and `app`, the desktop app's own settings
+(`api::app::Settings`). The yes is bound to the account the server resolves and
 recorded among that account's agents' acts (`Cx::record_act`); with no account signed in,
 a change that needs one is `no_session`. What a yes was given for is never a write: the
 day's cap does not count it.
@@ -94,9 +95,19 @@ day's cap does not count it.
 | `card` off | asked |
 | `expose` of an account hidden now | asked |
 | any change of `flags`, `recording` on or off | asked |
+| `app`'s `start_with_system` on or off | asked |
+| `app`'s `diagnostics` deeper (`stats`, `failures`, `full`) | asked |
 | the writes off, fewer writes a day, a narrower chat, the card on, `any_account` off, `hide` | none |
+| `app`'s `theme`, `language`, `keep_in_tray`, a shallower `diagnostics` | none |
 
 The question names each thing that loosens (`mcp_server::loosened`).
+
+**Starting with the system acts on the system**, both ways: on, it writes a program into
+what the system starts at each sign-in, the place anything that wants to outlive a
+session goes, so an agent's word is not enough; off, the automations stop running until
+the app is opened. A deeper diagnostic level puts more of the person's use into what
+they hand over. How the app looks and speaks, and whether closing it leaves it in the
+notification area, loosen nothing and act on nothing outside snob.
 
 - **Never shown**: the key, any path on this computer (where downloads go), what was
   recorded of the person's use (only whether snob records, and what turned it off), and
@@ -106,10 +117,13 @@ The question names each thing that loosens (`mcp_server::loosened`).
 - **When it applies**: a server reads its settings when it starts, so `mcp` is kept for
   the next start (`applies: "next_start"`), but for the accounts hidden from agents, which
   every call reads from the file. Flags and recording apply now in this server, and in the
-  app and any other snob when they start.
-- **Left out**: the app's own settings (theme, language, the tray, starting with the
-  system, how much diagnostics say) are the app's (`desktop.json` and the system's
-  autostart), written by the app alone.
+  app and any other snob when they start. `app` is `next_start` too: the app reads its
+  look and language when it starts, and the rest as it runs.
+- **`app` only where the app is installed**: `snob_config` leaves the area out, and a
+  change of it is refused (`app_not_installed`), on a computer without the app; how that
+  is told on each system is the header of `local/app_settings.rs`. The argument stays in
+  the tool's schema, which a server fixes when it starts while the app may be installed
+  or taken away as it runs.
 
 ## Signing in
 

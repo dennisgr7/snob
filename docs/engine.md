@@ -99,6 +99,14 @@ How snob was installed decides how it is updated, and an install is updated as t
 it is: `platform/update/` (`how.rs`, `edition.rs`, `apply.rs`) holds the rules, and `app.rs`
 the desktop app's part.
 
+## The desktop app's settings
+
+The engine is their one owner (`api::app::Settings`): `app.json`, moved once from the
+app's `desktop.json`, and the entry that starts the app with the system
+(`platform::system::autostart`), which replaces or removes only what snob wrote. Whether
+the app is installed, and why that check holds on each system, is the header of
+`local/app_settings.rs`.
+
 ## Flags
 
 A development flag never widens a rule of the engine (`crates/snob-core/tests/flags.rs`).
