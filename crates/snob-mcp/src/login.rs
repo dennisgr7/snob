@@ -1,11 +1,17 @@
 //! `snob_login`: a sign-in an agent starts and the person does.
 //!
 //! **The agent is handed nothing to sign in with, and types nothing.** The
-//! call opens snob's own login window on the computer snob runs on, or,
-//! for a client that reached this server from elsewhere, has that client
-//! show the person a link to snob's relay page (URL-mode elicitation): the
-//! link goes from the server to the client's own dialog, never into a
-//! tool's answer, so a model never reads it.
+//! call opens snob's own login window on the computer snob runs on, or has
+//! the client show the person a link to snob's relay page (URL-mode
+//! elicitation): the link goes from the server to the client's own dialog,
+//! never into a tool's answer, so a model never reads it.
+//!
+//! **The window whenever one can open, even for a call that came through
+//! the tunnel** ([`seat_of`]): what the person types in the relay page
+//! passes through the tunnel, whose provider may read it (docs/mcp.md,
+//! "Signing in"). The link is the person's choice alone, in a form their
+//! client shows, for when they are away from this computer; or the only
+//! way, where no window can open. Neither the agent nor the model chooses.
 //!
 //! **A sign-in outlives the call that started it.** A person takes minutes
 //! over a password and a code, and a client gives a call far less (claude.ai
@@ -24,16 +30,17 @@ use std::time::{Duration, Instant};
 use rmcp::RoleServer;
 use rmcp::model::{
     CallToolRequestParams, CallToolResponse, ElicitRequest, ElicitRequestParams, ElicitationAction,
-    InputRequest, InputRequiredResult,
+    ElicitationSchema, EnumSchema, InputRequest, InputRequiredResult,
 };
 use rmcp::service::RequestContext;
+use rmcp::service::ServiceError;
 use serde_json::{Value, json};
 use snob_engine::accounts::relay::{Door, Relay};
 use snob_engine::api::accounts::sign_in::{Place, Says, Told};
 use snob_engine::api::{Call, CancelToken, Engine};
 use tokio::sync::{mpsc, watch};
 
-use crate::{Running, Server, answer, front, refusal, result, stateless, tools};
+use crate::{Running, Server, answer, can_show_a_form, front, refusal, result, stateless, tools};
 
 /// The tool, as a client calls it.
 pub const TOOL: &str = "snob_login";
@@ -51,7 +58,8 @@ pub const MOST_WAIT: u64 = 120;
 /// next call to be handed: as long as a sign-in itself may take.
 const KEPT: Duration = snob_engine::accounts::login::LOGIN_TIMEOUT;
 
-/// How long the person has to open the link their client shows them.
+/// How long the person has to answer what their client shows them: where
+/// they sign in, and the link.
 const OPEN_WITHIN: Duration = Duration::from_secs(100);
 
 /// The path of this server, over HTTP, under which the relay page of the
@@ -61,12 +69,25 @@ pub const PATH: &str = "/login/";
 /// The key the link's answer comes back under, in `inputResponses`.
 const OPEN: &str = "open";
 
-const NOWHERE: &str = "the person is not at the computer snob runs on, where a login window \
-                       would open, and this client cannot be handed a link for them to sign in \
-                       at (it declares no URL-mode elicitation, or the server was started with \
-                       no --public-url). They sign in on the computer snob runs on instead: \
+/// The key the person's choice of where to sign in comes back under, in a
+/// form's answer and in `inputResponses`.
+const WHERE: &str = "where";
+
+/// What a call's `requestState` starts with when the person chose where to
+/// sign in on an earlier round of the same call (2026-07-28), followed by
+/// the place, `;` and the state the rest of the server reads: a later
+/// round, the yes's, carries only its own answer.
+const CHOSEN: &str = "snob-where=";
+
+const NOWHERE: &str = "no window can open on the computer snob runs on (it has no display), and \
+                       this client cannot be handed a link for the person to sign in at (it \
+                       declares no URL-mode elicitation, or the server was started with no \
+                       --public-url). They sign in on the computer snob runs on instead: \
                        \"snob login\" in a terminal there, \"snob login --remote\" over SSH, or \
                        in the snob app. Never ask them for a password, a code or a session id.";
+
+const NEITHER: &str = "the person chose neither snob's window nor a link, so no sign-in was \
+                       started and nothing was stored";
 
 const TURNED_DOWN: &str = "the person did not open the link, so the sign-in was stopped and \
                            nothing was stored";
@@ -220,6 +241,112 @@ impl Desk {
     }
 }
 
+/// Where the person of a call may sign in, before anybody is asked.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Seat {
+    At(Place),
+    /// The person chooses, in a form their client shows.
+    Choose,
+    Nowhere,
+}
+
+/// Where the person of a call signs in: **this computer's window whenever
+/// one can open**, for a call `from_elsewhere` too; the person's choice of
+/// a link only when their client shows both a form and a link and the
+/// server has a public address (`links`); a link alone where no window
+/// opens. A call made here is the engine's to refuse where no window opens.
+fn seat_of(from_elsewhere: bool, window: bool, links: bool, forms: bool) -> Seat {
+    if !from_elsewhere {
+        return Seat::At(Place::Window);
+    }
+    match (window, links) {
+        (true, true) if forms => Seat::Choose,
+        (true, _) => Seat::At(Place::Window),
+        (false, true) => Seat::At(Place::Link),
+        (false, false) => Seat::Nowhere,
+    }
+}
+
+/// Where the person signs in, whether they are still to be asked
+/// ([`Server::ask_where`]), and whether they chose it on a revision that
+/// carries the choice in `requestState` to the call's next round.
+pub(crate) struct Seated {
+    pub place: Place,
+    pub said: Arc<Said>,
+    pub asks: bool,
+    pub carried: bool,
+}
+
+/// The form asking the person where they sign in: the window by default.
+fn choice() -> Result<ElicitRequestParams, String> {
+    let places = EnumSchema::builder(vec!["window".into(), "link".into()])
+        .enum_titles(vec![
+            "In snob's window, on the computer snob runs on".into(),
+            "Through a link shown here".into(),
+        ])?
+        .with_default("window")?
+        .title("Where you sign in")
+        .build();
+    let requested_schema = ElicitationSchema::builder()
+        .required_enum_schema(WHERE, places)
+        .build()
+        .map_err(str::to_string)?;
+    Ok(ElicitRequestParams::FormElicitationParams {
+        meta: None,
+        message: "Sign in to Instagram for snob. In snob's own window, on the computer snob runs \
+                  on, nothing you type leaves that computer but for Instagram. Choose the link \
+                  only if you are away from it: what you type there, your password and codes \
+                  included, passes through the tunnel this server is reached by, whose provider \
+                  may be able to read it."
+            .to_string(),
+        requested_schema,
+    })
+}
+
+/// The place an accepted answer of [`choice`] names: the window unless it
+/// says the link.
+fn chosen_in(content: Option<&Value>) -> Place {
+    match content
+        .and_then(|content| content.get(WHERE))
+        .and_then(Value::as_str)
+    {
+        Some("link") => Place::Link,
+        _ => Place::Window,
+    }
+}
+
+/// The place the person chose on an earlier round of this call, and the
+/// call as the rest of the server reads it, with its own state alone.
+pub(crate) fn chosen_earlier(
+    request: &CallToolRequestParams,
+) -> Option<(Place, CallToolRequestParams)> {
+    let (place, rest) = request
+        .request_state
+        .as_deref()?
+        .strip_prefix(CHOSEN)?
+        .split_once(';')?;
+    let place = match place {
+        "window" => Place::Window,
+        "link" => Place::Link,
+        _ => return None,
+    };
+    let mut request = request.clone();
+    request.request_state = (!rest.is_empty()).then(|| rest.to_string());
+    Some((place, request))
+}
+
+/// `asking`, a later round of the call, carrying where the person chose to
+/// sign in.
+pub(crate) fn carrying(mut asking: InputRequiredResult, place: Place) -> InputRequiredResult {
+    let place = match place {
+        Place::Window => "window",
+        Place::Link => "link",
+    };
+    let rest = asking.request_state.take().unwrap_or_default();
+    asking.request_state = Some(format!("{CHOSEN}{place};{rest}"));
+    asking
+}
+
 /// Whether the call came from another computer: over HTTP, at a name that
 /// is not this computer's own.
 fn from_elsewhere(context: &RequestContext<RoleServer>) -> bool {
@@ -295,7 +422,8 @@ fn link(url: String) -> ElicitRequestParams {
         meta: None,
         message: "Sign in to Instagram for snob. The page shows snob's own browser on the \
                   computer snob runs on: what you type goes to Instagram from there, and the \
-                  assistant never sees it. The link opens once."
+                  assistant never sees it. It passes through the tunnel this server is reached \
+                  by, whose provider may be able to read it. The link opens once."
             .to_string(),
         url,
         elicitation_id: format!(
@@ -327,24 +455,37 @@ pub(crate) struct Start {
 }
 
 impl Server {
-    /// Where the person of this call signs in, and what the engine tells
-    /// the server meanwhile; or the refusal of a call from elsewhere whose
-    /// client can be handed no link, saying what the person does instead.
+    /// Where the person of this call signs in ([`seat_of`]): the window
+    /// until they are asked, when it is theirs to choose and they did not on
+    /// an earlier round of this call (`earlier`, [`chosen_earlier`]); and
+    /// what the engine tells the server meanwhile. Or the refusal of a call
+    /// no place is left for, saying what the person does instead.
     pub(crate) fn sign_in_seat(
         &self,
+        earlier: Option<Place>,
         context: &RequestContext<RoleServer>,
-    ) -> Result<(Place, Arc<Said>), Box<CallToolResponse>> {
-        let place = if from_elsewhere(context) {
-            let takes_links = context
-                .client_capabilities()
-                .and_then(|capabilities| capabilities.elicitation)
-                .is_some_and(|elicitation| elicitation.url.is_some());
-            if self.public.is_none() || !takes_links {
+    ) -> Result<Seated, Box<CallToolResponse>> {
+        let elicitation = context
+            .client_capabilities()
+            .and_then(|capabilities| capabilities.elicitation);
+        let seat = seat_of(
+            from_elsewhere(context),
+            snob_engine::api::accounts::sign_in::window_opens(),
+            self.public.is_some()
+                && elicitation
+                    .as_ref()
+                    .is_some_and(|elicitation| elicitation.url.is_some()),
+            elicitation.as_ref().is_some_and(can_show_a_form),
+        );
+        let (place, asks, carried) = match seat {
+            Seat::At(place) => (place, false, false),
+            Seat::Nowhere => {
                 return Err(Box::new(refusal("no_place_to_sign_in", NOWHERE).into()));
             }
-            Place::Link
-        } else {
-            Place::Window
+            Seat::Choose => match earlier {
+                Some(place) => (place, false, true),
+                None => (Place::Window, true, false),
+            },
         };
         let client = context
             .client_info()
@@ -353,7 +494,78 @@ impl Server {
             client,
             relayed: watch::Sender::new(None),
         });
-        Ok((place, said))
+        Ok(Seated {
+            place,
+            said,
+            asks,
+            carried,
+        })
+    }
+
+    /// Asks the person where they sign in, once nothing is left to refuse
+    /// the call for: the place, and whether the call's later rounds carry
+    /// it; else what the call is answered with instead: the question, on
+    /// the revisions that ask in the call's answer, or the person choosing
+    /// neither.
+    pub(crate) async fn ask_where(
+        &self,
+        request: &CallToolRequestParams,
+        context: &RequestContext<RoleServer>,
+    ) -> Result<(Place, bool), Box<CallToolResponse>> {
+        let neither = || Box::new(CallToolResponse::from(refusal("not_confirmed", NEITHER)));
+        // A form that cannot be made is no form: the window.
+        let Ok(asking) = choice() else {
+            return Ok((Place::Window, false));
+        };
+        if stateless(context.protocol_version()) {
+            return match request
+                .input_responses
+                .as_ref()
+                .and_then(|responses| responses.get(WHERE))
+            {
+                Some(answer) if answer.get("action").and_then(Value::as_str) == Some("accept") => {
+                    Ok((chosen_in(answer.get("content")), true))
+                }
+                Some(_) => Err(neither()),
+                None => {
+                    let mut asked = BTreeMap::new();
+                    asked.insert(
+                        WHERE.to_string(),
+                        InputRequest::Elicitation(ElicitRequest::new(asking)),
+                    );
+                    Err(Box::new(InputRequiredResult::new(Some(asked), None).into()))
+                }
+            };
+        }
+        let shown = context
+            .peer
+            .create_elicitation_with_timeout(asking, Some(OPEN_WITHIN));
+        let answer = tokio::select! {
+            answer = shown => answer,
+            () = self.stopped(context) => return Err(neither()),
+        };
+        match answer {
+            Ok(answer) if answer.action == ElicitationAction::Accept => {
+                Ok((chosen_in(answer.content.as_ref()), false))
+            }
+            Ok(_) => Err(neither()),
+            // A client that cannot show a form after all: the window.
+            Err(ServiceError::McpError(e))
+                if e.code == rmcp::model::ErrorCode::METHOD_NOT_FOUND =>
+            {
+                Ok((Place::Window, false))
+            }
+            Err(e) => Err(Box::new(
+                refusal(
+                    "not_confirmed",
+                    &format!(
+                        "where to sign in could not be asked, so no sign-in was started: {}",
+                        tools::start_of(e, 200)
+                    ),
+                )
+                .into(),
+            )),
+        }
     }
 
     /// The call answered from the sign-in under way, or from how the last
@@ -653,6 +865,104 @@ mod tests {
         assert_eq!(desk.relayed(), Some(at));
         desk.end(&under, told(false));
         assert_eq!(desk.relayed(), None);
+    }
+
+    /// The window whenever one opens, from elsewhere too; the link only by
+    /// the person's choice in a form, or where no window opens.
+    #[test]
+    fn the_window_is_where_the_person_signs_in_unless_they_choose_the_link() {
+        use Place::{Link, Window};
+        // (from elsewhere, a window opens, links, forms)
+        for links in [false, true] {
+            for forms in [false, true] {
+                assert_eq!(seat_of(false, true, links, forms), Seat::At(Window));
+                assert_eq!(
+                    seat_of(false, false, links, forms),
+                    Seat::At(Window),
+                    "the engine refuses it, saying what the person does instead"
+                );
+                assert_eq!(
+                    seat_of(true, false, links, forms),
+                    if links { Seat::At(Link) } else { Seat::Nowhere }
+                );
+            }
+        }
+        assert_eq!(seat_of(true, true, true, true), Seat::Choose);
+        assert_eq!(
+            seat_of(true, true, true, false),
+            Seat::At(Window),
+            "no form"
+        );
+        assert_eq!(
+            seat_of(true, true, false, true),
+            Seat::At(Window),
+            "no link"
+        );
+        assert_eq!(seat_of(true, true, false, false), Seat::At(Window));
+    }
+
+    /// The person is asked in snob's words, with the window first and as
+    /// the default, and told what a link means; an answer that does not
+    /// name the link is the window.
+    #[test]
+    fn the_choice_offers_the_window_first_and_warns_of_the_link() {
+        let ElicitRequestParams::FormElicitationParams {
+            message,
+            requested_schema,
+            ..
+        } = choice().unwrap()
+        else {
+            panic!("a form");
+        };
+        assert!(
+            message.contains("provider may be able to read it"),
+            "{message}"
+        );
+        let schema = serde_json::to_value(&requested_schema).unwrap();
+        let field = &schema["properties"][WHERE];
+        assert_eq!(field["default"], "window", "{schema}");
+        assert_eq!(field["oneOf"][0]["const"], "window", "{schema}");
+        assert_eq!(field["oneOf"][1]["const"], "link", "{schema}");
+        assert_eq!(schema["required"], json!([WHERE]), "{schema}");
+
+        assert_eq!(chosen_in(Some(&json!({ WHERE: "link" }))), Place::Link);
+        for answer in [json!({ WHERE: "window" }), json!({}), json!({ WHERE: 1 })] {
+            assert_eq!(chosen_in(Some(&answer)), Place::Window, "{answer}");
+        }
+        assert_eq!(chosen_in(None), Place::Window);
+
+        let ElicitRequestParams::UrlElicitationParams { message, url, .. } =
+            link("https://snob.example.com/login/token".into())
+        else {
+            panic!("a link");
+        };
+        assert!(
+            message.contains("provider may be able to read it"),
+            "{message}"
+        );
+        assert!(!message.contains(&url));
+    }
+
+    /// The place chosen on one round of a call reaches its next round
+    /// beside the state the yes keeps there, which the rest of the server
+    /// reads as it was.
+    #[test]
+    fn a_choice_is_carried_to_the_calls_next_round() {
+        let asked = |state: Option<&str>| InputRequiredResult::new(None, state.map(str::to_string));
+        for (place, state) in [(Place::Link, Some("nonce.123.mac")), (Place::Window, None)] {
+            let carried = carrying(asked(state), place);
+            let mut request = CallToolRequestParams::new("snob_login");
+            request.request_state = carried.request_state;
+            let (earlier, rest) = chosen_earlier(&request).unwrap();
+            assert_eq!(earlier, place);
+            assert_eq!(rest.request_state.as_deref(), state);
+        }
+        let mut request = CallToolRequestParams::new("snob_login");
+        assert!(chosen_earlier(&request).is_none());
+        for state in ["nonce.123.mac", "snob-where=elsewhere;x", "snob-where=link"] {
+            request.request_state = Some(state.into());
+            assert!(chosen_earlier(&request).is_none(), "{state}");
+        }
     }
 
     #[test]

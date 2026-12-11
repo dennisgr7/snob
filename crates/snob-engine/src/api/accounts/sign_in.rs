@@ -145,6 +145,17 @@ fn scripted() -> bool {
     false
 }
 
+/// Whether a window of snob's browser can open on this computer: one that
+/// has a display, or a test's script standing in for the window, unless the
+/// test says there is no display (`SNOB_TEST_NO_WINDOW`).
+pub fn window_opens() -> bool {
+    #[cfg(feature = "testing")]
+    if std::env::var_os("SNOB_TEST_NO_WINDOW").is_some() {
+        return false;
+    }
+    scripted() || seat::Seat::here().window != seat::Window::Nowhere
+}
+
 /// The refusal of a window where none opens, saying what the person can do.
 fn no_window() -> Failure {
     ExitError::new(
@@ -208,10 +219,7 @@ impl UseCase for SignIn {
     }
 
     fn ahead(before: &Before<'_>, request: &Request) -> Result<Ahead<Done>, Failure> {
-        if request.place == Place::Window
-            && !scripted()
-            && seat::Seat::here().window == seat::Window::Nowhere
-        {
+        if request.place == Place::Window && !window_opens() {
             return Err(no_window());
         }
         let Some(account) = before.viewer() else {

@@ -1260,16 +1260,26 @@ impl Server {
         // **A sign-in under way is joined, whatever this call asks for**,
         // and one that ended is told once: neither opens anything.
         let mut seat = None;
+        let unwrapped;
+        let mut request = request;
         if let Some(wait) = signing_in {
             if let Some(told) = self.sign_in_already(wait, request, &context).await {
                 return Ok(told);
             }
-            match self.sign_in_seat(&context) {
-                Ok((place, said)) => {
-                    login::seated(&mut *case, place, &said);
-                    seat = Some((place, said));
+            let earlier = match login::chosen_earlier(request) {
+                Some((place, rest)) => {
+                    unwrapped = rest;
+                    request = &unwrapped;
+                    Some(place)
                 }
-                Err(refused) => return Ok(*refused),
+                None => None,
+            };
+            match self.sign_in_seat(earlier, &context) {
+                Ok(seated) => {
+                    login::seated(&mut *case, seated.place, &seated.said);
+                    seat = Some(seated);
+                }
+                Err(answered) => return Ok(*answered),
             }
         }
         let acting = plan
@@ -1310,7 +1320,7 @@ impl Server {
             .into());
         }
         let who = pk.map_or(named, Who::Pk);
-        let binding = case.binding(tool, pk);
+        let mut binding = case.binding(tool, pk);
         if let Some(page) = &mut plan.page {
             page.of = case.page_key(tool, pk);
         }
@@ -1376,6 +1386,20 @@ impl Server {
         {
             return Ok(failed(&error));
         }
+        // **Where the person signs in is asked once nothing is left to
+        // refuse the call for**, and before the yes.
+        if let Some(seated) = seat.as_mut().filter(|seated| seated.asks) {
+            match self.ask_where(request, &context).await {
+                Ok((place, carried)) => {
+                    seated.place = place;
+                    seated.carried = carried;
+                    login::seated(&mut *case, place, &seated.said);
+                    // The yes is bound to where the person signs in too.
+                    binding = case.binding(tool, pk);
+                }
+                Err(answered) => return Ok(*answered),
+            }
+        }
         let mut given = None;
         if let Some(question) = &plan.ask {
             let Some(bound_to) = pk else {
@@ -1393,7 +1417,12 @@ impl Server {
             };
             match self.consent(&asked, request, &context).await? {
                 Consent::Given(via) => given = Some((via, bound_to)),
-                Consent::Pending(asking) => return Ok(asking.into()),
+                Consent::Pending(asking) => {
+                    return Ok(match seat.as_ref().filter(|seat| seat.carried) {
+                        Some(seat) => login::carrying(asking, seat.place).into(),
+                        None => asking.into(),
+                    });
+                }
                 Consent::InChat(asking) | Consent::OnCard(asking) => return Ok(asking.into()),
                 Consent::Refused { code, why, .. } => return Ok(refusal(code, &why).into()),
             }
@@ -1438,7 +1467,7 @@ impl Server {
         });
         // Its permits go back now: the wait is the person's, and sends
         // nothing.
-        if let (Some(wait), Some((place, said))) = (signing_in, seat) {
+        if let (Some(wait), Some(login::Seated { place, said, .. })) = (signing_in, seat) {
             drop(permits);
             let start = login::Start {
                 case,
