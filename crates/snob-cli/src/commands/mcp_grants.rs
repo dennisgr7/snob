@@ -179,6 +179,7 @@ mod tests {
     #[test]
     fn the_question_names_where_the_code_goes() {
         let asked = |agent, sends_to: &str, loopback| McpGrantAsked {
+            id: "9b1d3e5f7a2c".into(),
             agent,
             client_id: "https://evil.example/Claude".into(),
             sends_to: sends_to.into(),

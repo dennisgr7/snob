@@ -4,7 +4,9 @@
 //! told by its id, who its client is and where that client's authorization
 //! code was sent, and no token is kept to tell. **Nor is the code a consent
 //! page shows**: a client asking is found by the code the person typed
-//! ([`Request::code`]), never offered in a list to pick from.
+//! ([`Request::code`]), or listed by an id that allows nothing without that
+//! code (`mcp_grant_change`). The app reads it every few seconds to tell the
+//! person a client is asking.
 
 use serde::Serialize;
 use snob_core::doc::mcp::McpGrants;
