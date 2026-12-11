@@ -70,14 +70,17 @@ package manager the person already uses.
 The server listens on the computer's loopback only (`127.0.0.1:8750` here), and a tunnel
 gives it a public `https` address.
 
-1. **Look for a tunnel the person already has** before proposing one: Tailscale Funnel,
-   cloudflared or ngrok. [references/tunnels.md](references/tunnels.md) has the check and
-   the start command for each.
+1. **Prefer Tailscale Funnel**: it ends TLS on the person's own computer, so Tailscale
+   cannot read what passes. Check for it first, then for a tunnel the person already has
+   (cloudflared or ngrok), and propose installing Tailscale when none is there.
+   [references/tunnels.md](references/tunnels.md) has the check and the start command for
+   each.
 2. **A tailnet-only or LAN address does not work**: a Tailscale address without Funnel, a
    `100.x` address, a `.local` name or `localhost`. The product's cloud cannot reach them.
-3. Tell the person what a tunnel means here: its provider sees every answer in plain text,
-   other people's names and lists included, and what the person types on snob's sign-in
-   page when they sign in through the link.
+3. Tell the person what the tunnel means here. With cloudflared or ngrok, the provider
+   ends TLS and sees every answer in plain text, other people's names and lists included,
+   and what the person types on snob's sign-in page if they choose to sign in through a
+   link. With Funnel, Tailscale sees none of it.
 
 Call the tunnel's address `<URL>` below, for example `https://name.example.ts.net`.
 
@@ -147,15 +150,22 @@ Only after the yes of [step 1](#1-where-snob-runs).
    Instagram still takes it, and stop here when it does.
 2. Call `snob_login` with no arguments. It waits `wait_seconds` and answers how it ended
    or `status: "waiting"`.
-   - Through the public address, the person's client shows them a link to a page where
-     they sign in. The link is never in the tool's answer; do not look for it.
-   - Over stdio, or over HTTP on the same computer, snob opens its own login window on the
-     computer it runs on. On a cloud computer the person takes over its screen for this.
+   - snob opens its own login window on the computer it runs on, through the public
+     address too: tell the person to sign in there. On a cloud computer the person takes
+     over its screen for this.
+   - Through the public address, the person's client may first ask them, in its own
+     dialog, whether to sign in in that window or through a link, for when they are away
+     from that computer. The choice is theirs: never make it for them, never suggest the
+     link to someone at the computer, and say that a link passes what they type through
+     the tunnel. The link is never in the tool's answer; do not look for it.
+   - Where no window can open there (no display), the client shows the link with nothing
+     asked.
 3. While it answers `waiting`, tell the person what to do and call `snob_login` again to
    keep waiting. It opens nothing new, and snob gives up after 10 minutes.
 4. `no_place_to_sign_in` means there is nowhere to show the person a sign-in from here.
    Its message says what they do instead: `snob login` in a terminal on the computer snob
-   runs on, or the desktop app. Relay it and wait for them.
+   runs on, or the desktop app. Relay it and wait for them. `not_confirmed` after the
+   question of where means the person chose neither: nothing was started.
 5. Finish with `snob_whoami`, and tell the person which account is signed in.
 
 Signing in again as an account already here (`snob_login` with `account`) asks the

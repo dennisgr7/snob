@@ -33,8 +33,8 @@ snob**.
 | `snob-cli` | Using the `snob` command line where the tools are not connected. |
 
 **What a product needs and no other does is in `references/`**, which a skill names and
-an agent loads only then: `snob-setup/references/tunnels.md` (Tailscale Funnel,
-cloudflared, ngrok), `grok-bot.md`, `claude-apps.md` and `codex.md`. A new product is a
+an agent loads only then: `snob-setup/references/tunnels.md` (Tailscale Funnel first,
+then cloudflared and ngrok), `grok-bot.md`, `claude-apps.md` and `codex.md`. A new product is a
 new file there and one line in `snob-setup`.
 
 ### The rules a skill keeps
@@ -55,7 +55,13 @@ new file there and one line in `snob-setup`.
 - **Consent before another account's lists**, and never a request widened on the agent's
   own.
 - **Signing in is the person's**: the agent starts it with `snob_login` and is handed
-  nothing to sign in with (docs/mcp.md, "Signing in").
+  nothing to sign in with (docs/mcp.md, "Signing in"). It opens snob's window on the
+  computer snob runs on, through the tunnel too; a link is the person's choice in their
+  client, which a skill never makes for them or steers them to.
+- **Tailscale Funnel is the tunnel recommended**, because it ends TLS on the person's own
+  computer (<https://tailscale.com/kb/1223/funnel>); cloudflared and ngrok end it at
+  their provider, which sees every answer, the key and what a person types through a
+  sign-in's link. A skill says which, in those words, before a tunnel is started.
 - **The key never passes through the chat**: the person copies it in the app or with
   `snob mcp key show --reveal` in their own terminal, and pastes it into the client's own
   field. Where the client speaks OAuth the skill prefers it, and the approval is typed by
