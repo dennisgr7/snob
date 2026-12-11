@@ -13,141 +13,30 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use anyhow::{Result, anyhow};
+use anyhow::anyhow;
 use snob_core::{Epoch, Pk};
 use snob_engine::actions::writes::like::{self, Heart, Press};
 use snob_engine::api::CancelToken;
 use snob_engine::foundations::shortcode::{CommentPk, MediaPk};
 use snob_engine::local::paths::AppPaths;
-use snob_engine::platform::ffmpeg::play::{FrameRate, Source, When};
+use snob_engine::platform::ffmpeg::play::{FrameRate, Source};
 use snob_engine::platform::ffmpeg::{self, Ffmpeg};
 use snob_engine::platform::log;
 use snob_engine::platform::system::sync::lock;
 use snob_engine::reels::comments::{Comments, ReelComment, Thread};
 use snob_engine::reels::{Feed, Reel, ShownReel, fetch, save};
 
-use super::{Engine, opened_as, unread};
+use super::playing::{EngineOpener, PreparedSource, Sources, file_name, from_anyhow, from_unread};
+use super::{Engine, opened_as};
+#[cfg(feature = "testing")]
+use crate::backend::reels::synthetic_meta;
 use crate::backend::reels::{
     CommentId, CommentItem, CommentsPage, FeedUpdate, KEPT_BEHIND, Liked, PlayStart, Prepared,
     ReelId, ReelItem, Reels, ReelsError, RepliesPage, Saved,
 };
-#[cfg(feature = "testing")]
-use crate::backend::reels::{StillAudio, StillVideo, synthetic_meta};
-use crate::backend::{Answer, ReelsBackend, Unread};
-use crate::player::read::{ffmpeg_meta, open_ffmpeg_audio, open_ffmpeg_pair, open_ffmpeg_video};
-use crate::player::{
-    AudioStream, FfmpegReel, MediaOpener, OpenRequest, OpenedPair, OpenedVideo, ReelMeta,
-};
+use crate::backend::{Answer, ReelsBackend};
+use crate::player::{FfmpegReel, MediaOpener};
 use crate::runtime::Runtime;
-
-/// Prepared playback source for one reel in this visit.
-#[derive(Clone)]
-enum PreparedSource {
-    Ffmpeg {
-        reel: FfmpegReel,
-        has_audio: bool,
-    },
-    #[cfg(feature = "testing")]
-    Still {
-        meta: ReelMeta,
-        has_audio: bool,
-    },
-}
-
-fn find_ffmpeg() -> Result<Ffmpeg> {
-    Ffmpeg::find(None).ok_or_else(|| anyhow!("ffmpeg is not available"))
-}
-
-impl PreparedSource {
-    fn meta(&self) -> ReelMeta {
-        match self {
-            Self::Ffmpeg { reel, .. } => ffmpeg_meta(reel),
-            #[cfg(feature = "testing")]
-            Self::Still { meta, .. } => *meta,
-        }
-    }
-}
-
-/// Dynamic [`MediaOpener`] backed by the reels prepared for the current visit.
-struct EngineOpener {
-    sources: Arc<Mutex<HashMap<u64, PreparedSource>>>,
-}
-
-impl MediaOpener for EngineOpener {
-    fn meta(&self, reel: u64) -> Option<ReelMeta> {
-        lock(&self.sources).get(&reel).map(PreparedSource::meta)
-    }
-
-    fn open_pair(&self, req: OpenRequest) -> Result<OpenedPair> {
-        let entry = lock(&self.sources)
-            .get(&req.reel)
-            .cloned()
-            .ok_or_else(|| anyhow!("reel {} is not prepared", req.reel))?;
-        match entry {
-            PreparedSource::Ffmpeg { reel, has_audio } => {
-                let ffmpeg = find_ffmpeg()?;
-                let sound = if has_audio { req.sound } else { None };
-                open_ffmpeg_pair(&ffmpeg, &reel, OpenRequest { sound, ..req })
-            }
-            #[cfg(feature = "testing")]
-            PreparedSource::Still { meta, has_audio } => {
-                let video = StillVideo::opened(req.reel, req.decode, req.from, meta);
-                let audio = if has_audio {
-                    req.sound
-                        .map(|rate| StillAudio::opened(rate, req.from, meta))
-                } else {
-                    None
-                };
-                Ok(OpenedPair { video, audio, meta })
-            }
-        }
-    }
-
-    fn open_video(
-        &self,
-        reel: u64,
-        from: u64,
-        decode: (u32, u32),
-        when: When,
-    ) -> Result<OpenedVideo> {
-        let entry = lock(&self.sources)
-            .get(&reel)
-            .cloned()
-            .ok_or_else(|| anyhow!("reel {reel} is not prepared"))?;
-        match entry {
-            PreparedSource::Ffmpeg { reel: entry, .. } => {
-                open_ffmpeg_video(&find_ffmpeg()?, &entry, from, decode, when)
-            }
-            #[cfg(feature = "testing")]
-            PreparedSource::Still { meta, .. } => Ok(StillVideo::opened(reel, decode, from, meta)),
-        }
-    }
-
-    fn open_audio(&self, reel: u64, from: u64, rate: u32) -> Result<AudioStream> {
-        let entry = lock(&self.sources)
-            .get(&reel)
-            .cloned()
-            .ok_or_else(|| anyhow!("reel {reel} is not prepared"))?;
-        match entry {
-            PreparedSource::Ffmpeg {
-                reel: entry,
-                has_audio,
-            } => {
-                if !has_audio {
-                    return Err(anyhow!("reel {reel} has no audio track"));
-                }
-                open_ffmpeg_audio(&find_ffmpeg()?, &entry, from, rate)
-            }
-            #[cfg(feature = "testing")]
-            PreparedSource::Still { meta, has_audio } => {
-                if !has_audio {
-                    return Err(anyhow!("reel {reel} has no audio track"));
-                }
-                Ok(StillAudio::opened(rate, from, meta))
-            }
-        }
-    }
-}
 
 /// Active Reels visit state kept inside [`EngineReels`].
 struct Visit {
@@ -246,7 +135,7 @@ pub(super) struct EngineReels {
     /// One fetcher per visit era, serialized across concurrent `prepare` and
     /// `keep_only` calls so a second fetch never drops the first's scratch files.
     fetcher: Arc<tokio::sync::Mutex<Option<(u64, fetch::Fetcher)>>>,
-    sources: Arc<Mutex<HashMap<u64, PreparedSource>>>,
+    sources: Sources,
     #[cfg(feature = "testing")]
     still_reels: bool,
 }
@@ -460,40 +349,8 @@ fn to_replies_page(comment: CommentId, thread: &Thread) -> RepliesPage {
     }
 }
 
-fn file_name(path: &std::path::Path) -> String {
-    path.file_name()
-        .and_then(|n| n.to_str())
-        .map(str::to_string)
-        .unwrap_or_else(|| path.display().to_string())
-}
-
-fn from_unread(err: Unread) -> ReelsError {
-    match err {
-        Unread::NoSession => ReelsError::NoSession,
-        Unread::Paused(until) => ReelsError::Paused(until),
-        Unread::Failed(id) => ReelsError::Failed(id),
-        Unread::Hidden | Unread::Nobody | Unread::BlocksYou | Unread::Elsewhere => {
-            ReelsError::Failed(String::new())
-        }
-    }
-}
-
-fn from_anyhow(paths: &AppPaths, viewer: Pk, err: impl Into<anyhow::Error>) -> ReelsError {
-    from_unread(unread(paths, viewer, &err.into()))
-}
-
 fn frame_rate_of(chosen: &fetch::Chosen) -> FrameRate {
-    let fps = chosen.frame_rate.unwrap_or(30.0);
-    if (fps - 29.97).abs() < 0.05 {
-        FrameRate::new(30_000, 1_001).expect("29.97")
-    } else if (fps - 23.976).abs() < 0.05 {
-        FrameRate::new(24_000, 1_001).expect("23.976")
-    } else if (fps - 59.94).abs() < 0.05 {
-        FrameRate::new(60_000, 1_001).expect("59.94")
-    } else {
-        let rounded = fps.round().clamp(1.0, 240.0) as u32;
-        FrameRate::new(rounded, 1).expect("fps")
-    }
+    super::playing::frame_rate(chosen.frame_rate.unwrap_or(30.0))
 }
 
 impl Reels for EngineReels {

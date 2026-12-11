@@ -45,6 +45,7 @@ pub mod engine;
 pub mod reels;
 #[cfg(feature = "testing")]
 pub mod scripted;
+pub mod stories;
 
 /// What a call is answered through. A sender dropped without answering
 /// reads as the call having failed.
@@ -84,6 +85,9 @@ pub struct Loaded {
     pub filters_open: bool,
     /// Whether the Reels section starts muted (`state::prefs`).
     pub reels_muted: bool,
+    /// Whether the story viewer goes on to the next story by itself
+    /// (`state::prefs`).
+    pub stories_advance: bool,
     /// The engine's development flags, read again: which sections are
     /// offered (`Flow::follow_flags`).
     pub flags: Flags,
@@ -554,6 +558,15 @@ pub trait ReelsBackend: Send + Sync + 'static {
     fn remember_reels_muted(&self, muted: bool);
 }
 
+/// The story viewer and what it remembers.
+pub trait StoriesBackend: Send + Sync + 'static {
+    /// The story viewer's backend.
+    fn stories(&self) -> std::sync::Arc<dyn stories::Stories>;
+
+    /// Remembers whether the viewer goes on to the next story by itself.
+    fn remember_stories_advance(&self, on: bool);
+}
+
 /// Who answers the views: the full set of domain backends composed together.
 /// The MCP server's settings (`snob_engine::api::mcp`): what every `snob mcp`
 /// started on this computer takes, changed here as `snob mcp settings`
@@ -650,6 +663,7 @@ pub trait Backend:
     + AutomationsBackend
     + StorageBackend
     + ReelsBackend
+    + StoriesBackend
     + McpBackend
     + TelemetryBackend
 {
@@ -662,6 +676,7 @@ impl<
         + AutomationsBackend
         + StorageBackend
         + ReelsBackend
+        + StoriesBackend
         + McpBackend
         + TelemetryBackend,
 > Backend for T
@@ -946,7 +961,8 @@ pub struct Profile {
     pub followers: Option<u64>,
     pub following: Option<u64>,
     pub posts: Option<u64>,
-    /// A story is up, as the profile says: **nothing of it is read**.
+    /// A story is up, as the profile says: **nothing of it is read** until
+    /// its viewer opens (`stories`).
     pub story_up: bool,
     /// Its small picture on disk, when one is kept.
     pub picture: Option<PathBuf>,

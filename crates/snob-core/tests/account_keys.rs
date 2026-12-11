@@ -33,11 +33,22 @@ const NAMES: [&str; 4] = ["username", "user_name", "handle", "screen_name"];
 /// count of today and its reason: **no row keys an account in the store**.
 /// Rows marked "under review" key accounts by a name on purpose today, and are
 /// the places to move to `Pk`.
-const HOLDS: [(&str, usize, &str); 19] = [
+const HOLDS: [(&str, usize, &str); 21] = [
+    (
+        "apps/desktop/src/backend/engine/stories.rs",
+        1,
+        "the title of each reel a story viewer's visit read, by the reel's id (an account's pk as text, or \
+         `highlight:<id>`)",
+    ),
     (
         "apps/desktop/src/backend/scripted/mod.rs",
         1,
         "what each automation kept of its runs, by the automation's id, in the scripted backend",
+    ),
+    (
+        "apps/desktop/src/backend/scripted/stories.rs",
+        2,
+        "the scripted story viewer's highlights and their titles, by the highlight's id",
     ),
     (
         "apps/desktop/src/report.rs",

@@ -17,8 +17,9 @@
 //! often the window is drawn while something moves ([`frames`]), how slow
 //! decoration is paced ([`pace`]), how a
 //! control answers the pointer ([`touch`]), what the band shows of the
-//! pictures that go under it ([`glow`]), and what the recorder is told of
-//! it ([`telemetry`]).
+//! pictures that go under it ([`glow`]), the story viewer's cards, time and
+//! carousel ([`stories`]), and what the recorder is told of it
+//! ([`telemetry`]).
 //! No window, no clock and no network in any of it.
 
 pub mod automations;
@@ -46,5 +47,6 @@ pub mod shelf;
 pub mod status;
 pub mod steps;
 pub mod storage;
+pub mod stories;
 pub mod telemetry;
 pub mod touch;
