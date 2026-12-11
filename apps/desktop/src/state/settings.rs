@@ -46,6 +46,10 @@ pub enum Row {
     /// The clients, each a tile that shows and copies what it adds to its
     /// configuration, or says how it reaches snob.
     McpClients,
+    /// The clients allowed over OAuth (`snob mcp --listen --oauth`), each
+    /// revocable, and those asking, each allowed with the code its page
+    /// shows or refused.
+    McpGrants,
     /// What agents may do: follow and unfollow, like a reel, each on its
     /// own, how many writes a day, which yeses the chat may give, and which
     /// accounts they can reach. Folded until opened.
@@ -64,9 +68,10 @@ pub enum Row {
 }
 
 /// The rows of the MCP section, in their order.
-pub const MCP: [Row; 4] = [
+pub const MCP: [Row; 5] = [
     Row::McpServer,
     Row::McpClients,
+    Row::McpGrants,
     Row::McpPermissions,
     Row::McpAdvanced,
 ];
@@ -207,6 +212,7 @@ mod tests {
             Row::Account(_) => "@me Clear cache Delete history",
             Row::McpServer => "Server Version Protocol HTTP standard input",
             Row::McpClients => "Connect an app Claude ChatGPT Codex Cursor Grok Bot",
+            Row::McpGrants => "Allowed clients OAuth Allow Deny Revoke",
             Row::McpPermissions => "Permissions Follow and unfollow Like reels Writes a day",
             Row::McpAdvanced => "Advanced Downloads HTTP Copy address Key",
             Row::DiagnosticsLevel => "Level Counts Failures Everything Stays on this computer",
@@ -280,6 +286,10 @@ mod tests {
         assert_eq!(
             shown(all(), "codex", words, named),
             [(Section::Mcp, vec![Row::McpClients])]
+        );
+        assert_eq!(
+            shown(all(), "revoke", words, named),
+            [(Section::Mcp, vec![Row::McpGrants])]
         );
     }
 

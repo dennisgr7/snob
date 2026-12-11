@@ -56,7 +56,7 @@ pub(crate) use pages::{
 pub use pages::{PeopleList, Results, moving};
 pub(crate) use reels::ReelsPage;
 pub(crate) use scanning::not_started_words;
-pub(crate) use settings::{Done, KeyAsk, McpSaid, SettingsPage, TelemetrySaid};
+pub(crate) use settings::{ClientsSaid, Done, KeyAsk, McpSaid, SettingsPage, TelemetrySaid};
 
 /// How long the window rests before where it is gets remembered: a drag
 /// says it moved many times a second.
@@ -2494,6 +2494,9 @@ impl Shell {
                 tracing::info!(?notice, "a notification was opened");
                 Rc::clone(&self.system).bring_forward(window, cx);
                 cx.activate(true);
+                if notice == system::Notice::ClientAsking {
+                    self.show_clients_asking(window, cx);
+                }
             }
             system::Event::Visible(visible) => {
                 tracing::info!(visible, "the window's visibility changed");

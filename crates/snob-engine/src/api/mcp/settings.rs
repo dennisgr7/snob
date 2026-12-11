@@ -206,6 +206,7 @@ mod tests {
         let yes = Yes::Agent(AgentYes {
             via: Via::Form,
             client: None,
+            agent: None,
             bound_to: A,
         });
         let given = engine

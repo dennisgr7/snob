@@ -425,6 +425,7 @@ mod tests {
         let yes = Yes::Agent(AgentYes {
             via: Via::Chat,
             client: Some("tester 1.0".into()),
+            agent: None,
             bound_to: A,
         });
         let on = engine

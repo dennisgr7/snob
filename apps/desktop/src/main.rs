@@ -24,7 +24,7 @@ use snob_desktop::runtime::Runtime;
 use snob_desktop::state::prefs::{Placement, Prefs};
 use snob_desktop::system::native::Native;
 use snob_desktop::system::tray::{self, Asked, Tray};
-use snob_desktop::system::{Event, Settings, System};
+use snob_desktop::system::{Event, Notice, Settings, System};
 use snob_desktop::ui::assets::Assets;
 use snob_desktop::{backend, front, ui};
 use snob_engine::Engine;
@@ -426,10 +426,19 @@ fn main() -> anyhow::Result<()> {
         let leaving_backend = Arc::clone(&backend);
         let asking = Arc::clone(&backend);
         background::follow_sessions_ending(Rc::clone(&system), backend.clone(), cx);
+        let shown: background::Shown = Rc::default();
+        background::follow_clients_asking(
+            Rc::clone(&system),
+            backend.clone(),
+            Rc::clone(&shown),
+            cx,
+        );
+        let mut notices = system.notices_opened();
         let real_system = native.is_some();
         let tray_host = native.clone();
         let woke = native.as_ref().map(|native| native.woke());
         let open = {
+            let shown = Rc::clone(&shown);
             move |placement: Option<Placement>, cx: &mut gpui_kit::App| {
                 let opened = ui::window::open(backend.clone(), system.clone(), placement, cx);
                 let (window, shell) = match opened {
@@ -457,6 +466,7 @@ fn main() -> anyhow::Result<()> {
                         tracing::warn!(error = %e, "the system's theme is not followed");
                     }
                 }
+                *shown.borrow_mut() = Some((window, shell.downgrade()));
                 Some((window, shell))
             }
         };
@@ -520,6 +530,35 @@ fn main() -> anyhow::Result<()> {
                         Asked::Quit => {
                             tracing::info!("asked to quit from the icon");
                             cx.quit();
+                        }
+                    });
+                }
+            })
+            .detach();
+        }
+        // A notification clicked with no window open opens one, on what it
+        // is about; with one open, the window heard it.
+        {
+            let reopen = Rc::clone(&reopen);
+            cx.spawn(async move |cx| {
+                while let Some(notice) = notices.recv().await {
+                    cx.update(|cx| {
+                        if !cx.windows().is_empty() {
+                            return;
+                        }
+                        tracing::info!(?notice, "a notification opened the window again");
+                        if let Some(open) = &*reopen.borrow() {
+                            open(cx);
+                        }
+                        cx.activate(true);
+                        let opened = shown.borrow().clone();
+                        if notice == Notice::ClientAsking
+                            && let Some((window, shell)) = opened
+                            && let Some(shell) = shell.upgrade()
+                        {
+                            let _ = window.update(cx, |_, window, cx| {
+                                shell.update(cx, |shell, cx| shell.show_clients_asking(window, cx));
+                            });
                         }
                     });
                 }

@@ -9,6 +9,7 @@ expression: "serde_json::to_string_pretty(&told).unwrap()"
     "asked_at": 1796000700000,
     "client_id": "snob_dc_Zm9vYmFyYmF6cXV4MTIzNA",
     "expires_at": 1796001300000,
+    "id": "9b1d3e5f7a2c",
     "loopback": false,
     "sends_to": "grok.com"
   },
@@ -21,6 +22,7 @@ expression: "serde_json::to_string_pretty(&told).unwrap()"
         "asked_at": 1796000700000,
         "client_id": "snob_dc_Zm9vYmFyYmF6cXV4MTIzNA",
         "expires_at": 1796001300000,
+        "id": "9b1d3e5f7a2c",
         "loopback": false,
         "sends_to": "grok.com"
       }

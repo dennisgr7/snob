@@ -11,6 +11,7 @@
 use rusqlite::{Connection, TransactionBehavior, params};
 
 use super::{Store, StoreError, pk_from_sql, pk_to_sql};
+use snob_core::doc::mcp::AgentKind;
 use snob_core::{EpochMs, Pk};
 
 /// The writes an agent may make in any 24 hours by default: about what a
@@ -81,6 +82,9 @@ pub struct NewAct<'a> {
     pub via: Via,
     /// The client, as the server reduced its name and version.
     pub client: Option<&'a str>,
+    /// Which agent, as the OAuth grant the call came in under says: none
+    /// over standard input and output or with the key.
+    pub agent: Option<AgentKind>,
 }
 
 /// An act as recorded.
@@ -92,6 +96,7 @@ pub struct Act {
     pub target_name: Option<String>,
     pub via: String,
     pub client: Option<String>,
+    pub agent: Option<AgentKind>,
 }
 
 impl Act {
@@ -135,14 +140,15 @@ pub fn record(
         params![now.get() - KEPT_MS],
     )?;
     tx.execute(
-        "INSERT INTO mcp_acts (at_ms, action, target_name, via, client)
-         VALUES (?1, ?2, ?3, ?4, ?5)",
+        "INSERT INTO mcp_acts (at_ms, action, target_name, via, client, agent)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
         params![
             now.get(),
             act.action,
             act.target,
             act.via.as_str(),
-            act.client
+            act.client,
+            act.agent.map(AgentKind::as_str)
         ],
     )?;
     let id = tx.last_insert_rowid();
@@ -164,6 +170,7 @@ pub fn signed_in(
     store: &mut Store,
     via: Option<Via>,
     client: Option<&str>,
+    agent: Option<AgentKind>,
     now: EpochMs,
 ) -> Result<(), StoreError> {
     let tx = store
@@ -174,13 +181,14 @@ pub fn signed_in(
         params![now.get() - KEPT_MS],
     )?;
     tx.execute(
-        "INSERT INTO mcp_acts (at_ms, action, target_name, via, client)
-         VALUES (?1, ?2, NULL, ?3, ?4)",
+        "INSERT INTO mcp_acts (at_ms, action, target_name, via, client, agent)
+         VALUES (?1, ?2, NULL, ?3, ?4, ?5)",
         params![
             now.get(),
             SIGN_IN,
             via.map_or(BY_THE_PERSON, Via::as_str),
-            client
+            client,
+            agent.map(AgentKind::as_str)
         ],
     )?;
     tx.commit()?;
@@ -242,7 +250,7 @@ pub fn resolved(conn: &Connection, id: i64, pk: Pk) -> Result<(), StoreError> {
 /// The acts of the day before `now`, oldest first.
 pub fn last_day(conn: &Connection, now: EpochMs) -> Result<Vec<Act>, StoreError> {
     let mut statement = conn.prepare_cached(
-        "SELECT at_ms, action, target_pk, target_name, via, client FROM mcp_acts
+        "SELECT at_ms, action, target_pk, target_name, via, client, agent FROM mcp_acts
          WHERE at_ms > ?1 ORDER BY at_ms, id",
     )?;
     let rows = statement.query_map(params![now.get() - DAY_MS], |row| {
@@ -253,6 +261,10 @@ pub fn last_day(conn: &Connection, now: EpochMs) -> Result<Vec<Act>, StoreError>
             target_name: row.get(3)?,
             via: row.get(4)?,
             client: row.get(5)?,
+            agent: row
+                .get::<_, Option<String>>(6)?
+                .as_deref()
+                .and_then(AgentKind::parse),
         })
     })?;
     Ok(rows.collect::<Result<_, _>>()?)
@@ -281,6 +293,7 @@ mod tests {
             target: Some("someone"),
             via: Via::Chat,
             client: Some("test 0"),
+            agent: None,
         }
     }
 
@@ -305,6 +318,7 @@ mod tests {
         assert_eq!(seen[0].target_pk, None, "not resolved yet");
         assert_eq!(seen[0].via, "chat");
         assert_eq!(seen[0].client.as_deref(), Some("test 0"));
+        assert_eq!(seen[0].agent, None, "no grant named it");
         assert!(seen[0].is_write());
 
         resolved(store.conn(), id, Pk::new(9001)).unwrap();
@@ -469,5 +483,32 @@ mod tests {
     fn the_largest_cap_is_what_the_write_bucket_allows_in_a_day() {
         assert_eq!(MOST_WRITES_A_DAY, 99);
         const { assert!(WRITES_A_DAY < MOST_WRITES_A_DAY) };
+    }
+
+    /// The agent a grant names is kept beside the client's own name, and
+    /// read back; a word this snob does not know reads as none.
+    #[test]
+    fn the_agent_a_grant_names_is_kept() {
+        let mut store = Store::in_memory().unwrap();
+        let now = EpochMs::new(1_000 * DAY_MS);
+        let grok = NewAct {
+            agent: Some(AgentKind::Grok),
+            ..act("follow")
+        };
+        record(&mut store, &grok, Some(10), now).unwrap();
+        signed_in(&mut store, None, None, Some(AgentKind::Claude), now).unwrap();
+        store
+            .conn()
+            .execute(
+                "INSERT INTO mcp_acts (at_ms, action, via, agent) VALUES (?1, 'fans', 'chat', 'gemini')",
+                params![now.get()],
+            )
+            .unwrap();
+        let seen = last_day(store.conn(), now).unwrap();
+        let agents: Vec<Option<AgentKind>> = seen.iter().map(|act| act.agent).collect();
+        assert_eq!(
+            agents,
+            [Some(AgentKind::Grok), Some(AgentKind::Claude), None]
+        );
     }
 }

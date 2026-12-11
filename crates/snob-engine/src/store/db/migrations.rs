@@ -12,7 +12,7 @@ use std::sync::LazyLock;
 use rusqlite_migration::{M, Migrations};
 
 /// Every migration, in the order they are applied.
-pub(crate) const CHAIN: [&str; 27] = [
+pub(crate) const CHAIN: [&str; 28] = [
     include_str!("sql/001_initial.sql"),
     include_str!("sql/002_watch.sql"),
     include_str!("sql/003_deliveries.sql"),
@@ -40,6 +40,7 @@ pub(crate) const CHAIN: [&str; 27] = [
     include_str!("sql/025_page_times.sql"),
     include_str!("sql/026_limited_lists.sql"),
     include_str!("sql/027_scan_pairs.sql"),
+    include_str!("sql/028_act_agent.sql"),
 ];
 
 /// What `user_version` counts up to.
@@ -64,7 +65,7 @@ mod tests {
     /// published migration is never edited**: a database that ran it is not run
     /// through it again, so an edit reaches new databases alone and the two
     /// differ for good. A change is a new numbered file, and with it a row here.
-    const PUBLISHED: [(&str, &str); 33] = [
+    const PUBLISHED: [(&str, &str); 34] = [
         (
             "001_initial.sql",
             "610f447a7a6721eb2ee35ca09501142472acdac4a4b8b055b26f466d5f518be1",
@@ -172,6 +173,10 @@ mod tests {
         (
             "027_scan_pairs.sql",
             "afa939ae6232974c525d3d81ec439a774d0b8efe72b563db21d808ae8db53b4e",
+        ),
+        (
+            "028_act_agent.sql",
+            "ae3585eb5e6fdca6f2ff656b13ace4b899a9c41e3602c563fb03805a66a692a8",
         ),
         (
             "shared/001_pushbacks.sql",

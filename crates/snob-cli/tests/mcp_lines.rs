@@ -22,6 +22,7 @@ const EVERYTHING: Offer<'static> = Offer {
 const BY_CHAT: Confirmed<'static> = Confirmed {
     via: ConfirmedVia::Chat,
     client: Some("client 1"),
+    agent: Some(snob_core::doc::mcp::AgentKind::Grok),
 };
 
 fn planned_job(tool: &str, args: Value) -> Plan {

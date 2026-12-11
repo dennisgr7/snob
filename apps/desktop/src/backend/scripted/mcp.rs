@@ -1,7 +1,11 @@
 //! Scripted MCP settings: kept in memory, changed as the engine changes
 //! them (`mcp_server::changed`), with no key unless a test gives one.
 
-use snob_core::doc::mcp::{KeyHeld, KeyState, McpClient, McpClientConfig, McpSettings};
+use snob_core::EpochMs;
+use snob_core::doc::mcp::{
+    AgentKind, KeyHeld, KeyState, McpClient, McpClientConfig, McpGrant, McpGrantAsked, McpGrants,
+    McpSettings,
+};
 use snob_core::secret::Secret;
 use snob_engine::agents::mcp_server;
 use snob_engine::session::account::Registry;
@@ -23,6 +27,53 @@ impl Script<'_> {
     pub fn mcp_no_command(&mut self) -> &mut Self {
         self.0.mcp_no_command = true;
         self
+    }
+
+    /// A client of `agent` asks to be allowed, its code to go to
+    /// `sends_to`, and its page shows `code`; named `id`.
+    pub fn mcp_client_asking(
+        &mut self,
+        id: &str,
+        agent: AgentKind,
+        sends_to: &str,
+        code: &str,
+    ) -> &mut Self {
+        self.0.mcp_grants.asking.push(McpGrantAsked {
+            id: id.into(),
+            agent,
+            client_id: format!("https://{sends_to}/oauth/client"),
+            sends_to: sends_to.into(),
+            loopback: sends_to == "127.0.0.1" || sends_to == "localhost",
+            asked_at: EpochMs::new(ASKED_AT),
+            expires_at: EpochMs::new(ASKED_AT + 600_000),
+            approved: false,
+        });
+        self.0.mcp_codes.push((id.into(), code.into()));
+        self.0.mcp_grants_changes += 1;
+        self
+    }
+
+    /// A client of `agent` is allowed already, named `id`.
+    pub fn mcp_grant(&mut self, id: &str, agent: AgentKind, sends_to: &str) -> &mut Self {
+        self.0.mcp_grants.grants.push(grant(id, agent, sends_to));
+        self.0.mcp_grants_changes += 1;
+        self
+    }
+}
+
+/// When every scripted request asked, a fixed moment.
+const ASKED_AT: i64 = 1_790_000_000_000;
+
+fn grant(id: &str, agent: AgentKind, sends_to: &str) -> McpGrant {
+    McpGrant {
+        id: id.into(),
+        agent,
+        client_id: format!("https://{sends_to}/oauth/client"),
+        sends_to: sends_to.into(),
+        resource: "https://snob.example/mcp".into(),
+        granted_at: EpochMs::new(ASKED_AT),
+        last_used_at: None,
+        expires_at: EpochMs::new(ASKED_AT + 30 * 86_400_000),
     }
 }
 
@@ -107,6 +158,73 @@ impl McpBackend for Scripted {
     fn revoke_mcp_key(&self) -> Answer<Result<(), NotKept>> {
         self.answer(Asked::RevokeMcpKey, |state| {
             state.mcp_key = false;
+            Ok(())
+        })
+    }
+
+    fn mcp_grants(&self) -> Answer<Option<McpGrants>> {
+        self.answer(Asked::McpGrants, |state| Some(state.mcp_grants.clone()))
+    }
+
+    fn mcp_grants_changed(&self) -> Option<std::time::SystemTime> {
+        let changes = self.state().mcp_grants_changes;
+        (changes > 0).then(|| std::time::UNIX_EPOCH + std::time::Duration::from_secs(changes))
+    }
+
+    fn allow_mcp_client(&self, id: String, code: String) -> Answer<Result<McpGrantAsked, NotKept>> {
+        self.answer(Asked::AllowMcpClient(id.clone()), move |state| {
+            // Refused as the engine refuses it: not this request's code.
+            let typed: String = code.chars().filter(char::is_ascii_alphabetic).collect();
+            let theirs = state
+                .mcp_codes
+                .iter()
+                .find(|(asking, _)| *asking == id)
+                .map(|(_, code)| code.replace('-', ""))
+                .ok_or(NotKept)?;
+            if !typed.eq_ignore_ascii_case(&theirs) {
+                return Err(NotKept);
+            }
+            let at = state
+                .mcp_grants
+                .asking
+                .iter()
+                .position(|asking| asking.id == id)
+                .ok_or(NotKept)?;
+            let asked = state.mcp_grants.asking.remove(at);
+            state.mcp_codes.retain(|(asking, _)| *asking != id);
+            state.mcp_grants.grants.push(grant(
+                &format!("g{}", asked.id),
+                asked.agent,
+                &asked.sends_to,
+            ));
+            state.mcp_grants_changes += 1;
+            Ok(McpGrantAsked {
+                approved: true,
+                ..asked
+            })
+        })
+    }
+
+    fn deny_mcp_client(&self, id: String) -> Answer<Result<(), NotKept>> {
+        self.answer(Asked::DenyMcpClient(id.clone()), move |state| {
+            let before = state.mcp_grants.asking.len();
+            state.mcp_grants.asking.retain(|asking| asking.id != id);
+            state.mcp_codes.retain(|(asking, _)| *asking != id);
+            if state.mcp_grants.asking.len() == before {
+                return Err(NotKept);
+            }
+            state.mcp_grants_changes += 1;
+            Ok(())
+        })
+    }
+
+    fn revoke_mcp_grants(&self, id: Option<String>) -> Answer<Result<(), NotKept>> {
+        self.answer(Asked::RevokeMcpGrants(id.clone()), move |state| {
+            match &id {
+                Some(id) => state.mcp_grants.grants.retain(|grant| grant.id != *id),
+                None => state.mcp_grants.grants.clear(),
+            }
+            state.mcp_grants_changes += 1;
             Ok(())
         })
     }

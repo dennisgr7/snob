@@ -63,6 +63,7 @@ use snob_engine::api::{AgentYes, Ahead, By, Call, Who, Yes};
 
 use crate::args::{ConfirmInChat, ConfirmedVia};
 use child::Launch;
+use snob_core::doc::mcp::AgentKind;
 use snob_core::outcome::Outcome;
 use snob_core::telemetry::{YesAnswer, YesVia};
 use tools::{About, Run};
@@ -429,6 +430,26 @@ fn session_of(context: &RequestContext<RoleServer>) -> Option<String> {
             .and_then(|parts| parts.headers.get("mcp-session-id"))
             .and_then(|id| id.to_str().ok())
             .map(str::to_string)
+    }
+    #[cfg(not(feature = "http"))]
+    {
+        let _ = context;
+        None
+    }
+}
+
+/// Which agent the call came from, as the OAuth grant it came in under says
+/// (`agents::mcp_server::oauth::identify`). **None over standard input and
+/// output or with the key**, which name no agent: the client's own name is
+/// all there is then, and it is not checked.
+pub(crate) fn agent_of(context: &RequestContext<RoleServer>) -> Option<AgentKind> {
+    #[cfg(feature = "http")]
+    {
+        context
+            .extensions
+            .get::<::http::request::Parts>()
+            .and_then(|parts| parts.extensions.get::<AgentKind>())
+            .copied()
     }
     #[cfg(not(feature = "http"))]
     {
@@ -1444,6 +1465,7 @@ impl Server {
             let confirmed = given.map(|(via, _)| tools::Confirmed {
                 via,
                 client: client.as_deref(),
+                agent: agent_of(&context),
             });
             let arguments = request.arguments.clone().unwrap_or_default();
             return self
@@ -1462,6 +1484,7 @@ impl Server {
             Yes::Agent(AgentYes {
                 via,
                 client,
+                agent: agent_of(&context),
                 bound_to,
             })
         });

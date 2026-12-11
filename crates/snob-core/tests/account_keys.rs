@@ -33,7 +33,12 @@ const NAMES: [&str; 4] = ["username", "user_name", "handle", "screen_name"];
 /// count of today and its reason: **no row keys an account in the store**.
 /// Rows marked "under review" key accounts by a name on purpose today, and are
 /// the places to move to `Pk`.
-const HOLDS: [(&str, usize, &str); 21] = [
+const HOLDS: [(&str, usize, &str); 22] = [
+    (
+        "apps/desktop/src/background.rs",
+        1,
+        "the clients asking over OAuth a notification was shown for, by the request's id",
+    ),
     (
         "apps/desktop/src/backend/scripted/mod.rs",
         1,

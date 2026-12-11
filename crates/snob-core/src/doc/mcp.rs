@@ -376,6 +376,10 @@ pub struct McpGrant {
 /// page it was, so no list hands one over to be picked from.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct McpGrantAsked {
+    /// What a front names this request by, to refuse it or to allow it
+    /// with the code its page shows: never that code, nor anything a page
+    /// is found by.
+    pub id: String,
     pub agent: AgentKind,
     pub client_id: String,
     /// The host its authorization code would be sent to.
@@ -515,6 +519,7 @@ pub fn grants() -> McpGrants {
             expires_at: EpochMs::new(1_801_184_600_000),
         }],
         asking: vec![McpGrantAsked {
+            id: "9b1d3e5f7a2c".into(),
             agent: AgentKind::Grok,
             client_id: "snob_dc_Zm9vYmFyYmF6cXV4MTIzNA".into(),
             sends_to: "grok.com".into(),

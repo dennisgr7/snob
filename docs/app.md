@@ -66,6 +66,12 @@ only starts `snob watch once --when-due` (`background::Asks`).
 - **The app has no switch to stop recording**: the counts are the least it keeps, and
   left off by `snob telemetry off` the section turns it on again on a press; while
   `SNOB_TELEMETRY=0` or `DO_NOT_TRACK=1` is set it says so and offers nothing.
+- **Allowed clients** lists the clients of `snob mcp --listen --oauth` and those asking
+  (`api::mcp::Grants`): each request with the agent it is and the host its code goes to,
+  allowed only with the code its page shows, typed (docs/mcp.md, "OAuth"), or refused;
+  each grant revoked alone, or all. A client asking is a notification
+  (`background::follow_clients_asking`), whose click opens the window if it was closed
+  and shows the section once signed in; it allows nothing.
 
 ### What it does not offer
 
@@ -83,6 +89,8 @@ with what the app shows instead:
 - **No story or highlight opened**, so none saved: a profile's page shows only that a
   story is up and the highlights' covers. `snob stories`, `snob highlights` and their MCP
   tools read and save them.
+- **Nothing agents did is listed**: `snob status --agents` and `snob_status` say what each
+  did today, and which agent a grant checked it was.
 - **No capture listed and nobody named who came or went**: Home says how many moved of
   each list since the scan before; `snob snapshots`, `snob changes` and their MCP tools
   list the captures and name who.
@@ -150,6 +158,9 @@ with what the app shows instead:
 ## At rest
 
 At rest the app asks for no frame and holds about 85 MiB.
+
+- **Every three seconds it reads one file's time** (`mcp-oauth.json`, for a client
+  asking) and nothing else unless that time changed: no frame, no database.
 
 - **GPUI wakes every window on each refresh on Windows** (its `VSyncProvider` thread),
   minimized or not: on a 164 Hz display a release build spends 0.9 to 1.2% of one

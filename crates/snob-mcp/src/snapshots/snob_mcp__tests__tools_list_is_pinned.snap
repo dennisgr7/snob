@@ -52,6 +52,19 @@ expression: "serde_json::to_string_pretty(&listed).unwrap()"
                           "null"
                         ]
                       },
+                      "agent": {
+                        "enum": [
+                          "grok",
+                          "claude",
+                          "chatgpt",
+                          "agent",
+                          null
+                        ],
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
                       "at": {
                         "type": "integer"
                       },
@@ -116,7 +129,8 @@ expression: "serde_json::to_string_pretty(&listed).unwrap()"
                       "target",
                       "reel",
                       "via",
-                      "client"
+                      "client",
+                      "agent"
                     ],
                     "type": "object"
                   },

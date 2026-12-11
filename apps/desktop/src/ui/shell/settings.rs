@@ -37,6 +37,9 @@ use crate::ui::screens;
 use crate::ui::screens::settings::Connect;
 use snob_core::telemetry::AppAction;
 
+mod clients;
+pub(crate) use clients::{AllowQuestion, ClientsSaid};
+
 /// What clearing or deleting what is kept did.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Done {
@@ -194,6 +197,13 @@ pub(crate) struct SettingsPage {
     pub connecting: Option<Connecting>,
     /// The question changing or revoking the key asks, while asked.
     pub key_question: Option<KeyQuestion>,
+    /// The clients allowed over OAuth and those asking, once read;
+    /// `Some(None)` when they could not be.
+    pub grants: Option<Option<crate::backend::McpGrants>>,
+    /// The code a client's page shows, asked for to allow it.
+    pub allow_question: Option<AllowQuestion>,
+    /// What the allowed clients' part last said, until the screen is left.
+    pub clients_said: Option<ClientsSaid>,
     /// The address to serve at and the public one, as typed.
     pub listen_input: Entity<InputState>,
     pub public_input: Entity<InputState>,
@@ -276,6 +286,9 @@ impl SettingsPage {
             mcp_advanced_open: false,
             connecting: None,
             key_question: None,
+            grants: None,
+            allow_question: None,
+            clients_said: None,
             listen_input,
             public_input,
             searched: None,
@@ -292,6 +305,7 @@ impl SettingsPage {
         };
         page.measure(window, cx);
         page.read_mcp(window, cx);
+        page.read_grants(cx);
         page.read_telemetry(window, cx);
         page.read_background(window, cx);
         page.read_diagnostics_level(window, cx);
@@ -795,6 +809,7 @@ impl SettingsPage {
             || self.recorded.is_some()
             || self.connecting.is_some()
             || self.key_question.is_some()
+            || self.allow_question.is_some()
     }
 
     /// Closes the dialog over the settings, as its answer that changes
@@ -806,6 +821,8 @@ impl SettingsPage {
             self.keep_the_history(window, cx);
         } else if self.key_question.is_some() {
             self.keep_the_key(window, cx);
+        } else if self.allow_question.is_some() {
+            self.keep_asking(window, cx);
         } else if self.connecting.is_some() {
             self.close_connect(window, cx);
         } else {

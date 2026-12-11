@@ -179,6 +179,7 @@ mod tests {
             ..Call::quiet(Who::Pk(ME)).with_yes(Yes::Agent(AgentYes {
                 via: Via::Form,
                 client: Some("a client".into()),
+                agent: None,
                 bound_to: ME,
             }))
         }

@@ -94,6 +94,7 @@ impl Cx {
             let confirmation = crate::agents::mcp_acts::Confirmation {
                 via: yes.via,
                 client: yes.client.as_deref(),
+                agent: yes.agent,
             };
             self.act_id = crate::agents::mcp_acts::record(
                 &mut app,
@@ -117,6 +118,7 @@ impl Cx {
         let confirmation = crate::agents::mcp_acts::Confirmation {
             via: yes.via,
             client: yes.client.as_deref(),
+            agent: yes.agent,
         };
         crate::agents::mcp_acts::record_unsent(
             &self.engine.paths().account(yes.bound_to),

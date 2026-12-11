@@ -30,6 +30,7 @@ use anyhow::Result;
 use serde_json::{Map, Value, json};
 
 use crate::args::ConfirmedVia;
+use snob_core::doc::mcp::AgentKind;
 use snob_core::outcome::Outcome;
 
 pub use content::{
@@ -264,6 +265,9 @@ impl Plan {
             if let Some(client) = confirmed.client {
                 line.push(format!("--confirmed-for={client}"));
             }
+            if let Some(agent) = confirmed.agent {
+                line.push(format!("--confirmed-agent={}", agent.as_str()));
+            }
         }
         line
     }
@@ -285,6 +289,8 @@ pub struct Confirmed<'a> {
     pub via: ConfirmedVia,
     /// The client, as [`client_label`] gave it.
     pub client: Option<&'a str>,
+    /// Which agent, as the OAuth grant the call came in under says.
+    pub agent: Option<AgentKind>,
 }
 
 /// What a command may send to Instagram.

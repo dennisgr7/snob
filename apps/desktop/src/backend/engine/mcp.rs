@@ -5,7 +5,7 @@
 //! the clipboard alone. **None of it sends anything**, and the key is never
 //! logged or written by the app.
 
-use snob_core::doc::mcp::{McpClient, McpClientConfig, McpSettings};
+use snob_core::doc::mcp::{McpClient, McpClientConfig, McpGrantAsked, McpGrants, McpSettings};
 use snob_core::secret::Secret;
 use snob_engine::api::{self, Call, Who};
 use snob_engine::platform::log;
@@ -101,6 +101,79 @@ impl McpBackend for EngineBackend {
                 .map(drop)
         })
     }
+
+    fn mcp_grants(&self) -> Answer<Option<McpGrants>> {
+        let engine = self.engine.clone();
+        self.runtime.run(move || async move {
+            super::answered::<api::mcp::Grants>(
+                &engine,
+                api::mcp::grants::Request::default(),
+                "the clients allowed over OAuth could not be read",
+            )
+            .await
+        })
+    }
+
+    fn mcp_grants_changed(&self) -> Option<std::time::SystemTime> {
+        let file = self
+            .engine
+            .paths()
+            .data_dir()
+            .join(snob_engine::agents::mcp_server::oauth::FILE);
+        std::fs::metadata(file)
+            .and_then(|kept| kept.modified())
+            .ok()
+    }
+
+    fn allow_mcp_client(&self, id: String, code: String) -> Answer<Result<McpGrantAsked, NotKept>> {
+        let engine = self.engine.clone();
+        self.runtime.run(move || async move {
+            change_grants(
+                &engine,
+                api::mcp::grant_change::Request::AllowAsking { id, code },
+            )
+            .await
+            .and_then(|changed| changed.approved.ok_or(NotKept))
+        })
+    }
+
+    fn deny_mcp_client(&self, id: String) -> Answer<Result<(), NotKept>> {
+        let engine = self.engine.clone();
+        self.runtime.run(move || async move {
+            change_grants(&engine, api::mcp::grant_change::Request::DenyAsking { id })
+                .await
+                .map(drop)
+        })
+    }
+
+    fn revoke_mcp_grants(&self, id: Option<String>) -> Answer<Result<(), NotKept>> {
+        let engine = self.engine.clone();
+        let request = match id {
+            Some(id) => api::mcp::grant_change::Request::Revoke { id },
+            None => api::mcp::grant_change::Request::RevokeAll,
+        };
+        self.runtime
+            .run(move || async move { change_grants(&engine, request).await.map(drop) })
+    }
+}
+
+/// Answers a client asking or ends a grant as `request` says; why not goes
+/// to the log, which never holds the code typed.
+async fn change_grants(
+    engine: &snob_engine::Engine,
+    request: api::mcp::grant_change::Request,
+) -> Result<snob_core::doc::mcp::McpGrantChanged, NotKept> {
+    engine
+        .run::<api::mcp::GrantChange>(Call::quiet(Who::Nobody), request)
+        .await
+        .map_err(|failure| {
+            log::failed(
+                &failure
+                    .into_error()
+                    .context("a client's grant could not be changed"),
+            );
+            NotKept
+        })
 }
 
 /// Makes or removes the key as `request` says; why not goes to the log,

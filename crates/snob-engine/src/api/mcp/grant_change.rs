@@ -4,10 +4,12 @@
 //! **This is the only way a client is allowed**, and no agent is offered it:
 //! the consent page a client opens is reachable by anybody, so it shows a
 //! code and holds no button, and the code is taken here, on this computer
-//! (`agents::mcp_server::oauth`). A front asks the person with what
-//! `mcp_grants` says of the client under the code they typed, the host its
+//! (`agents::mcp_server::oauth`), from the command line or the app. A front
+//! asks the person with what `mcp_grants` says of the client, the host its
 //! authorization code is sent to above all, before it sends
-//! [`Request::Approve`].
+//! [`Request::Approve`] with the code they typed, or, from a list of the
+//! requests, [`Request::AllowAsking`] with that request's id **and the code
+//! they typed**: a request is never allowed by being picked.
 
 use serde::Serialize;
 use snob_core::doc::mcp::McpGrantChanged;
@@ -27,6 +29,12 @@ pub enum Request {
     Approve { code: String },
     /// The client asking under this page code is refused.
     Deny { code: String },
+    /// The request named `id` is allowed, if `code` is the one its page
+    /// shows.
+    AllowAsking { id: String, code: String },
+    /// The request named `id` is refused: no code is needed to turn a
+    /// stranger's down.
+    DenyAsking { id: String },
     /// The grant with this id ends: its tokens stop working at once.
     Revoke { id: String },
     /// Every grant ends.
@@ -41,7 +49,7 @@ impl UseCase for GrantChange {
         fronts: Fronts {
             cli: Offer::Yes,
             mcp: Offer::No(super::NOT_AN_AGENTS),
-            app: Offer::No(super::NOT_IN_THE_APP),
+            app: Offer::Yes,
         },
     };
     type Request = Request;
@@ -64,6 +72,14 @@ impl UseCase for GrantChange {
                 }
                 Request::Deny { code } => {
                     changed.denied = Some(oauth.answer(&code, false, now)?.ok_or_else(nobody)?);
+                }
+                Request::AllowAsking { id, code } => {
+                    let allowed = oauth.answer_asking(&id, Some(&code), true, now)?;
+                    changed.approved = Some(allowed.ok_or_else(not_its_code)?);
+                }
+                Request::DenyAsking { id } => {
+                    let refused = oauth.answer_asking(&id, None, false, now)?;
+                    changed.denied = Some(refused.ok_or_else(nobody)?);
                 }
                 Request::Revoke { id } => {
                     changed.revoked = oauth.revoke(Some(&id), now)?;
@@ -89,6 +105,19 @@ fn nobody() -> ExitError {
     ExitError::new(Outcome::Error, "no client is asking under that code").with_hint(
         "a code lasts ten minutes and is answered once; \"snob mcp grants\" lists the clients \
          asking now",
+    )
+}
+
+/// The code typed is not the one the request's page shows, or the request
+/// ended.
+fn not_its_code() -> ExitError {
+    ExitError::new(
+        Outcome::Error,
+        "that is not the code this request's page shows, or the request ended",
+    )
+    .with_hint(
+        "type the code the page your agent opened shows; a code lasts ten minutes and is \
+         answered once",
     )
 }
 
@@ -190,5 +219,71 @@ mod tests {
         assert_eq!(revoked.revoked.len(), 1);
         assert!(revoked.now.grants.is_empty());
         assert!(change(Request::RevokeAll).await.unwrap().revoked.is_empty());
+    }
+
+    /// From a list: a request is allowed by its id with its page's code
+    /// alone, and refused by its id with none.
+    #[tokio::test]
+    async fn a_request_listed_is_allowed_with_its_code_and_refused_without() {
+        let tmp = tempfile::tempdir().unwrap();
+        let paths = AppPaths::rooted_at(tmp.path());
+        paths.ensure_dirs().unwrap();
+        let secrets = SecretStore::new(paths.clone(), true)
+            .with_service(&format!("snob-ig-test-mcp-asking-{}", std::process::id()));
+        let engine = Engine::open(EngineConfig {
+            transport: Transport::Nothing,
+            layout: Layout::LeaveAsIs,
+            ..EngineConfig::new(paths.clone(), secrets)
+        })
+        .await
+        .unwrap()
+        .engine;
+        let change = |request| engine.run::<GrantChange>(Call::quiet(Who::Nobody), request);
+        let oauth = Oauth::at(&paths);
+        let now = snob_core::clock::now_ms();
+        let ask = |to: &str| {
+            oauth
+                .ask(
+                    &Ask {
+                        client_id: "snob_dc_x",
+                        document: None,
+                        redirect: &Redirect::parse(to).unwrap(),
+                        state: None,
+                        challenge: "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM",
+                    },
+                    now,
+                )
+                .unwrap()
+        };
+        let mine = ask("https://claude.ai/api/mcp/auth_callback");
+        let theirs = ask("https://evil.example/cb");
+        let listed = engine
+            .run::<Grants>(Call::quiet(Who::Nobody), Default::default())
+            .await
+            .unwrap();
+        assert_eq!(listed.asking.len(), 2);
+
+        let wrong = change(Request::AllowAsking {
+            id: mine.told.id.clone(),
+            code: theirs.code.clone(),
+        });
+        assert!(wrong.await.is_err(), "another request's code");
+        let allowed = change(Request::AllowAsking {
+            id: mine.told.id.clone(),
+            code: mine.code.clone(),
+        })
+        .await
+        .unwrap();
+        assert_eq!(
+            allowed.approved.map(|asked| asked.agent),
+            Some(AgentKind::Claude)
+        );
+        let refused = change(Request::DenyAsking {
+            id: theirs.told.id.clone(),
+        })
+        .await
+        .unwrap();
+        assert!(refused.denied.is_some_and(|asked| !asked.approved));
+        assert!(refused.now.asking.iter().all(|asked| asked.approved));
     }
 }

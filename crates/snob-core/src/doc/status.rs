@@ -9,6 +9,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use super::mcp::AgentKind;
 use super::schema::{
     self, Described, array, boolean, integer, nullable, object, object_with, string, tokens,
 };
@@ -224,7 +225,11 @@ pub struct Act {
     pub reel: Option<Reel>,
     /// How the yes was given.
     pub via: String,
+    /// The client's name and version as it declared them: not checked.
     pub client: Option<String>,
+    /// Which agent, as the OAuth grant the call came in under says; `null`
+    /// over standard input and output or with the key, which name none.
+    pub agent: Option<AgentKind>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -479,6 +484,7 @@ impl Described for Status {
                                reel: _,
                                via: _,
                                client: _,
+                               agent: _,
                            }| {};
         let _: fn(&Reel) = |Reel { code: _ }| {};
         let _: fn(&Jobs) = |Jobs { running: _ }| {};
@@ -630,6 +636,7 @@ impl Described for Status {
                                 ("reel", nullable(object(&[("code", string())]))),
                                 ("via", string()),
                                 ("client", nullable(string())),
+                                ("agent", nullable(tokens(&AgentKind::ALL))),
                             ])),
                         ),
                     ])),
@@ -680,6 +687,7 @@ pub fn populated_sections() -> Found {
         reel: None,
         via: "form".into(),
         client: Some("claude".into()),
+        agent: Some(AgentKind::Claude),
     }];
     let running = vec![RunningJob {
         job_id: "j0123456789ABCDEFGHJKMNPQRS".into(),

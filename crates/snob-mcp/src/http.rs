@@ -875,7 +875,7 @@ impl Front {
 
     /// Answers one request, in the order the header gives, noting on `seen`
     /// that it came, and whether it showed the key.
-    async fn answer(&self, request: Request<Incoming>, seen: &Seen) -> Response {
+    async fn answer(&self, mut request: Request<Incoming>, seen: &Seen) -> Response {
         seen.asked.store(true, Ordering::SeqCst);
         if request.uri().path().starts_with(crate::login::PATH) {
             return self.relayed(request).await;
@@ -911,10 +911,13 @@ impl Front {
                 Some(oauth) => oauth.authorized(request.headers()).await,
                 None => None,
             };
-            if granted.is_none() {
+            let Some(granted) = granted else {
                 tracing::debug!("refused a request to snob mcp: no key or token that is taken");
                 return unauthorized(self.oauth.as_ref());
-            }
+            };
+            // The agent the grant names, for the record of what agents did
+            // (`agent_of`): the key names none.
+            request.extensions_mut().insert(granted.agent);
         }
         seen.keyed.store(true, Ordering::SeqCst);
         // A `GET` is a stream only the server's stopping ends, and is not

@@ -23,6 +23,7 @@ pub mod telemetry;
 pub mod writes;
 
 use snob_core::Pk;
+use snob_core::doc::mcp::AgentKind;
 
 /// What [`Before::check`] read: the session, and the budget's state.
 pub use crate::agents::mcp_acts::Ahead as Checked;
@@ -188,6 +189,9 @@ pub enum Yes {
 pub struct AgentYes {
     pub via: Via,
     pub client: Option<String>,
+    /// Which agent, as the OAuth grant the call came in under says: none
+    /// over standard input and output or with the key.
+    pub agent: Option<AgentKind>,
     pub bound_to: Pk,
 }
 

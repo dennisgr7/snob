@@ -416,8 +416,15 @@ impl Asking {
             .saturating_add(i64::try_from(ASKED_FOR.as_millis()).unwrap_or(i64::MAX))
     }
 
+    /// What a front names it by: the start of its page's digest, which a
+    /// page is not found by and no code is read from.
+    fn id(&self) -> &str {
+        self.request.get(..ASKING_ID).unwrap_or(&self.request)
+    }
+
     fn told(&self) -> McpGrantAsked {
         McpGrantAsked {
+            id: self.id().to_string(),
             agent: self.agent,
             client_id: self.client_id.clone(),
             sends_to: self.sends_to.clone(),
@@ -584,6 +591,10 @@ pub struct Authorized {
     pub grant: String,
     pub agent: AgentKind,
 }
+
+/// How many hex digits of a request's digest name it: 48 bits, past any
+/// clash among [`MOST_ASKING`] requests.
+const ASKING_ID: usize = 12;
 
 /// How often a grant's last use is written: a request does not write the
 /// file each time.
@@ -819,11 +830,45 @@ impl Oauth {
     /// client is asking under it, or it was answered already.
     pub fn answer(&self, code: &str, allow: bool, now: EpochMs) -> Result<Option<McpGrantAsked>> {
         let code = typed(code);
+        self.answer_where(now, allow, |asking| asking.code == code)
+    }
+
+    /// The person's answer to the request named `id` ([`McpGrantAsked::id`]),
+    /// as a front that lists them gives it. **Allowing it takes the code its
+    /// page shows too**, so what is allowed is the request on the page the
+    /// person has in front of them, never one picked from a list: `None`
+    /// when `code` is not that request's. Refusing takes none, since refusing
+    /// a stranger's request gives nothing away.
+    pub fn answer_asking(
+        &self,
+        id: &str,
+        code: Option<&str>,
+        allow: bool,
+        now: EpochMs,
+    ) -> Result<Option<McpGrantAsked>> {
+        let code = code.map(typed);
+        if allow && code.as_deref().is_none_or(str::is_empty) {
+            return Ok(None);
+        }
+        self.answer_where(now, allow, |asking| {
+            asking.id().eq_ignore_ascii_case(id)
+                && code.as_deref().is_none_or(|code| {
+                    snob_core::watch::sign::same(asking.code.as_bytes(), code.as_bytes())
+                })
+        })
+    }
+
+    fn answer_where(
+        &self,
+        now: EpochMs,
+        allow: bool,
+        which: impl Fn(&Asking) -> bool,
+    ) -> Result<Option<McpGrantAsked>> {
         self.change(now, |kept| {
             let Some(asking) = kept
                 .asking
                 .iter_mut()
-                .find(|asking| asking.code == code && asking.allowed.is_none())
+                .find(|asking| asking.allowed.is_none() && which(asking))
             else {
                 return Ok(None);
             };
@@ -1582,6 +1627,77 @@ mod tests {
                 .is_none(),
             "a code presented twice ends its grant"
         );
+    }
+
+    /// A front that lists the requests names one by its id: it allows that
+    /// one only with the code its own page shows, never with another's or
+    /// none, and refuses it with no code at all. Neither the id nor anything
+    /// listed is the code.
+    #[test]
+    fn a_request_named_by_its_id_is_allowed_with_its_own_code_alone() {
+        let (_tmp, oauth) = oauth();
+        let now = at(1_000_000);
+        let ask = |to: &str| {
+            oauth
+                .ask(
+                    &Ask {
+                        client_id: "c1",
+                        document: None,
+                        redirect: &redirect(to),
+                        state: None,
+                        challenge: CHALLENGE,
+                    },
+                    now,
+                )
+                .unwrap()
+        };
+        let mine = ask("https://grok.com/connectors-oauth-exchange-code/");
+        let theirs = ask("https://evil.example/cb");
+        let listed = oauth.told(now).unwrap().asking;
+        assert_eq!(listed.len(), 2);
+        let id = &mine.told.id;
+        assert_eq!(id.len(), ASKING_ID);
+        assert_ne!(id, &theirs.told.id);
+        for told in &listed {
+            assert!(!told.id.contains(&typed(&mine.code)));
+            assert!(!told.id.contains(&typed(&theirs.code)));
+        }
+
+        for wrong in [Some(theirs.code.as_str()), Some(""), None] {
+            assert!(
+                oauth.answer_asking(id, wrong, true, now).unwrap().is_none(),
+                "{wrong:?}"
+            );
+        }
+        assert!(
+            oauth
+                .answer_asking("000000000000", Some(&mine.code), true, now)
+                .unwrap()
+                .is_none()
+        );
+        let typed_code = mine.code.replace('-', "").to_lowercase();
+        let allowed = oauth
+            .answer_asking(&id.to_uppercase(), Some(&typed_code), true, now)
+            .unwrap()
+            .expect("its own code, however typed");
+        assert!(allowed.approved);
+        assert!(
+            oauth
+                .answer_asking(id, Some(&mine.code), false, now)
+                .unwrap()
+                .is_none(),
+            "answered once"
+        );
+
+        let refused = oauth
+            .answer_asking(&theirs.told.id, None, false, now)
+            .unwrap()
+            .expect("refused with no code");
+        assert!(!refused.approved);
+        assert!(matches!(
+            oauth.page(theirs.request.expose(), now).unwrap(),
+            Page::Refused { .. }
+        ));
     }
 
     /// A refresh token is replaced when used; the one before is taken for a

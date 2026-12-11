@@ -435,6 +435,7 @@ mod tests {
         Yes::Agent(AgentYes {
             via: Via::Form,
             client: Some("a client".into()),
+            agent: None,
             bound_to,
         })
     }

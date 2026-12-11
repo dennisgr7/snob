@@ -483,6 +483,8 @@ async fn the_agents_section_changes_the_mcp_settings_and_copies_what_a_client_ne
         assert!(window.try_find("settings-mcp-follows").is_none(), "folded");
     });
 
+    // Under the allowed clients.
+    to_the_end(&app, cx);
     app.click(cx, "settings-mcp-permissions");
     app.until(cx, |window, _| {
         window.try_find("settings-mcp-follows").is_some()

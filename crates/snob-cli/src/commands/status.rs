@@ -5,6 +5,7 @@
 use std::time::Duration;
 
 use anyhow::Result;
+use snob_core::doc::mcp::AgentKind;
 use snob_core::doc::status::{Act, Answers, Bucket, Found, Report};
 use snob_core::model::printable;
 use snob_core::outcome::Outcome;
@@ -361,7 +362,9 @@ fn when(now: EpochMs, at: Epoch) -> String {
 
 /// One act an agent was told yes to, as a line: what, how the yes was
 /// given, and through which client. Its names are the document's, already
-/// printable.
+/// printable. **The agent an OAuth grant names comes first**, as it was
+/// checked; the name a client gave itself follows it, or stands alone over
+/// standard input and output or with the key, where no grant names one.
 fn told_yes(act: &Act) -> String {
     let who = act
         .target
@@ -388,9 +391,15 @@ fn told_yes(act: &Act) -> String {
         None if act.via == mcp_acts::BY_THE_PERSON => "the person signed in".to_string(),
         None => format!("yes given by {}", printable(&act.via)),
     };
-    match &act.client {
-        Some(client) => format!("{what}, {how}, through {client}"),
-        None => format!("{what}, {how}"),
+    let agent = act.agent.map(|agent| match agent {
+        AgentKind::Agent => "an agent",
+        named => named.name(),
+    });
+    match (agent, &act.client) {
+        (Some(agent), Some(client)) => format!("{what}, {how}, through {agent} ({client})"),
+        (Some(agent), None) => format!("{what}, {how}, through {agent}"),
+        (None, Some(client)) => format!("{what}, {how}, through {client}"),
+        (None, None) => format!("{what}, {how}"),
     }
 }
 
@@ -520,6 +529,7 @@ mod tests {
             reel: reel.map(|code| Reel { code: code.into() }),
             via: via.into(),
             client: client.map(str::to_string),
+            agent: None,
         };
         let acts = vec![
             act("unfollow", Some("someone"), None, "chat", Some("test 0")),
@@ -554,6 +564,22 @@ mod tests {
         assert_eq!(
             told_yes(&act("login", None, None, "form", None)),
             "started a sign-in as this account, yes given in a form"
+        );
+        let granted = |agent, client: Option<&str>| Act {
+            agent: Some(agent),
+            ..act("follow", Some("someone"), None, "chat", client)
+        };
+        assert_eq!(
+            told_yes(&granted(AgentKind::Grok, Some("grok-bot 1.0"))),
+            "follow @someone, yes given in the chat, through Grok (grok-bot 1.0)"
+        );
+        assert_eq!(
+            told_yes(&granted(AgentKind::Chatgpt, None)),
+            "follow @someone, yes given in the chat, through ChatGPT"
+        );
+        assert_eq!(
+            told_yes(&granted(AgentKind::Agent, Some("Codex 1.0"))),
+            "follow @someone, yes given in the chat, through an agent (Codex 1.0)"
         );
         let text = format_text(&with(Found {
             agents: Some(Some(Agents { writes: 2, acts })),
