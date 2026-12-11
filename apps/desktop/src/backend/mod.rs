@@ -459,7 +459,7 @@ pub trait AutomationsBackend: Send + Sync + 'static {
     fn run_due_automations(&self);
 
     /// Whether the app starts with the person's sign-in, hidden in the
-    /// notification area (`system::autostart`): read from the system.
+    /// notification area (`api::app::Settings`): read from the system.
     fn starts_with_system(&self) -> Answer<bool>;
 
     /// Turns starting with the system on or off: the answer is whether the

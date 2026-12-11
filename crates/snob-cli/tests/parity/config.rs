@@ -1,4 +1,4 @@
-//! `snob mcp settings`, `snob flags` and `snob telemetry` against
+//! `snob mcp settings`, `snob flags`, `snob telemetry` and `snob app` against
 //! `snob_config` and `snob_config_change`: each area an agent reads is the
 //! command's document as an agent is handed it, and each change it makes is
 //! the one the command then reads, asked about when it loosens.
@@ -183,4 +183,111 @@ async fn an_agent_reads_and_changes_what_the_commands_keep() {
         read(root, &["mcp", "settings"])["listen"].is_null(),
         "nothing kept"
     );
+}
+
+/// The desktop app's settings: shown to an agent and changed by it only where
+/// the app is installed, as `snob app` reads them; starting with the system
+/// and a deeper diagnostic level after a yes, the look with none.
+#[tokio::test]
+async fn an_agent_reads_and_changes_the_app_s_settings_only_where_it_is() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let instagram = fake_instagram(1, 1).await;
+    log_in(root, &instagram);
+    let mut client = McpClient::start(root, &instagram, &["--confirm-in-chat", "all"]).await;
+
+    let shown = client.call("snob_config", json!({})).await;
+    assert!(
+        shown["structuredContent"].get("app").is_none(),
+        "no app here: {shown}"
+    );
+    assert_eq!(read(root, &["app"])["installed"], false);
+    let refused = client
+        .call("snob_config_change", json!({"app": {"theme": "dark"}}))
+        .await;
+    assert_eq!(
+        refused["structuredContent"]["error"]["reason"], "app_not_installed",
+        "{refused}"
+    );
+    let typed = snob(root, None, &["app", "--theme", "dark", "--json"]);
+    assert!(!typed.status.success(), "{}", stdout(&typed));
+    assert!(
+        stderr(&typed).contains("app_not_installed"),
+        "{}",
+        stderr(&typed)
+    );
+
+    // The app noted at a program that is there, as a start of it notes it.
+    let program = root.join("snob-desktop-installed");
+    std::fs::write(&program, "app").unwrap();
+    std::fs::create_dir_all(root.join("config")).unwrap();
+    std::fs::write(
+        root.join("config").join("app.json"),
+        serde_json::to_vec(&json!({ "program": program })).unwrap(),
+    )
+    .unwrap();
+
+    let shown = client.call("snob_config", json!({})).await;
+    let mut app = read(root, &["app"]);
+    assert_eq!(app["installed"], true, "{app}");
+    assert_eq!(shown["structuredContent"]["app"], app, "{shown}");
+
+    let look = answered(
+        &mut client,
+        json!({"app": {"theme": "dark", "language": "es", "keep_in_tray": false}}),
+        false,
+    )
+    .await;
+    assert_eq!(look["structuredContent"]["applies"], "next_start", "{look}");
+    app = read(root, &["app"]);
+    assert_eq!(
+        (
+            app["theme"].clone(),
+            app["language"].clone(),
+            app["keep_in_tray"].clone()
+        ),
+        (json!("dark"), json!("es"), json!(false)),
+        "{app}"
+    );
+    let mut changed = app.clone();
+    changed["done"] = json!("changed");
+    assert_eq!(look["structuredContent"]["app"], changed);
+
+    let system = answered(
+        &mut client,
+        json!({"app": {"start_with_system": true, "diagnostics": "full"}}),
+        true,
+    )
+    .await;
+    assert_eq!(
+        system["structuredContent"]["app"]["start_with_system"], true,
+        "{system}"
+    );
+    app = read(root, &["app"]);
+    assert_eq!(app["start_with_system"], true);
+    assert_eq!(app["diagnostics"], "full");
+
+    let typed = snob(root, None, &["app", "--start-with-system", "off", "--json"]);
+    assert!(typed.status.success(), "{}", stderr(&typed));
+    assert_eq!(json(&typed)["start_with_system"], false);
+
+    for wrong in [
+        json!({"app": {"language": "fr"}}),
+        json!({"app": {"theme": "blue"}}),
+        json!({"app": {}}),
+        json!({"app": {"theme": "dark"}, "recording": "on"}),
+    ] {
+        let refused = client.call("snob_config_change", wrong.clone()).await;
+        assert_eq!(
+            refused["structuredContent"]["error"]["code"], "invalid_arguments",
+            "{wrong}: {refused}"
+        );
+    }
+    let acts: Vec<Value> = read(root, &["status", "--agents"])["agents"]["acts"]
+        .as_array()
+        .expect("the acts are listed")
+        .iter()
+        .map(|act| act["action"].clone())
+        .collect();
+    assert_eq!(acts, ["app_settings"], "only what was asked is listed");
 }

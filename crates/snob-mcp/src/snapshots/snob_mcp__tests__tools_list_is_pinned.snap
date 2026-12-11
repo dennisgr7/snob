@@ -5853,6 +5853,51 @@ expression: "serde_json::to_string_pretty(&listed).unwrap()"
     "inputSchema": {
       "additionalProperties": false,
       "properties": {
+        "app": {
+          "additionalProperties": false,
+          "description": "The desktop app's settings to change, each left out as it is; taken only where the app is installed.",
+          "minProperties": 1,
+          "properties": {
+            "diagnostics": {
+              "description": "How much the diagnostic data the person hands over holds; more after a yes.",
+              "enum": [
+                "stats",
+                "failures",
+                "full"
+              ],
+              "type": "string"
+            },
+            "keep_in_tray": {
+              "description": "Closing the window leaves the app running in the notification area.",
+              "type": "boolean"
+            },
+            "language": {
+              "description": "The language the app speaks; null is the system's.",
+              "enum": [
+                "en",
+                "es",
+                null
+              ],
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "start_with_system": {
+              "description": "The app starts, hidden, at the person's sign-in; after a yes.",
+              "type": "boolean"
+            },
+            "theme": {
+              "enum": [
+                "system",
+                "light",
+                "dark"
+              ],
+              "type": "string"
+            }
+          },
+          "type": "object"
+        },
         "confirmation": {
           "description": "Only the token a previous call returned with status confirmation_required, after the person said yes to its question in this conversation. Leave it out otherwise; never make one up.",
           "type": "string"

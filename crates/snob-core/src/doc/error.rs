@@ -49,6 +49,9 @@ pub enum Reason {
     /// An account shown to anybody signed out and to nobody signed in as
     /// the viewer: it blocks the viewer.
     BlocksViewer,
+    /// A change of the desktop app's settings on a computer without the
+    /// app.
+    AppNotInstalled,
 }
 
 impl Reason {
@@ -80,6 +83,7 @@ impl Reason {
         Self::NotAUsername,
         Self::FlagsFixed,
         Self::BlocksViewer,
+        Self::AppNotInstalled,
     ];
 
     /// The token, as the JSON failure's `reason` writes it.
@@ -112,6 +116,7 @@ impl Reason {
             Self::NotAUsername => "not_a_username",
             Self::FlagsFixed => "flags_fixed",
             Self::BlocksViewer => "blocks_viewer",
+            Self::AppNotInstalled => "app_not_installed",
         }
     }
 

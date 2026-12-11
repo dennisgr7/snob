@@ -1,5 +1,5 @@
 //! Pure cross-platform mapping and parsing for OS signals so every platform's
-//! network, accessibility, power-profile, and autostart state logic is
+//! network, accessibility and power-profile state logic is
 //! compiled and unit-tested on every target.
 
 // Each helper is called by its target platform's module and tested on all OSes.
@@ -78,26 +78,6 @@ pub(crate) fn power_profile_saving_battery(profile: &str) -> bool {
     profile == "power-saver"
 }
 
-/// Whether `launchctl print-disabled gui/<uid>` output marks `label` as
-/// disabled (System Settings -> Login Items off).
-///
-/// Handles both modern macOS Ventura+ (`"label" => disabled`) and older macOS
-/// (`"label" => true`).
-pub(crate) fn launchd_disabled(output: &str, label: &str) -> bool {
-    let quoted = format!("\"{label}\"");
-    for line in output.lines() {
-        let Some((lhs, rhs)) = line.split_once("=>") else {
-            continue;
-        };
-        if lhs.trim() != quoted {
-            continue;
-        }
-        let state = rhs.trim().trim_end_matches(',').trim();
-        return state.eq_ignore_ascii_case("disabled") || state.eq_ignore_ascii_case("true");
-    }
-    false
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -144,34 +124,5 @@ mod tests {
         assert!(power_profile_saving_battery("power-saver"));
         assert!(!power_profile_saving_battery("balanced"));
         assert!(!power_profile_saving_battery("performance"));
-    }
-
-    #[test]
-    fn launchd_disabled_recognizes_modern_and_legacy_formats() {
-        let modern = r#"disabled services = {
-            "com.apple.Siri.agent" => disabled
-            "dev.dennisgr7.snob" => disabled
-        }"#;
-        assert!(launchd_disabled(modern, "dev.dennisgr7.snob"));
-
-        let enabled = r#"disabled services = {
-            "dev.dennisgr7.snob" => enabled
-        }"#;
-        assert!(!launchd_disabled(enabled, "dev.dennisgr7.snob"));
-
-        let legacy = r#"disabled services = {
-            "dev.dennisgr7.snob" => true
-        }"#;
-        assert!(launchd_disabled(legacy, "dev.dennisgr7.snob"));
-
-        let legacy_on = r#"disabled services = {
-            "dev.dennisgr7.snob" => false
-        }"#;
-        assert!(!launchd_disabled(legacy_on, "dev.dennisgr7.snob"));
-
-        assert!(!launchd_disabled(
-            "disabled services = {}",
-            "dev.dennisgr7.snob"
-        ));
     }
 }

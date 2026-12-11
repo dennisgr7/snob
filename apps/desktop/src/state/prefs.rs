@@ -1,19 +1,24 @@
 //! What the app remembers between runs that is the app's alone: where its
-//! window was, the method chosen before a restart for an update, the theme
-//! and language chosen in its settings, which accounts were shown the
-//! automations' introduction (`state::automations::Introduced`), whether a
-//! scan's filters were open (`state::filters`), and whether the Reels
-//! section is muted (`state::reels`).
-//! `desktop.json` in the data directory. **Nothing of an account's own is
-//! kept here**, only what the app showed it: sessions, lists and budgets are
-//! the engine's, in its own files.
+//! window was, the method chosen before a restart for an update, which
+//! accounts were shown the automations' introduction
+//! (`state::automations::Introduced`), whether a scan's filters were open
+//! (`state::filters`), and whether the Reels section is muted
+//! (`state::reels`). `desktop.json` in the data directory.
+//!
+//! - **Nothing of an account's own is kept here**, only what the app showed
+//!   it: sessions, lists and budgets are the engine's, in its own files.
+//! - **No setting either**: the theme, the language, the notification area
+//!   and how much diagnostic data says are the engine's
+//!   (`api::app::Settings`), which moved them out of this file. **A key the
+//!   app does not know is kept as it was** ([`Prefs::other`]), so nothing
+//!   is lost before the engine moved it, or to an older app.
 
+use std::collections::BTreeMap;
 use std::io::Read as _;
 use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 use snob_core::Epoch;
-use snob_core::telemetry::Depth;
 use snob_engine::local::fs_security;
 use snob_engine::local::paths::AppPaths;
 
@@ -157,9 +162,10 @@ impl ThemeChoice {
     pub const ALL: [Self; 3] = [Self::System, Self::Light, Self::Dark];
 }
 
-/// How the person chose the app to look, over what the system says. **The
-/// contrast is always the system's**: it is asked for by somebody who needs
-/// it, and a choice made here must not take it away.
+/// How the person chose the app to look, over what the system says, as the
+/// engine keeps it (`api::app::Settings`). **The contrast is always the
+/// system's**: it is asked for by somebody who needs it, and a choice made
+/// here must not take it away.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Appearance {
     pub theme: ThemeChoice,
@@ -177,10 +183,6 @@ pub struct Resume {
 
 fn default_true() -> bool {
     true
-}
-
-fn least_diagnostics() -> Depth {
-    Depth::Stats
 }
 
 /// The file's contents. Every field may be absent: an older or a damaged
@@ -203,11 +205,6 @@ pub struct Prefs {
     /// offered first the next time.
     #[serde(default)]
     pub browser: Option<String>,
-    #[serde(default)]
-    pub theme: ThemeChoice,
-    /// The language chosen, as a tag: the system's when there is none.
-    #[serde(default)]
-    pub language: Option<String>,
     /// The accounts that went past the automations' introduction, which is
     /// shown once an account.
     #[serde(default)]
@@ -220,19 +217,13 @@ pub struct Prefs {
     /// remembered across visits and restarts.
     #[serde(default = "default_true")]
     pub reels_muted: bool,
-    /// Whether closing the window leaves the app running in the
-    /// notification area, where the automations go on: `true` until turned
-    /// off.
-    #[serde(default = "default_true")]
-    pub keeps_in_tray: bool,
     /// Whether starting with the system was offered after a first
     /// automation was saved: it is offered once.
     #[serde(default)]
     pub offered_start_with_system: bool,
-    /// How much the diagnostic data written to a file holds: the counts
-    /// alone until the person chooses more.
-    #[serde(default = "least_diagnostics")]
-    pub diagnostics: Depth,
+    /// What the file holds that this app does not read, kept as it was.
+    #[serde(flatten)]
+    pub other: BTreeMap<String, serde_json::Value>,
 }
 
 impl Default for Prefs {
@@ -243,14 +234,11 @@ impl Default for Prefs {
             expired: None,
             checked: Vec::new(),
             browser: None,
-            theme: ThemeChoice::default(),
-            language: None,
             introduced: Vec::new(),
             filters_open: false,
             reels_muted: true,
-            keeps_in_tray: true,
             offered_start_with_system: false,
-            diagnostics: least_diagnostics(),
+            other: BTreeMap::new(),
         }
     }
 }
@@ -334,14 +322,6 @@ impl Prefs {
         self.checked.push(Checked { pk, at: now });
     }
 
-    /// The theme and language chosen.
-    pub fn appearance(&self) -> Appearance {
-        Appearance {
-            theme: self.theme,
-            language: self.language.clone(),
-        }
-    }
-
     /// The method to go straight back to at `now`, when one was chosen
     /// shortly before.
     pub fn resumed(&self, now: Epoch) -> Option<Method> {
@@ -404,14 +384,11 @@ mod tests {
                 at: Epoch::new(1_790_000_000),
             }],
             browser: Some("Edge".to_string()),
-            theme: ThemeChoice::Dark,
-            language: Some("es".to_string()),
             introduced: vec![42.into()],
             filters_open: true,
             reels_muted: false,
-            keeps_in_tray: false,
             offered_start_with_system: true,
-            diagnostics: Depth::Full,
+            other: BTreeMap::new(),
         };
         prefs.save(&paths);
         assert_eq!(Prefs::load(&paths), prefs);
@@ -424,29 +401,34 @@ mod tests {
         std::fs::write(file(&paths), b"{ not json").unwrap();
         assert_eq!(Prefs::load(&paths), Prefs::default());
         assert!(Prefs::load(&paths).reels_muted);
-        assert!(Prefs::load(&paths).keeps_in_tray, "on until turned off");
     }
 
+    /// The settings the engine moved out of the file, and any key a newer
+    /// app wrote, are kept as they were through a change of this app's own.
     #[test]
-    fn a_file_from_before_the_theme_was_chosen_reads_as_the_system_s() {
+    fn what_this_app_does_not_read_is_kept_through_a_change() {
         let root = tempfile::tempdir().unwrap();
         let paths = AppPaths::rooted_at(root.path());
         paths.ensure_dirs().unwrap();
         std::fs::write(
             file(&paths),
-            br#"{"window":{"x":100,"y":80,"width":1100,"height":760},"browser":"Edge"}"#,
+            br#"{"window":{"x":100,"y":80,"width":1100,"height":760},"browser":"Edge",
+                "theme":"dark","language":"es","keeps_in_tray":false,"diagnostics":"full"}"#,
         )
         .unwrap();
         let prefs = Prefs::load(&paths);
         assert_eq!(prefs.browser.as_deref(), Some("Edge"), "the rest is kept");
-        assert_eq!(prefs.appearance(), Appearance::default());
         assert!(prefs.introduced.is_empty(), "nobody was introduced yet");
         assert!(prefs.reels_muted, "reels start muted until unmuted");
 
-        Prefs::change(&paths, |prefs| prefs.theme = ThemeChoice::Light);
-        let text = std::fs::read_to_string(file(&paths)).unwrap();
-        assert!(text.contains(r#""theme": "light""#), "{text}");
-        assert_eq!(Prefs::load(&paths).theme, ThemeChoice::Light);
+        Prefs::change(&paths, |prefs| prefs.filters_open = true);
+        let text: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(file(&paths)).unwrap()).unwrap();
+        assert_eq!(text["theme"], "dark", "{text}");
+        assert_eq!(text["language"], "es");
+        assert_eq!(text["keeps_in_tray"], false);
+        assert_eq!(text["diagnostics"], "full");
+        assert_eq!(text["filters_open"], true);
     }
 
     #[test]

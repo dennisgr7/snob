@@ -372,6 +372,7 @@ fn told_yes(act: &Act) -> String {
     let what = match (act.action.as_str(), &who, code) {
         ("mcp_settings", _, _) => "change the MCP server's settings".to_string(),
         ("flag_change", _, _) => "change the development flags".to_string(),
+        ("app_settings", _, _) => "change the desktop app's settings".to_string(),
         ("recording_on", _, _) => "turn on snob's record of its own use".to_string(),
         ("recording_off", _, _) => "turn off snob's record of its own use".to_string(),
         (mcp_acts::SIGN_IN, _, _) => "started a sign-in as this account".to_string(),

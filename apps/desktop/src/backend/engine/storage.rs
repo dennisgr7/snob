@@ -169,10 +169,7 @@ impl StorageBackend for EngineBackend {
     }
 
     fn remember_appearance(&self, appearance: Appearance) {
-        self.remember(move |prefs| {
-            prefs.theme = appearance.theme;
-            prefs.language = appearance.language;
-        });
+        drop(self.change_app(super::app::change_of(appearance)));
     }
 
     fn check_for_update(&self) -> Answer<Update> {

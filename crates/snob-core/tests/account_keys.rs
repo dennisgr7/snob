@@ -33,7 +33,7 @@ const NAMES: [&str; 4] = ["username", "user_name", "handle", "screen_name"];
 /// count of today and its reason: **no row keys an account in the store**.
 /// Rows marked "under review" key accounts by a name on purpose today, and are
 /// the places to move to `Pk`.
-const HOLDS: [(&str, usize, &str); 20] = [
+const HOLDS: [(&str, usize, &str); 21] = [
     (
         "apps/desktop/src/backend/scripted/mod.rs",
         1,
@@ -44,6 +44,11 @@ const HOLDS: [(&str, usize, &str); 20] = [
         2,
         "the diagnostic report's stand-ins: a name or an id is replaced by the same number through one report; \
          a redaction map, not a store",
+    ),
+    (
+        "apps/desktop/src/state/prefs.rs",
+        1,
+        "what the app's file holds that this app does not read, by key, kept through a write",
     ),
     (
         "apps/desktop/src/state/steps.rs",

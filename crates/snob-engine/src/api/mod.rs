@@ -7,6 +7,7 @@
 //! is glue over the free functions of the module that owns each rule.
 
 pub mod accounts;
+pub mod app;
 pub mod automations;
 pub mod content;
 mod cx;

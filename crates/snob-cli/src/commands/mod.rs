@@ -3,6 +3,7 @@
 //! `report`. `snob mcp` (but its `config`, `settings` and `key`) is `snob_mcp`'s, and `snob jobs` is `crate::jobs`'.
 
 pub mod account;
+pub mod app;
 pub mod background;
 pub mod changes;
 pub mod common;

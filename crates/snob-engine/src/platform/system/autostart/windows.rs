@@ -3,8 +3,8 @@
 //! and Settings > Apps > Startup write that the person turned an entry
 //! off: its first byte is odd then (`02` on, `03` off, `09` off by a
 //! policy). **That mark is the person's and is never overridden**: an
-//! entry turned off there reads as off, and the settings say where to
-//! turn it on. Removing the entry removes its mark with it.
+//! entry turned off there reads as off. Removing the entry removes its mark
+//! with it.
 
 use windows_sys::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_SUCCESS, WIN32_ERROR};
 use windows_sys::Win32::System::Registry::{
@@ -26,9 +26,9 @@ fn failed(status: WIN32_ERROR) -> std::io::Error {
 
 /// The bytes of `value` under `key`, of the type `flags` allows: none when
 /// it is not there.
-fn read(key: &str, value: &str, flags: u32) -> std::io::Result<Option<Vec<u8>>> {
+fn bytes(key: &str, value: &str, flags: u32) -> std::io::Result<Option<Vec<u8>>> {
     let (key, value) = (wide(key), wide(value));
-    let mut data = vec![0u8; 1024];
+    let mut data = vec![0u8; 4096];
     let mut size = data.len() as u32;
     // SAFETY: both names are NUL-terminated and outlive the call; the call
     // writes at most `size` bytes to `data`, which holds that many.
@@ -63,14 +63,25 @@ fn delete(key: &str, value: &str) -> std::io::Result<()> {
     }
 }
 
-/// Whether `name` starts with the person's sign-in: written, and not
-/// turned off in Task Manager.
-pub fn is_on(name: &str) -> std::io::Result<bool> {
-    if read(RUN, name, RRF_RT_REG_SZ)?.is_none() {
-        return Ok(false);
-    }
-    let approved = read(APPROVED, name, RRF_RT_REG_BINARY)?;
-    Ok(!approved.is_some_and(|bytes| bytes.first().is_some_and(|first| first & 1 == 1)))
+/// The command `name`'s value holds, when there is one.
+pub fn read(name: &str) -> std::io::Result<Option<String>> {
+    let Some(data) = bytes(RUN, name, RRF_RT_REG_SZ)? else {
+        return Ok(None);
+    };
+    let units: Vec<u16> = data
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|pair| u16::from_le_bytes(*pair))
+        .take_while(|unit| *unit != 0)
+        .collect();
+    Ok(Some(String::from_utf16_lossy(&units)))
+}
+
+/// Whether the person turned `name` off in Task Manager or Settings.
+pub fn turned_off(name: &str) -> std::io::Result<bool> {
+    let approved = bytes(APPROVED, name, RRF_RT_REG_BINARY)?;
+    Ok(approved.is_some_and(|bytes| bytes.first().is_some_and(|first| first & 1 == 1)))
 }
 
 /// Writes `command` as `name`'s value.

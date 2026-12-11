@@ -71,6 +71,7 @@ closed! {
         Login = "login",
         McpGrants = "mcp_grants",
         McpGrantChange = "mcp_grant_change",
+        AppSettings = "app_settings",
     }
 }
 
@@ -245,6 +246,7 @@ closed! {
         McpGrantsApprove = "mcp_grants_approve",
         McpGrantsDeny = "mcp_grants_deny",
         McpGrantsRevoke = "mcp_grants_revoke",
+        App = "app",
     }
 }
 
@@ -359,6 +361,7 @@ closed! {
         Mcp = "mcp",
         Flags = "flags",
         Recording = "recording",
+        App = "app",
     }
 }
 
