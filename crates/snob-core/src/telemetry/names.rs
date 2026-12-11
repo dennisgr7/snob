@@ -393,6 +393,7 @@ closed! {
         RecordedView = "recorded_view",
         SettingsTelemetry = "settings_telemetry",
         McpConnect = "mcp_connect",
+        McpAllow = "mcp_allow",
     }
 }
 
@@ -509,6 +510,12 @@ closed! {
         OpenMcpConnect = "open_mcp_connect",
         NewMcpKey = "new_mcp_key",
         RevokeMcpKey = "revoke_mcp_key",
+        AskToAllowMcpClient = "ask_to_allow_mcp_client",
+        AllowMcpClient = "allow_mcp_client",
+        DenyMcpClient = "deny_mcp_client",
+        RevokeMcpGrant = "revoke_mcp_grant",
+        RevokeMcpGrants = "revoke_mcp_grants",
+        OpenClientAsking = "open_client_asking",
         GoToSettingsSection = "go_to_settings_section",
     }
 }

@@ -12,7 +12,7 @@ use gpui_kit::{App, Window, WindowBounds};
 use snob_engine::platform::system::sync;
 use tokio::sync::mpsc;
 
-use super::{Event, Notification, Settings, System};
+use super::{Event, Notice, Notification, Settings, System};
 
 #[derive(Default)]
 struct State {
@@ -21,6 +21,8 @@ struct State {
     events: Option<mpsc::UnboundedSender<Event>>,
     /// The app's own listener to the end of a session.
     ending: Option<mpsc::UnboundedSender<()>>,
+    /// The app's own listener to notifications clicked.
+    opened_notices: Option<mpsc::UnboundedSender<Notice>>,
     /// What happened before anybody listened, handed over when they do.
     early: Vec<Event>,
     notified: Vec<Notification>,
@@ -102,6 +104,11 @@ impl Simulated {
             Event::ShuttingDown => {
                 if let Some(ending) = &state.ending {
                     let _ = ending.send(());
+                }
+            }
+            Event::Opened(about) => {
+                if let Some(opened) = &state.opened_notices {
+                    let _ = opened.send(*about);
                 }
             }
             _ => {}
@@ -251,6 +258,12 @@ impl System for Simulated {
     fn sessions_ending(&self) -> mpsc::UnboundedReceiver<()> {
         let (said, heard) = mpsc::unbounded_channel();
         self.state().ending = Some(said);
+        heard
+    }
+
+    fn notices_opened(&self) -> mpsc::UnboundedReceiver<Notice> {
+        let (said, heard) = mpsc::unbounded_channel();
+        self.state().opened_notices = Some(said);
         heard
     }
 

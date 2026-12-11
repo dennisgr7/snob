@@ -22,8 +22,3 @@ pub use settings::Settings;
 const NOT_AN_AGENTS: &str = "they hold paths on this computer, the key, which an agent is never \
                              shown, or the clients the person allowed, which an agent never \
                              reads or changes";
-
-/// Why the app offers neither the grants nor the answer to a client asking.
-const NOT_IN_THE_APP: &str = "a client is allowed in a terminal on the computer its server was \
-                              started on, which is where `snob mcp --listen --oauth` runs; the \
-                              app's MCP settings listing the grants is LATER";

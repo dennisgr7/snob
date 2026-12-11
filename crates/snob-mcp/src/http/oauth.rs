@@ -8,7 +8,7 @@
 //!
 //! - **No page here allows a client.** [`Authorization::authorize`] shows a
 //!   code; the person types it on the computer snob runs on (`snob mcp
-//!   grants approve`), which is the only way a grant is made
+//!   grants approve`, or the app), which is the only way a grant is made
 //!   (`snob_engine::agents::mcp_server::oauth`).
 //! - **The page is held to the browser that asked**: its address carries
 //!   half of what names the request and a cookie the other half
@@ -518,8 +518,8 @@ impl Authorization {
         ui::info(&format!(
             "{} is asking to connect; its authorization code would be sent to {}. If you just \
              added snob to it, the page your browser opened shows a code: allow it with \"snob \
-             mcp grants approve <code>\" on this computer. If you did not, do nothing: it \
-             expires in ten minutes.",
+             mcp grants approve <code>\" on this computer, or in snob's app. If you did not, \
+             do nothing: it expires in ten minutes.",
             who(asked.agent),
             where_to(asked),
         ));
@@ -877,14 +877,14 @@ fn waiting(code: &str, asked: &McpGrantAsked) -> Response {
     let body = format!(
         "<p><strong>{who}</strong> is asking to use snob on your computer. If you allow it, its \
          authorization code is sent to <strong>{to}</strong>.</p>{unknown}<p>Nobody can allow \
-         it from this page. On the computer where snob runs, type:</p><p><code>snob mcp grants \
-         approve {code}</code></p><p>The code, as that command asks for it:</p><p><code \
-         class=\"code\">{code}</code></p><p><strong>Allow it only if you \
+         it from this page. On the computer where snob runs, allow it in snob's app, which \
+         asks for this code:</p><p><code class=\"code\">{code}</code></p><p>or type \
+         <code>snob mcp grants approve {code}</code> in a terminal.</p><p><strong>Allow it only if you \
          opened this page yourself, just now, by adding snob to your agent.</strong> Whoever \
          asked you to type a code you did not ask for is asking for your Instagram \
          account.</p><p class=\"quiet\">This page looks again every few seconds and goes on by \
-         itself once you answer. To refuse, close it, or type <code>snob mcp grants deny \
-         {code}</code>. The code lasts ten minutes.</p>",
+         itself once you answer. To refuse, close it, deny it in the app, or type <code>snob \
+         mcp grants deny {code}</code>. The code lasts ten minutes.</p>",
         who = escaped(who(asked.agent)),
         to = escaped(&where_to(asked)),
     );

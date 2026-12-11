@@ -100,6 +100,12 @@ pub enum Asked {
         replace: bool,
     },
     RevokeMcpKey,
+    McpGrants,
+    /// Allowing the request of this id; the code typed is never kept.
+    AllowMcpClient(String),
+    DenyMcpClient(String),
+    /// Ending the grant of this id, or every one.
+    RevokeMcpGrants(Option<String>),
     Telemetry,
     TurnTelemetry(bool),
     ForgetRecorded,
@@ -255,6 +261,12 @@ struct State {
     /// Whether Claude Code is given no command: its path holds what a shell
     /// would read.
     mcp_no_command: bool,
+    /// The clients allowed over OAuth and those asking.
+    mcp_grants: snob_core::doc::mcp::McpGrants,
+    /// The code each request asking shows, by its id.
+    mcp_codes: Vec<(String, String)>,
+    /// How many times what is kept of OAuth changed.
+    mcp_grants_changes: u64,
     /// What the app recorded, in order, while it records.
     recorded: Vec<snob_core::telemetry::Event>,
     /// Whether the setting records, and whether the environment says not.
@@ -382,6 +394,9 @@ impl Scripted {
             mcp: snob_engine::agents::mcp_server::Stored::default(),
             mcp_key: false,
             mcp_no_command: false,
+            mcp_grants: snob_core::doc::mcp::McpGrants::default(),
+            mcp_codes: Vec::new(),
+            mcp_grants_changes: 0,
             recorded: Vec::new(),
             telemetry_on: true,
             telemetry_env_off: false,

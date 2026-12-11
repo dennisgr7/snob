@@ -26,13 +26,18 @@ fn tag(about: Notice) -> &'static str {
     match about {
         Notice::SessionExpired => "session-expired",
         Notice::UpdateReady => "update-ready",
+        Notice::ClientAsking => "client-asking",
     }
 }
 
 fn notice(tag: &str) -> Option<Notice> {
-    [Notice::SessionExpired, Notice::UpdateReady]
-        .into_iter()
-        .find(|about| self::tag(*about) == tag)
+    [
+        Notice::SessionExpired,
+        Notice::UpdateReady,
+        Notice::ClientAsking,
+    ]
+    .into_iter()
+    .find(|about| self::tag(*about) == tag)
 }
 
 fn is_dark(appearance: WindowAppearance) -> bool {
@@ -80,11 +85,13 @@ pub struct Native {
 /// What says an event to whoever listens now, from any thread: the system's
 /// own callbacks, and a second start of the app handing over. **One listener
 /// at a time**: a window opened again takes over from the one that closed.
-/// The end of a session is also said to the app itself, window or not.
+/// The end of a session and a notification clicked are also said to the
+/// app itself, window or not.
 #[derive(Clone)]
 pub struct Says {
     window: Arc<Mutex<mpsc::UnboundedSender<Event>>>,
     app: Arc<Mutex<Option<mpsc::UnboundedSender<()>>>>,
+    opened: Arc<Mutex<Option<mpsc::UnboundedSender<Notice>>>>,
 }
 
 impl Says {
@@ -92,6 +99,7 @@ impl Says {
         Self {
             window: Arc::new(Mutex::new(window)),
             app: Arc::default(),
+            opened: Arc::default(),
         }
     }
 
@@ -100,6 +108,11 @@ impl Says {
             && let Some(app) = &*lock(&self.app)
         {
             let _ = app.send(());
+        }
+        if let Event::Opened(about) = event
+            && let Some(opened) = &*lock(&self.opened)
+        {
+            let _ = opened.send(about);
         }
         // Nobody listening is a window closed, or the app on its way out.
         let _ = lock(&self.window).send(event);
@@ -116,6 +129,13 @@ impl Says {
     fn listen_for_the_end(&self) -> mpsc::UnboundedReceiver<()> {
         let (said, heard) = mpsc::unbounded_channel();
         *lock(&self.app) = Some(said);
+        heard
+    }
+
+    /// The app's own listener to notifications clicked.
+    fn listen_for_notices(&self) -> mpsc::UnboundedReceiver<Notice> {
+        let (said, heard) = mpsc::unbounded_channel();
+        *lock(&self.opened) = Some(said);
         heard
     }
 }
@@ -380,6 +400,10 @@ impl System for Native {
 
     fn sessions_ending(&self) -> mpsc::UnboundedReceiver<()> {
         self.says.listen_for_the_end()
+    }
+
+    fn notices_opened(&self) -> mpsc::UnboundedReceiver<Notice> {
+        self.says.listen_for_notices()
     }
 
     fn copy_image(&self, bytes: Vec<u8>, cx: &mut App) {

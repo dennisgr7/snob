@@ -147,6 +147,10 @@ pub enum Notice {
     SessionExpired,
     /// A newer version is fetched and waits for a restart.
     UpdateReady,
+    /// A client asks to be allowed over OAuth: opens the agents' section,
+    /// where it is allowed with its code or refused. **A click allows
+    /// nothing.**
+    ClientAsking,
 }
 
 /// A notification: only for what the person is not looking at.
@@ -204,6 +208,13 @@ pub trait System {
     /// ([`Event::ShuttingDown`]), to the app itself rather than a window:
     /// heard with no window open. Asked again, the new listener takes over.
     fn sessions_ending(&self) -> mpsc::UnboundedReceiver<()>;
+
+    /// Each notification clicked from now on ([`Event::Opened`]), to the
+    /// app itself rather than a window: heard with no window open, which
+    /// the click then opens. Asked again, the new listener takes over.
+    fn notices_opened(&self) -> mpsc::UnboundedReceiver<Notice> {
+        mpsc::unbounded_channel().1
+    }
 
     /// Puts a picture on the clipboard: `bytes` of a PNG, a JPEG or a WebP.
     fn copy_image(&self, bytes: Vec<u8>, cx: &mut App);

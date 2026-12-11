@@ -341,6 +341,7 @@ Screen
   recorded_view
   settings_telemetry
   mcp_connect
+  mcp_allow
 FlowEvent
   loaded
   chose
@@ -447,6 +448,12 @@ AppAction
   open_mcp_connect
   new_mcp_key
   revoke_mcp_key
+  ask_to_allow_mcp_client
+  allow_mcp_client
+  deny_mcp_client
+  revoke_mcp_grant
+  revoke_mcp_grants
+  open_client_asking
   go_to_settings_section
 EventKind
   started

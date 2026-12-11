@@ -209,7 +209,8 @@ pub enum McpCommand {
                       address and no key opens a page in your browser that shows a code. \
                       Nobody can allow the client from that page, which anybody on the \
                       internet can reach: you allow it here, on the computer snob runs on, \
-                      with \"snob mcp grants approve <CODE>\", in a terminal, after reading \
+                      with \"snob mcp grants approve <CODE>\" in a terminal, or in snob's \
+                      app (Settings, Agents, Allowed clients), after reading \
                       who is asking and where its authorization code would be sent.\n\n\
                       Allow a code only when you opened its page yourself, just now, by \
                       adding snob to your agent: a code somebody else sends you is for their \

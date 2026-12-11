@@ -173,11 +173,22 @@ it, and with the flag a server with no key starts.
 - **Only the person allows a client, and never on the page.** The consent page is served
   through the tunnel, where anybody reaches it, so it holds no button and no form: it
   shows a code, and the person types `snob mcp grants approve <code>` in a terminal on the
-  computer snob runs on, where the question names who is asking and the host the
-  authorization code is sent to. No list and no line on the terminal shows a code, and
-  the page is held to the browser that asked by a cookie, so a link to it shows nothing.
-  **What is left is being talked into it**: a code somebody else sends is for their
-  client, which the page, the command and its help all say.
+  computer snob runs on, or types it in the app (Settings, Agents, Allowed clients),
+  where the question names who is asking and the host the authorization code is sent
+  to. No list and no line on the terminal shows a code, and the page is held to the
+  browser that asked by a cookie, so a link to it shows nothing. **What is left is being
+  talked into it**: a code somebody else sends is for their client, which the page, the
+  command, the app and its help all say.
+- **The app allows a request it lists only with that request's code**
+  (`GrantChange::AllowAsking`): the list names a request by an id that is not its code
+  and finds no page, and the code typed must be that request's, so a request is never
+  allowed by a press, picked from a list or a notification. Typing beats comparing: a
+  code to compare is one to approve without reading. Refusing takes no code.
+- **The app says a client asks, as a notification**, while it runs, with its window or
+  next to the clock: it looks at `mcp-oauth.json`'s time every three seconds and reads
+  the requests (and records that read) only when it changed. A click opens the agents'
+  section, and allows nothing. With the app not running the terminal is the way, which
+  the page says.
 - **Which agent a client is, is read from what can be checked**: the host its code is
   sent to, and failing that the host its metadata document was fetched from. Never its
   name, and a client answered on the browser's own computer (Claude Code, Codex, any
@@ -199,15 +210,15 @@ it, and with the flag a server with no key starts.
   job's walk by `--confirmed-agent`), said before the name the client gave itself. Over
   standard input and output or with the key no grant names one: `agent` is `null`, and
   the client's own name, unchecked, is all that is shown.
-- **Each grant ends alone**: `snob mcp grants revoke <id>`, or the client's own
-  revocation (RFC 7009). `snob purge` removes the file.
+- **Each grant ends alone**: `snob mcp grants revoke <id>` or its Revoke in the app, or
+  the client's own revocation (RFC 7009). `snob purge` removes the file.
 - **`Host` and `Origin` are checked before any of these endpoints**, as for `/mcp`, so a
   script on another site's page cannot ask them anything; a client's server and a
   browser going to the page can. What a stranger can have kept, fetched or printed is
   bounded: bodies of 16 KiB, each endpoint so many times a minute, eight clients asking
   (a new one takes the place of the oldest unanswered, never of one allowed).
 - **An agent is offered none of it**: `mcp_grants` and `mcp_grant_change` are the
-  command line's.
+  command line's and the app's.
 
 ## What is recorded
 

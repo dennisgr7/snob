@@ -524,6 +524,13 @@ notify-expired-body-unnamed = Vuelve a iniciar sesión para seguir usando snob.
 notify-update-title = Hay una versión nueva de snob
 notify-update-body = Actualízala como la instalaste.
 notify-update-ready-body = Se instala la próxima vez que se abra snob.
+notify-client-asking-title = { $agent ->
+    [grok] Grok quiere acceder a snob
+    [claude] Claude quiere acceder a snob
+    [chatgpt] ChatGPT quiere acceder a snob
+   *[other] Un agente quiere acceder a snob
+}
+notify-client-asking-body = Abre snob para permitirlo con el código que muestra tu navegador, o para rechazarlo.
 
 ## Un perfil, sus listas y su foto. Nada de esto abre una publicación ni una
 ## historia, ni marca nada como visto.
@@ -1175,6 +1182,56 @@ settings-mcp-copy-key = Copiar clave
 settings-mcp-key-copied = Clave copiada. Pégala solo donde el cliente la guarda.
 settings-mcp-clients = Conectar una app
 settings-mcp-clients-note = Elige tu app para ver cómo conectarla a snob.
+settings-mcp-grants = Clientes permitidos
+settings-mcp-grants-note = Apps a las que permitiste iniciar sesión en snob mcp --listen --oauth. Cada una conserva su acceso hasta que lo revoques.
+settings-mcp-grants-none = No hay ningún cliente permitido ni ninguno lo está pidiendo.
+settings-mcp-grants-not-changed = No ha cambiado. El motivo está en el registro.
+settings-mcp-asking = { $agent ->
+    [grok] Grok pide acceso
+    [claude] Claude pide acceso
+    [chatgpt] ChatGPT pide acceso
+   *[other] Un agente pide acceso
+}
+settings-mcp-asking-sends-to = Su código va a { $host }.
+settings-mcp-asking-loopback = Su código va a { $host }, en este ordenador, donde cualquier programa puede ser el que escucha.
+settings-mcp-asking-approved = Permitido. Esperando a que vuelva a por su acceso.
+settings-mcp-allow = Permitir…
+settings-mcp-allow-named = { $agent ->
+    [grok] Permitir a Grok…
+    [claude] Permitir a Claude…
+    [chatgpt] Permitir a ChatGPT…
+   *[other] Permitir al agente…
+}
+settings-mcp-deny = Rechazar
+settings-mcp-deny-named = { $agent ->
+    [grok] Rechazar a Grok
+    [claude] Rechazar a Claude
+    [chatgpt] Rechazar a ChatGPT
+   *[other] Rechazar al agente
+}
+settings-mcp-grant = { $agent ->
+    [grok] Grok
+    [claude] Claude
+    [chatgpt] ChatGPT
+   *[other] Un agente
+}
+settings-mcp-grant-note = Su código fue a { $host }.
+settings-mcp-revoke = Revocar
+settings-mcp-revoke-named = { $agent ->
+    [grok] Revocar a Grok
+    [claude] Revocar a Claude
+    [chatgpt] Revocar a ChatGPT
+   *[other] Revocar al agente
+}
+settings-mcp-revoke-all = Revocar todos
+settings-mcp-client-allowed = { $agent ->
+    [grok] Grok tiene permiso.
+    [claude] Claude tiene permiso.
+    [chatgpt] ChatGPT tiene permiso.
+   *[other] El agente tiene permiso.
+}
+settings-mcp-client-denied = Se rechazó la petición.
+settings-mcp-grant-revoked = Acceso revocado.
 settings-mcp-not-made = No se pudo crear la configuración: no hay un snob junto a la app.
 settings-mcp-refused = Sin cambios. El registro dice por qué.
 mcp-tile-claude = Claude
@@ -1258,6 +1315,16 @@ mcp-key-change-confirm = Cambiar clave
 mcp-key-revoke-title = ¿Revocar la clave?
 mcp-key-revoke-body = Las apps que se conectan por HTTP con ella dejan de llegar a snob. Después puedes crear una nueva.
 mcp-key-revoke-confirm = Revocar
+mcp-allow-title = { $agent ->
+    [grok] ¿Permitir a Grok?
+    [claude] ¿Permitir a Claude?
+    [chatgpt] ¿Permitir a ChatGPT?
+   *[other] ¿Permitir a este agente?
+}
+mcp-allow-body = Escribe el código que muestra la página de tu navegador. Solo se permite la app que abrió esa página, y después podrá usar snob en tu nombre.
+mcp-allow-code = Código de la página
+mcp-allow-wrong = Ese no es el código de esta petición. Revisa la página de tu navegador.
+mcp-allow-confirm = Permitir
 
 ## Lo que snob registra de su uso: la sección de ajustes, el aviso.
 telemetry-off-env = Desactivados mientras SNOB_TELEMETRY=0 o DO_NOT_TRACK=1 estén definidas donde se inicia snob.
