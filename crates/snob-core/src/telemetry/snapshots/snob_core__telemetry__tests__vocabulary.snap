@@ -57,6 +57,8 @@ Case
   watch_status
   watch_diff
   job_start
+  mcp_grants
+  mcp_grant_change
 Op
   profile_page
   hover_card
@@ -207,6 +209,10 @@ CliCommand
   flags_on
   flags_off
   flags_reset
+  mcp_grants
+  mcp_grants_approve
+  mcp_grants_deny
+  mcp_grants_revoke
 CliFlag
   json
   format

@@ -51,6 +51,8 @@ pub async fn run(
         }
         #[cfg(feature = "mcp-http")]
         Some(McpCommand::Key(key)) => return super::mcp_key::run(key).await,
+        #[cfg(feature = "mcp-http")]
+        Some(McpCommand::Grants(grants)) => return super::mcp_grants::run(grants).await,
         // Answered before the engine opens.
         _ => {}
     }

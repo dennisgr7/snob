@@ -2,18 +2,23 @@
 //! address, behind the key `snob mcp key` keeps, for a tunnel of the person's
 //! own (docs/mcp.md, "Over HTTP").
 //!
-//! **Loopback only** ([`loopback`]); TLS is the tunnel's job. **The key is
-//! mandatory**: a TCP port on loopback is open to every local user, and
-//! against a caller that is not a browser the key is the only control.
+//! **Loopback only** ([`loopback`]); TLS is the tunnel's job. **A credential
+//! is mandatory**: a TCP port on loopback is open to every local user, and
+//! against a caller that is not a browser the credential is the only control.
+//! It is the key, or with `--oauth` the access token of a client the person
+//! allowed (`http/oauth.rs`), and a server with neither does not start.
 //!
 //! Each request, in this order:
 //!
-//! 1. **The path**: `/mcp` and nothing else, `/.well-known/` included.
+//! 1. **The path**: `/mcp` and nothing else, `/.well-known/` included; with
+//!    `--oauth`, the endpoints of `http/oauth.rs` too, which are answered
+//!    after the next step and ask for no credential, being how one is had.
 //! 2. **The `Host`** and **`Origin`**, ahead of the key: a missing or malformed
 //!    `Host` is 400 and a disallowed `Host` or `Origin` is 403, whether or not
 //!    the key comes with it ([`check_host`], [`foreign_origin`]).
-//! 3. **The key**, in `Authorization: Bearer`, **before any of the body is
-//!    read** and before a session exists ([`Gate`]).
+//! 3. **The key or a token**, in `Authorization: Bearer`, **before any of the
+//!    body is read** and before a session exists ([`Gate`],
+//!    `oauth::Authorization::authorized`).
 //! 4. **The body**, read here, at most [`MOST_BODY`] bytes within
 //!    [`BODY_WITHIN`]: hyper's header timeout does not cover the body.
 //! 5. **Sessions**: at most [`MOST_SESSIONS`]; a new one past them closes the
@@ -61,6 +66,7 @@ use crate::exit::ExitError;
 use crate::ui;
 use snob_core::outcome::Outcome;
 
+mod oauth;
 #[cfg(unix)]
 mod socket;
 
@@ -123,8 +129,12 @@ const CLOSING_WITHIN: Duration = Duration::from_secs(2);
 pub struct Listen {
     pub at: ListenAt,
     pub public: Option<Url>,
-    /// snob's data directory, where the socket of [`ListenAt::Socket`] is.
+    /// snob's data directory, where the socket of [`ListenAt::Socket`] is,
+    /// and what `--oauth` keeps.
     pub data_dir: std::path::PathBuf,
+    /// `--oauth`: clients the person allows are let in with a token of
+    /// their own (`http/oauth.rs`). Needs [`Listen::public`].
+    pub oauth: bool,
 }
 
 pub use snob_engine::agents::mcp_server::{ListenAt, listen_at, loopback, public_url};
@@ -166,14 +176,46 @@ pub async fn serve(
     settings: Settings,
     listen: Listen,
 ) -> Result<Outcome> {
-    let Some((key, source)) = key::load(&engine.secrets)? else {
+    let authorization = match (&listen.public, listen.oauth) {
+        (Some(public), true) => Some(oauth::Authorization::new(
+            &listen.data_dir,
+            public,
+            Arc::new(|address| {
+                Box::pin(snob_engine::agents::mcp_server::client_document::fetch(
+                    address,
+                ))
+            }),
+        )),
+        (None, true) => {
+            return Err(ExitError::new(
+                Outcome::Error,
+                "snob mcp --oauth needs the address its clients reach it at",
+            )
+            .with_hint("give it with --public-url")
+            .into());
+        }
+        (_, false) => None,
+    };
+    // With `--oauth` a server with no key is one that lets in the clients
+    // the person allowed and nobody else, and no keyring is no key.
+    let key = match key::look(&engine.secrets)? {
+        key::Looked::Found(key, source) => Some((key, source)),
+        key::Looked::Nothing => None,
+        key::Looked::NoKeyring if authorization.is_some() => None,
+        key::Looked::NoKeyring => return Err(key::no_keyring().into()),
+    };
+    if key.is_none() && authorization.is_none() {
         return Err(ExitError::new(
             Outcome::Error,
             "snob mcp --listen needs a key for its clients to present, and there is none",
         )
-        .with_hint("make one with \"snob mcp key new\"")
+        .with_hint(
+            "make one with \"snob mcp key new\", or serve with --oauth and --public-url for \
+             clients that ask to be allowed",
+        )
         .into());
-    };
+    }
+    let source = key.as_ref().map(|(_, source)| *source);
     // Narrower than on standard input and output: whoever holds the key
     // can call, and a yes in the chat may be theirs. **This narrows the chat
     // only**: a client that declares a form answers it as it likes
@@ -187,17 +229,20 @@ pub async fn serve(
     let env = Arc::clone(&server.env);
 
     let bound = Bound::new(&listen, source).await?;
-    let gate = Gate::new(&key)?;
+    let gate = match &key {
+        Some((key, _)) => Some(Gate::new(key)?),
+        None => None,
+    };
     drop(key);
 
     let config = config(bound.host(), listen.public.as_ref());
     let stopping = config.cancellation_token.clone();
-    let front = Arc::new(Front::new(server, gate, config));
+    let front = Arc::new(Front::new(server, gate, config).with_oauth(authorization));
 
     started(
         &bound,
         source,
-        &front.gate.fingerprint,
+        front.gate.as_ref().map(|gate| gate.fingerprint.as_str()),
         &listen,
         &settings,
         in_chat,
@@ -294,7 +339,7 @@ enum Bound {
 }
 
 impl Bound {
-    async fn new(listen: &Listen, source: key::Source) -> Result<Self> {
+    async fn new(listen: &Listen, source: Option<key::Source>) -> Result<Self> {
         match listen.at {
             ListenAt::Address(address) => {
                 let listener = TcpListener::bind(address)
@@ -356,7 +401,11 @@ impl Bound {
 ///
 /// **Not to be had, on a port the person named, the server does not start**:
 /// whatever holds it is not this server, and may be listening for exactly that.
-async fn twin(bound: SocketAddr, named: bool, source: key::Source) -> Result<Option<TcpListener>> {
+async fn twin(
+    bound: SocketAddr,
+    named: bool,
+    source: Option<key::Source>,
+) -> Result<Option<TcpListener>> {
     let other = match bound.ip() {
         IpAddr::V4(ip) if ip == Ipv4Addr::LOCALHOST => IpAddr::V6(Ipv6Addr::LOCALHOST),
         IpAddr::V6(ip) if ip == Ipv6Addr::LOCALHOST => IpAddr::V4(Ipv4Addr::LOCALHOST),
@@ -386,7 +435,7 @@ async fn twin(bound: SocketAddr, named: bool, source: key::Source) -> Result<Opt
             .with_hint(format!(
                 "find what listens there and stop it, or listen on another port; if a client \
                  may have sent the key to it already, {}",
-                source.replace_it()
+                replace_it(source)
             ))
             .into())
         }
@@ -541,21 +590,26 @@ impl Open {
 /// to its clients.
 fn started(
     bound: &Bound,
-    source: key::Source,
-    fingerprint: &str,
+    source: Option<key::Source>,
+    fingerprint: Option<&str>,
     listen: &Listen,
     settings: &Settings,
     in_chat: ConfirmInChat,
 ) {
+    let whom = match (source, fingerprint) {
+        (Some(source), Some(fingerprint)) => format!(
+            "clients that present the MCP key from {} (fingerprint {fingerprint})",
+            source.describe()
+        ),
+        _ => "the clients you allow over OAuth, there being no MCP key".to_owned(),
+    };
     match bound {
         Bound::Port { listener, twin } => {
             let at = listener
                 .local_addr()
                 .map_or_else(|_| "loopback".to_owned(), |a| a.to_string());
             ui::info(&format!(
-                "snob mcp is serving on http://{at}{PATH}, for clients that present the MCP key \
-                 from {} (fingerprint {fingerprint}).",
-                source.describe()
+                "snob mcp is serving on http://{at}{PATH}, for {whom}."
             ));
             if let Some(twin) = twin.as_ref().and_then(|t| t.local_addr().ok()) {
                 ui::info(&format!(
@@ -567,7 +621,7 @@ fn started(
                  machine who listens on it while snob is not running is handed it: serve this \
                  only on a machine where nobody else can run code, and if the port could have \
                  been taken, {}.",
-                source.replace_it()
+                replace_it(source)
             ));
             #[cfg(unix)]
             ui::info(
@@ -579,9 +633,7 @@ fn started(
         Bound::Socket(held) => {
             let path = held.path().display();
             ui::info(&format!(
-                "snob mcp is serving on the socket {path}, at {PATH}, for clients that present \
-                 the MCP key from {} (fingerprint {fingerprint}).",
-                source.describe()
+                "snob mcp is serving on the socket {path}, at {PATH}, for {whom}."
             ));
             ui::info(&format!(
                 "Only you, and root, can connect to it. A tunnel of your own brings it \
@@ -596,6 +648,16 @@ fn started(
         ui::info(&format!(
             "It takes requests addressed to {}; TLS ends at the tunnel, which sees the key and \
              every answer.",
+            public.origin().ascii_serialization()
+        ));
+    }
+    if let (true, Some(public)) = (listen.oauth, &listen.public) {
+        ui::info(&format!(
+            "With --oauth, a client given {}{PATH} and no key asks to be allowed: its page \
+             shows a code, and nobody can allow it there. You allow it on this computer with \
+             \"snob mcp grants approve <code>\", only when you opened that page yourself; \
+             \"snob mcp grants\" lists who is allowed and \"snob mcp grants revoke\" ends one. \
+             A client you allow can do what whoever holds the key can.",
             public.origin().ascii_serialization()
         ));
     }
@@ -617,6 +679,18 @@ fn started(
         ));
     }
     ui::info("Ctrl+C stops it, giving the calls still running their grace.");
+}
+
+/// What to do with the credentials that may have been handed to another
+/// process: the key, by where it came from, or with no key the grants.
+fn replace_it(source: Option<key::Source>) -> &'static str {
+    match source {
+        Some(source) => source.replace_it(),
+        None => {
+            "revoke every grant (\"snob mcp grants revoke --all\") and connect the clients \
+             again"
+        }
+    }
 }
 
 /// What startup warns of with `--allow-writes`. **Whoever holds the key can
@@ -693,7 +767,11 @@ type Response = http::Response<BoxBody<Bytes, Infallible>>;
 
 /// What stands in front of the SDK's service.
 struct Front {
-    gate: Gate,
+    /// The key, when there is one.
+    gate: Option<Gate>,
+    /// `--oauth`: what lets a client ask for a token, and tells whose a
+    /// token is.
+    oauth: Option<oauth::Authorization>,
     /// The `Host` names taken ([`allowed`]), checked ahead of the key.
     hosts: Vec<String>,
     /// The browser origins taken ([`allowed`]), checked ahead of the key.
@@ -715,7 +793,11 @@ struct Front {
 
 impl Front {
     /// What stands in front of `server`, behind `gate`.
-    fn new(server: Server, gate: Gate, config: StreamableHttpServerConfig) -> Self {
+    fn new(
+        server: Server,
+        gate: impl Into<Option<Gate>>,
+        config: StreamableHttpServerConfig,
+    ) -> Self {
         // Both `#[non_exhaustive]`: built from their defaults, then changed.
         let mut manager = LocalSessionManager::default();
         manager.session_config.keep_alive = Some(SESSION_IDLE);
@@ -725,7 +807,8 @@ impl Front {
         let service =
             StreamableHttpService::new(move || Ok(server.clone()), Arc::clone(&manager), config);
         Self {
-            gate,
+            gate: gate.into(),
+            oauth: None,
             hosts,
             origins,
             service,
@@ -736,11 +819,21 @@ impl Front {
         }
     }
 
+    /// The same, letting in the clients the person allowed over OAuth too.
+    fn with_oauth(mut self, oauth: Option<oauth::Authorization>) -> Self {
+        self.oauth = oauth;
+        self
+    }
+
     /// Answers one request, in the order the header gives, noting on `seen`
     /// that it came, and whether it showed the key.
     async fn answer(&self, request: Request<Incoming>, seen: &Seen) -> Response {
         seen.asked.store(true, Ordering::SeqCst);
-        if request.uri().path() != PATH {
+        let route = match &self.oauth {
+            Some(_) => oauth::Authorization::route(request.uri().path()),
+            None => None,
+        };
+        if request.uri().path() != PATH && route.is_none() {
             return plain(StatusCode::NOT_FOUND, "Not Found", false);
         }
         if let Err((status, message)) = check_host(request.headers(), &self.hosts) {
@@ -755,9 +848,22 @@ impl Front {
                 true,
             );
         }
-        if !self.gate.lets_in(request.headers()) {
-            tracing::debug!("refused a request to snob mcp: no key, or not the key");
-            return unauthorized();
+        if let (Some(oauth), Some(route)) = (&self.oauth, route) {
+            return oauth.answer(route, request).await;
+        }
+        let keyed = self
+            .gate
+            .as_ref()
+            .is_some_and(|gate| gate.lets_in(request.headers()));
+        if !keyed {
+            let granted = match &self.oauth {
+                Some(oauth) => oauth.authorized(request.headers()).await,
+                None => None,
+            };
+            if granted.is_none() {
+                tracing::debug!("refused a request to snob mcp: no key or token that is taken");
+                return unauthorized(self.oauth.as_ref());
+            }
         }
         seen.keyed.store(true, Ordering::SeqCst);
         // A `GET` is a stream only the server's stopping ends, and is not
@@ -780,7 +886,7 @@ impl Front {
             None => None,
         };
         let (parts, body) = request.into_parts();
-        let body = match read(&parts.headers, body).await {
+        let body = match read(&parts.headers, body, MOST_BODY).await {
             Ok(body) => body,
             Err(Unread::TooLarge) => {
                 seen.cut.store(true, Ordering::SeqCst);
@@ -998,14 +1104,14 @@ enum Unread {
     Broken,
 }
 
-/// The body, whole, if it is at most [`MOST_BODY`] bytes and arrives within
+/// The body, whole, if it is at most `most` bytes and arrives within
 /// [`BODY_WITHIN`].
-async fn read(headers: &HeaderMap, mut body: Incoming) -> Result<Bytes, Unread> {
+async fn read(headers: &HeaderMap, mut body: Incoming, most: usize) -> Result<Bytes, Unread> {
     let announced = headers
         .get(header::CONTENT_LENGTH)
         .and_then(|length| length.to_str().ok())
         .and_then(|length| length.parse::<u64>().ok());
-    if announced.is_some_and(|length| length > MOST_BODY as u64) {
+    if announced.is_some_and(|length| length > most as u64) {
         return Err(Unread::TooLarge);
     }
     let whole = async {
@@ -1013,7 +1119,7 @@ async fn read(headers: &HeaderMap, mut body: Incoming) -> Result<Bytes, Unread> 
         while let Some(frame) = body.frame().await {
             let frame = frame.map_err(|_| Unread::Broken)?;
             if let Ok(data) = frame.into_data() {
-                if data.len() > MOST_BODY - collected.len() {
+                if data.len() > most - collected.len() {
                     return Err(Unread::TooLarge);
                 }
                 collected.extend_from_slice(&data);
@@ -1119,14 +1225,29 @@ fn origin_of(text: &str) -> Option<(String, String, u16)> {
 }
 
 /// No key, or not the key: 401, with the scheme a client is to use, and the
-/// connection closed, so that guessing costs a connection a guess.
-fn unauthorized() -> Response {
+/// connection closed, so that guessing costs a connection a guess. With
+/// `--oauth` it also says where a client finds how to be allowed.
+fn unauthorized(oauth: Option<&oauth::Authorization>) -> Response {
     let mut response = plain(StatusCode::UNAUTHORIZED, "Unauthorized", true);
     response.headers_mut().insert(
         header::WWW_AUTHENTICATE,
-        header::HeaderValue::from_static("Bearer realm=\"snob\""),
+        match oauth {
+            Some(oauth) => oauth.challenge(),
+            None => header::HeaderValue::from_static("Bearer realm=\"snob\""),
+        },
     );
     response
+}
+
+/// What a request presents in `Authorization: Bearer`, the scheme in any
+/// case, as RFC 9110 has it.
+fn bearer(headers: &HeaderMap) -> Option<&str> {
+    headers
+        .get(header::AUTHORIZATION)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.split_once(' '))
+        .filter(|(scheme, _)| scheme.eq_ignore_ascii_case("bearer"))
+        .map(|(_, token)| token.trim())
 }
 
 /// The key, as the server holds it to check a request: not the key itself, but
@@ -1153,16 +1274,9 @@ impl Gate {
         })
     }
 
-    /// Whether the request carries the key: `Authorization: Bearer <key>`,
-    /// the scheme in any case, as RFC 9110 has it.
+    /// Whether the request carries the key: `Authorization: Bearer <key>`.
     fn lets_in(&self, headers: &HeaderMap) -> bool {
-        let Some(presented) = headers
-            .get(header::AUTHORIZATION)
-            .and_then(|value| value.to_str().ok())
-            .and_then(|value| value.split_once(' '))
-            .filter(|(scheme, _)| scheme.eq_ignore_ascii_case("bearer"))
-            .map(|(_, token)| token.trim())
-        else {
+        let Some(presented) = bearer(headers) else {
             return false;
         };
         sign::same(
@@ -1187,17 +1301,19 @@ mod tests {
         };
         let port = stranger.local_addr().unwrap().port();
         let ours = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), port);
-        let refused = twin(ours, true, key::Source::Keyring).await.unwrap_err();
+        let refused = twin(ours, true, Some(key::Source::Keyring))
+            .await
+            .unwrap_err();
         assert!(refused.to_string().contains("taken by another process"));
         assert!(
-            twin(ours, false, key::Source::Keyring)
+            twin(ours, false, Some(key::Source::Keyring))
                 .await
                 .unwrap()
                 .is_none()
         );
         drop(stranger);
 
-        let held = twin(ours, true, key::Source::Keyring)
+        let held = twin(ours, true, Some(key::Source::Keyring))
             .await
             .unwrap()
             .expect("[::1] is free now");
@@ -1207,7 +1323,7 @@ mod tests {
         );
         let elsewhere = SocketAddr::new("127.0.0.2".parse().unwrap(), port);
         assert!(
-            twin(elsewhere, true, key::Source::Keyring)
+            twin(elsewhere, true, Some(key::Source::Keyring))
                 .await
                 .unwrap()
                 .is_none()
@@ -1235,13 +1351,15 @@ mod tests {
         };
         let port = stranger.local_addr().unwrap().port();
         let ours = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), port);
-        let refused = twin(ours, true, key::Source::Keyring).await.unwrap_err();
+        let refused = twin(ours, true, Some(key::Source::Keyring))
+            .await
+            .unwrap_err();
         assert!(
             refused.to_string().contains("taken by another process"),
             "{refused}"
         );
         assert!(
-            twin(ours, false, key::Source::Keyring)
+            twin(ours, false, Some(key::Source::Keyring))
                 .await
                 .unwrap()
                 .is_none()
@@ -2049,7 +2167,7 @@ mod tests {
 
     #[test]
     fn a_refusal_closes_its_connection() {
-        let refused = unauthorized();
+        let refused = unauthorized(None);
         assert_eq!(refused.status(), StatusCode::UNAUTHORIZED);
         assert_eq!(refused.headers()[header::CONNECTION], "close");
         assert_eq!(

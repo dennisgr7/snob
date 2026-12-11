@@ -12,7 +12,9 @@ pub use snob_mcp::args::{
     ConfirmInChat, McpArgs, McpClient, McpCommand, McpConfigArgs, McpSettingsArgs,
 };
 #[cfg(feature = "mcp-http")]
-pub use snob_mcp::args::{McpKeyCommand, McpKeyNewArgs, McpKeyShowArgs};
+pub use snob_mcp::args::{
+    McpGrantsArgs, McpGrantsCommand, McpKeyCommand, McpKeyNewArgs, McpKeyShowArgs,
+};
 
 #[derive(Parser, Debug)]
 #[command(
