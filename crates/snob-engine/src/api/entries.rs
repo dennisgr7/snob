@@ -37,6 +37,7 @@ pub fn entries() -> Vec<Entry> {
     [
         Entry::of::<accounts::Accounts>(),
         Entry::of::<accounts::Purge>(),
+        Entry::of::<accounts::SignIn>(),
         Entry::of::<accounts::SignOut>(),
         Entry::of::<accounts::Status>(),
         Entry::of::<accounts::Storage>(),

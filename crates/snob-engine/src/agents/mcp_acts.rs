@@ -6,7 +6,9 @@ use std::time::Duration;
 
 use crate::store::db::Store;
 use crate::store::db::mcp_acts::{self, NewAct, Recorded};
-pub use crate::store::db::mcp_acts::{Act, MOST_WRITES_A_DAY, Via, WRITES_A_DAY, is_write};
+pub use crate::store::db::mcp_acts::{
+    Act, BY_THE_PERSON, MOST_WRITES_A_DAY, SIGN_IN, Via, WRITES_A_DAY, is_write,
+};
 use crate::store::db::rate_budget::BudgetState;
 use crate::store::fs_security::lock_is_held;
 use crate::store::paths::AccountPaths;
@@ -74,6 +76,24 @@ pub fn record_unsent(
     };
     mcp_acts::record(&mut store, &act, None, snob_core::clock::now_ms())?;
     Ok(())
+}
+
+/// Records a sign-in an agent started in the account that signed in, where
+/// the person reads what agents did (`snob status --agents`). **Never an
+/// error**: the session is stored by now, and the sign-in is not undone for
+/// a line that could not be written.
+pub fn signed_in(paths: &AccountPaths, via: Option<Via>, client: Option<&str>) {
+    let recorded = Store::open(paths).and_then(|mut store| {
+        mcp_acts::signed_in(
+            &mut store,
+            via,
+            client.filter(|client| !client.is_empty()),
+            snob_core::clock::now_ms(),
+        )
+    });
+    if let Err(e) = recorded {
+        tracing::debug!(error = %e, "a sign-in an agent started could not be recorded");
+    }
 }
 
 /// Records the resolved account pk on an already-recorded agent act, so an

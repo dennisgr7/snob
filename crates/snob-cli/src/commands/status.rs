@@ -9,7 +9,7 @@ use snob_core::doc::status::{Act, Answers, Bucket, Found, Report};
 use snob_core::model::printable;
 use snob_core::outcome::Outcome;
 use snob_core::{Epoch, EpochMs};
-use snob_engine::agents::mcp_acts::Via;
+use snob_engine::agents::mcp_acts::{self, Via};
 use snob_engine::api;
 use snob_engine::api::Document;
 use snob_engine::foundations::sentences;
@@ -374,6 +374,7 @@ fn told_yes(act: &Act) -> String {
         ("flag_change", _, _) => "change the development flags".to_string(),
         ("recording_on", _, _) => "turn on snob's record of its own use".to_string(),
         ("recording_off", _, _) => "turn off snob's record of its own use".to_string(),
+        (mcp_acts::SIGN_IN, _, _) => "started a sign-in as this account".to_string(),
         (verb, _, Some(code)) => format!("{verb} the reel {code}"),
         (verb @ ("follow" | "unfollow"), Some(who), None) => format!("{verb} {who}"),
         (list, Some(who), None) => format!("read {who}'s {}", printable(list)),
@@ -383,6 +384,7 @@ fn told_yes(act: &Act) -> String {
         Some(Via::Form | Via::Elicitation) => "yes given in a form".to_string(),
         Some(Via::Chat) => "yes given in the chat".to_string(),
         Some(Via::Card) => "yes given on a card".to_string(),
+        None if act.via == mcp_acts::BY_THE_PERSON => "the person signed in".to_string(),
         None => format!("yes given by {}", printable(&act.via)),
     };
     match &act.client {
@@ -543,6 +545,14 @@ mod tests {
         assert_eq!(
             told_yes(&act("follow", Some("someone"), None, "card", None)),
             "follow @someone, yes given on a card"
+        );
+        assert_eq!(
+            told_yes(&act("login", None, None, "person", Some("x"))),
+            "started a sign-in as this account, the person signed in, through x"
+        );
+        assert_eq!(
+            told_yes(&act("login", None, None, "form", None)),
+            "started a sign-in as this account, yes given in a form"
         );
         let text = format_text(&with(Found {
             agents: Some(Some(Agents { writes: 2, acts })),

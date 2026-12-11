@@ -38,7 +38,7 @@ What no test can undo or judge:
 
 The use cases there are (`api::entries()`; a test holds this list to it):
   <!-- api::entries() -->
-  `accounts::{Accounts, Purge, SignOut, Status, Storage, UseAccount, Whoami}`,
+  `accounts::{Accounts, Purge, SignIn, SignOut, Status, Storage, UseAccount, Whoami}`,
   `automations::{AutomationEdit, AutomationInspect, AutomationLibrary, AutomationStart, AutomationsDue, AutomationsList, WatchDiff, WatchStatus}`,
   `content::{Likers, Post, Posts, Profile, ProfilePage}`, `flags::{FlagChange, Flags}`,
   `history::{Changes, Scans, Snapshots}`, `jobs::{JobCancel, JobList, JobShow, JobStart}`,

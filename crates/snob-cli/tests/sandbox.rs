@@ -6474,7 +6474,8 @@ async fn an_older_client_that_cannot_answer_the_form_is_asked_in_the_chat() {
 
 /// With nobody signed in, `snob_status` still answers (that is what it was
 /// asked), and every answer that comes of having no session tells the agent
-/// that signing in is the person's, in their own terminal.
+/// that signing in is the person's, started with `snob_login` or in their
+/// own terminal.
 #[cfg(feature = "mcp")]
 #[tokio::test]
 async fn the_mcp_status_without_a_session_is_an_answer_with_a_hint() {
@@ -6492,7 +6493,7 @@ async fn the_mcp_status_without_a_session_is_an_answer_with_a_hint() {
     assert_eq!(told["error"]["code"], "no_session", "{status}");
     let hint = told["error"]["hint"].as_str().expect("a hint");
     assert!(
-        hint.contains("snob login") && hint.contains("their own terminal"),
+        hint.contains("snob_login") && hint.contains("their own terminal"),
         "{hint}"
     );
 
@@ -8351,6 +8352,63 @@ async fn a_yes_given_as_one_account_is_no_yes_once_another_is_active() {
             .unwrap_or(false);
         assert!(!started, "no job of {pk}'s was started");
     }
+}
+
+/// An agent starts a sign-in again as an account only as the one its server
+/// acts as, and only after a yes to a question that names it: refused or
+/// asked, nothing is opened and no session changes.
+#[cfg(feature = "mcp")]
+#[tokio::test]
+async fn an_agent_signs_in_again_only_as_the_account_it_acts_as_after_a_yes() {
+    let tmp = tempfile::tempdir().unwrap();
+    let instagram = two_accounts(tmp.path()).await;
+    let paths = snob_engine::local::paths::AppPaths::rooted_at(tmp.path());
+    let (me, other) = (paths.account(PK), paths.account(OTHER));
+    let before = (
+        std::fs::read(me.session_file()).unwrap(),
+        std::fs::read(other.session_file()).unwrap(),
+    );
+    let mut client = McpClient::start(tmp.path(), &instagram, &[]).await;
+
+    for wrong in [
+        serde_json::json!({ "password": "hunter2" }),
+        serde_json::json!({ "sessionid": "1%3Aabc" }),
+        serde_json::json!({ "account": "other", "paste": true }),
+    ] {
+        let refused = client.call("snob_login", wrong).await;
+        assert_eq!(
+            refused["structuredContent"]["error"]["code"], "invalid_arguments",
+            "{refused}"
+        );
+    }
+
+    let not_its_own = client
+        .call("snob_login", serde_json::json!({ "account": "me" }))
+        .await;
+    assert_eq!(not_its_own["isError"], true, "{not_its_own}");
+    assert_eq!(
+        not_its_own["structuredContent"]["error"]["code"], "not_this_account",
+        "{not_its_own}"
+    );
+
+    let asking = client
+        .call("snob_login", serde_json::json!({ "account": "other" }))
+        .await;
+    let asked = &asking["structuredContent"];
+    assert_eq!(asked["status"], "confirmation_required", "{asking}");
+    assert!(
+        asked["question"].as_str().unwrap().contains("other"),
+        "{asking}"
+    );
+
+    assert_eq!(
+        before,
+        (
+            std::fs::read(me.session_file()).unwrap(),
+            std::fs::read(other.session_file()).unwrap(),
+        ),
+        "no session changed"
+    );
 }
 
 /// An agent signs an account out of snob only by naming it, and only after

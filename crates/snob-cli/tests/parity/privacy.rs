@@ -97,7 +97,7 @@ async fn call_confirmed(client: &mut McpClient, tool: &str, arguments: Value) ->
     client.call(tool, confirmed).await
 }
 
-/// Calls every tool `tools/list` advertises (all 34) plus failure paths that
+/// Calls every tool `tools/list` advertises (all 35) plus failure paths that
 /// handle local directories, update errors, and sign-out warnings, and checks
 /// what an agent is never told on every answer.
 #[tokio::test]
@@ -187,7 +187,8 @@ async fn every_mcp_tool_keeps_media_addresses_and_local_paths_out_of_its_answers
     let scanned = snob(tmp.path(), Some(&instagram), &["scan", "--format", "json"]);
     assert!(scanned.status.success());
 
-    let mut client = McpClient::start(
+    // The login window is scripted, and closed with nobody signed in.
+    let mut client = McpClient::start_in(
         tmp.path(),
         &instagram,
         &[
@@ -196,6 +197,7 @@ async fn every_mcp_tool_keeps_media_addresses_and_local_paths_out_of_its_answers
             "--downloads-dir",
             downloads.to_str().unwrap(),
         ],
+        &[("SNOB_TEST_LOGIN", "closed")],
     )
     .await;
 
@@ -208,8 +210,8 @@ async fn every_mcp_tool_keeps_media_addresses_and_local_paths_out_of_its_answers
         .collect();
     assert_eq!(
         advertised.len(),
-        34,
-        "expected all 34 tools: {advertised:?}"
+        35,
+        "expected all 35 tools: {advertised:?}"
     );
 
     let mut called = BTreeSet::new();
@@ -336,6 +338,9 @@ async fn every_mcp_tool_keeps_media_addresses_and_local_paths_out_of_its_answers
         assert_eq!(failed["isError"], true, "{tool}: {failed}");
         assert_clean(tool, &failed, tmp.path(), &downloads);
     }
+
+    let canceled = exercise(&mut client, "snob_login", json!({})).await;
+    assert_eq!(canceled["isError"], true, "{canceled}");
 
     // Sign-out and purge run last since they clear the session and sandbox data.
     exercise(&mut client, "snob_logout", json!({ "account": "me" })).await;

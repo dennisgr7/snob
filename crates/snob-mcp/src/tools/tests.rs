@@ -547,6 +547,7 @@ fn only_the_tools_that_may_reach_instagram_are_open_world() {
         ],
         "snob_automation_run" => vec![json!({"id": "watch"})],
         "snob_logout" => vec![json!({"account": "me"})],
+        "snob_login" => vec![json!({}), json!({"account": "me"})],
         "snob_logout_all" => vec![json!({})],
         "snob_purge" => vec![json!({}), json!({"account": "x"})],
         "snob_jobs" => vec![json!({}), json!({"all": true})],
@@ -567,11 +568,15 @@ fn only_the_tools_that_may_reach_instagram_are_open_world() {
         _ => vec![json!({"account": "x"})],
     };
     let every = specs(EVERYTHING);
-    assert_eq!(every.len(), 34, "every tool is pinned here");
+    assert_eq!(every.len(), 35, "every tool is pinned here");
     for spec in every {
         // Its child sends nothing, and starts a run that does.
         let starts_a_run = spec.name == "snob_automation_run";
+        // The call spends nothing of an account's budget, and the browser it
+        // opens is on Instagram's login page.
+        let starts_a_sign_in = spec.name == "snob_login";
         let may_reach = starts_a_run
+            || starts_a_sign_in
             || reaching(spec.name)
                 .into_iter()
                 .map(|args| call(spec.name, args).unwrap())

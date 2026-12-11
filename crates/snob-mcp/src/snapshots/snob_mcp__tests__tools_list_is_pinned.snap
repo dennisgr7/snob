@@ -1469,7 +1469,7 @@ expression: "serde_json::to_string_pretty(&listed).unwrap()"
   {
     "name": "snob_whoami",
     "title": "Whether the session still works",
-    "description": "Whose session is stored here and whether Instagram still takes it: the account (pk and username), where the session came from, when it was stored and last checked, and alive, which is true when Instagram answered the check, false when it refused the session, and null when nothing was checked (not_checked says why: offline, cooldown, or signed_out). One request to Instagram, none in a cooldown or with offline, which answers from what is stored. A session that no longer works comes back as an answer with alive false and an error, not as a failure: the person signs in again with \"snob login\" in their own terminal, which you cannot do for them. Call it before a long walk when snob_status says a session is stored but nothing has used it for a while.",
+    "description": "Whose session is stored here and whether Instagram still takes it: the account (pk and username), where the session came from, when it was stored and last checked, and alive, which is true when Instagram answered the check, false when it refused the session, and null when nothing was checked (not_checked says why: offline, cooldown, or signed_out). One request to Instagram, none in a cooldown or with offline, which answers from what is stored. A session that no longer works comes back as an answer with alive false and an error, not as a failure: the person signs in again, which snob_login starts for them. Call it before a long walk when snob_status says a session is stored but nothing has used it for a while.",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {
@@ -5406,9 +5406,266 @@ expression: "serde_json::to_string_pretty(&listed).unwrap()"
     }
   },
   {
+    "name": "snob_login",
+    "title": "Start a sign-in for the person to do",
+    "description": "Starts a sign-in to Instagram that the person does themselves, in snob's own browser: a window on the computer snob runs on, or a link their client shows them when they are elsewhere. You are handed nothing to sign in with: never ask the person for a password, a code or a session id. Without account it adds one. With account it signs in again as that one, only after a yes from the person for that one call: the client asks, or the call comes back with status confirmation_required and a question to put to them, word for word. Whoever signs in becomes the active account. The call waits wait_seconds, then answers how it ended or status waiting; call again to keep waiting, which opens nothing new. snob gives up after 10 minutes.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "account": {
+          "description": "The account to sign in again as, by username or pk. Leave it out to add an account.",
+          "type": "string"
+        },
+        "confirmation": {
+          "description": "Only the token a previous call returned with status confirmation_required, after the person said yes to its question in this conversation. Leave it out otherwise; never make one up.",
+          "type": "string"
+        },
+        "wait_seconds": {
+          "default": 20,
+          "description": "How long this call waits for the person before it answers that it is still waiting.",
+          "maximum": 120,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    },
+    "outputSchema": {
+      "anyOf": [
+        {
+          "properties": {
+            "account": {
+              "properties": {
+                "pk": {
+                  "type": "integer"
+                },
+                "username": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "pk",
+                "username"
+              ],
+              "type": "object"
+            },
+            "accounts": {
+              "type": "integer"
+            },
+            "check": {
+              "enum": [
+                "confirmed",
+                "unconfirmed",
+                "skipped",
+                null
+              ],
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "exit": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "held_until": {
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "hint": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "kept": {
+              "enum": [
+                "keyring",
+                "file",
+                "unreadable",
+                null
+              ],
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "previous": {
+              "properties": {
+                "pk": {
+                  "type": "integer"
+                },
+                "username": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "pk",
+                "username"
+              ],
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "stays_signed_in": {
+              "properties": {
+                "pk": {
+                  "type": "integer"
+                },
+                "username": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "pk",
+                "username"
+              ],
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "text": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "warnings": {
+              "items": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "account",
+            "check",
+            "held_until",
+            "kept",
+            "accounts",
+            "previous",
+            "stays_signed_in",
+            "text"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "error": {
+              "properties": {
+                "code": {
+                  "type": "string"
+                },
+                "hint": {
+                  "type": "string"
+                },
+                "message": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "code",
+                "message"
+              ],
+              "type": "object"
+            },
+            "exit": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "error"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "confirmation": {
+              "type": "string"
+            },
+            "done": {
+              "const": false
+            },
+            "expires_at": {
+              "type": "string"
+            },
+            "previous": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "question": {
+              "type": "string"
+            },
+            "status": {
+              "const": "confirmation_required"
+            }
+          },
+          "required": [
+            "status",
+            "done",
+            "question",
+            "confirmation"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "status": {
+              "const": "waiting"
+            },
+            "text": {
+              "type": "string"
+            },
+            "where": {
+              "enum": [
+                "window",
+                "link"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "status",
+            "where",
+            "text"
+          ],
+          "type": "object"
+        }
+      ],
+      "type": "object"
+    },
+    "annotations": {
+      "title": "Start a sign-in for the person to do",
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": true
+    }
+  },
+  {
     "name": "snob_logout",
     "title": "Sign an account out of snob",
-    "description": "Signs one account out of snob on this machine, only after a yes from the person for that one call: the client asks, or the call comes back with status confirmation_required and a question to put to them, word for word. snob deletes the account's stored session and its browser profile and stops its running walks; what it stored of the account's lists stays. Nothing is closed on Instagram's side, where the session stays active until the person ends it under \"Active sessions\" in the app. After it, nothing can act as the account until the person signs in again with \"snob login\" in their own terminal, which you cannot do for them. Name the account: snob_status says which one is signed in. A server not started for any account signs out only the one it acts as, and refuses another with not_this_account.",
+    "description": "Signs one account out of snob on this machine, only after a yes from the person for that one call: the client asks, or the call comes back with status confirmation_required and a question to put to them, word for word. snob deletes the account's stored session and its browser profile and stops its running walks; what it stored of the account's lists stays. Nothing is closed on Instagram's side, where the session stays active until the person ends it under \"Active sessions\" in the app. After it, nothing can act as the account until the person signs in again, which snob_login starts for them. Name the account: snob_status says which one is signed in. A server not started for any account signs out only the one it acts as, and refuses another with not_this_account.",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {
@@ -5724,7 +5981,7 @@ expression: "serde_json::to_string_pretty(&listed).unwrap()"
   {
     "name": "snob_accounts",
     "title": "The accounts signed in here",
-    "description": "The accounts signed in to snob on this machine: each one's pk and username, whether it is the active one (the one a call acts as when it names none), whether a session is stored for it (session: null means it was signed out and can act as nobody until the person signs in again), and when it was last used. Sends nothing. One with access not_allowed is not allowed to agents: its note says how the person allows it, and a call as it is refused. Pass a username or a pk from here as as_account on any other tool to act as that account for that call; nothing here changes which one is active.",
+    "description": "The accounts signed in to snob on this machine: each one's pk and username, whether it is the active one (the one a call acts as when it names none), whether a session is stored for it (session: null means it was signed out and can act as nobody until the person signs in again), and when it was last used. Sends nothing: whether a session still works is snob_whoami's. One with access not_allowed is not allowed to agents: its note says how the person allows it, and a call as it is refused. Pass a username or a pk from here as as_account on any other tool to act as that account for that call; nothing here changes which one is active.",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {},
@@ -6104,7 +6361,7 @@ expression: "serde_json::to_string_pretty(&listed).unwrap()"
   {
     "name": "snob_logout_all",
     "title": "Sign every account out of snob",
-    "description": "Signs every account out of snob on this machine, as snob_logout does one: their stored sessions and browser profiles are deleted and their running walks stopped; what was stored of their lists stays. Accounts not allowed to agents are left alone (left_alone). Only after a yes from the person for that one call: the client asks, or the call comes back with status confirmation_required and a question to put to them, word for word. Nothing is closed on Instagram's side. After it, nothing can act as any account until the person signs in again with \"snob login\" in their own terminal, which you cannot do for them.",
+    "description": "Signs every account out of snob on this machine, as snob_logout does one: their stored sessions and browser profiles are deleted and their running walks stopped; what was stored of their lists stays. Accounts not allowed to agents are left alone (left_alone). Only after a yes from the person for that one call: the client asks, or the call comes back with status confirmation_required and a question to put to them, word for word. Nothing is closed on Instagram's side. After it, nothing can act as any account until the person signs in again, which snob_login starts for them.",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {

@@ -111,6 +111,42 @@ The question names each thing that loosens (`mcp_server::loosened`).
   system, how much diagnostics say) are the app's (`desktop.json` and the system's
   autostart), written by the app alone.
 
+## Signing in
+
+`snob_login` starts a sign-in; **the person does it**. The agent is handed nothing to sign
+in with, sees no password, code, session id or cookie, and types nothing into the login
+page: the tool takes an account's name, how long to wait, and the token of a yes
+(`tools/tests/surface.rs` holds it to that).
+
+- **Where the person signs in is decided from where the call came**, never by the agent:
+  - over standard input and output, or over HTTP at a loopback name, snob's own login
+    window opens on the computer snob runs on, as `snob login` opens it. Where no window
+    can open (no display) the call is refused, saying what the person does instead;
+  - over HTTP at the public name (`--public-url`), the client is asked to show the person
+    a link (URL-mode elicitation, 2025-11-25; `inputRequests` on 2026-07-28) to the relay
+    page of `snob login --remote`, served under `/login/` of the same listener. **The link
+    goes to the client's own dialog and is in no tool's answer**, so a model never reads
+    it. A client that declares no URL-mode elicitation, or a server with no public URL, is
+    refused (`no_place_to_sign_in`) with what the person does instead: `snob login` on the
+    computer snob runs on, or the app.
+- **A sign-in outlives the call that started it.** A person takes minutes and a client
+  gives a call far less (claude.ai stops one at 240 s), so the sign-in runs on the
+  server, one at a time; the call waits `wait_seconds` (20 by default, 120 at most) and
+  answers the `login` document or `status: "waiting"`. Calling again joins the one under
+  way and opens nothing; how it ended is handed out once, to the next call within ten
+  minutes. A call canceled leaves it running; the server stopping, or the person turning
+  the link down, stops it.
+- **Adding an account asks no yes; signing in again as one here does** (`About::Accounts`,
+  so never in the chat over HTTP). A new login's browser profile is empty, so nothing is
+  stored unless the person signs in, and there is no account yet to bind a yes to. An
+  account's own profile may still be signed in, which stores its session with nobody
+  typing and makes it the active account.
+- **Which account**: a server started for one account signs in again as that one and adds
+  none; one started for none adds an account, or signs in again as the one it acts as;
+  with `--any-account`, as any account exposed to agents.
+- **Recorded where the person reads what agents did** (`snob status --agents`): a row of
+  the account that signed in, saying the person signed in or how the yes was given.
+
 ## Over HTTP
 
 - **The server does not prove itself to its clients**: whoever binds the port while snob
@@ -119,7 +155,10 @@ The question names each thing that loosens (`mcp_server::loosened`).
 - **`Host` and `Origin` checks guard browsers only**; against any other caller the key is
   the only control.
 - **The tunnel's provider sees the key and every answer in plain text.** Startup and the
-  README say so.
+  README say so. **It sees what the person types into a sign-in's page too** ("Signing
+  in"): the page under `/login/` asks for no key, since a person's browser has none, and
+  is let in by the relay's own one-time token and the key that token is traded for. It
+  answers only while a sign-in is under way.
 - **Ctrl+C stops every child and waits for their answers to be written** before exiting
   130.
 

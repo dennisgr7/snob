@@ -50,6 +50,7 @@ pub fn differs() -> impl Iterator<Item = &'static Row> {
         crate::config::DIFFERS,
         crate::failures::DIFFERS,
         crate::likers::DIFFERS,
+        crate::login::DIFFERS,
         crate::lists::DIFFERS,
         crate::media::DIFFERS,
         crate::posts::DIFFERS,
@@ -71,6 +72,7 @@ pub fn known_divergence() -> impl Iterator<Item = &'static Row> {
         crate::config::KNOWN_DIVERGENCE,
         crate::failures::KNOWN_DIVERGENCE,
         crate::likers::KNOWN_DIVERGENCE,
+        crate::login::KNOWN_DIVERGENCE,
         crate::lists::KNOWN_DIVERGENCE,
         crate::media::KNOWN_DIVERGENCE,
         crate::posts::KNOWN_DIVERGENCE,
@@ -365,8 +367,19 @@ impl McpClient {
         args: &[&str],
         capabilities: Value,
     ) -> Self {
-        let client = Self::spawn(root, instagram, args);
+        let client = Self::spawn(root, instagram, args, &[]);
         client.initialize(capabilities).await
+    }
+
+    /// [`McpClient::start`], the server started with these variables set.
+    pub async fn start_in(
+        root: &Path,
+        instagram: &MockServer,
+        args: &[&str],
+        env: &[(&str, &str)],
+    ) -> Self {
+        let client = Self::spawn(root, instagram, args, env);
+        client.initialize(serde_json::json!({})).await
     }
 
     /// The handshake of a client on 2025-11-25, declaring `capabilities`.
@@ -390,7 +403,7 @@ impl McpClient {
     /// A client on 2026-07-28: no `initialize`, and the revision and the
     /// capabilities in the `_meta` of every request.
     pub fn stateless(root: &Path, instagram: &MockServer, capabilities: Value) -> Self {
-        let mut client = Self::spawn(root, instagram, &[]);
+        let mut client = Self::spawn(root, instagram, &[], &[]);
         client.meta = Some(serde_json::json!({
             "io.modelcontextprotocol/protocolVersion": "2026-07-28",
             "io.modelcontextprotocol/clientCapabilities": capabilities,
@@ -399,13 +412,14 @@ impl McpClient {
         client
     }
 
-    fn spawn(root: &Path, instagram: &MockServer, args: &[&str]) -> Self {
+    fn spawn(root: &Path, instagram: &MockServer, args: &[&str], env: &[(&str, &str)]) -> Self {
         use tokio::io::AsyncBufReadExt;
         let program = Path::new(env!("CARGO_BIN_EXE_snob"));
         let mut command = tokio::process::Command::from(command_of(program, root, Some(instagram)));
         command
             .arg("mcp")
             .args(args)
+            .envs(env.iter().copied())
             .stdin(std::process::Stdio::piped())
             .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::null())

@@ -45,6 +45,8 @@ use common::{relative, repo_root, source_files};
 /// `with_page`, which hands a client a page of the caller's making: a fake
 /// tab in a test, and in a release build a way round the browser. And the
 /// engine's module that does all of it for whichever program runs it. And
+/// `scripted_window`, which hands a login a session of a test's making in
+/// place of a browser window: in a release build, a session nobody typed. And
 /// the desktop app's start flags, which point it at a fake Instagram, a
 /// simulated system, invented browsers, invented sizes, a moment that is
 /// not now, a window never shown, deterministic still Reels frames, and
@@ -52,7 +54,8 @@ use common::{relative, repo_root, source_files};
 /// they call; and the module of the control channel a harness drives the app
 /// over, whose own file is gated whole where it is declared, so its socket's
 /// name is not listed.
-const SEAM: [&str; 26] = [
+const SEAM: [&str; 27] = [
+    "scripted_window",
     "point_every_client_at",
     "SANDBOX_BASE",
     "sandbox_root",

@@ -7,18 +7,18 @@
 
 use anyhow::{Result, bail};
 use snob_core::outcome::Outcome;
-use snob_engine::accounts::login::{self, Agent, ByBrowser, Check, Method, Opened, Stored};
+use snob_engine::accounts::login::{self, Agent, Stored};
 use snob_engine::accounts::relay::Relay;
+use snob_engine::api;
+use snob_engine::api::accounts::sign_in::{Place, Request, Says, Told};
 use snob_engine::browser;
 use snob_engine::foundations::exit::{self, ExitError};
-use snob_engine::foundations::sentences;
 use snob_engine::local::paths::AppPaths;
 use snob_engine::local::secrets::SecretStore;
 use snob_engine::platform::system::{interrupt, seat};
 use snob_engine::session::app::Viewer;
 
 use crate::cli::LoginArgs;
-use crate::progress::Progress;
 use crate::ui::{self, LoginMethod};
 
 /// Logs in again as `renewing`, the account resolved for this run, or as
@@ -67,14 +67,7 @@ pub async fn run(
                 },
                 other => other,
             };
-            // Before the browser opens, which is when there is still time to
-            // stop: the profile is this account's.
-            if let Some(account) = &renewing
-                && let Ok(Some(stored)) = store.session_of(&paths.account(account.pk)).load()
-            {
-                login::announce_replacement(&stored);
-            }
-            by_browser(args, store, paths, renewing, method).await
+            by_browser(args, renewing, method).await
         }
     }
 }
@@ -188,11 +181,41 @@ fn choose_browser(
     }
 }
 
-/// Opens a browser, waits for the login, and takes the session from it.
+/// What the terminal says while a browser login runs.
+struct Terminal;
+
+impl Told for Terminal {
+    fn opening(&self, browser: &browser::Browser, place: Place, kept_at: &std::path::Path) {
+        match place {
+            Place::Link => ui::info(&format!(
+                "Starting {} here, without a window, on Instagram's login page.\n\
+                 It uses a profile of its own, under {}, so it is not your everyday browser \
+                 and logging in there changes nothing about it.",
+                browser.name,
+                kept_at.display(),
+            )),
+            Place::Window => ui::info(&format!(
+                "Opening {} on Instagram's login page.\n\
+                 It uses a profile of its own, under {}, so it is not your everyday browser \
+                 and logging in there changes nothing about it.\n\
+                 Log in as usual; snob will notice when you are done, and gives up after \
+                 {} minutes. Ctrl+C to cancel.",
+                browser.name,
+                kept_at.display(),
+                login::LOGIN_TIMEOUT.as_secs() / 60
+            )),
+        }
+    }
+
+    fn relayed(&self, relay: &Relay) {
+        ui::info(&remote_instructions(relay, seat::Seat::here().ssh.as_ref()));
+    }
+}
+
+/// Opens a browser, waits for the login, and takes the session from it
+/// (`api::accounts::SignIn`).
 async fn by_browser(
     args: LoginArgs,
-    store: SecretStore,
-    paths: &AppPaths,
     renewing: Option<Viewer>,
     method: LoginMethod,
 ) -> Result<Outcome> {
@@ -210,70 +233,29 @@ async fn by_browser(
     } else {
         "Which browser should snob open?"
     };
-    let Some(found) = choose_browser(purpose, &installed)? else {
-        return Err(login::NoBrowser.into());
+    // None installed is the use case's to refuse.
+    let found = choose_browser(purpose, &installed)?;
+    let request = Request {
+        renewing: renewing.map(|account| account.pk.to_string()),
+        place: if remote { Place::Link } else { Place::Window },
+        browser: found.map(|found| found.name.to_string()),
+        user_agent: args.user_agent,
+        says: Says(std::sync::Arc::new(Terminal)),
     };
-    let cancel = interrupt::install();
-    let requested = args.user_agent.clone();
-
-    let stored = login::by_browser(
-        ByBrowser {
-            browser: &found,
-            user_agent_pinned: requested.is_some(),
-            renewing,
-            method: if remote {
-                Method::Remote
-            } else {
-                Method::Browser
-            },
-        },
-        store,
-        paths,
-        &cancel,
-        crate::front::open_config(),
-        async |opened: Opened<'_>| {
-            if remote {
-                ui::info(&format!(
-                    "Starting {} here, without a window, on Instagram's login page.\n\
-                     It uses a profile of its own, under {}, so it is not your everyday browser \
-                     and logging in there changes nothing about it.",
-                    found.name,
-                    opened.kept_at.display(),
-                ));
-                let progress = Progress::new(true);
-                login::remotely(
-                    &found,
-                    requested,
-                    opened.profile,
-                    paths,
-                    &cancel,
-                    &progress,
-                    |relay| ui::info(&remote_instructions(relay, seat.ssh.as_ref())),
-                )
-                .await
-            } else {
-                ui::info(&format!(
-                    "Opening {} on Instagram's login page.\n\
-                     It uses a profile of its own, under {}, so it is not your everyday browser \
-                     and logging in there changes nothing about it.\n\
-                     Log in as usual; snob will notice when you are done, and gives up after \
-                     {} minutes. Ctrl+C to cancel.",
-                    found.name,
-                    opened.kept_at.display(),
-                    login::LOGIN_TIMEOUT.as_secs() / 60
-                ));
-                let progress = Progress::new(true);
-                login::in_a_window(&found, requested, opened.profile, &cancel, &progress).await
-            }
-        },
+    let ran = crate::case::try_run_with::<api::accounts::SignIn>(
+        crate::front::who(),
+        true,
+        None,
+        request,
     )
-    .await?;
-    match stored {
-        Some(stored) => Ok(say(&stored)),
-        None => {
+    .await;
+    match ran {
+        Ok(done) => Ok(say(&done.0)),
+        Err(failure) if failure.error().downcast_ref::<login::Canceled>().is_some() => {
             ui::info("Login canceled.");
             Ok(Outcome::Interrupted)
         }
+        Err(failure) => Err(failure.into_error()),
     }
 }
 
@@ -336,48 +318,16 @@ async fn by_paste(args: LoginArgs, store: SecretStore, paths: &AppPaths) -> Resu
 
 /// Says how a login ended.
 fn say(stored: &Stored) -> Outcome {
-    let now = stored.viewer.label();
-    match &stored.check {
-        Check::Confirmed => {
-            crate::ui::say!("Session stored for {now} in the {}.", stored.kept_in);
-        }
-        Check::Unconfirmed => {
-            crate::ui::say!("Session stored in the {}.", stored.kept_in);
-            ui::warn(
-                "it could not be confirmed with Instagram because it is throttling \
-                 requests. The session is probably valid; check in a few minutes \
-                 with \"snob whoami\".",
-            );
-        }
-        Check::Skipped(held) => {
-            crate::ui::say!("Session stored in the {}.", stored.kept_in);
-            ui::warn(&format!(
-                "it was not checked: {}. Nothing is spent until then — not even the \
-                 single request this would cost. Check it with \"snob whoami\" once it \
-                 lifts.",
-                sentences::held_until(held)
-            ));
-        }
+    let said = stored.said();
+    crate::ui::say!("{}", said.stored);
+    if let Some(why) = &said.unconfirmed {
+        ui::warn(why);
     }
-    // Said when it moved, and only where there is another to have moved from.
-    if stored.accounts > 1
-        && stored
-            .was_active
-            .as_ref()
-            .is_none_or(|was| was.pk != stored.viewer.pk)
-    {
-        match &stored.was_active {
-            Some(was) => crate::ui::say!("Active account: {now} (was {})", was.label()),
-            None => crate::ui::say!("Active account: {now}"),
-        }
+    if let Some(active) = &said.active {
+        crate::ui::say!("{active}");
     }
-
-    if let Some(other) = &stored.stays_signed_in {
-        ui::info(&format!(
-            "{} stays signed in; \"snob logout --account {}\" signs it out.",
-            other.label(),
-            other.pk
-        ));
+    if let Some(stays) = &said.stays_signed_in {
+        ui::info(stays);
     }
 
     // Somebody who has just logged in has no idea what to type next, and the

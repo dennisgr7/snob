@@ -57,6 +57,7 @@ Case
   watch_status
   watch_diff
   job_start
+  login
 Op
   profile_page
   hover_card
@@ -259,6 +260,7 @@ McpTool
   snob_card_answer
   snob_config
   snob_config_change
+  snob_login
 McpArg
   account
   address

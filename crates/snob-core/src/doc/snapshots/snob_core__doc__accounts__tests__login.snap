@@ -1,0 +1,20 @@
+---
+source: crates/snob-core/src/doc/accounts.rs
+expression: "serde_json::to_string_pretty(&signed_in().to_json()).unwrap()"
+---
+{
+  "account": {
+    "pk": 7,
+    "username": "other"
+  },
+  "accounts": 2,
+  "check": "confirmed",
+  "held_until": null,
+  "kept": "keyring",
+  "previous": {
+    "pk": 42,
+    "username": "me"
+  },
+  "stays_signed_in": null,
+  "text": "Session stored for @other in the system keyring.\nActive account: @other (was @me)"
+}
