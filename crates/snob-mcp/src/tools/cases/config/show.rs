@@ -1,5 +1,6 @@
-//! `snob_config`: the three areas of what snob is set to do, each read by its
-//! own use case, sending nothing, in one answer.
+//! `snob_config`: the areas of what snob is set to do, each read by its own
+//! use case, sending nothing, in one answer. **The desktop app's is left out
+//! where the app is not installed.**
 
 use serde_json::{Map, Value};
 use snob_core::Pk;
@@ -11,7 +12,7 @@ use crate::tools::case::{self, Case};
 use crate::tools::cases::{Found, Listed};
 use crate::tools::{Offer, Unplannable, no_more};
 
-/// It answers with its own object, of the three documents.
+/// It answers with its own object, of the areas' documents.
 pub const LISTED: Listed = Listed::NOTHING;
 
 pub fn planned(args: &Map<String, Value>, offer: Offer<'_>) -> Result<Found, Unplannable> {
@@ -21,7 +22,7 @@ pub fn planned(args: &Map<String, Value>, offer: Offer<'_>) -> Result<Found, Unp
     })))
 }
 
-/// The three reads, as one call.
+/// The reads, as one call.
 #[derive(Debug, Clone)]
 struct Shown {
     /// Whether the accounts signed in here are shown: where a call may name
@@ -54,7 +55,13 @@ impl Case for Shown {
                 .await?;
             let flags = engine.run::<api::flags::Flags>(call.clone(), ()).await?;
             let recording = engine
-                .run::<api::telemetry::Settings>(call, api::telemetry::settings::Request::Show)
+                .run::<api::telemetry::Settings>(
+                    call.clone(),
+                    api::telemetry::settings::Request::Show,
+                )
+                .await?;
+            let app = engine
+                .run::<api::app::Settings>(call, api::app::settings::Request::Show)
                 .await?;
             let mcp = document::document(&mcp, &Shape::Whole, Addresses::Chosen).body;
             let flags = document::document(&flags, &Shape::Whole, Addresses::Chosen).body;
@@ -63,6 +70,9 @@ impl Case for Shown {
             shown.insert("mcp".into(), super::mcp_view(mcp, self.accounts));
             shown.insert("flags".into(), flags);
             shown.insert("recording".into(), super::recording_view(&recording));
+            if app.installed {
+                shown.insert("app".into(), snob_core::doc::Document::to_json(&app));
+            }
             Ok(Answer {
                 failed: false,
                 body: Value::Object(shown),

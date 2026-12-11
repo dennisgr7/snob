@@ -10,7 +10,7 @@ use snob_engine::agents::mcp_acts::MOST_WRITES_A_DAY;
 use super::{Spec, confirmation};
 
 /// The areas a change names, one a call.
-pub const AREAS: [&str; 3] = ["mcp", "flags", "recording"];
+pub const AREAS: [&str; 4] = ["mcp", "flags", "recording", "app"];
 
 pub fn specs() -> [Spec; 2] {
     [
@@ -109,6 +109,41 @@ pub fn specs() -> [Spec; 2] {
                         "enum": ["on", "off"],
                         "description": "Whether snob records its own use on this computer."
                     },
+                    "app": {
+                        "type": "object",
+                        "description": "The desktop app's settings to change, each left out as \
+                                        it is; taken only where the app is installed.",
+                        "properties": {
+                            "theme": {
+                                "type": "string",
+                                "enum": ["system", "light", "dark"]
+                            },
+                            "language": {
+                                "type": ["string", "null"],
+                                "enum": app_languages(),
+                                "description": "The language the app speaks; null is the \
+                                                system's."
+                            },
+                            "keep_in_tray": {
+                                "type": "boolean",
+                                "description": "Closing the window leaves the app running in \
+                                                the notification area."
+                            },
+                            "start_with_system": {
+                                "type": "boolean",
+                                "description": "The app starts, hidden, at the person's \
+                                                sign-in; after a yes."
+                            },
+                            "diagnostics": {
+                                "type": "string",
+                                "enum": ["stats", "failures", "full"],
+                                "description": "How much the diagnostic data the person hands \
+                                                over holds; more after a yes."
+                            }
+                        },
+                        "minProperties": 1,
+                        "additionalProperties": false
+                    },
                     "confirmation": confirmation()
                 },
                 "additionalProperties": false
@@ -133,6 +168,15 @@ fn accounts_property(what: &str) -> Value {
              accounts signed in here."
         )
     })
+}
+
+/// The languages the app speaks, and null for the system's.
+fn app_languages() -> Value {
+    snob_core::doc::app::LANGUAGES
+        .into_iter()
+        .map(Value::from)
+        .chain(std::iter::once(Value::Null))
+        .collect()
 }
 
 /// Every flag this build knows, by id.

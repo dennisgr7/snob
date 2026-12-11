@@ -3,7 +3,7 @@
 
 use super::{Spec, UseCase};
 use super::{
-    accounts, automations, content, flags, history, jobs, lists, mcp, media, telemetry, writes,
+    accounts, app, automations, content, flags, history, jobs, lists, mcp, media, telemetry, writes,
 };
 
 /// One use case, as the parity guard reads it.
@@ -43,6 +43,7 @@ pub fn entries() -> Vec<Entry> {
         Entry::of::<accounts::Storage>(),
         Entry::of::<accounts::UseAccount>(),
         Entry::of::<accounts::Whoami>(),
+        Entry::of::<app::Settings>(),
         Entry::of::<automations::AutomationEdit>(),
         Entry::of::<automations::AutomationInspect>(),
         Entry::of::<automations::AutomationLibrary>(),

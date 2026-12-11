@@ -19,7 +19,6 @@ use gpui_kit::{App, Window, WindowBounds};
 use tokio::sync::mpsc;
 
 pub mod audio;
-pub mod autostart;
 #[cfg(all(feature = "testing", windows))]
 pub mod hidden;
 #[cfg(any(
@@ -50,8 +49,6 @@ pub mod tray;
 pub mod unconstrained;
 #[cfg(windows)]
 mod windows;
-#[cfg(windows)]
-mod windows_autostart;
 
 /// Sets the process's explicit desktop application identity where the OS uses
 /// one (Windows `SetCurrentProcessExplicitAppUserModelID`, so taskbar grouping

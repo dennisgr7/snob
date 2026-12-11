@@ -24,7 +24,7 @@ use snob_desktop::runtime::Runtime;
 use snob_desktop::state::prefs::{Placement, Prefs};
 use snob_desktop::system::native::Native;
 use snob_desktop::system::tray::{self, Asked, Tray};
-use snob_desktop::system::{Event, Settings, System, autostart};
+use snob_desktop::system::{Event, Settings, System};
 use snob_desktop::ui::assets::Assets;
 use snob_desktop::{backend, front, ui};
 use snob_engine::Engine;
@@ -273,13 +273,9 @@ fn main() -> anyhow::Result<()> {
     if !testing {
         snob_desktop::system::set_app_id(ui::window::APP_ID);
     }
-    // Started with the system (`system::autostart`): no window, the icon
-    // alone. A test build always opens its window.
-    let hidden = !testing && autostart::starts_hidden(&args);
-    // An entry made by an earlier copy at another path names this one.
-    if !testing && let Some(entry) = autostart::Autostart::of_this_program() {
-        entry.keep_current();
-    }
+    // Started with the system (`snob_engine::platform::system::autostart`):
+    // no window, the icon alone. A test build always opens its window.
+    let hidden = !testing && snob_engine::platform::system::autostart::starts_hidden(&args);
 
     let started = log::start(&paths, std::env::var("SNOB_LOG").ok().as_deref())?;
     let (detail, files) = (started.detail, started.layer.files());
@@ -316,6 +312,10 @@ fn main() -> anyhow::Result<()> {
         "the app started"
     );
     let engine = backend::engine::open(&runtime, paths.clone(), secrets, helper)?;
+    // Read once, before the window opens: it is drawn in the theme chosen
+    // from its first frame. Reading them notes where the app runs, and has
+    // an entry that starts it with the system name this copy.
+    let chosen = backend::engine::chosen_at_start(&runtime, &engine);
     // Held until the process ends: while the app is open no command applies
     // an update under it, and the app and the `snob` beside it stay one
     // version (`snob_engine::platform::update::edition`).
@@ -337,8 +337,7 @@ fn main() -> anyhow::Result<()> {
     // Deterministic Reels frames without spawning ffmpeg, for visual tests.
     #[cfg(feature = "testing")]
     let still_reels = args.iter().any(|arg| arg == "--still-reels");
-    // Read once, before the window opens: it is drawn in the theme chosen
-    // from its first frame.
+    // Where the window was.
     let prefs = Prefs::load(&paths);
     let simulated = simulated(&args)?;
     // Shown or hidden, a test's window is drawn at the approved pictures'
@@ -377,7 +376,6 @@ fn main() -> anyhow::Result<()> {
             let _ = to_open.send(Asked::Open);
         }));
 
-        let chosen = prefs.appearance();
         tracing::info!(
             theme = ?chosen.theme,
             language = chosen.language.as_deref().unwrap_or("system"),
@@ -426,6 +424,7 @@ fn main() -> anyhow::Result<()> {
         let backend = Arc::new(backend);
         let ticking = Arc::clone(&backend);
         let leaving_backend = Arc::clone(&backend);
+        let asking = Arc::clone(&backend);
         background::follow_sessions_ending(Rc::clone(&system), backend.clone(), cx);
         let real_system = native.is_some();
         let tray_host = native.clone();
@@ -527,21 +526,31 @@ fn main() -> anyhow::Result<()> {
             })
             .detach();
         }
-        let kept = paths.clone();
         cx.on_window_closed(move |cx, _| {
             if !cx.windows().is_empty() {
                 return;
             }
             let seen = tray_up && tray::is_seen();
-            let keeps = Prefs::load(&kept).keeps_in_tray;
-            match background::when_closed(seen, keeps, cfg!(target_os = "macos")) {
-                Closed::Quit => cx.quit(),
-                Closed::InTray => {
-                    tracing::info!("the window closed: snob stays next to the clock");
-                    in_the_background(cx);
-                }
-                Closed::InDock => {}
-            }
+            // Read as the settings say now: the command line or an agent may
+            // have changed it while the window was open.
+            let keeps = asking.keeps_in_tray();
+            cx.spawn(async move |cx| {
+                let keeps = keeps.await.unwrap_or(true);
+                cx.update(|cx| {
+                    if !cx.windows().is_empty() {
+                        return;
+                    }
+                    match background::when_closed(seen, keeps, cfg!(target_os = "macos")) {
+                        Closed::Quit => cx.quit(),
+                        Closed::InTray => {
+                            tracing::info!("the window closed: snob stays next to the clock");
+                            in_the_background(cx);
+                        }
+                        Closed::InDock => {}
+                    }
+                });
+            })
+            .detach();
         })
         .detach();
         // The schedules, run whether a window is open or not, and poked

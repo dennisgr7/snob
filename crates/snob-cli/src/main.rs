@@ -233,6 +233,7 @@ fn wording_for(cli: &Cli) -> snob_cli::report::Wording {
             Some(TelemetryCommand::Show(show)) => show.output.json,
             Some(TelemetryCommand::Export(export)) => export.json.json,
         },
+        Command::App(args) => args.output.json,
         Command::Flags(args) => match &args.command {
             None => args.output.json,
             Some(FlagsCommand::On(named) | FlagsCommand::Off(named)) => named.output.json,
@@ -430,8 +431,12 @@ async fn run(
     let mcp_settings = matches!(cli.command, Command::Mcp(_));
     #[cfg(not(feature = "mcp"))]
     let mcp_settings = false;
-    // Neither does what snob recorded of itself, nor its flags.
-    let telemetry = matches!(cli.command, Command::Telemetry(_) | Command::Flags(_));
+    // Neither does what snob recorded of itself, its flags, nor the app's
+    // settings.
+    let telemetry = matches!(
+        cli.command,
+        Command::Telemetry(_) | Command::Flags(_) | Command::App(_)
+    );
     // Its own lines carry the command line's flags; the owner of the browsers
     // is given where its files are.
     let helper = Helper::this_binary(Vec::new(), detached_globals(&cli)?)?;
@@ -738,6 +743,7 @@ async fn dispatch(cli: Cli, store: SecretStore, paths: &AppPaths) -> anyhow::Res
         Command::Fetch(args) => boxed(|| commands::fetch::run(args)).await,
         Command::Telemetry(args) => boxed(|| commands::telemetry::run(args)).await,
         Command::Flags(args) => boxed(|| commands::flags::run(args)).await,
+        Command::App(args) => boxed(|| commands::app::run(args)).await,
         // Answered at the top, and in `run`.
         Command::BrowserOwner
         | Command::Job(_)

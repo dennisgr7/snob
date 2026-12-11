@@ -1,11 +1,12 @@
 //! `snob_config` and `snob_config_change`: what snob is set to do, read and
 //! changed through the use cases that keep it (`api::mcp::Settings`,
-//! `api::flags::{Flags, FlagChange}`, `api::telemetry::Settings`), as an
-//! agent may see it.
+//! `api::flags::{Flags, FlagChange}`, `api::telemetry::Settings`,
+//! `api::app::Settings`), as an agent may see it.
 //!
 //! - **Never shown**: the key, any place on this computer (where downloads
 //!   go), what was recorded of the person's use: only whether snob records.
-//!   The accounts signed in here only where the server lets a call name one.
+//!   The accounts signed in here only where the server lets a call name one,
+//!   and the desktop app's settings only where the app is installed.
 //! - **A change runs as the account the server resolves** ([`Changing`]),
 //!   with nobody chosen being nobody: the yes a change that loosens needs is
 //!   bound to it, and its act recorded in its database (`Cx::record_act`).

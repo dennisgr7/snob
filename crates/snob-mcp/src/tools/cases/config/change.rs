@@ -26,6 +26,7 @@ enum Area {
     Mcp,
     Flags,
     Recording,
+    App,
 }
 
 impl Area {
@@ -34,6 +35,7 @@ impl Area {
             Self::Mcp => "mcp",
             Self::Flags => "flags",
             Self::Recording => "recording",
+            Self::App => "app",
         }
     }
 
@@ -51,12 +53,17 @@ impl Area {
                 "kept; this server follows it now, and the app and any other snob running \
                  follow it when they start again",
             ),
+            Self::App => (
+                "next_start",
+                "kept; the app reads its look and language when it starts, and follows the \
+                 rest as it runs; starting with the system counts from the next sign-in",
+            ),
         }
     }
 }
 
 pub fn planned(args: &Map<String, Value>, offer: Offer<'_>) -> Result<Found, Unplannable> {
-    no_more(args, &["mcp", "flags", "recording", "confirmation"])?;
+    no_more(args, &["mcp", "flags", "recording", "app", "confirmation"])?;
     let named: Vec<&str> = AREAS
         .into_iter()
         .filter(|area| args.get(*area).is_some_and(|given| !given.is_null()))
@@ -70,6 +77,7 @@ pub fn planned(args: &Map<String, Value>, offer: Offer<'_>) -> Result<Found, Unp
     let (area, found) = match area {
         "mcp" => (Area::Mcp, mcp(&args["mcp"], offer)?),
         "flags" => (Area::Flags, flags(&args["flags"])?),
+        "app" => (Area::App, app(&args["app"])?),
         _ => (Area::Recording, recording(&args["recording"])?),
     };
     let (ToolAction::Case(inner), plan) = found else {
@@ -207,6 +215,74 @@ fn flags(given: &Value) -> Result<Found, String> {
     Ok(case::new::<api::flags::FlagChange>(request, Shape::Whole))
 }
 
+fn app(given: &Value) -> Result<Found, String> {
+    use snob_core::doc::app::{LANGUAGES, Theme};
+    use snob_core::telemetry::Depth;
+
+    let Value::Object(given) = given else {
+        return Err("app is an object of the settings to change".into());
+    };
+    no_more(
+        given,
+        &[
+            "theme",
+            "language",
+            "keep_in_tray",
+            "start_with_system",
+            "diagnostics",
+        ],
+    )?;
+    if given.is_empty() {
+        return Err("app names no setting to change".into());
+    }
+    let flag = |key: &str| -> Result<Option<bool>, String> {
+        match given.get(key) {
+            None => Ok(None),
+            Some(Value::Bool(on)) => Ok(Some(*on)),
+            Some(other) => Err(format!("{key} is true or false, not {}", echoed(other))),
+        }
+    };
+    let change = api::app::settings::Change {
+        theme: match given.get("theme") {
+            None => None,
+            Some(theme) => Some(
+                theme
+                    .as_str()
+                    .and_then(Theme::parse)
+                    .ok_or("theme is system, light or dark")?,
+            ),
+        },
+        language: match given.get("language") {
+            None => None,
+            Some(Value::Null) => Some(None),
+            Some(Value::String(tag)) if LANGUAGES.contains(&tag.as_str()) => {
+                Some(Some(tag.clone()))
+            }
+            Some(_) => {
+                return Err(format!(
+                    "language is one of {}, or null for the system's",
+                    LANGUAGES.join(", ")
+                ));
+            }
+        },
+        keep_in_tray: flag("keep_in_tray")?,
+        start_with_system: flag("start_with_system")?,
+        diagnostics: match given.get("diagnostics") {
+            None => None,
+            Some(depth) => Some(
+                depth
+                    .as_str()
+                    .and_then(Depth::parse)
+                    .ok_or("diagnostics is stats, failures or full")?,
+            ),
+        },
+    };
+    Ok(case::new::<api::app::Settings>(
+        api::app::settings::Request::Change(change),
+        Shape::Whole,
+    ))
+}
+
 fn recording(given: &Value) -> Result<Found, String> {
     let request = match given.as_str() {
         Some("on") => api::telemetry::settings::Request::TurnOn,
@@ -255,7 +331,7 @@ impl Case for Changing {
             let mut told = case.run(engine, call).await?;
             let view = match area {
                 Area::Mcp => super::mcp_view(told.body, accounts),
-                Area::Flags => told.body,
+                Area::Flags | Area::App => told.body,
                 Area::Recording => super::recording_view(&told.body),
             };
             let (applies, note) = area.applies();

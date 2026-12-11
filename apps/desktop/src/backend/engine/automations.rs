@@ -2,6 +2,7 @@
 
 use snob_core::Pk;
 use snob_core::doc::error::Reason;
+use snob_engine::api::app::settings::Change;
 use snob_engine::api::automations::inspect::Request as Inspect;
 use snob_engine::api::{self, Call, Who};
 use snob_engine::automation::automations::inspect::Inspected;
@@ -288,39 +289,25 @@ impl AutomationsBackend for EngineBackend {
     }
 
     fn starts_with_system(&self) -> Answer<bool> {
-        let autostart = self.autostart.clone();
-        self.runtime
-            .run(move || async move { autostart.is_some_and(|autostart| autostart.is_on()) })
+        self.app_setting(|told| told.start_with_system, false)
     }
 
     fn start_with_system(&self, on: bool) -> Answer<bool> {
-        let autostart = self.autostart.clone();
-        self.runtime.run(move || async move {
-            let Some(autostart) = autostart else {
-                tracing::warn!("this system has no place to start the app from");
-                return false;
-            };
-            match autostart.set(on) {
-                Ok(()) => {
-                    tracing::info!(on, "starting with the system changed");
-                    true
-                }
-                Err(e) => {
-                    tracing::warn!(error = %e, on, "starting with the system was not changed");
-                    false
-                }
-            }
+        self.change_app(Change {
+            start_with_system: Some(on),
+            ..Change::default()
         })
     }
 
     fn keeps_in_tray(&self) -> Answer<bool> {
-        let paths = self.paths.clone();
-        self.runtime
-            .run(move || async move { Prefs::load(&paths).keeps_in_tray })
+        self.app_setting(|told| told.keep_in_tray, true)
     }
 
     fn remember_keeps_in_tray(&self, on: bool) {
-        self.remember(move |prefs| prefs.keeps_in_tray = on);
+        drop(self.change_app(Change {
+            keep_in_tray: Some(on),
+            ..Change::default()
+        }));
     }
 
     fn offered_start_with_system(&self) -> Answer<bool> {

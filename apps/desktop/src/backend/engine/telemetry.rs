@@ -14,7 +14,6 @@ use tokio::sync::watch;
 
 use super::EngineBackend;
 use crate::backend::{Answer, NotKept, TelemetryBackend};
-use crate::state::prefs::Prefs;
 
 impl EngineBackend {
     /// Runs `api::telemetry::Settings` with `request`; `None`, logged, when
@@ -84,13 +83,14 @@ impl TelemetryBackend for EngineBackend {
     }
 
     fn diagnostics_level(&self) -> Answer<Depth> {
-        let paths = self.paths.clone();
-        self.runtime
-            .run(move || async move { Prefs::load(&paths).diagnostics })
+        self.app_setting(|told| told.diagnostics, Depth::Stats)
     }
 
     fn remember_diagnostics_level(&self, depth: Depth) {
-        self.remember(move |prefs| prefs.diagnostics = depth);
+        drop(self.change_app(snob_engine::api::app::settings::Change {
+            diagnostics: Some(depth),
+            ..Default::default()
+        }));
     }
 
     fn recorded(&self, last: u32) -> Answer<Option<Recorded>> {
