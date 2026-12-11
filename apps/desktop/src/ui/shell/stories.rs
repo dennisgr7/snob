@@ -136,6 +136,8 @@ pub(crate) struct StoriesPage {
     pub column: (u32, u32),
     /// What had focus when it opened, where it goes back.
     pub back_to: Option<FocusHandle>,
+    /// The highlight `origin` and `back_to` are of, when it opened on one.
+    back_on: Option<String>,
     on: Open,
     tray: Vec<String>,
     viewer: Pk,
@@ -243,6 +245,10 @@ impl StoriesPage {
             notice: None,
             column: opening.column,
             back_to: opening.back_to,
+            back_on: match &opening.on {
+                Open::Highlight(id) => Some(id.clone()),
+                Open::Stories => None,
+            },
             on: opening.on,
             tray: opening.tray.into_iter().map(|(id, _, _)| id).collect(),
             viewer: opening.viewer,
@@ -1553,7 +1559,10 @@ impl Shell {
         let system = Rc::clone(&self.system);
         let shell = cx.entity().downgrade();
         let page = cx.new(|cx| StoriesPage::new(opening, backend, system, shell, cx));
-        self._stories_obs = Some(cx.observe(&page, |_, _, cx| cx.notify()));
+        self._stories_obs = Some(cx.observe(&page, |shell, _, cx| {
+            shell.follow_the_highlight(cx);
+            cx.notify();
+        }));
         let focus = page.read(cx).focus.clone();
         window.focus(&focus, cx);
         self.backend.record(Recorded::Screen {
@@ -1564,9 +1573,44 @@ impl Shell {
         cx.notify();
     }
 
-    /// Closes the viewer, focus back on what opened it: **it is gone at
-    /// once**, with everything it held, and what it showed goes back to
-    /// where the page draws what opened it.
+    /// Keeps the viewer's way back on the highlight it shows: its cover
+    /// brought in sight in the page's row, where the viewer goes as it
+    /// closes and what takes focus then.
+    fn follow_the_highlight(&mut self, cx: &mut Context<Self>) {
+        let (Some(stories), Some(profile)) = (self.stories.clone(), self.profile_page()) else {
+            return;
+        };
+        let id = {
+            let stories = stories.read(cx);
+            match stories.state.card() {
+                Some(card) if stories.back_on.as_ref().is_some_and(|on| *on != card.id) => {
+                    card.id.clone()
+                }
+                _ => return,
+            }
+        };
+        let (origin, back_to) = {
+            let page = profile.read(cx);
+            let at = page
+                .profile
+                .as_ref()
+                .and_then(|profile| profile.highlights.iter().position(|one| one.id == id));
+            let Some(at) = at else {
+                return;
+            };
+            page.highlights.scroll_to_item(at);
+            (page.highlight_drawn(&id), page.highlight_button(&id, cx))
+        };
+        stories.update(cx, |stories, _| {
+            stories.origin = origin;
+            stories.back_to = Some(back_to);
+            stories.back_on = Some(id);
+        });
+    }
+
+    /// Closes the viewer, focus back on what opened it or on the highlight
+    /// it went to: **it is gone at once**, with everything it held, and
+    /// what it showed goes back to where the page draws that.
     pub(crate) fn close_the_stories(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(page) = self.stories.take() else {
             return;
@@ -1583,9 +1627,15 @@ impl Shell {
             whole_way(true, &look),
             motion::STANDARD,
         );
+        // One that faded in and is turned back on its way fades out; one
+        // that arrived goes to where its highlight is drawn now, which may
+        // be another than the one it opened on.
+        let arrived = left
+            .run
+            .arrived(left.since.elapsed(), whole_way(true, &look));
         let way = match left.way {
-            Way::Moves => way_from(&left.origin, window, &look),
-            Way::Fades => Way::Fades,
+            Way::Fades if !arrived => Way::Fades,
+            _ => way_from(&left.origin, window, &look),
         };
         self.stories_leaving = Some(StoriesLeaving {
             image: left.image,

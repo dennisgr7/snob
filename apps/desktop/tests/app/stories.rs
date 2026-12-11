@@ -288,9 +288,9 @@ async fn a_highlight_opens_the_carousel_at_its_card_and_a_card_beside_it_goes_to
     until_gone(&app, cx, "stories-viewer").await;
     app.in_window(cx, |window, _| {
         assert_eq!(
-            window.find(("profile-highlight", 1usize)).focused(),
+            window.find(("profile-highlight", 2usize)).focused(),
             Some(true),
-            "focus is back on what opened it"
+            "focus is on the highlight it went to, where it goes back"
         );
     });
     assert_eq!(stories.asked().last(), Some(&StoriesAsked::Close));

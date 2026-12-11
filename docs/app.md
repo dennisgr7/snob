@@ -66,7 +66,8 @@ only starts `snob watch once --when-due` (`background::Asks`).
 
 A profile's picture with a story up offers the story or the picture, and each
 highlight's cover opens it: the viewer lies over the page under the band
-(`ui/screens/stories.rs`, `ui/shell/stories.rs`).
+(`ui/screens/stories.rs`, `ui/shell/stories.rs`). Closed, it goes back to what opened
+it, or to the cover of the highlight it shows by then, which takes focus.
 
 - **Nothing it sends marks a story as seen.** The one way that does is its own row,
   "Open on Instagram", which says so: the person's browser is Instagram's own app.
