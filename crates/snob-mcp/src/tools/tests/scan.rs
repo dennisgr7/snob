@@ -266,6 +266,7 @@ fn a_desktop_scan_is_handed_back_to_an_mcp_scan_of_the_same_account() {
                 Some(&crate::tools::Confirmed {
                     via: crate::args::ConfirmedVia::Elicitation,
                     client: Some("Claude Code 2.1"),
+                    agent: None,
                 }),
             )
             .unwrap();

@@ -7,6 +7,7 @@
 use std::path::PathBuf;
 
 use clap::{Args, Parser, Subcommand, ValueEnum};
+use snob_core::doc::mcp::AgentKind;
 #[cfg(feature = "mcp")]
 pub use snob_mcp::args::{
     ConfirmInChat, McpArgs, McpClient, McpCommand, McpConfigArgs, McpSettingsArgs,
@@ -2899,6 +2900,18 @@ pub struct AgentArgs {
     /// The client the yes came through, by its name and version
     #[arg(long, hide = true, requires = "confirmed_via", value_name = "CLIENT")]
     pub confirmed_for: Option<String>,
+
+    /// Which agent the yes came from, as the OAuth grant its call came in
+    /// under says
+    #[arg(long, value_parser = confirmed_agent, hide = true, requires = "confirmed_via", value_name = "AGENT")]
+    pub confirmed_agent: Option<AgentKind>,
+}
+
+fn confirmed_agent(word: &str) -> Result<AgentKind, String> {
+    AgentKind::parse(word).ok_or_else(|| {
+        let words: Vec<&str> = AgentKind::ALL.into_iter().map(AgentKind::as_str).collect();
+        format!("one of {}", words.join(", "))
+    })
 }
 
 pub use snob_engine::agents::mcp_acts::Via as ConfirmedVia;

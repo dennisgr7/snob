@@ -58,6 +58,11 @@ pub trait Told: Send + Sync {
     fn client(&self) -> Option<String> {
         None
     }
+
+    /// Which agent, as the OAuth grant its call came in under says.
+    fn agent(&self) -> Option<snob_core::doc::mcp::AgentKind> {
+        None
+    }
 }
 
 /// A front with nothing to say.
@@ -317,6 +322,7 @@ impl UseCase for SignIn {
                     &paths.account(stored.viewer.pk),
                     via,
                     request.says.0.client().as_deref(),
+                    request.says.0.agent(),
                 );
             }
             Ok(Done(stored))

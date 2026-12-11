@@ -301,6 +301,7 @@ fn a_job_run_on_a_yes_is_told_how_it_was_given_after_the_binding() {
             Some(&Confirmed {
                 via: ConfirmedVia::Chat,
                 client: Some("Claude Code 2.1"),
+                agent: Some(snob_core::doc::mcp::AgentKind::Claude),
             }),
         )
         .unwrap();
@@ -309,6 +310,7 @@ fn a_job_run_on_a_yes_is_told_how_it_was_given_after_the_binding() {
         line[after + 1..].ends_with(&[
             "--confirmed-via=chat".to_string(),
             "--confirmed-for=Claude Code 2.1".to_string(),
+            "--confirmed-agent=claude".to_string(),
         ]),
         "{line:?}"
     );
@@ -323,6 +325,7 @@ fn a_job_run_on_a_yes_is_told_how_it_was_given_after_the_binding() {
             Some(&Confirmed {
                 via: ConfirmedVia::Form,
                 client: None,
+                agent: None,
             }),
         )
         .unwrap();
@@ -459,6 +462,7 @@ fn wait_seconds_and_offset_stay_out_of_the_command_line() {
             Some(&Confirmed {
                 via: ConfirmedVia::Chat,
                 client: Some("client 1"),
+                agent: None,
             }),
         )
         .unwrap();

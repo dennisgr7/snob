@@ -426,6 +426,7 @@ pub fn record_mcp_act_at(
         target,
         via,
         client,
+        agent: None,
     };
     Ok(match mcp_acts::record(&mut store, &act, cap, now)? {
         mcp_acts::Recorded::Done(id) => Some(id),

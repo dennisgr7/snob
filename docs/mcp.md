@@ -194,6 +194,11 @@ it, and with the flag a server with no key starts.
   with no secret in it. An access token lasts an hour; a refresh token is replaced
   each time it is used, and one presented again past a minute ends its grant, as does an
   authorization code presented twice. A grant left unused sixty days ends.
+- **What agents did names the agent a grant checked**: an act made under a token records
+  its grant's kind (`mcp_acts.agent`, `agent` in `snob status --agents`, carried to a
+  job's walk by `--confirmed-agent`), said before the name the client gave itself. Over
+  standard input and output or with the key no grant names one: `agent` is `null`, and
+  the client's own name, unchecked, is all that is shown.
 - **Each grant ends alone**: `snob mcp grants revoke <id>`, or the client's own
   revocation (RFC 7009). `snob purge` removes the file.
 - **`Host` and `Origin` are checked before any of these endpoints**, as for `/mcp`, so a

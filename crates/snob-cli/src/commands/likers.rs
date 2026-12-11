@@ -75,6 +75,7 @@ fn yes(args: &LikersArgs, paths: &AccountPaths) -> Option<Yes> {
         Some(via) => Yes::Agent(AgentYes {
             via,
             client: args.agent.confirmed_for.clone(),
+            agent: args.agent.confirmed_agent,
             bound_to: paths.pk(),
         }),
         None => Yes::Person,

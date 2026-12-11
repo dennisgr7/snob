@@ -28,6 +28,7 @@ use rmcp::model::{
 };
 use rmcp::service::RequestContext;
 use serde_json::{Value, json};
+use snob_core::doc::mcp::AgentKind;
 use snob_engine::accounts::relay::{Door, Relay};
 use snob_engine::api::accounts::sign_in::{Place, Says, Told};
 use snob_engine::api::{Call, CancelToken, Engine};
@@ -112,6 +113,7 @@ pub struct Relayed {
 /// What the engine tells this front while a sign-in runs.
 pub struct Said {
     client: Option<String>,
+    agent: Option<AgentKind>,
     relayed: watch::Sender<Option<Relayed>>,
 }
 
@@ -130,6 +132,10 @@ impl Told for Said {
 
     fn client(&self) -> Option<String> {
         self.client.clone()
+    }
+
+    fn agent(&self) -> Option<AgentKind> {
+        self.agent
     }
 }
 
@@ -351,6 +357,7 @@ impl Server {
             .and_then(|info| tools::client_label(&info.name, &info.version));
         let said = Arc::new(Said {
             client,
+            agent: crate::agent_of(context),
             relayed: watch::Sender::new(None),
         });
         Ok((place, said))
@@ -569,6 +576,7 @@ impl Desk {
     pub(crate) fn relaying(&self, door: Door, path: &str) -> Arc<UnderWay> {
         let said = Arc::new(Said {
             client: None,
+            agent: None,
             relayed: watch::Sender::new(Some(Relayed {
                 door,
                 path: path.into(),
@@ -606,6 +614,7 @@ mod tests {
     fn said() -> Arc<Said> {
         Arc::new(Said {
             client: None,
+            agent: None,
             relayed: watch::Sender::new(None),
         })
     }

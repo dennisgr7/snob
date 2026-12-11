@@ -541,6 +541,7 @@ fn told_yes(act: &mcp_acts::Act) -> doc::Act {
         }),
         via: act.via.clone(),
         client: act.client.as_deref().map(printable),
+        agent: act.agent,
     }
 }
 
@@ -796,6 +797,7 @@ mod tests {
                 target_name: target.map(str::to_string),
                 via: via.into(),
                 client: client.map(str::to_string),
+                agent: None,
             };
         let agents = Sections {
             agents: true,
@@ -960,6 +962,7 @@ mod tests {
             target_name: Some("someone".into()),
             via: "form".into(),
             client: Some("claude".into()),
+            agent: Some(snob_core::doc::mcp::AgentKind::Claude),
         }];
 
         let job_dir = tempfile::tempdir().unwrap();
