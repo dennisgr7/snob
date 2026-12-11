@@ -31,8 +31,9 @@ tools/setup.sh [--web] [--apt] [--check] [--no-desktop] [--deny] [--mold]
                     --apt it installs mold too. The first build after it
                     compiles everything again. docs/testing.md has the numbers
   --install-rustup  fetch rustup from https://sh.rustup.rs when there is none
-  --install-node    with --web, unpack the pinned Node under
-                    ~/.cache/snob-setup when the Node on PATH differs
+  --install-node    with --web, unpack the pinned Node when the Node on PATH
+                    differs: into snob-setup/ in this clone's .git, which its
+                    worktrees share, or under $XDG_CACHE_HOME when that is set
   --persist-path    append one PATH line to ~/.bashrc so later shells find
                     the Node above and the pnpm shims (for machines made
                     only to work here, such as a cloud agent's)
@@ -274,7 +275,16 @@ if (( WEB )); then
     if [[ -z "$np" ]]; then
       lack "no Node build for $os-$arch"
     else
-      cache="${XDG_CACHE_HOME:-$HOME/.cache}/snob-setup"
+      # In the clone's own directory, on whatever disk it is: every worktree
+      # of it shares the one copy, and nothing of it is ever committed.
+      shared="$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null || true)"
+      if [[ -n "${XDG_CACHE_HOME:-}" ]]; then
+        cache="$XDG_CACHE_HOME/snob-setup"
+      elif [[ -n "$shared" && -d "$shared" ]]; then
+        cache="$shared/snob-setup"
+      else
+        cache="$HOME/.cache/snob-setup"
+      fi
       dir="$cache/node-v$node_want-$np"
       # Windows' archive is a zip with node.exe at its top, not under bin/.
       case "$np" in

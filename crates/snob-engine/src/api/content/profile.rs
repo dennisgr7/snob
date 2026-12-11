@@ -163,7 +163,7 @@ mod tests {
                 Call::quiet(Who::Active),
                 Request {
                     target: None,
-                    mutual: MutualPolicy::WalkNow,
+                    mutual: MutualPolicy::Defer,
                     stories: true,
                     known: None,
                 },
@@ -173,7 +173,7 @@ mod tests {
                 agent,
                 Request {
                     target: Some("someone".into()),
-                    mutual: MutualPolicy::WalkNow,
+                    mutual: MutualPolicy::Defer,
                     stories: true,
                     known: None,
                 },

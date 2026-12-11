@@ -438,16 +438,19 @@ impl Reels for EngineReels {
             lock(&self.sources).retain(|id, _| kept_ids.contains(id));
             (v.era, v.viewer, v.cancel.clone(), nearest, want)
         };
+        // Apart from the page: the fetcher is held through each download, so
+        // a page asked for behind it would wait for every reel queued.
+        let fetcher = Arc::clone(&self.fetcher);
+        drop(self.runtime.run(move || async move {
+            let mut guard = fetcher.lock().await;
+            if let Some((f_era, fetcher)) = guard.as_mut()
+                && *f_era == era
+            {
+                fetcher.keep_only(&nearest);
+            }
+        }));
         let this = self.clone();
         self.runtime.run(move || async move {
-            {
-                let mut guard = this.fetcher.lock().await;
-                if let Some((f_era, fetcher)) = guard.as_mut()
-                    && *f_era == era
-                {
-                    fetcher.keep_only(&nearest);
-                }
-            }
             let Some(mut want) = want else {
                 return Ok(None);
             };

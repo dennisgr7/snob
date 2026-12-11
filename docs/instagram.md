@@ -23,7 +23,7 @@ The writes claim is stated in five places that move together: the `.deb`
 `extended-description` in `crates/snob-cli/Cargo.toml`, the winget locale manifest
 `packaging/render.sh` renders from it, `crates/snob-ig/src/lib.rs`, `README.md`, and
 `web/src/lib/content.ts`. Nothing checks it. **`render.sh`'s still says two writes until
-the release after 0.9.0** (docs/release.md, "Release and packaging").
+1.0.0** (docs/release.md, "Release and packaging").
 
 ## Talking to Instagram
 

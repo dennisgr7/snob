@@ -341,23 +341,65 @@ fn leave_out(fields: &mut serde_json::Map<String, Value>, key: &str) {
     }
 }
 
+/// The keys whose text a person wrote on Instagram or named something with.
+/// No word of it is a path on this computer, so one shaped like a path stays
+/// as it was written; an address on Meta's media hosts is still left out.
+const THEIR_WORDS: [&str; 8] = [
+    "artist",
+    "biography",
+    "caption",
+    "category",
+    "full_name",
+    "location",
+    "name",
+    "title",
+];
+
+/// The key a comment's words are under, and the one beside it that tells a
+/// comment from snob's own `text` (a switch of accounts, a purge).
+const COMMENT: (&str, &str) = ("text", "author");
+
 /// `value` with every `pfp_url` key taken out, at any depth, every string
 /// that is an address on Meta's media hosts made null, and every such
 /// address or local filesystem path inside a sentence left out
-/// ([`strip_text`]). **For every answer**: no tool can choose a weaker one.
+/// ([`strip_text`]), but for a path-shaped word in a person's own words
+/// ([`THEIR_WORDS`]). **For every answer**: no tool can choose a weaker one.
 pub fn strip(value: Value) -> Value {
     match value {
         Value::String(text) if on_the_cdn(&text) => Value::Null,
         Value::String(text) => Value::String(strip_text(&text)),
         Value::Array(items) => Value::Array(items.into_iter().map(strip).collect()),
-        Value::Object(fields) => Value::Object(
-            fields
-                .into_iter()
-                .filter(|(key, _)| key != PFP_URL)
-                .map(|(key, value)| (key, strip(value)))
-                .collect(),
-        ),
+        Value::Object(fields) => {
+            let comment = fields.contains_key(COMMENT.1);
+            Value::Object(
+                fields
+                    .into_iter()
+                    .filter(|(key, _)| key != PFP_URL)
+                    .map(|(key, value)| {
+                        let theirs =
+                            THEIR_WORDS.contains(&key.as_str()) || (comment && key == COMMENT.0);
+                        let value = if theirs {
+                            strip_theirs(value)
+                        } else {
+                            strip(value)
+                        };
+                        (key, value)
+                    })
+                    .collect(),
+            )
+        }
         other => other,
+    }
+}
+
+/// [`strip`] for what is under one of [`THEIR_WORDS`]: a string of it, or
+/// each string of a list of them.
+fn strip_theirs(value: Value) -> Value {
+    match value {
+        Value::String(text) if on_the_cdn(&text) => Value::Null,
+        Value::String(text) => Value::String(left_out(&text, false)),
+        Value::Array(items) => Value::Array(items.into_iter().map(strip_theirs).collect()),
+        other => strip(other),
     }
 }
 
@@ -366,6 +408,12 @@ pub fn strip(value: Value) -> Value {
 /// address on Meta's media hosts and every local filesystem path while
 /// preserving whitespace and surrounding punctuation.
 pub fn strip_text(text: &str) -> String {
+    left_out(text, true)
+}
+
+/// `text` without its addresses on Meta's media hosts and, when `paths`,
+/// without its local filesystem paths.
+fn left_out(text: &str, paths: bool) -> String {
     let mut out = String::with_capacity(text.len());
     let mut at = 0;
     while at < text.len() {
@@ -394,7 +442,7 @@ pub fn strip_text(text: &str) -> String {
         let bare = bare.trim_end_matches(':');
         if !bare.is_empty() && on_the_cdn(bare) {
             out.push_str(&word.replace(bare, "<address>"));
-        } else if !bare.is_empty() && is_local_path(bare) {
+        } else if paths && !bare.is_empty() && is_local_path(bare) {
             out.push_str(&word.replace(bare, "<path>"));
         } else {
             out.push_str(word);
@@ -426,6 +474,13 @@ pub fn invalid_params(message: impl AsRef<str>, data: Option<Value>) -> McpError
 /// Builds a model-visible text block whose text passes through [`strip_text`].
 pub fn text_block(text: impl AsRef<str>) -> ContentBlock {
     ContentBlock::text(strip_text(text.as_ref()))
+}
+
+/// A result's JSON as the text block beside it, through [`strip`]: it knows
+/// whose words each field holds, where [`text_block`] reads the JSON as one
+/// sentence and would cut it at a path-shaped word of a caption.
+pub fn body_block(body: &Value) -> ContentBlock {
+    ContentBlock::text(strip(body.clone()).to_string())
 }
 
 /// Strips addresses and paths from a progress notification's message.
@@ -586,6 +641,53 @@ mod tests {
         ] {
             assert_eq!(strip_text(&said), kept);
         }
+    }
+
+    #[test]
+    fn a_persons_words_keep_a_word_shaped_like_a_path_and_snobs_own_do_not() {
+        let cdn = "https://scontent.cdninstagram.com/a.jpg";
+        let theirs = format!("cd ~/projects && ls /tmp/x, see {cdn}");
+        let kept = "cd ~/projects && ls /tmp/x, see <address>";
+        let body = json!({
+            "caption": theirs,
+            "biography": "/home/ana is where the heart is",
+            "full_name": "C:/Users",
+            "title": cdn,
+            "highlights": [{ "title": "~/trips" }],
+            "comments": [{
+                "author": "someone",
+                "text": "mine is at /etc/hosts",
+                "shown_replies": [{ "author": "other", "text": "~/same" }],
+            }],
+            "text": "Removed /home/ana/.local/share/snob-ig",
+            "error": { "message": r"could not read C:\Users\Ana\snob.db" },
+        });
+        let stripped = json!({
+            "caption": kept,
+            "biography": "/home/ana is where the heart is",
+            "full_name": "C:/Users",
+            "title": null,
+            "highlights": [{ "title": "~/trips" }],
+            "comments": [{
+                "author": "someone",
+                "text": "mine is at /etc/hosts",
+                "shown_replies": [{ "author": "other", "text": "~/same" }],
+            }],
+            "text": "Removed <path>",
+            "error": { "message": "could not read <path>" },
+        });
+        assert_eq!(strip(body.clone()), stripped);
+        assert_eq!(
+            strip(stripped.clone()),
+            stripped,
+            "said twice, it is the same"
+        );
+
+        let ContentBlock::Text(block) = body_block(&body) else {
+            panic!("not text");
+        };
+        let read: Value = serde_json::from_str(&block.text).expect("still JSON");
+        assert_eq!(read, stripped);
     }
 
     #[test]
