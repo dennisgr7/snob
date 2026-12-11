@@ -65,6 +65,11 @@ impl Cx {
         self.call.by
     }
 
+    /// The yes the call carried, checked or not ([`Self::given`]).
+    pub fn yes(&self) -> Option<&Yes> {
+        self.call.yes.as_ref()
+    }
+
     /// Whether the call carried a yes the engine checked.
     pub fn given(&self) -> bool {
         self.given

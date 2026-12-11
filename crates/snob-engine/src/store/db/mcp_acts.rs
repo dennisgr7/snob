@@ -150,6 +150,43 @@ pub fn record(
     Ok(Recorded::Done(id))
 }
 
+/// The action a sign-in an agent started is recorded under.
+pub const SIGN_IN: &str = "login";
+
+/// How a sign-in an agent started with no yes is recorded as given: the
+/// person signed in themselves, which no yes stands for.
+pub const BY_THE_PERSON: &str = "person";
+
+/// Records a sign-in an agent started, once it stored a session, in the
+/// account that signed in: `via` is how its yes was given, when it needed
+/// one.
+pub fn signed_in(
+    store: &mut Store,
+    via: Option<Via>,
+    client: Option<&str>,
+    now: EpochMs,
+) -> Result<(), StoreError> {
+    let tx = store
+        .conn_mut()
+        .transaction_with_behavior(TransactionBehavior::Immediate)?;
+    tx.execute(
+        "DELETE FROM mcp_acts WHERE at_ms <= ?1",
+        params![now.get() - KEPT_MS],
+    )?;
+    tx.execute(
+        "INSERT INTO mcp_acts (at_ms, action, target_name, via, client)
+         VALUES (?1, ?2, NULL, ?3, ?4)",
+        params![
+            now.get(),
+            SIGN_IN,
+            via.map_or(BY_THE_PERSON, Via::as_str),
+            client
+        ],
+    )?;
+    tx.commit()?;
+    Ok(())
+}
+
 /// Whether one more write at `now` would be past `cap`, **writing nothing**.
 /// Asked ahead of the person's yes (`agents::mcp_acts::check_ahead`); [`record`]
 /// decides again inside its transaction.

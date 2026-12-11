@@ -17,6 +17,8 @@ use crate::store::paths::{AccountPaths, AppPaths};
 use crate::store::registry::Registry;
 use crate::store::secrets::{Backend, SecretStore};
 use anyhow::{Context, Result};
+use snob_core::doc::ViewerRef;
+use snob_core::doc::accounts::{Checked, Kept, SignedIn};
 use snob_core::session::Session;
 use snob_ig::error::IgError;
 use snob_ig::login::{self, BrowserCookies, LoginError, ValidationOutcome};
@@ -104,6 +106,8 @@ pub struct Stored {
     pub check: Check,
     /// Where the session is kept, in words ("system keyring").
     pub kept_in: String,
+    /// The same, as a document says it.
+    pub kept: Kept,
     /// How many accounts are signed in here now.
     pub accounts: usize,
     /// The account commands acted as before, when there was one.
@@ -112,6 +116,127 @@ pub struct Stored {
     /// and that one's session is still stored.
     pub stays_signed_in: Option<Viewer>,
 }
+
+/// What a person is told of a login that stored a session: each sentence
+/// apart, for a front that sends them to different places.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Said {
+    pub stored: String,
+    /// Why the session was not confirmed, when it was not.
+    pub unconfirmed: Option<String>,
+    /// The active account, when it moved and there is another to have moved
+    /// from.
+    pub active: Option<String>,
+    pub stays_signed_in: Option<String>,
+}
+
+impl Stored {
+    pub fn said(&self) -> Said {
+        let now = self.viewer.label();
+        let (stored, unconfirmed) = match &self.check {
+            Check::Confirmed => (
+                format!("Session stored for {now} in the {}.", self.kept_in),
+                None,
+            ),
+            Check::Unconfirmed => (
+                format!("Session stored in the {}.", self.kept_in),
+                Some(
+                    "it could not be confirmed with Instagram because it is throttling \
+                     requests. The session is probably valid; check in a few minutes \
+                     with \"snob whoami\"."
+                        .to_string(),
+                ),
+            ),
+            Check::Skipped(held) => (
+                format!("Session stored in the {}.", self.kept_in),
+                Some(format!(
+                    "it was not checked: {}. Nothing is spent until then \u{2014} not even the \
+                     single request this would cost. Check it with \"snob whoami\" once it \
+                     lifts.",
+                    crate::foundations::sentences::held_until(held)
+                )),
+            ),
+        };
+        let moved = self.accounts > 1
+            && self
+                .was_active
+                .as_ref()
+                .is_none_or(|was| was.pk != self.viewer.pk);
+        let active = moved.then(|| match &self.was_active {
+            Some(was) => format!("Active account: {now} (was {})", was.label()),
+            None => format!("Active account: {now}"),
+        });
+        let stays_signed_in = self.stays_signed_in.as_ref().map(|other| {
+            format!(
+                "{} stays signed in; \"snob logout --account {}\" signs it out.",
+                other.label(),
+                other.pk
+            )
+        });
+        Said {
+            stored,
+            unconfirmed,
+            active,
+            stays_signed_in,
+        }
+    }
+
+    pub fn document(&self) -> SignedIn {
+        let reference = |viewer: &Viewer| ViewerRef {
+            pk: viewer.pk,
+            username: viewer.username.clone(),
+        };
+        let Said {
+            stored,
+            unconfirmed,
+            active,
+            stays_signed_in,
+        } = self.said();
+        let text = [
+            Some(stored),
+            unconfirmed.map(|why| format!("Warning: {why}")),
+            active,
+            stays_signed_in,
+        ]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>()
+        .join("\n");
+        SignedIn {
+            account: reference(&self.viewer),
+            check: match &self.check {
+                Check::Confirmed => Checked::Confirmed,
+                Check::Unconfirmed => Checked::Unconfirmed,
+                Check::Skipped(_) => Checked::Skipped,
+            },
+            held_until: match &self.check {
+                Check::Skipped(held) => Some(held.until_ms.to_epoch_not_before()),
+                Check::Confirmed | Check::Unconfirmed => None,
+            },
+            kept: self.kept,
+            accounts: self.accounts,
+            previous: self
+                .was_active
+                .as_ref()
+                .filter(|was| was.pk != self.viewer.pk)
+                .map(reference),
+            stays_signed_in: self.stays_signed_in.as_ref().map(reference),
+            text,
+        }
+    }
+}
+
+/// A browser login nobody finished: stopped by whoever started it.
+#[derive(Debug)]
+pub struct Canceled;
+
+impl std::fmt::Display for Canceled {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("the sign-in was canceled")
+    }
+}
+
+impl std::error::Error for Canceled {}
 
 /// What a browser login is told before it starts.
 pub struct ByBrowser<'a> {
@@ -482,6 +607,39 @@ async fn collect(
     Ok((cookies, user_agent))
 }
 
+/// What a test's login hands over in place of a browser, from
+/// `SNOB_TEST_LOGIN`: a `sessionid`, or `closed` for a window the person
+/// closed; after `SNOB_TEST_LOGIN_AFTER_MS`, when that is set, as a person
+/// takes their time. `None` outside a test, where a browser opens.
+#[cfg(feature = "testing")]
+pub async fn scripted_window(cancel: &CancelToken) -> Option<Result<(BrowserCookies, String)>> {
+    let script = std::env::var("SNOB_TEST_LOGIN").ok()?;
+    let after = std::env::var("SNOB_TEST_LOGIN_AFTER_MS")
+        .ok()
+        .and_then(|ms| ms.parse().ok())
+        .map(std::time::Duration::from_millis);
+    if let Some(after) = after {
+        tokio::select! {
+            () = tokio::time::sleep(after) => {}
+            () = cancel.canceled() => return Some(Err(cdp::WindowClosed.into())),
+        }
+    }
+    if script == "closed" {
+        return Some(Err(cdp::WindowClosed.into()));
+    }
+    let cookies = BrowserCookies {
+        sessionid: script.into(),
+        ds_user_id: None,
+        csrftoken: None,
+        mid: None,
+        ig_did: None,
+        datr: None,
+    };
+    let user_agent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 \
+                      (KHTML, like Gecko) Chrome/138.0.0.0 Safari/537.36";
+    Some(Ok((cookies, user_agent.to_string())))
+}
+
 /// How long a login in a browser is waited for before it is given up on.
 pub const LOGIN_TIMEOUT: std::time::Duration = cdp::LOGIN_TIMEOUT;
 
@@ -849,6 +1007,10 @@ pub async fn finish_with(
         viewer: viewer_of(&session),
         check,
         kept_in: store.describe().to_string(),
+        kept: match store.backend() {
+            Backend::Keyring => Kept::Keyring,
+            Backend::File => Kept::File,
+        },
         accounts: registry.accounts.len(),
         was_active,
         stays_signed_in,
