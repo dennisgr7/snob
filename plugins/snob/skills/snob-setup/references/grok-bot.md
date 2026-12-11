@@ -19,8 +19,9 @@ shares, which is why snob on it is the last resort.
 5. A team whose admin restricts MCP servers may refuse to save the connector: the admin
    allows it.
 
-Over the remote connection Grok Bot shows snob's questions as approval cards, and the
-sign-in link `snob_login` hands its client as a link to open.
+Over the remote connection Grok Bot shows snob's questions as approval cards. `snob_login`
+opens snob's window on the person's computer; where Grok shows snob's form, the person may
+choose a link instead, which Grok shows them to open.
 
 ## On the Bot's own computer (last resort)
 

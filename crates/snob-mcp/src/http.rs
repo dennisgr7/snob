@@ -654,8 +654,10 @@ fn started(
     }
     if let Some(public) = &listen.public {
         ui::info(&format!(
-            "It takes requests addressed to {}; TLS ends at the tunnel, which sees the key and \
-             every answer.",
+            "It takes requests addressed to {}. Where the tunnel's provider ends TLS \
+             (cloudflared, ngrok), it sees the key and every answer; Tailscale Funnel ends it \
+             on this computer. A sign-in an agent starts opens snob's window here, and a link \
+             through the tunnel only when the person chooses one.",
             public.origin().ascii_serialization()
         ));
     }

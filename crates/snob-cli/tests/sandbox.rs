@@ -11334,6 +11334,11 @@ struct HttpMcp {
     next: u64,
     /// What the server said on standard error, as it said it.
     said: std::sync::Arc<std::sync::Mutex<String>>,
+    /// The `Host` a request names, when it is not the loopback address: the
+    /// public one of a client reaching the server through a tunnel.
+    host: Option<String>,
+    /// What a stateless request says its client can do.
+    capabilities: serde_json::Value,
 }
 
 /// What an HTTP request to the server came back with.
@@ -11348,11 +11353,22 @@ struct Answered {
 #[cfg(feature = "mcp-http")]
 impl HttpMcp {
     async fn start(root: &Path, instagram: &MockServer, args: &[&str]) -> Self {
+        Self::start_with(root, instagram, args, &[]).await
+    }
+
+    /// [`Self::start`], with `env` in the server's environment besides.
+    async fn start_with(
+        root: &Path,
+        instagram: &MockServer,
+        args: &[&str],
+        env: &[(&str, &str)],
+    ) -> Self {
         use tokio::io::AsyncBufReadExt;
         let mut command = tokio::process::Command::from(command(root, Some(instagram)));
         command
             .args(["--stop-when-stdin-closes", "mcp", "--listen", "127.0.0.1:0"])
             .args(args)
+            .envs(env.iter().copied())
             .env("SNOB_MCP_KEY", MCP_KEY)
             .stdin(std::process::Stdio::piped())
             .stdout(std::process::Stdio::null())
@@ -11397,6 +11413,8 @@ impl HttpMcp {
             http: reqwest::Client::new(),
             next: 0,
             said,
+            host: None,
+            capabilities: serde_json::json!({}),
         }
     }
 
@@ -11407,7 +11425,14 @@ impl HttpMcp {
     /// Posts `message` with the key, in `session` when given, on the
     /// revision a session speaks (2025-11-25) or else the stateless one.
     async fn post(&self, session: Option<&str>, message: &serde_json::Value) -> Answered {
-        post_to(&self.http, self.url(), session, message).await
+        post_to(
+            &self.http,
+            self.url(),
+            self.host.as_deref(),
+            session,
+            message,
+        )
+        .await
     }
 }
 
@@ -11417,6 +11442,7 @@ impl HttpMcp {
 async fn post_to(
     http: &reqwest::Client,
     url: String,
+    host: Option<&str>,
     session: Option<&str>,
     message: &serde_json::Value,
 ) -> Answered {
@@ -11426,6 +11452,9 @@ async fn post_to(
         .header("Content-Type", "application/json")
         .header("Accept", "application/json, text/event-stream")
         .body(message.to_string());
+    if let Some(host) = host {
+        request = request.header("Host", host);
+    }
     match session {
         Some(id) => {
             request = request
@@ -11488,7 +11517,7 @@ impl HttpMcp {
         if session.is_none() {
             params["_meta"] = serde_json::json!({
                 "io.modelcontextprotocol/protocolVersion": "2026-07-28",
-                "io.modelcontextprotocol/clientCapabilities": {},
+                "io.modelcontextprotocol/clientCapabilities": self.capabilities.clone(),
                 "io.modelcontextprotocol/clientInfo": { "name": "test", "version": "0" }
             });
         }
@@ -12588,6 +12617,258 @@ async fn a_chat_confirmation_of_a_list_works_over_two_http_requests() {
     assert_eq!(followers_asked(&instagram).await, walked);
 }
 
+/// The public name the sandbox's server is reached at through a tunnel.
+#[cfg(feature = "mcp-http")]
+const TUNNEL: &str = "snob.example.test";
+
+/// `snob mcp --listen` with a public address, spoken to as a client does
+/// through the tunnel; the login window is a script's (`SNOB_TEST_LOGIN`).
+#[cfg(feature = "mcp-http")]
+async fn through_the_tunnel(root: &Path, instagram: &MockServer, env: &[(&str, &str)]) -> HttpMcp {
+    let public = format!("https://{TUNNEL}");
+    let mut server =
+        HttpMcp::start_with(root, instagram, &["--public-url", public.as_str()], env).await;
+    server.host = Some(TUNNEL.to_string());
+    server
+}
+
+/// What a client that shows forms and links declares, as Grok Bot and
+/// claude.ai do.
+#[cfg(feature = "mcp-http")]
+fn forms_and_links() -> serde_json::Value {
+    serde_json::json!({ "elicitation": { "form": {}, "url": {} } })
+}
+
+/// The person's answer to where they sign in.
+#[cfg(feature = "mcp-http")]
+fn chose(place: &str) -> serde_json::Value {
+    serde_json::json!({ "where": { "action": "accept", "content": { "where": place } } })
+}
+
+/// Through the tunnel, a sign-in opens snob's window on this computer: a
+/// client that shows forms and links is first asked, in a form, whether the
+/// person would rather have a link, once nothing is left to refuse the
+/// call for, and a client with no form is asked nothing. The link is the person's choice, which reaches the call's
+/// round past the yes; no answer holds a link.
+#[cfg(feature = "mcp-http")]
+#[tokio::test]
+async fn through_the_tunnel_a_sign_in_opens_the_window_unless_the_person_chooses_a_link() {
+    let tmp = tempfile::tempdir().unwrap();
+    let instagram = fake_instagram(3, 2).await;
+    let mut server = through_the_tunnel(
+        tmp.path(),
+        &instagram,
+        &[
+            ("SNOB_TEST_LOGIN", SESSIONID),
+            ("SNOB_TEST_LOGIN_AFTER_MS", "1500"),
+        ],
+    )
+    .await;
+    server.capabilities = forms_and_links();
+    let no_link = |answer: &serde_json::Value| {
+        let said = answer.to_string();
+        assert!(
+            !said.contains("http") && !said.contains("/login/"),
+            "{said}"
+        );
+    };
+
+    let asking = server.call(None, "snob_login", serde_json::json!({})).await;
+    assert_eq!(asking["resultType"], "input_required", "{asking}");
+    let question = &asking["inputRequests"]["where"];
+    assert_eq!(question["method"], "elicitation/create", "{asking}");
+    let field = &question["params"]["requestedSchema"]["properties"]["where"];
+    assert_eq!(field["default"], "window", "{asking}");
+    no_link(&asking);
+
+    let done = server
+        .ask(
+            None,
+            "tools/call",
+            serde_json::json!({
+                "name": "snob_login", "arguments": {}, "inputResponses": chose("window")
+            }),
+        )
+        .await["result"]
+        .clone();
+    assert_eq!(done["isError"], false, "{done}");
+    assert_eq!(done["structuredContent"]["account"]["pk"], 42, "{done}");
+    no_link(&done);
+
+    // What can be refused for nothing is refused before anybody is asked:
+    // an account that is not here, once one is.
+    let unknown = server
+        .call(
+            None,
+            "snob_login",
+            serde_json::json!({ "account": "nobody" }),
+        )
+        .await;
+    assert_eq!(unknown["isError"], true, "{unknown}");
+    assert!(unknown["inputRequests"].is_null(), "{unknown}");
+
+    // A client with no form is asked nothing: the window.
+    server.capabilities = serde_json::json!({ "elicitation": { "url": {} } });
+    let done = server.call(None, "snob_login", serde_json::json!({})).await;
+    assert_eq!(done["isError"], false, "{done}");
+    assert_eq!(done["structuredContent"]["account"]["pk"], 42, "{done}");
+
+    // The link chosen, then the yes to sign in again as the account here.
+    server.capabilities = forms_and_links();
+    let again = serde_json::json!({ "account": "me", "wait_seconds": 0 });
+    let asking = server.call(None, "snob_login", again.clone()).await;
+    assert!(asking["inputRequests"]["where"].is_object(), "{asking}");
+    let yes_asked = server
+        .ask(
+            None,
+            "tools/call",
+            serde_json::json!({
+                "name": "snob_login", "arguments": again.clone(), "inputResponses": chose("link")
+            }),
+        )
+        .await["result"]
+        .clone();
+    assert!(
+        yes_asked["inputRequests"]["confirm"].is_object(),
+        "{yes_asked}"
+    );
+    assert!(yes_asked["inputRequests"]["where"].is_null(), "{yes_asked}");
+    let state = yes_asked["requestState"].as_str().unwrap().to_string();
+    let yes =
+        serde_json::json!({ "confirm": { "action": "accept", "content": { "confirm": true } } });
+    let waiting = server
+        .ask(
+            None,
+            "tools/call",
+            serde_json::json!({
+                "name": "snob_login", "arguments": again,
+                "inputResponses": yes, "requestState": state
+            }),
+        )
+        .await["result"]
+        .clone();
+    assert_eq!(
+        waiting["structuredContent"]["status"], "waiting",
+        "{waiting}"
+    );
+    assert_eq!(waiting["structuredContent"]["where"], "link", "{waiting}");
+    no_link(&waiting);
+
+    let ended = server.call(None, "snob_login", serde_json::json!({})).await;
+    assert_eq!(ended["isError"], false, "{ended}");
+    assert_eq!(ended["structuredContent"]["account"]["pk"], 42, "{ended}");
+}
+
+/// Where no window can open, a call through the tunnel is handed the link
+/// with nothing asked, a client that cannot be handed one is told what the
+/// person does instead, and a call made here is refused by the engine.
+#[cfg(feature = "mcp-http")]
+#[tokio::test]
+async fn where_no_window_opens_the_link_is_the_only_way_through_the_tunnel() {
+    let tmp = tempfile::tempdir().unwrap();
+    let instagram = fake_instagram(3, 2).await;
+    let mut server = through_the_tunnel(
+        tmp.path(),
+        &instagram,
+        &[
+            ("SNOB_TEST_LOGIN", SESSIONID),
+            ("SNOB_TEST_LOGIN_AFTER_MS", "1500"),
+            ("SNOB_TEST_NO_WINDOW", "1"),
+        ],
+    )
+    .await;
+
+    server.capabilities = serde_json::json!({ "elicitation": { "form": {} } });
+    let refused = server.call(None, "snob_login", serde_json::json!({})).await;
+    assert_eq!(
+        refused["structuredContent"]["error"]["code"], "no_place_to_sign_in",
+        "{refused}"
+    );
+
+    server.host = None;
+    let refused = server.call(None, "snob_login", serde_json::json!({})).await;
+    assert_eq!(refused["isError"], true, "{refused}");
+    assert!(refused.to_string().contains("no display"), "{refused}");
+
+    server.host = Some(TUNNEL.to_string());
+    server.capabilities = forms_and_links();
+    let waiting = server
+        .call(None, "snob_login", serde_json::json!({ "wait_seconds": 0 }))
+        .await;
+    assert_eq!(waiting["structuredContent"]["where"], "link", "{waiting}");
+    assert!(waiting["inputRequests"].is_null(), "{waiting}");
+    let ended = server.call(None, "snob_login", serde_json::json!({})).await;
+    assert_eq!(ended["structuredContent"]["account"]["pk"], 42, "{ended}");
+}
+
+/// On 2025-11-25 the person is asked where to sign in while the call
+/// waits, and the window they choose opens.
+#[cfg(feature = "mcp-http")]
+#[tokio::test]
+async fn in_a_session_the_person_is_asked_where_to_sign_in_while_the_call_waits() {
+    let tmp = tempfile::tempdir().unwrap();
+    let instagram = fake_instagram(3, 2).await;
+    let mut server =
+        through_the_tunnel(tmp.path(), &instagram, &[("SNOB_TEST_LOGIN", SESSIONID)]).await;
+    let session = server.open_with(forms_and_links()).await;
+    let request = serde_json::json!({
+        "jsonrpc": "2.0", "id": 700, "method": "tools/call",
+        "params": { "name": "snob_login", "arguments": {} }
+    });
+    let mut response = server
+        .http
+        .post(server.url())
+        .header("Host", TUNNEL)
+        .header("Authorization", format!("Bearer {MCP_KEY}"))
+        .header("Content-Type", "application/json")
+        .header("Accept", "application/json, text/event-stream")
+        .header("Mcp-Session-Id", &session)
+        .header("MCP-Protocol-Version", "2025-11-25")
+        .body(request.to_string())
+        .send()
+        .await
+        .expect("the server answers");
+    assert_eq!(response.status().as_u16(), 200);
+    let mut body = String::new();
+    let messages = |body: &str| -> Vec<serde_json::Value> {
+        body.lines()
+            .filter_map(|line| line.strip_prefix("data:"))
+            .filter_map(|data| serde_json::from_str(data.trim()).ok())
+            .collect()
+    };
+    let read = async {
+        let mut answered = false;
+        loop {
+            let chunk = response.chunk().await.unwrap().expect("the stream goes on");
+            body.push_str(&String::from_utf8_lossy(&chunk));
+            for message in messages(&body) {
+                if message["method"] == "elicitation/create" && !answered {
+                    let field = &message["params"]["requestedSchema"]["properties"]["where"];
+                    assert_eq!(field["default"], "window", "{message}");
+                    let answer = serde_json::json!({
+                        "jsonrpc": "2.0", "id": message["id"],
+                        "result": { "action": "accept", "content": { "where": "window" } }
+                    });
+                    assert_eq!(server.post(Some(&session), &answer).await.status, 202);
+                    answered = true;
+                }
+                if message["id"] == 700 {
+                    return message;
+                }
+            }
+        }
+    };
+    let answer = tokio::time::timeout(std::time::Duration::from_secs(60), read)
+        .await
+        .expect("answered within a minute");
+    assert_eq!(answer["result"]["isError"], false, "{answer}");
+    assert_eq!(
+        answer["result"]["structuredContent"]["account"]["pk"], 42,
+        "{answer}"
+    );
+    assert!(!body.contains("/login/"), "{body}");
+}
+
 /// Asked to stop while a call runs, the server stops that call's child in
 /// order, as a canceled call would (here, the start of a job, which stops
 /// the job it had not handed over yet), waits for it, **hands the call its
@@ -12710,7 +12991,7 @@ async fn stopped_during_a_call(in_a_session: bool) {
     let call = {
         let http = server.http.clone();
         let url = server.url();
-        tokio::spawn(async move { post_to(&http, url, session.as_deref(), &request).await })
+        tokio::spawn(async move { post_to(&http, url, None, session.as_deref(), &request).await })
     };
     until_asked(&instagram, 1).await;
 

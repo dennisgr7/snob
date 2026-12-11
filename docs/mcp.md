@@ -118,24 +118,38 @@ in with, sees no password, code, session id or cookie, and types nothing into th
 page: the tool takes an account's name, how long to wait, and the token of a yes
 (`tools/tests/surface.rs` holds it to that).
 
-- **Where the person signs in is decided from where the call came**, never by the agent:
-  - over standard input and output, or over HTTP at a loopback name, snob's own login
-    window opens on the computer snob runs on, as `snob login` opens it. Where no window
-    can open (no display) the call is refused, saying what the person does instead;
-  - over HTTP at the public name (`--public-url`), the client is asked to show the person
-    a link (URL-mode elicitation, 2025-11-25; `inputRequests` on 2026-07-28) to the relay
-    page of `snob login --remote`, served under `/login/` of the same listener. **The link
-    goes to the client's own dialog and is in no tool's answer**, so a model never reads
-    it. A client that declares no URL-mode elicitation, or a server with no public URL, is
-    refused (`no_place_to_sign_in`) with what the person does instead: `snob login` on the
-    computer snob runs on, or the app.
+- **snob's own login window on the computer snob runs on, whenever one can open**, as
+  `snob login` opens it, **a call that came through the tunnel included**. The relay
+  page passes what the person types, their password and codes, through the tunnel, and
+  a provider that ends TLS at its edge (cloudflared, ngrok) can read it ("Over HTTP"); a
+  person at this computer has no reason to send it there.
+- **The link is the person's choice, never the agent's or the model's.** Over HTTP at
+  the public name (`--public-url`), a client that shows both a form and a link
+  (elicitation, `form` and `url`) is first asked in a form where the person signs in:
+  in snob's window, the default, or through a link, for a person away from this
+  computer, with what a link passes through the tunnel said there. A no or a dismissal
+  starts nothing (`not_confirmed`). A client with no form, or that cannot be handed a
+  link, or a server with no public URL, is asked nothing: the window.
+- **The link**: the client is asked to show the person a link (URL-mode elicitation,
+  2025-11-25; `inputRequests` on 2026-07-28) to the relay page of `snob login --remote`,
+  served under `/login/` of the same listener, saying what passes through the tunnel.
+  **The link goes to the client's own dialog and is in no tool's answer**, nor is the
+  choice's form, so a model never reads either.
+- **Where no window can open** (no display): over HTTP at the public name, the link
+  with nothing asked; any other call is refused, saying what the person does instead:
+  `snob login --remote` or `--paste` in a terminal there, or the app
+  (`no_place_to_sign_in` for a client that cannot be handed a link).
+- **Two questions at most, the place's before the yes's, once nothing is left to refuse
+  the call for.** The yes is bound to the place chosen; on 2026-07-28 the place rides in
+  `requestState` ahead of the yes's ticket, so the round that answers the yes carries it
+  without asking again (`login::carrying`).
 - **A sign-in outlives the call that started it.** A person takes minutes and a client
   gives a call far less (claude.ai stops one at 240 s), so the sign-in runs on the
   server, one at a time; the call waits `wait_seconds` (20 by default, 120 at most) and
   answers the `login` document or `status: "waiting"`. Calling again joins the one under
-  way and opens nothing; how it ended is handed out once, to the next call within ten
-  minutes. A call canceled leaves it running; the server stopping, or the person turning
-  the link down, stops it.
+  way and opens nothing, nor asks where again; how it ended is handed out once, to the
+  next call within ten minutes. A call canceled leaves it running; the server stopping,
+  or the person turning the link down, stops it.
 - **Adding an account asks no yes; signing in again as one here does** (`About::Accounts`,
   so never in the chat over HTTP). A new login's browser profile is empty, so nothing is
   stored unless the person signs in, and there is no account yet to bind a yes to. An
@@ -154,11 +168,16 @@ page: the tool takes an account's name, how long to wait, and the token of a yes
   else runs code; `socket` (`--listen socket`, Unix) closes that gap.
 - **`Host` and `Origin` checks guard browsers only**; against any other caller the key is
   the only control.
-- **The tunnel's provider sees the key and every answer in plain text.** Startup and the
-  README say so. **It sees what the person types into a sign-in's page too** ("Signing
-  in"): the page under `/login/` asks for no key, since a person's browser has none, and
-  is let in by the relay's own one-time token and the key that token is traded for. It
-  answers only while a sign-in is under way.
+- **A tunnel whose provider ends TLS sees the key and every answer in plain text**:
+  cloudflared at Cloudflare's edge, ngrok at its own unless the person runs a TLS
+  endpoint with a certificate of their own. **Tailscale Funnel ends TLS on this
+  computer**, in `tailscaled`, and its relay servers pass the bytes on undecrypted
+  (<https://tailscale.com/kb/1223/funnel>, "How Funnel works"), so it is the tunnel the
+  skills recommend first. Startup, `snob mcp --help` and the README say so. **Such a
+  provider sees what the person types into a sign-in's page too** ("Signing in"): the
+  page under `/login/` asks for no key, since a person's browser has none, and is let in
+  by the relay's own one-time token and the key that token is traded for. It answers
+  only while a sign-in is under way.
 - **Ctrl+C stops every child and waits for their answers to be written** before exiting
   130.
 
