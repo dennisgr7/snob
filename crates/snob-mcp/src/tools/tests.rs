@@ -539,7 +539,12 @@ fn only_the_tools_that_may_reach_instagram_are_open_world() {
     let id = format!("j{}", "0".repeat(26));
     let reaching = |name: &str| match name {
         "snob_status" | "snob_accounts" | "snob_snapshots" | "snob_changes" | "snob_whoami"
-        | "snob_automations" | "snob_scans" => vec![json!({})],
+        | "snob_automations" | "snob_scans" | "snob_config" => vec![json!({})],
+        "snob_config_change" => vec![
+            json!({"mcp": {"card": true}}),
+            json!({"flags": {"turn": "reset"}}),
+            json!({"recording": "off"}),
+        ],
         "snob_automation_run" => vec![json!({"id": "watch"})],
         "snob_logout" => vec![json!({"account": "me"})],
         "snob_logout_all" => vec![json!({})],
@@ -562,7 +567,7 @@ fn only_the_tools_that_may_reach_instagram_are_open_world() {
         _ => vec![json!({"account": "x"})],
     };
     let every = specs(EVERYTHING);
-    assert_eq!(every.len(), 32, "every tool is pinned here");
+    assert_eq!(every.len(), 34, "every tool is pinned here");
     for spec in every {
         // Its child sends nothing, and starts a run that does.
         let starts_a_run = spec.name == "snob_automation_run";

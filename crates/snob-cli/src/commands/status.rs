@@ -370,6 +370,10 @@ fn told_yes(act: &Act) -> String {
         .map(|name| format!("@{name}"));
     let code = act.reel.as_ref().map(|reel| reel.code.as_str());
     let what = match (act.action.as_str(), &who, code) {
+        ("mcp_settings", _, _) => "change the MCP server's settings".to_string(),
+        ("flag_change", _, _) => "change the development flags".to_string(),
+        ("recording_on", _, _) => "turn on snob's record of its own use".to_string(),
+        ("recording_off", _, _) => "turn off snob's record of its own use".to_string(),
         (verb, _, Some(code)) => format!("{verb} the reel {code}"),
         (verb @ ("follow" | "unfollow"), Some(who), None) => format!("{verb} {who}"),
         (list, Some(who), None) => format!("read {who}'s {}", printable(list)),

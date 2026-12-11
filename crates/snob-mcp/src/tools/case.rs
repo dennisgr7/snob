@@ -100,6 +100,13 @@ pub fn walked<U: UseCase>(
     (action, plan)
 }
 
+/// A case of the tool's own, made of one or more use cases, answered in
+/// the whole: what a tool that is no single use case hands back.
+pub fn erased(case: Box<dyn Case>) -> Found {
+    let plan = plan_of(case.spec(), &Shape::Whole);
+    (ToolAction::Case(case), plan)
+}
+
 /// `found`, its list held where `first`'s is: a later page of a list is
 /// handed back from what the call for its first page read, and a walk told
 /// to refresh is held where the same walk without it would be.

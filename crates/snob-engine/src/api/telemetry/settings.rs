@@ -2,15 +2,24 @@
 //! waiting to be offered, shown, turned on or off, or forgotten. The choice
 //! is kept in the configuration directory (`telemetry::setting`), so
 //! forgetting what was recorded leaves it; the environment wins over it.
+//!
+//! **An agent turns it on or off only after the person's yes**, bound to the
+//! account its front resolved and recorded as its act, and never forgets
+//! what was recorded: its front shows it nothing of what was recorded.
 
 use serde::Serialize;
 use snob_core::doc::telemetry::{Done, Keeps, OffBy, Telemetry};
 use snob_core::telemetry::Event;
 
-use crate::api::{Cx, Fronts, Offer, Run, Sends, Spec, UseCase, WhenHeld, Who};
+use crate::api::{
+    About, Act, Ahead, AskAt, Before, By, Cx, Failure, Fronts, Question, Run, Sends, Spec, UseCase,
+    WhenHeld, Who,
+};
+use crate::foundations::exit::ExitError;
 use crate::store::paths::AppPaths;
 use crate::store::telemetry::{AT_MOST, KEPT_FOR};
 use crate::telemetry::{self, setting};
+use snob_core::outcome::Outcome;
 
 pub struct Settings;
 
@@ -30,31 +39,80 @@ impl UseCase for Settings {
         name: "telemetry",
         sends: Sends::Nothing,
         held: WhenHeld::Answer,
-        fronts: Fronts {
-            cli: Offer::Yes,
-            mcp: Offer::No(super::NOT_AN_AGENTS),
-            app: Offer::Yes,
-        },
+        fronts: Fronts::ALL,
     };
     type Request = Request;
     type Out = Telemetry;
 
-    /// It reads no account's files.
-    fn who(_: &Request, _: Who) -> Who {
-        Who::Nobody
+    /// An agent's turn, as `recording_on` or `recording_off`.
+    fn act(request: &Request) -> Act {
+        Act {
+            action: match request {
+                Request::TurnOn => "recording_on",
+                Request::TurnOff => "recording_off",
+                Request::Show | Request::Forget => Self::SPEC.name,
+            },
+            target: None,
+        }
+    }
+
+    /// It reads no account's files: nobody, but the account a front
+    /// resolved for an agent's yes to be bound to.
+    fn who(_: &Request, given: Who) -> Who {
+        match given {
+            Who::Pk(pk) => Who::Pk(pk),
+            _ => Who::Nobody,
+        }
+    }
+
+    /// An agent's turn is asked about; forgetting is never an agent's.
+    fn ahead(before: &Before<'_>, request: &Request) -> Result<Ahead<Telemetry>, Failure> {
+        if before.by() != By::Agent {
+            return Ok(Ahead::Go);
+        }
+        let text = match request {
+            Request::Show => return Ok(Ahead::Go),
+            Request::Forget => {
+                return Err(anyhow::Error::from(ExitError::new(
+                    Outcome::Error,
+                    "what snob recorded of the person's use is theirs alone to forget; nothing \
+                     was removed",
+                ))
+                .into());
+            }
+            Request::TurnOn => {
+                "Turn on snob's record of its own use on this computer? It stays on this \
+                 computer; nothing is sent."
+            }
+            Request::TurnOff => "Turn off snob's record of its own use on this computer?",
+        };
+        Ok(Ahead::Ask {
+            question: Question {
+                text: text.to_string(),
+                warning: None,
+                about: About::Settings,
+            },
+            at: AskAt::OfAnAgent,
+        })
     }
 
     fn run(cx: Cx, request: Request) -> Run<Telemetry> {
         let paths = cx.engine().paths().clone();
+        let recorded = match request {
+            Request::TurnOn | Request::TurnOff => cx.record_act().map_err(Failure::into_error),
+            Request::Show | Request::Forget => Ok(()),
+        };
         Box::pin(async move {
             let done = tokio::task::spawn_blocking(move || -> anyhow::Result<Telemetry> {
                 let done = match request {
                     Request::Show => Done::Shown,
                     Request::TurnOn => {
+                        recorded?;
                         turn(&paths, true)?;
                         Done::TurnedOn
                     }
                     Request::TurnOff => {
+                        recorded?;
                         turn(&paths, false)?;
                         Done::TurnedOff
                     }
@@ -200,5 +258,33 @@ pub(super) mod tests {
         assert_eq!(forgotten.kept.events, 0);
         assert!(forgotten.enabled, "the choice stays");
         assert!(setting::stored(&paths).unwrap().enabled);
+    }
+
+    /// An agent never forgets what was recorded, and turns the record on or
+    /// off only after a yes.
+    #[tokio::test]
+    async fn an_agent_is_asked_to_turn_it_and_never_forgets() {
+        use crate::api::By;
+        use snob_core::doc::error::Reason;
+
+        let (_tmp, _paths, engine) = engine_keeping(&[]).await;
+        let agent = || Call {
+            by: By::Agent,
+            ..Call::quiet(Who::Nobody)
+        };
+        let forgot = engine
+            .run::<Settings>(agent(), Request::Forget)
+            .await
+            .unwrap_err();
+        assert_eq!(forgot.kind(), Outcome::Error);
+        let asked = engine
+            .run::<Settings>(agent(), Request::TurnOff)
+            .await
+            .unwrap_err();
+        assert_eq!(asked.reason(), Some(Reason::ConsentRequired));
+        engine
+            .run::<Settings>(agent(), Request::Show)
+            .await
+            .unwrap();
     }
 }

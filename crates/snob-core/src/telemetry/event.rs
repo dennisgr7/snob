@@ -442,6 +442,7 @@ closed! {
         SignOut = "sign_out",
         Accounts = "accounts",
         Automation = "automation",
+        Settings = "settings",
     }
 }
 

@@ -283,6 +283,73 @@ pub fn changed(stored: &Stored, change: &Change, registry: &Registry) -> Result<
     Ok(next)
 }
 
+/// What `change` would let agents do that `stored` does not, each said in a
+/// few words for a question, in the document's order: **empty when it only
+/// tightens or changes nothing**. A `confirm_in_chat` left to each
+/// transport is counted as the narrowest it is (`lists`) before and the
+/// widest (`all`) after, so a change is never called a tightening on one
+/// transport that loosens on the other.
+pub fn loosened(
+    stored: &Stored,
+    change: &Change,
+    registry: &Registry,
+) -> Result<Vec<String>, String> {
+    let next = changed(stored, change, registry)?;
+    let mut more = Vec::new();
+    let (was, now) = (stored.writes(), next.writes());
+    if now.follows && !was.follows {
+        more.push("follow and unfollow accounts".to_string());
+    }
+    if now.likes && !was.likes {
+        more.push("like reels and take likes back".to_string());
+    }
+    let writes = |kept: &Stored| kept.max_writes_per_day.unwrap_or(WRITES_A_DAY);
+    if writes(&next) > writes(stored) {
+        more.push(format!(
+            "make up to {} writes a day, where {} is kept now",
+            writes(&next),
+            writes(stored)
+        ));
+    }
+    let rank = |yes: ChatYes| match yes {
+        ChatYes::None => 0,
+        ChatYes::Lists => 1,
+        ChatYes::All => 2,
+    };
+    let widest = next.confirm_in_chat.unwrap_or(ChatYes::All);
+    if next.confirm_in_chat != stored.confirm_in_chat
+        && rank(widest) > rank(stored.confirm_in_chat.unwrap_or(ChatYes::Lists))
+    {
+        more.push(
+            match widest {
+                ChatYes::All => "take a yes relayed from the chat for every call, writes included",
+                _ => "take a yes relayed from the chat for reading other accounts' lists",
+            }
+            .to_string(),
+        );
+    }
+    if next.any_account && !stored.any_account {
+        more.push("act as any account signed in here, and manage them".to_string());
+    }
+    if next.card == Some(false) && stored.card != Some(false) {
+        more.push("ask a write's yes without the card".to_string());
+    }
+    for pk in stored
+        .hidden_accounts
+        .iter()
+        .filter(|pk| next.exposes(**pk))
+    {
+        more.push(match registry.get(*pk) {
+            Some(account) => format!(
+                "reach the account @{}",
+                snob_core::model::printable(&account.username)
+            ),
+            None => format!("reach the account {pk}"),
+        });
+    }
+    Ok(more)
+}
+
 /// Keeps `settings`, whole, readable by this user alone.
 pub fn keep(paths: &AppPaths, settings: &Stored) -> Result<()> {
     let dir = paths.config_dir();
@@ -933,6 +1000,91 @@ mod tests {
         ] {
             assert!(changed(&Stored::default(), &refused, &registry).is_err());
         }
+    }
+
+    /// What lets agents do more is said, each in its words; what only lets
+    /// them do less, or changes nothing, is nothing to ask about.
+    #[test]
+    fn what_loosens_is_said_and_what_tightens_is_not() {
+        let tmp = tempfile::tempdir().unwrap();
+        let paths = AppPaths::rooted_at(tmp.path());
+        crate::session::account::register_for_test(&paths, Pk::new(22), "ben", true).unwrap();
+        let registry = Registry::load(&paths).unwrap();
+        let loose = Stored {
+            allow_writes: true,
+            confirm_in_chat: Some(ChatYes::All),
+            max_writes_per_day: Some(20),
+            any_account: true,
+            card: Some(false),
+            ..Stored::default()
+        };
+        let said = |stored: &Stored, change: Change| loosened(stored, &change, &registry).unwrap();
+        for tighter in [
+            Change {
+                allow_writes: Some(false),
+                ..Change::default()
+            },
+            Change {
+                max_writes_per_day: Some(Some(3)),
+                confirm_in_chat: Some(Some(ChatYes::None)),
+                any_account: Some(false),
+                card: Some(true),
+                hide: vec!["ben".into()],
+                ..Change::default()
+            },
+            Change::default(),
+        ] {
+            assert_eq!(
+                said(&loose, tighter.clone()),
+                Vec::<String>::new(),
+                "{tighter:?}"
+            );
+        }
+        let everything = said(
+            &Stored {
+                hidden_accounts: vec![Pk::new(22)],
+                ..Stored::default()
+            },
+            Change {
+                allow_follows: Some(true),
+                allow_likes: Some(true),
+                max_writes_per_day: Some(Some(WRITES_A_DAY + 1)),
+                confirm_in_chat: Some(Some(ChatYes::All)),
+                any_account: Some(true),
+                card: Some(false),
+                expose: vec!["22".into()],
+                ..Change::default()
+            },
+        );
+        assert_eq!(everything.len(), 7, "{everything:?}");
+        assert_eq!(everything[6], "reach the account @ben");
+        // Left to each transport is all on standard input and output.
+        assert_eq!(
+            said(
+                &Stored {
+                    confirm_in_chat: Some(ChatYes::Lists),
+                    ..Stored::default()
+                },
+                Change {
+                    confirm_in_chat: Some(None),
+                    ..Change::default()
+                }
+            )
+            .len(),
+            1
+        );
+        assert!(
+            loosened(
+                &Stored::default(),
+                &Change {
+                    max_writes_per_day: Some(Some(0)),
+                    ..Change::default()
+                },
+                &registry
+            )
+            .is_err(),
+            "a change refused is refused before anything is asked"
+        );
     }
 
     /// Naming an account is offered with two accounts exposed, and never to

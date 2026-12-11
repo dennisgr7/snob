@@ -1,0 +1,186 @@
+//! `snob mcp settings`, `snob flags` and `snob telemetry` against
+//! `snob_config` and `snob_config_change`: each area an agent reads is the
+//! command's document as an agent is handed it, and each change it makes is
+//! the one the command then reads, asked about when it loosens.
+
+use serde_json::{Value, json};
+use snob_core::doc::Document;
+use snob_core::doc::mcp::McpSettings;
+
+use crate::client::{McpClient, Row, agree, fake_instagram, json, log_in, snob, stderr, stdout};
+
+/// Where the two fronts differ on purpose, and why.
+pub const DIFFERS: &[Row] = &[];
+
+/// Where they differ and should not, until the package that fixes it.
+pub const KNOWN_DIVERGENCE: &[Row] = &[];
+
+/// `args`, run with `--json`, as its document.
+fn read(root: &std::path::Path, args: &[&str]) -> Value {
+    let mut line = args.to_vec();
+    line.push("--json");
+    let out = snob(root, None, &line);
+    assert!(out.status.success(), "{}{}", stdout(&out), stderr(&out));
+    json(&out)
+}
+
+/// The area `snob_config` hands an agent, held to the commands that keep
+/// each one: the settings without the key and any path, the flags whole,
+/// and of the record of snob's use whether it is on, and why not.
+async fn agrees(client: &mut McpClient, root: &std::path::Path) {
+    let told = client.call("snob_config", json!({})).await;
+    assert_eq!(told["isError"], false, "{told}");
+    let body = &told["structuredContent"];
+    agree(
+        "snob_config",
+        &read(root, &["mcp", "settings"]),
+        "ok",
+        McpSettings::AGENT_DROPS,
+        &body["mcp"],
+    );
+    agree(
+        "snob_config",
+        &read(root, &["flags"]),
+        "ok",
+        &[],
+        &body["flags"],
+    );
+    let recorded = read(root, &["telemetry"]);
+    assert_eq!(
+        body["recording"],
+        json!({ "enabled": recorded["enabled"], "off_by": recorded["off_by"] }),
+        "{body}"
+    );
+}
+
+/// A call answered after the yes it is asked for in the chat; `asked` says
+/// whether it had to be.
+async fn answered(client: &mut McpClient, arguments: Value, asked: bool) -> Value {
+    let first = client.call("snob_config_change", arguments.clone()).await;
+    let told = &first["structuredContent"];
+    assert_eq!(
+        told["status"] == "confirmation_required",
+        asked,
+        "{arguments}: {first}"
+    );
+    if !asked {
+        return first;
+    }
+    let mut yes = arguments;
+    yes["confirmation"] = told["confirmation"].clone();
+    client.call("snob_config_change", yes).await
+}
+
+/// What an agent reads is what the commands read, never the key or a path;
+/// a change that only tightens goes at once, one that loosens and every
+/// change of the flags and of the record waits for a yes, which is listed
+/// among the agents' acts; where the server listens is the person's alone.
+#[tokio::test]
+async fn an_agent_reads_and_changes_what_the_commands_keep() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let instagram = fake_instagram(1, 1).await;
+    log_in(root, &instagram);
+    let downloads = root.join("kept-downloads");
+    std::fs::create_dir(&downloads).unwrap();
+    let kept = snob(
+        root,
+        None,
+        &[
+            "mcp",
+            "settings",
+            "--downloads-dir",
+            downloads.to_str().unwrap(),
+            "--max-writes-per-day",
+            "5",
+        ],
+    );
+    assert!(kept.status.success(), "{}", stderr(&kept));
+
+    let mut client = McpClient::start(
+        root,
+        &instagram,
+        &["--any-account", "--confirm-in-chat", "all"],
+    )
+    .await;
+    agrees(&mut client, root).await;
+    let shown = client.call("snob_config", json!({})).await.to_string();
+    assert!(
+        !shown.contains("kept-downloads") && !shown.contains("\"key\""),
+        "{shown}"
+    );
+
+    let tighter = answered(
+        &mut client,
+        json!({"mcp": {"max_writes_per_day": 3}}),
+        false,
+    )
+    .await;
+    let tighter = &tighter["structuredContent"];
+    assert_eq!(tighter["mcp"]["max_writes_per_day"], 3, "{tighter}");
+    assert_eq!(tighter["applies"], "next_start");
+    assert_eq!(read(root, &["mcp", "settings"])["max_writes_per_day"], 3);
+
+    let looser = answered(&mut client, json!({"mcp": {"allow_likes": true}}), true).await;
+    assert_eq!(
+        looser["structuredContent"]["mcp"]["allow_likes"], true,
+        "{looser}"
+    );
+    assert_eq!(read(root, &["mcp", "settings"])["allow_likes"], true);
+
+    let on = answered(
+        &mut client,
+        json!({"flags": {"turn": "on", "ids": ["search"]}}),
+        true,
+    )
+    .await;
+    assert_eq!(on["structuredContent"]["applies"], "now", "{on}");
+    let mut flags = read(root, &["flags"]);
+    flags["done"] = json!("turned_on");
+    agree(
+        "snob_config_change",
+        &flags,
+        "ok",
+        &[],
+        &on["structuredContent"]["flags"],
+    );
+
+    let off = answered(&mut client, json!({"recording": "off"}), true).await;
+    assert_eq!(
+        off["structuredContent"]["recording"]["enabled"], false,
+        "{off}"
+    );
+    assert_eq!(read(root, &["telemetry"])["enabled"], false);
+    agrees(&mut client, root).await;
+
+    let acts: Vec<Value> = read(root, &["status", "--agents"])["agents"]["acts"]
+        .as_array()
+        .expect("the acts are listed")
+        .iter()
+        .map(|act| act["action"].clone())
+        .collect();
+    assert_eq!(
+        acts,
+        ["mcp_settings", "flag_change", "recording_off"],
+        "only what was asked is listed"
+    );
+
+    for wrong in [
+        json!({"mcp": {"listen": "127.0.0.1:1"}}),
+        json!({"mcp": {"downloads_dir": "/tmp"}}),
+        json!({"mcp": {"card": true}, "recording": "on"}),
+        json!({}),
+        json!({"flags": {"turn": "on", "ids": ["no-such-flag"]}}),
+    ] {
+        let refused = client.call("snob_config_change", wrong.clone()).await;
+        let refused = &refused["structuredContent"];
+        assert_eq!(
+            refused["error"]["code"], "invalid_arguments",
+            "{wrong}: {refused}"
+        );
+    }
+    assert!(
+        read(root, &["mcp", "settings"])["listen"].is_null(),
+        "nothing kept"
+    );
+}

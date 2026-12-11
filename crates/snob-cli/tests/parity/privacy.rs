@@ -97,7 +97,7 @@ async fn call_confirmed(client: &mut McpClient, tool: &str, arguments: Value) ->
     client.call(tool, confirmed).await
 }
 
-/// Calls every tool `tools/list` advertises (all 32) plus failure paths that
+/// Calls every tool `tools/list` advertises (all 34) plus failure paths that
 /// handle local directories, update errors, and sign-out warnings, and checks
 /// what an agent is never told on every answer.
 #[tokio::test]
@@ -208,8 +208,8 @@ async fn every_mcp_tool_keeps_media_addresses_and_local_paths_out_of_its_answers
         .collect();
     assert_eq!(
         advertised.len(),
-        32,
-        "expected all 32 tools: {advertised:?}"
+        34,
+        "expected all 34 tools: {advertised:?}"
     );
 
     let mut called = BTreeSet::new();
@@ -295,6 +295,25 @@ async fn every_mcp_tool_keeps_media_addresses_and_local_paths_out_of_its_answers
     exercise(&mut client, "snob_unfollow", json!({ "account": "me" })).await;
     exercise(&mut client, "snob_like", json!({ "reel": POST_CODE })).await;
     exercise(&mut client, "snob_unlike", json!({ "reel": POST_CODE })).await;
+    // Where downloads go, kept as the person's own setting, is never told.
+    let kept = snob(
+        tmp.path(),
+        None,
+        &[
+            "mcp",
+            "settings",
+            "--downloads-dir",
+            downloads.to_str().unwrap(),
+        ],
+    );
+    assert!(kept.status.success());
+    exercise(&mut client, "snob_config", json!({})).await;
+    exercise(
+        &mut client,
+        "snob_config_change",
+        json!({ "mcp": { "card": true } }),
+    )
+    .await;
 
     // Replace the downloads directory with a regular file so every download
     // path fails on create_dir_all / is_dir and must not leak its path.
