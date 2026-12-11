@@ -8,7 +8,9 @@
 //!
 //! Each request, in this order:
 //!
-//! 1. **The path**: `/mcp` and nothing else, `/.well-known/` included.
+//! 1. **The path**: `/mcp` and nothing else, `/.well-known/` included; but
+//!    for the relay page of a sign-in under way, under `/login/`, which asks
+//!    for no key and has its own (`http/login.rs`).
 //! 2. **The `Host`** and **`Origin`**, ahead of the key: a missing or malformed
 //!    `Host` is 400 and a disallowed `Host` or `Origin` is 403, whether or not
 //!    the key comes with it ([`check_host`], [`foreign_origin`]).
@@ -61,6 +63,7 @@ use crate::exit::ExitError;
 use crate::ui;
 use snob_core::outcome::Outcome;
 
+mod login;
 #[cfg(unix)]
 mod socket;
 
@@ -182,7 +185,12 @@ pub async fn serve(
     let in_chat = settings.in_chat.unwrap_or(ConfirmInChat::Lists);
     let closing = snob_engine::platform::system::interrupt::install();
     crate::telemetry::serving(&mut engine, snob_core::telemetry::Role::McpHttp);
-    let server = Server::new(engine, launch, &settings, in_chat, closing.clone())?;
+    let mut server = Server::new(engine, launch, &settings, in_chat, closing.clone())?;
+    // Where a person somewhere else is handed a sign-in's link (`login.rs`).
+    server.public = listen
+        .public
+        .as_ref()
+        .map(|public| Arc::from(public.origin().ascii_serialization()));
     let in_flight = Arc::clone(&server.in_flight);
     let env = Arc::clone(&server.env);
 
@@ -700,6 +708,8 @@ struct Front {
     origins: Vec<String>,
     service: StreamableHttpService<Server, LocalSessionManager>,
     manager: Arc<LocalSessionManager>,
+    /// The sign-in under way, whose relay page [`crate::login::PATH`] reaches.
+    logins: Arc<crate::login::Desk>,
     /// The responses to a `POST` not yet sent whole, from when the request
     /// was let in until its body has been written or dropped: what the server
     /// waits for on its way out before it ends the streams.
@@ -722,6 +732,7 @@ impl Front {
         let manager = Arc::new(manager);
         let hosts = config.allowed_hosts.clone();
         let origins = config.allowed_origins.clone();
+        let logins = Arc::clone(&server.logins);
         let service =
             StreamableHttpService::new(move || Ok(server.clone()), Arc::clone(&manager), config);
         Self {
@@ -730,9 +741,44 @@ impl Front {
             origins,
             service,
             manager,
+            logins,
             answering: Arc::new(InFlight::default()),
             activity: Activity::default(),
             opening: tokio::sync::Mutex::new(()),
+        }
+    }
+
+    /// A request for the relay page of the sign-in under way (`http/login.rs`):
+    /// the `Host` and the `Origin` as for every request, then the relay's
+    /// own answer, and nothing when no sign-in is under way.
+    async fn relayed(&self, request: Request<Incoming>) -> Response {
+        if let Err((status, message)) = check_host(request.headers(), &self.hosts) {
+            return plain(status, message, true);
+        }
+        if foreign_origin(request.headers(), &self.origins) {
+            return plain(
+                StatusCode::FORBIDDEN,
+                "Forbidden: Origin header is not allowed",
+                true,
+            );
+        }
+        let Some(at) = self.logins.relayed() else {
+            return plain(StatusCode::NOT_FOUND, "Not Found", false);
+        };
+        let (parts, body) = request.into_parts();
+        let Ok(body) = read(&parts.headers, body).await else {
+            return plain(StatusCode::BAD_REQUEST, "Bad Request", true);
+        };
+        // As the relay knows it: without this listener's prefix.
+        let path = parts
+            .uri
+            .path_and_query()
+            .map_or("/", |path| path.as_str())
+            .strip_prefix(crate::login::PATH.trim_end_matches('/'))
+            .unwrap_or("/");
+        match login::forward(&at.door, path, &parts, body).await {
+            Some(answered) => answered,
+            None => plain(StatusCode::BAD_GATEWAY, "Bad Gateway", true),
         }
     }
 
@@ -740,6 +786,9 @@ impl Front {
     /// that it came, and whether it showed the key.
     async fn answer(&self, request: Request<Incoming>, seen: &Seen) -> Response {
         seen.asked.store(true, Ordering::SeqCst);
+        if request.uri().path().starts_with(crate::login::PATH) {
+            return self.relayed(request).await;
+        }
         if request.uri().path() != PATH {
             return plain(StatusCode::NOT_FOUND, "Not Found", false);
         }
@@ -1769,6 +1818,140 @@ mod tests {
             foreign_origin(&headers, &[]),
             "with no origin taken, every one is foreign"
         );
+    }
+
+    /// A relay that answers every request with the head it was sent.
+    async fn echoing_relay() -> SocketAddr {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+        let at = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            while let Ok((mut stream, _)) = listener.accept().await {
+                tokio::spawn(async move {
+                    let mut seen = Vec::new();
+                    let mut chunk = [0u8; 1024];
+                    while !seen.windows(4).any(|end| end == b"\r\n\r\n") {
+                        match stream.read(&mut chunk).await {
+                            Ok(0) | Err(_) => return,
+                            Ok(read) => seen.extend_from_slice(&chunk[..read]),
+                        }
+                    }
+                    let head = format!(
+                        "HTTP/1.1 200 OK\r\ncontent-type: text/plain\r\ncontent-length: {}\r\n\r\n",
+                        seen.len()
+                    );
+                    let _ = stream.write_all(head.as_bytes()).await;
+                    let _ = stream.write_all(&seen).await;
+                });
+            }
+        });
+        at
+    }
+
+    /// The login page of the sign-in under way is reached under `/login/`
+    /// with no MCP key, and of nothing else: not before one runs, not after
+    /// it ended, not from a foreign origin. The relay is asked under its own
+    /// computer's name, and is handed neither the MCP key nor a cookie.
+    #[tokio::test]
+    async fn the_login_page_is_reached_while_a_sign_in_is_under_way() {
+        let key = key::Key::generate().unwrap();
+        let settings = Settings {
+            writes: Writes::default(),
+            downloads: None,
+            any_account: false,
+            naming: false,
+            pinned: None,
+            in_chat: None,
+            writes_a_day: None,
+            max_wait: None,
+            card: false,
+        };
+        let launch = child::Launch::new(std::path::PathBuf::from("snob"), Vec::new());
+        let closing = CancelToken::default();
+        let server = Server::new(
+            crate::front::sandboxed(
+                &std::env::temp_dir().join("snob-mcp-never-opened"),
+                "snob".into(),
+            ),
+            launch,
+            &settings,
+            ConfirmInChat::Lists,
+            closing.clone(),
+        )
+        .unwrap();
+        let public = public_url("https://snob.example.com/mcp").unwrap();
+        let front = Arc::new(Front::new(
+            server,
+            Gate::new(&key).unwrap(),
+            config(IpAddr::V4(Ipv4Addr::LOCALHOST), Some(&public)),
+        ));
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+        let here = format!("http://{}", listener.local_addr().unwrap());
+        {
+            let front = Arc::clone(&front);
+            let closing = closing.clone();
+            tokio::spawn(async move {
+                while let Ok((stream, _)) = listener.accept().await {
+                    tokio::spawn(connection(
+                        Box::new(stream),
+                        Arc::clone(&front),
+                        closing.clone(),
+                        Arc::new(Seen::default()),
+                    ));
+                }
+            });
+        }
+        let get = async |path: &str, origin: Option<&str>| {
+            let mut request = reqwest::Client::new()
+                .get(format!("{here}{path}"))
+                .bearer_auth(key.expose())
+                .header("Cookie", "sessionid=never")
+                .header("X-Snob-Key", "the-page-key");
+            if let Some(origin) = origin {
+                request = request.header("Origin", origin);
+            }
+            let response = request.send().await.unwrap();
+            let status = response.status().as_u16();
+            (status, response.text().await.unwrap_or_default())
+        };
+
+        assert_eq!(get("/login/token", None).await.0, 404, "no sign-in runs");
+
+        let under = front.logins.relaying(
+            snob_engine::accounts::relay::Door::Tcp(echoing_relay().await),
+            "token",
+        );
+        let (status, asked) = get("/login/events?since=3", None).await;
+        assert_eq!(status, 200, "{asked}");
+        let asked = asked.to_ascii_lowercase();
+        assert!(
+            asked.starts_with("get /events?since=3 http/1.1\r\n"),
+            "{asked}"
+        );
+        assert!(asked.contains("host: 127.0.0.1\r\n"), "{asked}");
+        assert!(asked.contains("x-snob-key: the-page-key\r\n"), "{asked}");
+        assert!(
+            !asked.contains("authorization") && !asked.contains("cookie"),
+            "{asked}"
+        );
+
+        let (status, asked) = get("/login/input", Some("https://snob.example.com")).await;
+        assert_eq!(status, 200, "{asked}");
+        assert!(
+            asked
+                .to_ascii_lowercase()
+                .contains("origin: http://127.0.0.1\r\n"),
+            "the relay takes input from its own page alone: {asked}"
+        );
+        assert_eq!(
+            get("/login/input", Some("https://evil.example.com"))
+                .await
+                .0,
+            403
+        );
+
+        front.logins.ended(&under);
+        assert_eq!(get("/login/token", None).await.0, 404, "it ended");
     }
 
     /// An `Origin` not taken is answered 403 whether the key comes with it
