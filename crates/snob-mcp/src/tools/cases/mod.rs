@@ -66,6 +66,7 @@ fn listed_use_case(name: &str) -> Option<Listed> {
         "snob_account_use" => accounts::use_account::LISTED,
         "snob_logout" | "snob_logout_all" => accounts::sign_out::LISTED,
         "snob_purge" => accounts::purge::LISTED,
+        "snob_login" => accounts::sign_in::LISTED,
         "snob_list" => lists::list::LISTED,
         "snob_scan" => lists::scan::LISTED,
         "snob_snapshots" => history::snapshots::LISTED,

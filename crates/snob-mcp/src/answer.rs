@@ -71,11 +71,11 @@ pub const PAGE_BYTES: usize = 30_000;
 /// What an agent is told when there is no session to act with.
 ///
 /// **It replaces the command's own hint** (`run "snob login"`), which is advice
-/// to the person at the terminal: read by a model, it is an invitation to run
-/// `login` itself, which no tool offers and which needs the password or a
-/// browser window only the person has.
-pub const SIGN_IN: &str = "the person signs in with \"snob login\" in their own terminal; \
-                           never ask them for a password or a session id";
+/// to the person at the terminal: read by a model, it is an invitation to
+/// sign in itself, which needs a password only the person has.
+pub const SIGN_IN: &str = "the person signs in themselves: snob_login starts it, or they run \
+                           \"snob login\" in their own terminal; never ask them for a \
+                           password, a code or a session id";
 
 /// What an agent is told to do about a refusal, by the reason the command gave
 /// it, **in place of the command's own hint**, which is advice to the person at

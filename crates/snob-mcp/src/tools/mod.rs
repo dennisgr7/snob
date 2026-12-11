@@ -165,6 +165,9 @@ pub enum Run {
     Show { offset: usize },
     /// One job asked to stop in-process (`cases::jobs::cancel::job`).
     Cancel,
+    /// A sign-in started on the server, and waited for `wait` seconds
+    /// (`login.rs`).
+    SignIn { wait: u64 },
 }
 
 /// Which page of a list a call hands back.
@@ -402,6 +405,7 @@ pub fn specs(offer: Offer<'_>) -> Vec<Spec> {
             offer.writes.likes
         }
     }));
+    specs.push(accounts::login_spec());
     specs.push(accounts::logout_spec());
     if offer.accounts || offer.naming {
         specs.push(accounts::accounts_list_spec());
@@ -411,7 +415,7 @@ pub fn specs(offer: Offer<'_>) -> Vec<Spec> {
         for spec in &mut specs {
             if matches!(
                 spec.name,
-                "snob_accounts" | "snob_logout" | "snob_automations"
+                "snob_accounts" | "snob_login" | "snob_logout" | "snob_automations"
             ) || ACCOUNT_TOOLS.contains(&spec.name)
             {
                 continue;
@@ -441,8 +445,10 @@ pub fn prepare(
     let Some(named) = named else {
         return Ok(PreparedCall { action, plan });
     };
-    if matches!(name, "snob_accounts" | "snob_logout" | "snob_automations")
-        || ACCOUNT_TOOLS.contains(&name)
+    if matches!(
+        name,
+        "snob_accounts" | "snob_login" | "snob_logout" | "snob_automations"
+    ) || ACCOUNT_TOOLS.contains(&name)
     {
         return Err(Unplannable::Invalid(format!(
             "this tool takes no argument \"{AS_ACCOUNT}\""

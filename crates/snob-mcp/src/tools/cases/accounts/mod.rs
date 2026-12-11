@@ -4,6 +4,7 @@
 #[allow(clippy::module_inception)]
 pub mod accounts;
 pub mod purge;
+pub mod sign_in;
 pub mod sign_out;
 pub mod status;
 pub mod use_account;
@@ -25,5 +26,6 @@ pub fn parse(
         .or_else(|| accounts::parse(name, args, offer))
         .or_else(|| use_account::parse(name, args, offer))
         .or_else(|| sign_out::parse(name, args, offer))
+        .or_else(|| sign_in::parse(name, args, offer))
         .or_else(|| purge::parse(name, args, offer))
 }
