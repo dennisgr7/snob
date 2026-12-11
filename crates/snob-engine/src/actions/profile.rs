@@ -853,6 +853,7 @@ pub fn populated() -> Profile {
             mentions: vec!["friend".into()],
             thumb: Some("https://cdn.example/story-thumb.jpg".into()),
             best: None,
+            viewed: media::Viewed::default(),
         }])),
         read_at: Epoch::new(1_773_576_000),
     }

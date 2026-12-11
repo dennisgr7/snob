@@ -15,7 +15,7 @@ use snob_core::doc::saved::{About, Saved};
 use crate::actions::media::{self, Bounds, SaveMode, Selection, VideosAsked};
 use crate::actions::stories;
 use crate::actions::whose::Whose;
-use crate::api::{Ahead, Before, Cx, Failure, Fronts, Offer, Run, Sends, Spec, UseCase, WhenHeld};
+use crate::api::{Ahead, Before, Cx, Failure, Fronts, Run, Sends, Spec, UseCase, WhenHeld};
 
 pub struct DownloadStories;
 
@@ -40,11 +40,7 @@ impl UseCase for DownloadStories {
         name: "download_stories",
         sends: Sends::Reads,
         held: WhenHeld::Refuse,
-        fronts: Fronts {
-            cli: Offer::Yes,
-            mcp: Offer::Yes,
-            app: Offer::No("the app keeps a story from the view that shows it"),
-        },
+        fronts: Fronts::ALL,
     };
     type Request = Request;
     type Out = Saved;

@@ -499,6 +499,30 @@ impl IgClient {
         Ok(envelope.reel())
     }
 
+    /// The highlights a viewer opened at `id` shows without asking again:
+    /// from the browser, `id`'s and those of `tray` around it, each with its
+    /// items, the whole window [`Self::highlight`] reads and keeps one of.
+    /// Without a browser, `id`'s alone. **One request either way**; none
+    /// when `id` no longer exists.
+    ///
+    /// **Reading it does not tell anybody you looked**, as for
+    /// [`Self::highlight`].
+    pub async fn highlights_around(
+        &self,
+        id: &str,
+        tray: &[String],
+        username: &str,
+    ) -> Result<Vec<Reel>, IgError> {
+        if self.has_page() {
+            return self.highlights_window(id, tray, username).await;
+        }
+        Ok(self
+            .highlight(id, tray, username)
+            .await?
+            .into_iter()
+            .collect())
+    }
+
     /// The stories an account has up right now. One request. `None` means
     /// nothing is up: the endpoint answers 200 with an empty envelope.
     ///

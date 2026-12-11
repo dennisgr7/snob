@@ -11,5 +11,6 @@ pub mod media;
 pub mod posts;
 pub mod profile;
 pub mod stories;
+pub mod viewer;
 pub mod whose;
 pub mod writes;

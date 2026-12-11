@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{Result, anyhow};
 use snob_ig::client::CdnClient;
 use snob_ig::error::IgError;
+use snob_ig::pace::CancelToken;
 
 use crate::actions::posts::MAX_POST_BYTES;
 
@@ -48,16 +49,11 @@ pub fn user_agent(
 }
 
 /// A client for `url` sending `user_agent`, which holds the address to the
-/// same rule again, and every redirect hop after it.
-pub(crate) fn client(user_agent: &str, url: &url::Url) -> Result<CdnClient> {
-    let cdn = CdnClient::new(
-        user_agent,
-        snob_ig::client::site(),
-        crate::platform::system::interrupt::root(),
-    )?
-    .observed_by(crate::telemetry::requests::fetching(
-        snob_core::telemetry::FetchPurpose::Other,
-    ));
+/// same rule again, and every redirect hop after it, and stops at `stop`.
+pub(crate) fn client(user_agent: &str, url: &url::Url, stop: CancelToken) -> Result<CdnClient> {
+    let cdn = CdnClient::new(user_agent, snob_ig::client::site(), stop)?.observed_by(
+        crate::telemetry::requests::fetching(snob_core::telemetry::FetchPurpose::Other),
+    );
     cdn.check_downloadable(url)?;
     Ok(cdn)
 }
@@ -103,18 +99,21 @@ pub enum To {
     Stdout,
 }
 
-/// The file at `url`, sent `user_agent`, where `to` says.
+/// The file at `url`, sent `user_agent`, where `to` says: stopped by `stop`,
+/// the call's own, or with none by the process's root.
 pub async fn fetch(
     user_agent: &str,
     url: &url::Url,
     to: &To,
+    stop: Option<CancelToken>,
 ) -> Result<snob_core::doc::media::Fetched> {
     if let To::Dir(dir) = to
         && !dir.is_dir()
     {
         anyhow::bail!("{} is not a directory", dir.display());
     }
-    let cdn = client(user_agent, url)?;
+    let stop = stop.unwrap_or_else(crate::platform::system::interrupt::root);
+    let cdn = client(user_agent, url, stop)?;
     match to {
         To::Dir(dir) => Ok(fetched(&into_dir(&cdn, url, dir).await?)),
         To::File(path) => {

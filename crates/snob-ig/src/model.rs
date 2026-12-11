@@ -446,6 +446,16 @@ where
     Ok(Option::<T>::deserialize(deserializer)?.unwrap_or_default())
 }
 
+/// A value a viewer only shows: read when it is what is expected, and
+/// absent whatever else is there, so it never costs the item it is in.
+fn shown<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: serde::de::DeserializeOwned,
+{
+    Ok(serde_json::from_value(serde_json::Value::deserialize(deserializer)?).ok())
+}
+
 /// Ids that arrive as numbers or as text, kept as text; `null` is empty.
 fn flexible_ids<'de, D>(deserializer: D) -> Result<Vec<String>, D::Error>
 where
@@ -576,9 +586,21 @@ pub struct Reel {
     pub items: Vec<ReelItem>,
     #[serde(default)]
     pub user: Option<UserSummary>,
+    /// A highlight's title, as its viewer's window names it; `null` on an
+    /// account's own reel (the standalone viewer of 2026-11-21).
+    #[serde(default, deserialize_with = "shown")]
+    pub title: Option<String>,
+    /// When its newest item was posted: the newest `taken_at` of its items
+    /// on the six highlights and the one reel of the captures of 2026-11-21.
+    #[serde(default, deserialize_with = "shown")]
+    pub latest_reel_media: Option<i64>,
 }
 
 /// One story. `media_type` is Instagram's integer: 1 a photo, 2 a video.
+///
+/// **What a viewer only shows is read with [`shown`]**: its code, its size,
+/// its length, its song, the story it shares and what it was made with are
+/// absent when they are not what is expected, and never cost the item.
 #[derive(Debug, Clone, Deserialize)]
 pub struct ReelItem {
     pub pk: String,
@@ -604,9 +626,44 @@ pub struct ReelItem {
     /// The GraphQL answer's mentions.
     #[serde(default, deserialize_with = "nullable")]
     pub story_bloks_stickers: Vec<BloksSticker>,
+    /// Its shortcode, which its address carries: 11 characters, or 39 on an
+    /// item of a private account (188 and 101 of 289 on 2026-11-21).
+    #[serde(default, deserialize_with = "shown")]
+    pub code: Option<String>,
+    /// Whether a video has sound: `null` on every photo, `false` on 6 of
+    /// 109 videos, whose manifests held no sound track (2026-11-21).
+    #[serde(default, deserialize_with = "shown")]
+    pub has_audio: Option<bool>,
+    /// A video's length in seconds: 2.9 to 60.0 on 2026-11-21.
+    #[serde(default, deserialize_with = "shown")]
+    pub video_duration: Option<f64>,
+    /// Its own size in pixels, as it was posted.
+    #[serde(default, deserialize_with = "shown")]
+    pub original_width: Option<u32>,
+    #[serde(default, deserialize_with = "shown")]
+    pub original_height: Option<u32>,
+    /// The song it plays. On videos alone (51 of 109, none of 180 photos),
+    /// and never two on one item (2026-11-21).
+    #[serde(default, deserialize_with = "shown")]
+    pub story_music_stickers: Option<Vec<MusicSticker>>,
+    /// The account whose story it shares, which it also mentions (17 of 17
+    /// on 2026-11-21).
+    #[serde(default, deserialize_with = "shown")]
+    pub reshared_story_media_author: Option<ResharedAuthor>,
+    /// The glasses it was made with (1 item of 289 on 2026-11-21).
+    #[serde(default, deserialize_with = "shown")]
+    pub wearable_attribution_info: Option<WearableAttribution>,
 }
 
 impl ReelItem {
+    /// The song its sticker names: the first's.
+    pub fn music(&self) -> Option<&MusicAssetInfo> {
+        self.story_music_stickers
+            .as_ref()?
+            .iter()
+            .find_map(|sticker| sticker.music_asset_info.as_ref())
+    }
+
     /// The usernames the story mentions. The stickers are read only when
     /// `reel_mentions` names nobody: a REST item can carry both.
     pub fn mentioned(&self) -> impl Iterator<Item = &str> {
@@ -672,6 +729,46 @@ pub struct ReelMention {
     pub user: Option<UserSummary>,
 }
 
+/// One of `story_music_stickers`: where the song's sticker is, and the song.
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct MusicSticker {
+    #[serde(default)]
+    pub music_asset_info: Option<MusicAssetInfo>,
+}
+
+/// The song of a story, as its sticker names it.
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct MusicAssetInfo {
+    #[serde(default)]
+    pub title: Option<String>,
+    #[serde(default)]
+    pub display_artist: Option<String>,
+    /// Instagram's word that the song is not to be played: `true` on 1 of 51
+    /// stickers of 2026-11-21, with a reason in the viewer's language that
+    /// said the song was not available then.
+    #[serde(default)]
+    pub should_mute_audio: Option<bool>,
+}
+
+/// `reshared_story_media_author`: whose story an item shares.
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct ResharedAuthor {
+    #[serde(default)]
+    pub username: Option<String>,
+}
+
+/// `wearable_attribution_info`: what an item was made with.
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct WearableAttribution {
+    /// Its name in the viewer's language: "Gafas de Ray-Ban Meta" on the one
+    /// item of 2026-11-21.
+    #[serde(default)]
+    pub attribution_title: Option<String>,
+    /// Instagram's own word for the kind, `greathammerhead` on that item.
+    #[serde(default)]
+    pub attribution_type: Option<String>,
+}
+
 /// The largest of the versions Instagram offers. Missing dimensions sort
 /// last; among equals the first listed wins, so a list with no sizes
 /// (GraphQL's videos) keeps Instagram's own first choice.
@@ -714,6 +811,77 @@ mod tests {
         let item = r#"{"pk":"1","reel_mentions":[{"user":{"pk":5,"username":"tagged"}}]}"#;
         let item: ReelItem = serde_json::from_str(item).unwrap();
         assert_eq!(item.mentioned().collect::<Vec<_>>(), ["tagged"]);
+    }
+
+    /// What a viewer shows of a story, with the keys of the viewers' answers
+    /// of 2026-11-21 and invented values.
+    #[test]
+    fn a_story_says_its_song_whose_story_it_shares_and_what_it_was_made_with() {
+        let item: ReelItem = serde_json::from_str(
+            r#"{"pk":"1","media_type":2,"code":"DgBL6Brsu7E","has_audio":true,
+                "video_duration":28.003,"original_width":1076,"original_height":1914,
+                "story_music_stickers":[{"music_asset_info":{"should_mute_audio":false,
+                    "should_mute_audio_reason":"","title":"A Song",
+                    "display_artist":"An Artist"},"id":"1614885099841961"}],
+                "reshared_story_media_author":{"profile_pic_url":"https://cdn.test/a.jpg",
+                    "username":"shared","id":"42"},
+                "wearable_attribution_info":{"attribution_title":"Ray-Ban Meta glasses",
+                    "attribution_cta_action_url":"https://www.meta.com/",
+                    "attribution_type":"greathammerhead"}}"#,
+        )
+        .unwrap();
+        assert_eq!(item.code.as_deref(), Some("DgBL6Brsu7E"));
+        assert_eq!(item.has_audio, Some(true));
+        assert_eq!(item.video_duration, Some(28.003));
+        assert_eq!(
+            (item.original_width, item.original_height),
+            (Some(1076), Some(1914))
+        );
+        let song = item.music().expect("a song");
+        assert_eq!(song.title.as_deref(), Some("A Song"));
+        assert_eq!(song.display_artist.as_deref(), Some("An Artist"));
+        assert_eq!(song.should_mute_audio, Some(false));
+        let shared = item.reshared_story_media_author.as_ref().unwrap();
+        assert_eq!(shared.username.as_deref(), Some("shared"));
+        let made = item.wearable_attribution_info.as_ref().unwrap();
+        assert_eq!(
+            made.attribution_title.as_deref(),
+            Some("Ray-Ban Meta glasses")
+        );
+        assert_eq!(made.attribution_type.as_deref(), Some("greathammerhead"));
+
+        // A photo says none of it, with `null` or without the key.
+        let photo: ReelItem = serde_json::from_str(
+            r#"{"pk":"2","media_type":1,"has_audio":null,"video_duration":null,
+                "story_music_stickers":null,"reshared_story_media_author":null,
+                "wearable_attribution_info":null}"#,
+        )
+        .unwrap();
+        assert_eq!(photo.has_audio, None);
+        assert_eq!(photo.video_duration, None);
+        assert!(photo.music().is_none());
+        assert!(photo.reshared_story_media_author.is_none());
+        assert!(photo.wearable_attribution_info.is_none());
+        assert_eq!(photo.code, None);
+    }
+
+    /// A highlight of a viewer's window names itself and its newest item; an
+    /// account's own reel has no title.
+    #[test]
+    fn a_reel_says_its_title_and_when_its_newest_item_was_posted() {
+        let highlight: Reel = serde_json::from_str(
+            r#"{"id":"highlight:1","items":[],"title":"trip","latest_reel_media":1786281212,
+                "cover_media":{"cropped_image_version":{"url":"https://cdn.test/c.jpg"}}}"#,
+        )
+        .unwrap();
+        assert_eq!(highlight.title.as_deref(), Some("trip"));
+        assert_eq!(highlight.latest_reel_media, Some(1_786_281_212));
+        let own: Reel =
+            serde_json::from_str(r#"{"id":"9001","items":null,"title":null,"seen":0}"#).unwrap();
+        assert_eq!((own.title, own.latest_reel_media), (None, None));
+        let odd: Reel =
+            serde_json::from_str(r#"{"id":"9001","title":7,"latest_reel_media":"soon"}"#).unwrap();
+        assert_eq!((odd.title, odd.latest_reel_media), (None, None));
     }
 
     /// Among versions of the same size the first listed wins, REST answers
@@ -987,6 +1155,74 @@ mod tests {
                 following == Some(serde_json::Value::Bool(true))
             );
         }
+
+        /// Whatever the values a viewer only shows hold, the story and its
+        /// reel are read, with what a listing needs of them.
+        #[test]
+        fn a_story_is_read_whatever_it_holds_for_show(
+            odd in proptest::collection::vec(any_json(), 10),
+        ) {
+            let mut item = serde_json::json!({
+                "pk": "1",
+                "media_type": 2,
+                "reel_mentions": [{"user": {"pk": 5, "username": "tagged"}}],
+            });
+            for (key, value) in [
+                "code",
+                "has_audio",
+                "video_duration",
+                "original_width",
+                "original_height",
+                "story_music_stickers",
+                "reshared_story_media_author",
+                "wearable_attribution_info",
+            ]
+            .iter()
+            .zip(&odd)
+            {
+                item[*key] = value.clone();
+            }
+            let reel = serde_json::json!({
+                "id": "highlight:1",
+                "items": [item],
+                "title": odd[8],
+                "latest_reel_media": odd[9],
+            });
+            let read: Reel = serde_json::from_value(reel).expect("the reel is read");
+            prop_assert_eq!(read.id.as_deref(), Some("highlight:1"));
+            prop_assert_eq!(read.items.len(), 1);
+            prop_assert_eq!(read.items[0].mentioned().collect::<Vec<_>>(), ["tagged"]);
+            let _ = read.items[0].music();
+        }
+    }
+
+    /// Any JSON value, an object's keys being those a story's values for
+    /// show are read by as often as not.
+    fn any_json() -> impl Strategy<Value = serde_json::Value> {
+        let leaf = prop_oneof![
+            Just(serde_json::Value::Null),
+            any::<bool>().prop_map(serde_json::Value::Bool),
+            any::<i64>().prop_map(serde_json::Value::from),
+            any::<f64>().prop_map(|number| serde_json::json!(number)),
+            ".{0,8}".prop_map(serde_json::Value::String),
+        ];
+        let key = prop_oneof![
+            Just("music_asset_info".to_string()),
+            Just("title".to_string()),
+            Just("display_artist".to_string()),
+            Just("should_mute_audio".to_string()),
+            Just("username".to_string()),
+            Just("attribution_title".to_string()),
+            Just("attribution_type".to_string()),
+            "[a-z]{0,4}",
+        ];
+        leaf.prop_recursive(3, 16, 4, move |inner| {
+            prop_oneof![
+                proptest::collection::vec(inner.clone(), 0..4).prop_map(serde_json::Value::Array),
+                proptest::collection::btree_map(key.clone(), inner, 0..4)
+                    .prop_map(|map| serde_json::Value::Object(map.into_iter().collect())),
+            ]
+        })
     }
 }
 

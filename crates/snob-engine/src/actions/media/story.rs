@@ -1,5 +1,8 @@
 //! Story and highlight item models reduced from Instagram's wire shapes
-//! (`stories`, `highlights`).
+//! (`stories`, `highlights`), and what a viewer shows of one beside its
+//! picture ([`Viewed`]).
+
+use std::time::Duration;
 
 use snob_core::Epoch;
 use snob_core::model::printable;
@@ -62,6 +65,52 @@ pub struct Story {
     /// A video's widest track and its sound, when they are wider than
     /// [`Self::url`]'s file ([`wider_tracks`]). Not in the JSON contract.
     pub best: Option<Best>,
+    /// What a viewer shows of it beside its picture. Not in the JSON
+    /// contract.
+    pub viewed: Viewed,
+}
+
+/// What a viewer shows of a story beside its picture, and plays a video by:
+/// each absent when its answer does not say it, and none of it part of a
+/// listing or a download.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Viewed {
+    /// Its shortcode, which its address carries. Filtered.
+    pub code: Option<String>,
+    /// Its own size in pixels, as it was posted.
+    pub size: Option<(u32, u32)>,
+    /// How long a video lasts.
+    pub lasts: Option<Duration>,
+    /// What a player plays of a video: its manifest's widest video track
+    /// and its sound track, **whether or not they are wider than its file**
+    /// ([`Story::best`] is those a download prefers to the file). A track
+    /// says its own size, which a player decodes by; the file's
+    /// (`video_versions`) is not said. `None` for a photo, and for a video
+    /// whose manifest does not read, which a viewer shows the cover of.
+    pub tracks: Option<Best>,
+    /// Whether a video has sound to play: its tracks' sound track, or its
+    /// file's own when its answer says it has one. Never one whose song
+    /// Instagram says is not to be played ([`Song::silenced`]).
+    pub sound: bool,
+    /// The frames a second its tracks are played at ([`played_rate`]); its
+    /// file's are not said.
+    pub rate: Option<f64>,
+    pub song: Option<Song>,
+    /// The account whose story it shares, which is one of its mentions too.
+    /// Filtered.
+    pub reshared_from: Option<String>,
+    /// What it was made with, as Instagram names it in the viewer's
+    /// language. Filtered.
+    pub made_with: Option<String>,
+}
+
+/// The song a story plays, as its sticker names it. Filtered.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Song {
+    pub title: String,
+    pub artist: Option<String>,
+    /// Instagram says the song is not to be played.
+    pub silenced: bool,
 }
 
 impl Story {
@@ -142,6 +191,7 @@ pub fn story_from(item: &ReelItem) -> Story {
         .as_ref()
         .and_then(|c| largest(&c.candidates))
         .map(|v| v.url.clone());
+    let viewed = viewed_of(item, kind);
 
     Story {
         pk: printable(&item.pk),
@@ -158,6 +208,102 @@ pub fn story_from(item: &ReelItem) -> Story {
             .as_ref()
             .and_then(|c| thumb_among(&c.candidates)),
         best,
+        viewed,
+    }
+}
+
+/// The frames a second a video is played at when nothing says its own: what
+/// 288 of the 379 video tracks of the story viewers' manifests said
+/// (`15360/512`, the captures of 2026-11-21).
+pub const USUAL_RATE: f64 = 30.0;
+
+/// The fewest frames a second a track's own rate is taken at. 41 of those
+/// 379 tracks said `16384/16384`, one a second, as a still made a video
+/// does: one that moves all the same would be shown a frame a second, and
+/// a still played at [`USUAL_RATE`] is the same still. The slowest of the
+/// others said 20.
+const SLOWEST_RATE: f64 = 15.0;
+
+/// The frames a second `track` of `manifest` is played at: what the manifest
+/// says of it, or [`USUAL_RATE`] when it says none or under [`SLOWEST_RATE`].
+fn played_rate(manifest: Option<&str>, track: &dash::Track) -> f64 {
+    manifest
+        .and_then(dash::manifest)
+        .and_then(|read| {
+            read.videos
+                .into_iter()
+                .find(|video| video.track.url == track.url)
+        })
+        .and_then(|video| video.frame_rate)
+        .filter(|rate| *rate >= SLOWEST_RATE)
+        .unwrap_or(USUAL_RATE)
+}
+
+/// What a viewer shows of `item`, a video's manifest being what it plays
+/// from where it reads.
+fn viewed_of(item: &ReelItem, kind: Kind) -> Viewed {
+    let shown = |text: Option<&str>| {
+        text.map(|text| printable(text).trim().to_string())
+            .filter(|text| !text.is_empty())
+    };
+    let video = kind == Kind::Video;
+    let manifest = item.video_dash_manifest.as_deref().filter(|_| video);
+    let tracks = manifest.and_then(dash::tracks).map(|tracks| Best {
+        video: tracks.video,
+        audio: tracks.audio,
+    });
+    let music = item.music();
+    let silenced = music.is_some_and(|music| music.should_mute_audio == Some(true));
+    let song = music.and_then(|music| {
+        let (title, artist) = (
+            shown(music.title.as_deref()),
+            shown(music.display_artist.as_deref()),
+        );
+        Some(Song {
+            title: title.clone().or_else(|| artist.clone())?,
+            artist: artist.filter(|_| title.is_some()),
+            silenced,
+        })
+    });
+    let has_sound = match &tracks {
+        Some(tracks) => tracks.audio.is_some(),
+        // A file with no sound in it gives a player an empty track, which it
+        // takes for the video's end: only one said to have sound is played
+        // with it.
+        None => item.has_audio == Some(true),
+    };
+    let lasts = item
+        .video_duration
+        .and_then(|seconds| Duration::try_from_secs_f64(seconds).ok())
+        .or_else(|| {
+            dash::manifest(manifest?)?
+                .duration_ms
+                .map(Duration::from_millis)
+        })
+        .filter(|lasts| video && !lasts.is_zero());
+    Viewed {
+        code: shown(item.code.as_deref()),
+        size: match (item.original_width, item.original_height) {
+            (Some(wide), Some(tall)) if wide > 0 && tall > 0 => Some((wide, tall)),
+            _ => None,
+        },
+        lasts,
+        sound: video && has_sound && !silenced,
+        rate: tracks
+            .as_ref()
+            .map(|tracks| played_rate(manifest, &tracks.video)),
+        tracks,
+        song,
+        reshared_from: shown(
+            item.reshared_story_media_author
+                .as_ref()
+                .and_then(|author| author.username.as_deref()),
+        ),
+        made_with: shown(
+            item.wearable_attribution_info
+                .as_ref()
+                .and_then(|made| made.attribution_title.as_deref()),
+        ),
     }
 }
 
@@ -270,6 +416,14 @@ mod tests {
             video_dash_manifest: None,
             reel_mentions: Vec::new(),
             story_bloks_stickers: Vec::new(),
+            code: None,
+            has_audio: None,
+            video_duration: None,
+            original_width: None,
+            original_height: None,
+            story_music_stickers: None,
+            reshared_story_media_author: None,
+            wearable_attribution_info: None,
         }
     }
 
@@ -368,6 +522,158 @@ mod tests {
         assert!(with(None, 2).best.is_none());
         assert!(with(Some("<MPD><Representation ".into()), 2).best.is_none());
         assert!(with(Some(story_manifest(&[1080])), 1).best.is_none());
+    }
+
+    /// What a viewer shows of a story is read off its item and filtered: its
+    /// code, its size, how long it lasts, its song, whose story it shares
+    /// and what it was made with. A photo says none of a video's.
+    #[test]
+    fn a_story_tells_a_viewer_its_song_whose_story_it_shares_and_what_made_it() {
+        let full: ReelItem = serde_json::from_value(serde_json::json!({
+            "pk": "1", "media_type": 2, "code": "DgBL6Brsu7E", "has_audio": true,
+            "video_duration": 28.003, "original_width": 1076, "original_height": 1914,
+            "video_versions": [{"type": 101, "url": "clip"}],
+            "story_music_stickers": [{"music_asset_info": {
+                "title": "A\u{1b} Song", "display_artist": " An Artist ",
+                "should_mute_audio": false,
+            }}],
+            "reshared_story_media_author": {"username": "shared"},
+            "wearable_attribution_info": {
+                "attribution_title": "Ray-Ban Meta glasses",
+                "attribution_type": "greathammerhead",
+            },
+        }))
+        .unwrap();
+        assert_eq!(
+            story_from(&full).viewed,
+            Viewed {
+                code: Some("DgBL6Brsu7E".into()),
+                size: Some((1076, 1914)),
+                lasts: Some(Duration::from_secs_f64(28.003)),
+                tracks: None,
+                sound: true,
+                rate: None,
+                song: Some(Song {
+                    title: "A Song".into(),
+                    artist: Some("An Artist".into()),
+                    silenced: false,
+                }),
+                reshared_from: Some("shared".into()),
+                made_with: Some("Ray-Ban Meta glasses".into()),
+            }
+        );
+
+        let photo = item(1, vec![version("photo", 1080, 1920)], vec![]);
+        assert_eq!(story_from(&photo).viewed, Viewed::default());
+        let bare: ReelItem = serde_json::from_value(serde_json::json!({
+            "pk": "2", "media_type": 1, "has_audio": true, "video_duration": 9.0,
+            "original_width": 0, "original_height": 1920, "code": " ",
+            "story_music_stickers": [{"music_asset_info": {"display_artist": "Alone"}}],
+        }))
+        .unwrap();
+        let viewed = story_from(&bare).viewed;
+        assert!(
+            !viewed.sound && viewed.lasts.is_none(),
+            "a photo plays nothing"
+        );
+        assert_eq!((viewed.code, viewed.size), (None, None));
+        assert_eq!(
+            viewed.song,
+            Some(Song {
+                title: "Alone".into(),
+                artist: None,
+                silenced: false,
+            })
+        );
+    }
+
+    /// A video is played with sound when its best tracks hold a sound track,
+    /// or, played from its file, when its answer says it has sound; never
+    /// when Instagram says its song is not to be played. Its best tracks are
+    /// played at the rate their manifest says, or at the usual one when it
+    /// says a still's or none.
+    #[test]
+    fn a_video_story_is_played_with_the_sound_and_at_the_rate_its_answer_says() {
+        let video = |extra: serde_json::Value| {
+            let mut item = serde_json::json!({
+                "pk": "1", "media_type": 2,
+                "video_versions": [{"type": 101, "url": "clip"}],
+            });
+            for (key, value) in extra.as_object().unwrap() {
+                item[key] = value.clone();
+            }
+            story_from(&serde_json::from_value::<ReelItem>(item).unwrap())
+        };
+        // From its file: with sound only when it is said to have some.
+        assert!(video(serde_json::json!({"has_audio": true})).viewed.sound);
+        assert!(!video(serde_json::json!({"has_audio": false})).viewed.sound);
+        assert!(!video(serde_json::json!({})).viewed.sound);
+        let silenced = video(serde_json::json!({
+            "has_audio": true,
+            "story_music_stickers": [{"music_asset_info": {
+                "title": "Gone", "should_mute_audio": true,
+            }}],
+        }));
+        assert!(!silenced.viewed.sound);
+        assert!(silenced.viewed.song.is_some_and(|song| song.silenced));
+
+        // From its best tracks: with their sound track, whatever is said.
+        let rated = |rate: &str| {
+            story_manifest(&[720, 1080]).replace(
+                r#"id="1080v""#,
+                &format!(r#"id="1080v" frameRate="{rate}""#),
+            )
+        };
+        let with = |manifest: String| video(serde_json::json!({ "video_dash_manifest": manifest }));
+        let best = with(rated("15360/256"));
+        assert!(best.best.is_some() && best.viewed.sound);
+        assert_eq!(best.viewed.rate, Some(60.0));
+        assert_eq!(best.viewed.tracks, best.best, "what is played is its best");
+        // Tracks no wider than its file are played all the same: they say
+        // their size, and a download keeps the file.
+        let narrow = with(story_manifest(&[360, 720]));
+        assert!(narrow.best.is_none());
+        let played = narrow.viewed.tracks.expect("its manifest's widest");
+        assert_eq!(
+            (played.video.width, played.video.height),
+            (Some(720), Some(1920))
+        );
+        assert!(played.audio.is_some() && narrow.viewed.sound);
+        assert_eq!(with(rated("10240/512")).viewed.rate, Some(20.0));
+        assert_eq!(with(rated("16384/16384")).viewed.rate, Some(USUAL_RATE));
+        assert_eq!(
+            with(story_manifest(&[720, 1080])).viewed.rate,
+            Some(USUAL_RATE)
+        );
+        let silent = with(
+            story_manifest(&[1080])
+                .split(r#"<AdaptationSet id="1""#)
+                .next()
+                .map(|videos| format!("{videos}</Period></MPD>"))
+                .unwrap(),
+        );
+        assert!(silent.best.is_some_and(|best| best.audio.is_none()));
+        assert!(!silent.viewed.sound);
+
+        // Its length is the item's, or its manifest's.
+        let timed = story_manifest(&[1080])
+            .replace("<MPD>", r#"<MPD mediaPresentationDuration="PT12.5S">"#);
+        assert_eq!(
+            with(timed.clone()).viewed.lasts,
+            Some(Duration::from_millis(12_500))
+        );
+        let said =
+            video(serde_json::json!({ "video_dash_manifest": timed, "video_duration": 7.25 }));
+        assert_eq!(said.viewed.lasts, Some(Duration::from_secs_f64(7.25)));
+        for odd in [0.0, -3.0, f64::MAX] {
+            assert_eq!(
+                video(serde_json::json!({ "video_duration": odd }))
+                    .viewed
+                    .lasts,
+                None,
+                "{odd}"
+            );
+        }
     }
 
     /// A media type nobody has seen before is downloadable and honestly

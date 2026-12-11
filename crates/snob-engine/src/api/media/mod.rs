@@ -7,8 +7,10 @@ pub mod download_posts;
 pub mod download_stories;
 pub mod fetch;
 pub mod highlights;
+pub mod keep_story;
 pub mod pfp;
 pub mod stories;
+pub mod story_viewer;
 
 pub use download_highlight_tray::DownloadHighlightTray;
 pub use download_highlights::DownloadHighlights;
@@ -17,8 +19,10 @@ pub use download_posts::DownloadPosts;
 pub use download_stories::DownloadStories;
 pub use fetch::Fetch;
 pub use highlights::Highlights;
+pub use keep_story::KeepStory;
 pub use pfp::Pfp;
 pub use stories::Stories;
+pub use story_viewer::StoryViewer;
 
 use std::path::Path;
 

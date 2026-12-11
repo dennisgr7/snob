@@ -33,7 +33,10 @@ impl UseCase for Highlights {
         fronts: Fronts {
             cli: Offer::Yes,
             mcp: Offer::Yes,
-            app: Offer::No("the app reads an account's highlights with its page: ProfilePage"),
+            app: Offer::No(
+                "the app reads an account's tray with its page (ProfilePage) and a highlight's \
+                 items from the tray that page holds: StoryViewer",
+            ),
         },
     };
     type Request = Request;

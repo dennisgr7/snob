@@ -24,10 +24,10 @@ pub mod select;
 pub mod story;
 
 pub use save::{
-    Best, Bounds, MAX_BEST_BYTES, Named, SaveMode, Saved, Told, Videos, VideosAsked, bytes_of,
-    default_name, extension_of, keep_story, save_file, save_picture, save_story, save_told,
-    save_told_with_mode, stable_stem, stopped_the_run, story_files, told_files, was_canceled,
-    without_dir, without_dir_error,
+    Best, Bounds, MAX_BEST_BYTES, Named, SaveMode, Saved, Shown, Told, Videos, VideosAsked,
+    bytes_of, default_name, extension_of, keep_shown, keep_story, save_file, save_picture,
+    save_story, save_told, save_told_with_mode, stable_stem, stopped_the_run, story_files,
+    told_files, was_canceled, without_dir, without_dir_error,
 };
 pub(crate) use save::{
     Listed, already_saved, best_weight, ends_the_run, is_a_refusal, join_best, joinable,
@@ -38,7 +38,8 @@ use save::{joined, without_addresses};
 pub use select::{Holder, Selection};
 pub(crate) use story::wider_tracks;
 pub use story::{
-    Kind, MAX_STORY_BYTES, Stories, Story, left_of, mentions_of, posted_of, story_from, thumb_among,
+    Kind, MAX_STORY_BYTES, Song, Stories, Story, USUAL_RATE, Viewed, left_of, mentions_of,
+    posted_of, story_from, thumb_among,
 };
 
 /// The most one small picture may weigh ([`small_pictures`]): half a megabyte.
@@ -418,6 +419,7 @@ mod tests {
             mentions: Vec::new(),
             thumb: None,
             best: None,
+            viewed: Viewed::default(),
         };
         let compat = Videos::Compat { say_how: false };
         let (path, said) = keep_story(&app, "a", &[photo], 0, Some(&seen), &compat, &dir)
@@ -451,6 +453,85 @@ mod tests {
         .await;
         assert!(kept.is_err(), "the copy seen was kept: {kept:?}");
         assert!(!dir.join("b-1.jpg").exists());
+    }
+
+    /// The copy a viewer fetched is kept as it is, under its stem and the
+    /// extension its bytes say, with nothing fetched; kept again, the first
+    /// is found and nothing is written. A video's track with no sound is an
+    /// MP4 alone; tracks with sound are not kept with no ffmpeg to join
+    /// them; and nothing is left of a keep that failed.
+    #[tokio::test]
+    async fn the_copy_a_viewer_fetched_is_kept_once_under_its_stem_with_nothing_fetched() {
+        let tmp = tempfile::tempdir().unwrap();
+        let scratch = tmp.path().join("scratch");
+        std::fs::create_dir(&scratch).unwrap();
+        let photo = scratch.join("1.pic");
+        let jpeg: Vec<u8> = [0xFF, 0xD8, 0xFF, 0xE0].into_iter().chain(0..40).collect();
+        std::fs::write(&photo, &jpeg).unwrap();
+        let dir = tmp.path().join("kept");
+        let cancel = snob_ig::pace::CancelToken::default();
+
+        let shown = Shown::File(photo.clone());
+        let kept = keep_shown(&shown, "someone-story-1", &dir, None, &cancel)
+            .await
+            .unwrap();
+        let Saved::Now(path) = kept else {
+            panic!("nothing was kept there before");
+        };
+        assert_eq!(path, dir.join("someone-story-1.jpg"));
+        assert_eq!(std::fs::read(&path).unwrap(), jpeg);
+        assert!(photo.is_file(), "the copy shown stays where it is");
+        let again = keep_shown(&shown, "someone-story-1", &dir, None, &cancel)
+            .await
+            .unwrap();
+        assert!(matches!(again, Saved::Already(found) if found == path));
+
+        let track = scratch.join("2-video.mp4");
+        std::fs::write(&track, b"\0\0\0\x18ftypmp42 a video").unwrap();
+        let silent = Shown::Tracks {
+            video: track.clone(),
+            audio: None,
+        };
+        let kept = keep_shown(&silent, "someone-story-2", &dir, None, &cancel)
+            .await
+            .unwrap();
+        assert!(matches!(kept, Saved::Now(path) if path == dir.join("someone-story-2.mp4")));
+        let file = Shown::File(track.clone());
+        let kept = keep_shown(&file, "someone-highlight-3", &dir, None, &cancel)
+            .await
+            .unwrap();
+        assert!(matches!(kept, Saved::Now(path) if path == dir.join("someone-highlight-3.mp4")));
+
+        let with_sound = Shown::Tracks {
+            video: track.clone(),
+            audio: Some(track.clone()),
+        };
+        let refused = keep_shown(&with_sound, "someone-story-4", &dir, None, &cancel).await;
+        assert!(refused.is_err_and(|error| error.to_string().contains("ffmpeg")));
+        let gone = Shown::File(scratch.join("gone.pic"));
+        assert!(
+            keep_shown(&gone, "someone-story-5", &dir, None, &cancel)
+                .await
+                .is_err()
+        );
+        let escaped = keep_shown(&shown, "../someone-story-6", &dir, None, &cancel).await;
+        assert!(
+            escaped.is_err_and(|error| error.to_string().contains("cannot be used as a file name"))
+        );
+        let mut left: Vec<String> = std::fs::read_dir(&dir)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        left.sort();
+        assert_eq!(
+            left,
+            [
+                "someone-highlight-3.mp4",
+                "someone-story-1.jpg",
+                "someone-story-2.mp4"
+            ]
+        );
+        assert_eq!(std::fs::read_dir(tmp.path()).unwrap().count(), 2);
     }
 
     /// A download told as a document keeps it whatever became of the files:
@@ -549,6 +630,7 @@ mod tests {
             mentions: Vec::new(),
             thumb: None,
             best: None,
+            viewed: Viewed::default(),
         }
     }
 
@@ -565,6 +647,7 @@ mod tests {
             mentions: Vec::new(),
             thumb: None,
             best: None,
+            viewed: Viewed::default(),
         };
         let items = [story];
         let files = story_files("a", &items, &[1, 0, 2], &Videos::Compat { say_how: false });

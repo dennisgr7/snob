@@ -3092,6 +3092,7 @@ mod tests {
             mentions: Vec::new(),
             thumb: None,
             best: None,
+            viewed: Default::default(),
         }
     }
 

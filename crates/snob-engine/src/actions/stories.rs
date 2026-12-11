@@ -99,6 +99,7 @@ pub fn populated() -> Listed {
         mentions: mentions.iter().map(ToString::to_string).collect(),
         thumb: Some("https://cdn.example/thumb.jpg".into()),
         best: None,
+        viewed: Default::default(),
     };
     Listed {
         stories: Stories {

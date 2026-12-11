@@ -30,7 +30,10 @@ impl UseCase for Stories {
         fronts: Fronts {
             cli: Offer::Yes,
             mcp: Offer::Yes,
-            app: Offer::No("the app reads an account's stories with its page: ProfilePage"),
+            app: Offer::No(
+                "the app reads an account's stories by the pk its page holds, with no second \
+                 read of the profile: StoryViewer",
+            ),
         },
     };
     type Request = Request;

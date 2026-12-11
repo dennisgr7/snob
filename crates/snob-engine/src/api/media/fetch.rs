@@ -1,6 +1,8 @@
 //! `fetch`: one file from Instagram's CDN, by an address already known
 //! (`actions::fetch`), which holds it to the CDN and names the file. No
-//! credential goes with it and no account is opened.
+//! credential goes with it and no account is opened. **Stopped by the
+//! call's own stop**, when it has one: the app's story viewer fetches what
+//! it shows this way, and lets go of a file nobody waits for any longer.
 //!
 //! **One rule for the User-Agent it sends**: the one given, else the one
 //! the session of the account the call acts as was made with, else the
@@ -11,7 +13,7 @@
 use serde::Serialize;
 
 use crate::actions::fetch::{self, To};
-use crate::api::{By, Cx, Failure, Fronts, Offer, Run, Sends, Spec, UseCase, WhenHeld, Who};
+use crate::api::{By, Cx, Failure, Fronts, Run, Sends, Spec, UseCase, WhenHeld, Who};
 
 pub struct Fetch;
 
@@ -32,11 +34,7 @@ impl UseCase for Fetch {
         name: "fetch",
         sends: Sends::Reads,
         held: WhenHeld::Serve,
-        fronts: Fronts {
-            cli: Offer::Yes,
-            mcp: Offer::Yes,
-            app: Offer::No("the app draws a file through its own cache and saves none by address"),
-        },
+        fronts: Fronts::ALL,
     };
     type Request = Request;
     type Out = snob_core::doc::media::Fetched;
@@ -70,7 +68,8 @@ impl UseCase for Fetch {
                     session.ok().flatten().map(|session| session.user_agent)
                 }))
             })?;
-            let fetched = fetch::fetch(&user_agent, &url, &request.to).await;
+            let stop = cx.front().cancel.clone();
+            let fetched = fetch::fetch(&user_agent, &url, &request.to, stop).await;
             let fetched = match (&request.to, cx.by()) {
                 (To::Dir(dir), By::Agent) => {
                     fetched.map_err(|error| crate::actions::media::without_dir_error(error, dir))

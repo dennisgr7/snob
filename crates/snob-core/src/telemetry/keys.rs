@@ -273,6 +273,12 @@ pub const KEYS: &[&str] = &[
     "api_path",
     "logout_reason",
     "friendship_statuses",
+    "story_music_stickers",
+    "should_mute_audio",
+    "reshared_story_media_author",
+    "wearable_attribution_info",
+    "attribution_title",
+    "attribution_type",
 ];
 
 /// A key of an answer, by its place in [`KEYS`]: `Key(0)` is `unknown`.

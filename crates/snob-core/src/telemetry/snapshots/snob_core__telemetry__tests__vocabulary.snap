@@ -57,6 +57,8 @@ Case
   watch_status
   watch_diff
   job_start
+  story_viewer
+  keep_story
 Op
   profile_page
   hover_card
@@ -1001,3 +1003,9 @@ KEYS
   api_path
   logout_reason
   friendship_statuses
+  story_music_stickers
+  should_mute_audio
+  reshared_story_media_author
+  wearable_attribution_info
+  attribution_title
+  attribution_type

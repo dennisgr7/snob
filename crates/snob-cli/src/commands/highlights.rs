@@ -503,6 +503,7 @@ mod tests {
             mentions: mentions.iter().map(ToString::to_string).collect(),
             thumb: None,
             best: None,
+            viewed: Default::default(),
         };
         vec![story(Kind::Photo, &["a", "b"]), story(Kind::Video, &[])]
     }

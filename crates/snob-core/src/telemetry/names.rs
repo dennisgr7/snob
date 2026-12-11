@@ -68,6 +68,8 @@ closed! {
         WatchStatus = "watch_status",
         WatchDiff = "watch_diff",
         JobStart = "job_start",
+        StoryViewer = "story_viewer",
+        KeepStory = "keep_story",
     }
 }
 

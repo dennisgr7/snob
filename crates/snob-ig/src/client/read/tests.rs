@@ -736,6 +736,16 @@ async fn a_highlight_is_a_reel_asked_for_by_its_prefixed_id() {
     // Absent on every highlight item, which is why the field is optional.
     assert_eq!(reel.items[0].expiring_at, None);
 
+    // Without a browser a viewer opened at it is handed that highlight
+    // alone, by the same request.
+    let around = client(&server)
+        .await
+        .highlights_around("highlight:17900000000000001", &[], "someone")
+        .await
+        .unwrap();
+    assert_eq!(around.len(), 1);
+    assert_eq!(around[0].id.as_deref(), Some("highlight:17900000000000001"));
+
     let requests = server.received_requests().await.unwrap();
     assert_eq!(
         requests[0]
@@ -1534,8 +1544,10 @@ fn building_highlights() -> Arc<crate::client::harness::Scripted> {
             .iter()
             .map(|id| {
                 format!(
-                    r#"{{"node":{{"id":"{id}","items":[{{"pk":"{}","media_type":1,
+                    r#"{{"node":{{"id":"{id}","title":"kept {}","latest_reel_media":1700000000,
+                        "items":[{{"pk":"{}","media_type":1,
                         "taken_at":1700000000,"expiring_at":1700086400}}]}}}}"#,
+                    id.chars().last().unwrap_or_default(),
                     id.trim_start_matches("highlight:")
                 )
             })
@@ -1699,6 +1711,53 @@ async fn with_a_page_a_highlight_is_the_highlights_query_over_the_whole_tray() {
         .await
         .unwrap();
     assert!(gone.is_none());
+}
+
+/// A viewer opened at a highlight is handed the whole window of the one
+/// query: the highlight and those around it in the tray, each with its
+/// title, its newest item's moment and its items, which do not expire.
+#[tokio::test]
+async fn with_a_page_the_highlights_around_one_are_the_window_of_its_one_query() {
+    use crate::client::harness::spending_client;
+
+    let page = building_highlights();
+    let (client, budget) = spending_client(page.clone());
+    let tray: Vec<String> = (1..=7)
+        .map(|n| format!("highlight:1790000000000000{n}"))
+        .collect();
+    let around = client
+        .highlights_around(&tray[3], &tray, "someone")
+        .await
+        .unwrap();
+    let ids: Vec<&str> = around
+        .iter()
+        .filter_map(|reel| reel.id.as_deref())
+        .collect();
+    assert_eq!(ids, [&tray[1], &tray[2], &tray[3], &tray[4], &tray[5]]);
+    for reel in &around {
+        assert_eq!(reel.items.len(), 1);
+        assert_eq!(reel.items[0].expiring_at, None);
+        assert_eq!(reel.latest_reel_media, Some(1_700_000_000));
+    }
+    assert_eq!(around[2].title.as_deref(), Some("kept 4"));
+    assert_eq!(budget.reserved(), (1, 0), "one read for the five of them");
+    assert!(
+        variables_sent(&page).starts_with(&format!(r#"{{"initial_reel_id":"{}","#, tray[3])),
+        "{}",
+        variables_sent(&page)
+    );
+
+    // Held to the rule of one highlight's read: a window of others is said.
+    let error = client
+        .highlights_around("highlight:17900000000000009", &tray, "someone")
+        .await
+        .expect_err("a window without the highlight asked for");
+    assert!(
+        error
+            .to_string()
+            .contains("did not hold the highlight asked for"),
+        "{error}"
+    );
 }
 
 /// A highlights query answered under a root field other than the one
