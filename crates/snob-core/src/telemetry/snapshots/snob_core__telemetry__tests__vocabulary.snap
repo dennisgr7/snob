@@ -60,6 +60,7 @@ Case
   login
   mcp_grants
   mcp_grant_change
+  app_settings
 Op
   profile_page
   hover_card
@@ -214,6 +215,7 @@ CliCommand
   mcp_grants_approve
   mcp_grants_deny
   mcp_grants_revoke
+  app
 CliFlag
   json
   format
@@ -313,6 +315,7 @@ McpArg
   mcp
   flags
   recording
+  app
 Screen
   splash
   start
