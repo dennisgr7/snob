@@ -1,6 +1,7 @@
 //! The accounts signed in here, and the one in use: the `--json` object of
 //! `snob account list` and what an agent is handed for `snob_accounts`, and
-//! what making one the active account did (`snob_account_use`).
+//! what making one the active account did (`snob_account_use`), and what a
+//! sign-in ended in (`snob login`, `snob_login`).
 
 use serde::Serialize;
 
@@ -190,6 +191,85 @@ impl Described for Used {
     }
 }
 
+/// What a sign-in ended in: a session stored here, and its account in use.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct SignedIn {
+    /// The account that signed in: every command that names none acts as
+    /// it from now on.
+    pub account: ViewerRef,
+    /// Whether Instagram was asked about the session, and what it said.
+    pub check: Checked,
+    /// When what kept the check from being made lifts; `null` unless
+    /// `check` is `skipped`.
+    pub held_until: Option<Epoch>,
+    /// Where the session is kept.
+    pub kept: Kept,
+    /// How many accounts are signed in here now.
+    pub accounts: usize,
+    /// The account that was active before, when it was another.
+    pub previous: Option<ViewerRef>,
+    /// The account this sign-in was meant to renew, when another signed in
+    /// instead and that one's session is still stored.
+    pub stays_signed_in: Option<ViewerRef>,
+    /// What a person is told of it, as one text.
+    pub text: String,
+}
+
+/// What Instagram said of a session just stored.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Checked {
+    /// Instagram took it.
+    Confirmed,
+    /// Not confirmed, because Instagram is throttling: probably valid.
+    Unconfirmed,
+    /// Not asked: the account may send nothing until `held_until`.
+    Skipped,
+}
+
+impl Document for SignedIn {
+    const NAME: &'static str = "login";
+
+    fn to_json(&self) -> serde_json::Value {
+        json(self)
+    }
+}
+
+impl Described for SignedIn {
+    fn schema() -> serde_json::Value {
+        // As above.
+        let _: fn(&SignedIn) = |SignedIn {
+                                    account: _,
+                                    check: _,
+                                    held_until: _,
+                                    kept: _,
+                                    accounts: _,
+                                    previous: _,
+                                    stays_signed_in: _,
+                                    text: _,
+                                }| {};
+        let _: fn(Checked) = |checked| match checked {
+            Checked::Confirmed | Checked::Unconfirmed | Checked::Skipped => {}
+        };
+        object(&[
+            ("account", schema::viewer()),
+            (
+                "check",
+                tokens(&[Checked::Confirmed, Checked::Unconfirmed, Checked::Skipped]),
+            ),
+            ("held_until", nullable(integer())),
+            (
+                "kept",
+                tokens(&[Kept::Keyring, Kept::File, Kept::Unreadable]),
+            ),
+            ("accounts", integer()),
+            ("previous", nullable(schema::viewer())),
+            ("stays_signed_in", nullable(schema::viewer())),
+            ("text", string()),
+        ])
+    }
+}
+
 /// Two accounts, the first active and kept in a file, the other signed out
 /// and never given a name.
 #[cfg(any(test, feature = "samples"))]
@@ -242,11 +322,34 @@ pub fn used() -> Used {
     }
 }
 
+/// A second account signed in, confirmed, in place of the one in use.
+#[cfg(any(test, feature = "samples"))]
+pub fn signed_in() -> SignedIn {
+    SignedIn {
+        account: ViewerRef {
+            pk: Pk::new(7),
+            username: Some("other".into()),
+        },
+        check: Checked::Confirmed,
+        held_until: None,
+        kept: Kept::Keyring,
+        accounts: 2,
+        previous: Some(ViewerRef {
+            pk: Pk::new(42),
+            username: Some("me".into()),
+        }),
+        stays_signed_in: None,
+        text: "Session stored for @other in the system keyring.\nActive account: @other (was @me)"
+            .into(),
+    }
+}
+
 #[cfg(any(test, feature = "samples"))]
 pub fn samples() -> Vec<super::Sample> {
     vec![
         (Accounts::NAME, json(&listed())),
         (Used::NAME, json(&used())),
+        (SignedIn::NAME, json(&signed_in())),
     ]
 }
 
@@ -271,12 +374,24 @@ mod tests {
     }
 
     #[test]
+    fn a_sign_in_serializes_to_the_contract_shape() {
+        insta::assert_snapshot!(
+            SignedIn::NAME,
+            serde_json::to_string_pretty(&signed_in().to_json()).unwrap()
+        );
+    }
+
+    #[test]
     fn its_schema_takes_every_sample() {
         assert_eq!(
             schema::accepts(&Accounts::schema(), &json(&listed())),
             Ok(())
         );
         assert_eq!(schema::accepts(&Used::schema(), &json(&used())), Ok(()));
+        assert_eq!(
+            schema::accepts(&SignedIn::schema(), &json(&signed_in())),
+            Ok(())
+        );
     }
 
     #[test]

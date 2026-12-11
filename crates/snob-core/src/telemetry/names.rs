@@ -68,6 +68,7 @@ closed! {
         WatchStatus = "watch_status",
         WatchDiff = "watch_diff",
         JobStart = "job_start",
+        Login = "login",
     }
 }
 
@@ -298,6 +299,7 @@ closed! {
         Purge = "snob_purge",
         Card = "snob_card",
         CardAnswer = "snob_card_answer",
+        Login = "snob_login",
     }
 }
 
