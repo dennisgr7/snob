@@ -53,7 +53,7 @@ const EXCEPTIONS: [(&str, &str, &str); 5] = [
     (
         "crates/snob-engine/src/actions/profile.rs",
         "mutual_followers_page",
-        "under review: `mutuals` walks up to MUTUAL_PAGE_CAP (10) pages of another account's followers that the viewer follows, for `snob profile`, MCP's profile and an automation's known-followers step, asking no consent (docs/instagram.md, \"Consent\")",
+        "under review: `mutuals` walks up to MUTUAL_PAGE_CAP (10) pages of another account's followers that the viewer follows, for a key of the terminal profile view and an automation's known-followers step, asking no consent (docs/instagram.md, \"Consent\")",
     ),
     (
         "crates/snob-engine/src/automation/automations/read.rs",

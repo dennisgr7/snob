@@ -574,4 +574,5 @@ with your report.
 
 ## License
 
-MIT.
+MIT. [CREDITS.md](https://github.com/dennisgr7/snob/blob/main/CREDITS.md) thanks
+the projects snob carries or follows.

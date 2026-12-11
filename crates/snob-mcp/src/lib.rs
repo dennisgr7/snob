@@ -1168,9 +1168,7 @@ fn result(told: answer::Answer, tool: &str) -> CallToolResult {
 /// (`answer::document::strip`).
 fn saying(mut told: answer::Answer, said: Option<String>) -> CallToolResult {
     told.body = answer::document::strip(told.body);
-    let mut content = vec![answer::document::text_block(
-        serde_json::to_string(&told.body).unwrap_or_default(),
-    )];
+    let mut content = vec![answer::document::body_block(&told.body)];
     if let Some(said) = said {
         content.push(answer::document::text_block(said));
     }

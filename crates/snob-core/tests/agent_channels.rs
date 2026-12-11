@@ -1,9 +1,10 @@
 //! Every channel that carries text to an agent goes through one function:
 //! `answer::document::strip_text` leaves out each address
 //! on Meta's media hosts and each path on this computer. Its builders there
-//! (`internal_error`, `invalid_params`, `text_block`, `progress_message`,
-//! `resource_text`) are how the MCP server makes a JSON-RPC error, a block of a
-//! result's text, a progress message and a resource's text, so one built any
+//! (`internal_error`, `invalid_params`, `text_block`, `body_block`,
+//! `progress_message`, `resource_text`) are how the MCP server makes a JSON-RPC
+//! error, a block of a result's text, its JSON as text, a progress message and
+//! a resource's text, so one built any
 //! other way carries its words to a model as they came: an operating system's
 //! error names the program's path, a child's message names a file.
 //!

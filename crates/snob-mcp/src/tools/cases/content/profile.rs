@@ -1,6 +1,7 @@
 //! `snob_profile`: an account as its page shows it, the use case
-//! `api::content::Profile` as the command line reads it, the accounts the
-//! viewer follows that follow it and its stories included. **No media
+//! `api::content::Profile` as the command line reads it, its stories
+//! included; of the accounts the viewer follows that follow it, the count and
+//! the names its page shows, never their list walked. **No media
 //! address reaches the agent**: the document's every address off
 //! instagram.com but the account's own link is null (`case::new`).
 
@@ -32,7 +33,7 @@ fn planned(args: &Map<String, Value>) -> Result<Found, Unplannable> {
     Ok(case::new::<api::content::Profile>(
         api::content::profile::Request {
             target,
-            mutual: MutualPolicy::WalkNow,
+            mutual: MutualPolicy::Defer,
             stories: true,
             known: None,
         },

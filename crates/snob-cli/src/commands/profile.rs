@@ -48,10 +48,13 @@ pub async fn run(args: ProfileArgs, store: SecretStore, paths: &AccountPaths) ->
     }
 
     // No bar: a bar is the browser's, whose clicks can start real walks.
+    // The document says how many accounts you follow follow them and the
+    // names the page shows, which the profile carries; their list is walked
+    // only at a person's key in the card.
     let read = crate::case::run_quiet::<snob_engine::api::content::Profile>(
         snob_engine::api::content::profile::Request {
             target: args.target.clone(),
-            mutual: MutualPolicy::WalkNow,
+            mutual: MutualPolicy::Defer,
             stories: true,
             known: None,
         },
@@ -64,22 +67,11 @@ pub async fn run(args: ProfileArgs, store: SecretStore, paths: &AccountPaths) ->
     let rendered = render(profile, format, args.target.is_some(), hints)?;
     output::write_rendered(&Rendered::Text(rendered), args.output.as_deref())?;
 
-    let mut line = format!(
+    ui::info(&format!(
         "profile of @{} - {}",
         profile.username,
         report::count(read.requests, "request")
-    );
-    if let Some(mutual) = &profile.mutual
-        && !mutual.complete
-    {
-        line.push_str(&format!(
-            " - {} of the {} accounts you follow that follow them are named; the rest were not \
-             walked",
-            mutual.people.len(),
-            mutual.count
-        ));
-    }
-    ui::info(&line);
+    ));
 
     Ok(Outcome::Ok)
 }
