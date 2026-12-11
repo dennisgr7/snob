@@ -85,6 +85,12 @@ impl Player {
         let _ = self.cmds.send(Command::Close(ended));
     }
 
+    /// What is shown is no reel any more: the one playing stops, its sound
+    /// with it, until the next [`Self::play`].
+    pub fn stop(&self) {
+        let _ = self.cmds.send(Command::Stop);
+    }
+
     /// Stops the pacing thread synchronously, ensuring every backing process
     /// and audio stream has been closed before returning.
     pub fn shutdown(&self) {

@@ -77,6 +77,8 @@ struct Visit {
     made: u64,
     used: u64,
     cancel: CancelToken,
+    /// What stops the fetch of the item shown: one item's at a time.
+    fetching: CancelToken,
     scratch: PathBuf,
 }
 
@@ -93,6 +95,7 @@ impl Visit {
             made: 0,
             used: 0,
             cancel: CancelToken::default(),
+            fetching: CancelToken::default(),
             scratch,
         }
     }
@@ -103,6 +106,8 @@ impl Visit {
         self.era += 1;
         self.cancel.cancel();
         self.cancel = CancelToken::default();
+        self.fetching.cancel();
+        self.fetching = CancelToken::default();
         self.viewer = None;
         self.who = None;
         self.tray.clear();
@@ -375,7 +380,17 @@ impl EngineStories {
                 return Ok(shown.clone());
             }
             let story = item.story.clone();
-            (v.era, v.viewer, v.cancel.clone(), story, v.scratch.clone())
+            // Only the item shown is fetched: what was coming for one the
+            // person went past stops here.
+            v.fetching.cancel();
+            v.fetching = CancelToken::default();
+            (
+                v.era,
+                v.viewer,
+                v.fetching.clone(),
+                story,
+                v.scratch.clone(),
+            )
         };
         let viewer = viewer
             .and_then(|viewer| acting_as(&self.paths, viewer))
@@ -395,8 +410,15 @@ impl EngineStories {
             #[cfg(feature = "testing")]
             let drawn = if self.still {
                 let still = scratch.join(format!("{n}-still.png"));
-                still_photo(n, &still)
-                    .map_err(|e| StoriesError::Failed(log::failed(&anyhow::Error::from(e))))?;
+                still_photo(n, &still).map_err(|e| {
+                    // The visit ended while its file came, and its scratch
+                    // files went with it: nothing failed.
+                    if lock(&self.visit).era == era {
+                        StoriesError::Failed(log::failed(&anyhow::Error::from(e)))
+                    } else {
+                        StoriesError::Failed(String::new())
+                    }
+                })?;
                 still
             } else {
                 file.clone()

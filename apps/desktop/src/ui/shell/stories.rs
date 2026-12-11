@@ -45,7 +45,10 @@ use crate::ui::look::Look;
 
 /// The longest side a photo is drawn from, in pixels: what a story is
 /// posted at, so nothing of it is lost and a larger file costs no more.
+/// Less on a display that is not that tall ([`photo_at_most`]).
 const PHOTO_AT_MOST: u32 = 1920;
+/// The least that is: a display that says nothing sensible of itself.
+const PHOTO_AT_LEAST: u32 = 720;
 
 /// What a card beside the one shown is blurred from: its cover cut to the
 /// card's shape and reduced to this, then blurred by `BLUR` of its pixels.
@@ -470,6 +473,7 @@ impl StoriesPage {
         self.prepare_gen += 1;
         let (visit, asked) = (self.visit, self.prepare_gen);
         let preparing = self.backend.stories().prepare(id);
+        let at_most = photo_at_most(window, cx);
         cx.spawn_in(window, async move |this, cx| {
             let result = preparing
                 .await
@@ -484,7 +488,7 @@ impl StoriesPage {
             let image = match file {
                 Some(file) => {
                     cx.background_executor()
-                        .spawn(async move { decoded(&file) })
+                        .spawn(async move { decoded(&file, at_most) })
                         .await
                 }
                 None => None,
@@ -662,9 +666,10 @@ impl StoriesPage {
                     return true;
                 }
                 let first = !self.state.is_ready();
-                let before = self.state.progress(Self::now(cx));
+                let now = Self::now(cx);
+                let before = self.state.progress(now);
                 let time = Duration::from_secs_f64(shown.time.max(0.0));
-                if self.state.on_frame(id, time) {
+                if self.state.on_frame(id, time, now) {
                     self.rewound = Some((before, Instant::now()));
                 }
                 // A video that starts while the viewer waits holds its
@@ -723,6 +728,9 @@ impl StoriesPage {
                 Step::Next => Ended::Next,
                 Step::Previous => Ended::Previous,
             });
+            // What comes may be a photo, or a video still to be fetched:
+            // the one left is never heard over it.
+            player.stop();
         }
         match moved {
             Moved::Close => {
@@ -1315,12 +1323,23 @@ impl Drop for StoriesPage {
     }
 }
 
-/// The picture in `file` as the window draws it, no larger than a story is
-/// posted at; none of a file that is no picture.
-fn decoded(file: &Path) -> Option<Arc<RenderImage>> {
+/// The longest side a photo is drawn from in `window`: the height of its
+/// display in the display's own pixels, which is the tallest its card
+/// gets. A photo kept larger is a texture four times the size on a 1080p
+/// display, drawn at half of it with nothing between its pixels.
+fn photo_at_most(window: &Window, cx: &App) -> u32 {
+    window.display(cx).map_or(PHOTO_AT_MOST, |display| {
+        let tall = f32::from(display.bounds().size.height) * window.scale_factor();
+        (tall.round() as u32).clamp(PHOTO_AT_LEAST, PHOTO_AT_MOST)
+    })
+}
+
+/// The picture in `file` as the window draws it, its longest side
+/// `at_most`; none of a file that is no picture.
+fn decoded(file: &Path, at_most: u32) -> Option<Arc<RenderImage>> {
     let picture = image::load_from_memory(&std::fs::read(file).ok()?).ok()?;
-    let picture = if picture.width().max(picture.height()) > PHOTO_AT_MOST {
-        picture.thumbnail(PHOTO_AT_MOST, PHOTO_AT_MOST)
+    let picture = if picture.width().max(picture.height()) > at_most {
+        picture.thumbnail(at_most, at_most)
     } else {
         picture
     };

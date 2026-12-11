@@ -27,6 +27,12 @@ pub const PHOTO_LASTS: Duration = Duration::from_secs(5);
 /// start, and not a frame out of order.
 const LOOPED_BY: Duration = Duration::from_millis(500);
 
+/// How far past its last frame a video's time is taken to have run. Its
+/// frames come some 33 ms apart, and a segment that moved only with them
+/// would step; a video that gives none for longer (it reads, or it lags)
+/// holds its segment where it is.
+const PAST_A_FRAME: Duration = Duration::from_millis(100);
+
 /// Actions bound to keys inside `"SnobStories"`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum KeyAction {
@@ -182,12 +188,13 @@ pub struct StoriesState {
     /// The machine reported no Downloads folder: the menu offers to choose.
     pub no_downloads: bool,
     pub wheel: Wheel,
-    /// How long the photo shown has been looked at, the time it runs now
-    /// left out.
+    /// How long the item shown has run, the time it runs now left out: a
+    /// photo's time, and nothing a video is asked.
     banked: Duration,
     running_since: Option<Instant>,
-    /// Where the video shown is.
+    /// Where the video shown is, and when its frame there was shown.
     video_at: Duration,
+    video_seen: Option<Instant>,
 }
 
 impl StoriesState {
@@ -221,6 +228,7 @@ impl StoriesState {
             banked: Duration::ZERO,
             running_since: None,
             video_at: Duration::ZERO,
+            video_seen: None,
         }
     }
 
@@ -326,6 +334,7 @@ impl StoriesState {
         self.banked = Duration::ZERO;
         self.running_since = None;
         self.video_at = Duration::ZERO;
+        self.video_seen = None;
     }
 
     pub fn can_previous_card(&self) -> bool {
@@ -428,9 +437,9 @@ impl StoriesState {
         true
     }
 
-    /// A frame of the video `id` at `time`: whether it played again from
-    /// its start since the frame before.
-    pub fn on_frame(&mut self, id: StoryId, time: Duration) -> bool {
+    /// A frame of the video `id` at `time`, shown at `now`: whether it
+    /// played again from its start since the frame before.
+    pub fn on_frame(&mut self, id: StoryId, time: Duration, now: Instant) -> bool {
         if self.item_id() != Some(id) {
             return false;
         }
@@ -441,6 +450,7 @@ impl StoriesState {
         }
         let looped = time + LOOPED_BY < self.video_at;
         self.video_at = time;
+        self.video_seen = Some(now);
         looped
     }
 
@@ -475,11 +485,10 @@ impl StoriesState {
         self.paused || self.held || self.menu_open || !self.looked_at || !self.visible
     }
 
-    /// Starts or stops a photo's time as [`Self::is_running`] says, at
+    /// Starts or stops the item's time as [`Self::is_running`] says, at
     /// `now`: called after anything that may have changed it.
     pub fn sync(&mut self, now: Instant) {
-        let timed = matches!(self.media, Media::Photo | Media::Cover { .. });
-        match (self.is_running() && timed, self.running_since) {
+        match (self.is_running(), self.running_since) {
             (true, None) => self.running_since = Some(now),
             (false, Some(since)) => {
                 self.banked += now.saturating_duration_since(since);
@@ -492,7 +501,17 @@ impl StoriesState {
     /// How long the item shown has played.
     pub fn elapsed(&self, now: Instant) -> Duration {
         match self.media {
-            Media::Video { .. } => self.video_at,
+            // Between two frames it runs on from the later of its last
+            // frame and its starting again, never from a frame it waited at.
+            Media::Video { .. } => {
+                let past = match self.video_seen.max(self.running_since) {
+                    Some(from) if self.is_running() => {
+                        now.saturating_duration_since(from).min(PAST_A_FRAME)
+                    }
+                    _ => Duration::ZERO,
+                };
+                self.video_at + past
+            }
             _ => {
                 self.banked
                     + self
@@ -519,6 +538,22 @@ impl StoriesState {
             }
             _ => 0.0,
         }
+    }
+
+    /// Whether the segment of the item shown moves at `now`: its time runs
+    /// toward an end that is known, and a video gave a frame lately.
+    pub fn is_filling(&self, now: Instant) -> bool {
+        if !self.is_running() || self.lasts().is_none_or(|lasts| lasts.is_zero()) {
+            return false;
+        }
+        let comes = match self.media {
+            Media::Video { .. } => self
+                .video_seen
+                .max(self.running_since)
+                .is_some_and(|from| now.saturating_duration_since(from) < PAST_A_FRAME),
+            _ => true,
+        };
+        comes && self.progress(now) < 1.0
     }
 
     /// How long until the photo shown has been looked at long enough to go
@@ -1024,15 +1059,35 @@ mod tests {
         state.step_story(Step::Next);
         state.on_prepared(StoryId(3), Ok(Shown::Video { has_audio: true }));
         assert!(!state.is_ready(), "not before its first frame");
-        assert!(!state.on_frame(StoryId(3), Duration::from_secs(2)));
-        assert!(state.is_ready());
         let now = Instant::now();
+        assert!(!state.on_frame(StoryId(3), Duration::from_secs(2), now));
+        assert!(state.is_ready());
         assert!((state.progress(now) - 0.25).abs() < 1e-6);
         assert_eq!(state.photo_left(now), None, "a video ends by itself");
-        assert!(!state.on_frame(StoryId(3), Duration::from_millis(1_900)));
-        assert!(state.on_frame(StoryId(3), Duration::ZERO));
+
+        // Its time runs on between two frames, and no further than a few.
+        let ms = Duration::from_millis;
+        assert_eq!(state.elapsed(now + ms(40)), ms(2_040));
+        assert_eq!(state.elapsed(now + ms(900)), ms(2_100), "it waits");
+        assert!(state.is_filling(now + ms(40)));
         assert!(
-            !state.on_frame(StoryId(2), Duration::ZERO),
+            !state.is_filling(now + ms(900)),
+            "nothing moves while it waits"
+        );
+        // Paused, it is where its last frame was; played again, it runs on
+        // from then, not from that frame.
+        assert_eq!(state.toggle_pause(), Some(true));
+        state.sync(now + ms(50));
+        assert_eq!(state.elapsed(now + ms(60)), ms(2_000));
+        assert_eq!(state.toggle_pause(), Some(false));
+        state.sync(now + ms(5_000));
+        assert_eq!(state.elapsed(now + ms(5_000)), ms(2_000));
+        assert_eq!(state.elapsed(now + ms(5_030)), ms(2_030));
+
+        assert!(!state.on_frame(StoryId(3), ms(1_900), now));
+        assert!(state.on_frame(StoryId(3), Duration::ZERO, now));
+        assert!(
+            !state.on_frame(StoryId(2), Duration::ZERO, now),
             "another item's"
         );
 

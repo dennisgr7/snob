@@ -339,6 +339,14 @@ async fn the_wheel_goes_one_highlight_a_gesture_over_the_card_and_over_the_stage
     cx.executor().advance_clock(Duration::from_millis(250));
     turn_the_wheel(&app, cx, card, false);
     card_says(&app, cx, "Food, story 1 of 3").await;
+
+    // And over a card beside the one shown.
+    cx.executor().advance_clock(Duration::from_millis(250));
+    let beside = app.in_window(cx, |window, _| {
+        window.find(("stories-beside", 0usize)).bounds().center()
+    });
+    turn_the_wheel(&app, cx, beside, false);
+    card_says(&app, cx, "Trips, story 1 of 3").await;
     app.in_window(cx, |window, _| {
         assert!(window.try_find("stories-viewer").is_some(), "still open");
     });

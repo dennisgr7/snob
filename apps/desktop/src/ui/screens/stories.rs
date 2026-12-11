@@ -23,15 +23,17 @@ use std::time::{Duration, Instant};
 use gpui_kit::base::{Align, Button, FocusTrapElement as _, Placement, TestSupportExt as _};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Context, Div, ElementId, Entity, FontWeight, KeyDownEvent, MouseButton,
-    ObjectFit, RenderImage, Role, ScrollDelta, ScrollEvent, Toggled, TouchPhase, Window, div, img,
-    linear_color_stop, linear_gradient, px, relative, svg,
+    AnyElement, App, Bounds, Context, Corners, Div, ElementId, Entity, FontWeight, KeyDownEvent,
+    MouseButton, ObjectFit, PowerMode, RenderImage, Role, ScrollDelta, ScrollEvent, Toggled,
+    TouchPhase, Window, canvas, div, fill, img, linear_color_stop, linear_gradient, point, px,
+    size, svg,
 };
 use snob_core::Epoch;
 
 use super::handle;
 use super::profile::as_account;
 use crate::backend::stories::{StoryItem, Whole};
+use crate::state::pace;
 use crate::state::profile::{self, Rect, Way};
 use crate::state::reels::{ScrollPhase, Step, WheelDelta};
 use crate::state::stories::{self, Age, Card, KeyAction, Media, Phase};
@@ -47,8 +49,6 @@ use crate::ui::shell::{Shell, StoriesPage, card_place, column_in, eased, place_o
 
 /// The stage: dark in either theme, as a photo is looked at.
 const STAGE: Rgb = Rgb::hex(0x0b0b0f);
-/// How dark the stage is once the viewer has come in.
-const STAGE_AT_MOST: f32 = 0.96;
 /// A card with nothing drawn on it yet.
 const SURFACE: Rgb = Rgb(0x14, 0x14, 0x18);
 /// What is written and drawn over a card or the stage, whatever the theme.
@@ -61,6 +61,13 @@ const BESIDE_DIMMED: f32 = 0.45;
 /// How long after the one before it each card beside the one shown comes
 /// in, and each of an item's labels.
 const ONE_AFTER_THE_OTHER: Duration = Duration::from_millis(45);
+/// The shortest and the longest between two frames asked for a segment
+/// that fills: 60 a second is as smooth as its end is drawn, whatever the
+/// display refreshes at, and a quarter of a second is a wait nobody sees of
+/// a segment that moves a pixel in twice that.
+const SEGMENT_FRAME: Duration = Duration::from_millis(16);
+const SEGMENT_FRAME_AT_MOST: Duration = Duration::from_millis(250);
+
 /// The options' place over everything the stage draws.
 const MENU_PRIORITY: usize = 10;
 
@@ -289,7 +296,7 @@ pub fn render(
             .bottom_0()
             .occlude()
             .overflow_hidden()
-            .bg(color_at(STAGE, STAGE_AT_MOST * at))
+            .bg(color_at(STAGE, at))
             .on_key_down({
                 let page = entity.clone();
                 move |event: &KeyDownEvent, window, cx| {
@@ -381,7 +388,7 @@ pub fn leaving(shell: &mut Shell, look: &Look, window: &mut Window) -> Option<An
             .top(px(frame::BAND))
             .bottom_0()
             .overflow_hidden()
-            .bg(color_at(STAGE, STAGE_AT_MOST * at))
+            .bg(color_at(STAGE, at))
             .child(
                 div()
                     .absolute()
@@ -397,7 +404,10 @@ pub fn leaving(shell: &mut Shell, look: &Look, window: &mut Window) -> Option<An
                         leaving
                             .image
                             .clone()
-                            .map(|image| picture(image, 1.0, corner)),
+                            // It fills what it goes back into, whose
+                            // shape is not the card's: never the card's
+                            // own dark around it on the way.
+                            .map(|image| picture(image, 1.0, corner, ObjectFit::Cover)),
                     ),
             )
             .into_any_element(),
@@ -416,8 +426,44 @@ fn staggered(since: Instant, nth: u32, lasts: Duration, look: &Look, window: &mu
     }
 }
 
-/// A picture filling the card it is in, whole.
-fn picture(image: Arc<RenderImage>, shown: f32, corner: f32) -> AnyElement {
+/// How much of a segment is filled, `full` of it, its end drawn to a part
+/// of a pixel. Laid out it would stand on whole pixels, and on a card of
+/// many items step from one to the next a few times a second.
+fn filled(full: f32) -> impl IntoElement {
+    canvas(
+        |_, _, _| (),
+        move |bounds, (), window, _| {
+            let scale = window.scale_factor();
+            let high = bounds.size.height;
+            if full >= 1.0 {
+                window.paint_quad(fill(bounds, color(INK)).corner_radii(high / 2.));
+                return;
+            }
+            let wide = f32::from(bounds.size.width) * scale * full.max(0.0);
+            let (whole, part) = (wide.floor(), wide.fract());
+            if whole > 0.0 {
+                let done = Bounds::new(bounds.origin, size(px(whole / scale), high));
+                window.paint_quad(fill(done, color(INK)).corner_radii(Corners {
+                    top_left: high / 2.,
+                    bottom_left: high / 2.,
+                    ..Corners::default()
+                }));
+            }
+            if part > 0.0 {
+                let end = Bounds::new(
+                    point(bounds.origin.x + px(whole / scale), bounds.origin.y),
+                    size(px(1.0 / scale), high),
+                );
+                window.paint_quad(fill(end, color_at(INK, part)));
+            }
+        },
+    )
+    .size_full()
+}
+
+/// A picture in the card it is in: whole with [`ObjectFit::Contain`],
+/// filling it with [`ObjectFit::Cover`].
+fn picture(image: Arc<RenderImage>, shown: f32, corner: f32, fit: ObjectFit) -> AnyElement {
     // GPUI clips to a box, never to its corners: the picture rounds its own.
     img(image)
         .absolute()
@@ -425,7 +471,7 @@ fn picture(image: Arc<RenderImage>, shown: f32, corner: f32) -> AnyElement {
         .left_0()
         .size_full()
         .rounded(px(corner))
-        .object_fit(ObjectFit::Contain)
+        .object_fit(fit)
         .opacity(shown)
         .into_any_element()
 }
@@ -524,10 +570,22 @@ fn shown_card(
         .before
         .as_ref()
         .filter(|before| before.card == state.at && came < 1.0);
-    // The cover of the card, blurred, under a card that slides in.
+    // The cover of the card, blurred, under a card that slides in, and
+    // under its picture until that has come in when it came during the
+    // slide: never the bare card between the two.
+    let came_sliding = match (page.stepped, page.image_since) {
+        (Some((_, since)), Some(came_at)) => {
+            came_at < since + look.moved(motion::REEL_STEP, 0.0, 1.0).lasts
+        }
+        _ => false,
+    };
     let blur = card
         .and_then(|card| page.blurs.get(&card.id))
-        .filter(|_| crossed < 1.0 && page.image.is_none() && before.is_none());
+        .filter(|_| before.is_none())
+        .filter(|_| match page.image {
+            None => crossed < 1.0,
+            Some(_) => came < 1.0 && came_sliding,
+        });
     let nothing_yet = page.image.is_none() && before.is_none();
 
     let said = |id: &'static str, text: String, button: Option<Button>| {
@@ -679,11 +737,13 @@ fn shown_card(
                         .bg(color_at(SHADE, BESIDE_DIMMED)),
                 )
         }))
-        .children(before.map(|before| picture(before.image.clone(), 1.0, corner)))
+        .children(
+            before.map(|before| picture(before.image.clone(), 1.0, corner, ObjectFit::Contain)),
+        )
         .children(
             page.image
                 .as_ref()
-                .map(|(_, image)| picture(image.clone(), came, corner)),
+                .map(|(_, image)| picture(image.clone(), came, corner, ObjectFit::Contain)),
         )
         .children(middle)
         .when(showing && over > 0.0, |card_box| {
@@ -716,11 +776,29 @@ fn above(
     let state = &page.state;
 
     // Each segment fills as its item plays; the one shown runs back as a
-    // video plays again.
+    // video plays again. A frame is asked for each half pixel its end
+    // moves, which is drawn to a part of one (`filled`): no more often than
+    // `SEGMENT_FRAME`, since every frame draws the whole window, and paced
+    // where the battery is saved. Under "reduce motion" a photo's is paced
+    // and a video's moves with its frames.
     let mut fills = state.segments(now);
-    let timed = matches!(state.media, Media::Photo | Media::Cover { .. });
-    if timed && state.is_running() && state.progress(now) < 1.0 {
-        frames::pace(window, app);
+    if state.is_filling(now) {
+        if !look.settings.reduce_motion {
+            let (place, _) = card_place(window);
+            let wide = place.w * window.scale_factor() / fills.len().max(1) as f32;
+            let half_a_pixel = state
+                .lasts()
+                .map_or(SEGMENT_FRAME, |lasts| lasts.div_f32((wide * 2.0).max(1.0)));
+            let saving = look.settings.saving_battery || app.power_mode() == PowerMode::LowPower;
+            let least = if saving { pace::PACED } else { SEGMENT_FRAME };
+            frames::ask_in(
+                half_a_pixel.clamp(least, SEGMENT_FRAME_AT_MOST),
+                window,
+                app,
+            );
+        } else if matches!(state.media, Media::Photo | Media::Cover { .. }) {
+            frames::pace(window, app);
+        }
     }
     if let Some((from, since)) = page.rewound {
         let back = eased(
@@ -749,13 +827,7 @@ fn above(
                 .rounded_full()
                 .overflow_hidden()
                 .bg(color_at(INK, 0.32))
-                .child(
-                    div()
-                        .h_full()
-                        .w(relative(fill.clamp(0.0, 1.0)))
-                        .rounded_full()
-                        .bg(color(INK)),
-                )
+                .child(filled(fill))
         }));
 
     // A highlight is known by its cover and title, what is up now by the
@@ -1134,6 +1206,9 @@ fn card_beside(
         .h(px(place.h))
         .opacity(shown)
         .occlude()
+        // The wheel is the stage's over it too: a card that slides away
+        // from the middle is one of these while it does.
+        .on_scroll(wheel(entity))
         .child(
             Button::new(("stories-beside", index))
                 .accessibility_label(label)
@@ -1161,7 +1236,14 @@ fn card_beside(
                         .rounded(px(radius))
                         .bg(color_at(SHADE, BESIDE_DIMMED)),
                 )
-                .children(left.map(|left| picture(left.image.clone(), 1.0 - crossed, radius)))
+                .children(left.map(|left| {
+                    picture(
+                        left.image.clone(),
+                        1.0 - crossed,
+                        radius,
+                        ObjectFit::Contain,
+                    )
+                }))
                 .child(
                     div()
                         .absolute()

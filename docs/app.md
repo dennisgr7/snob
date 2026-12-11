@@ -77,13 +77,15 @@ highlight's cover opens it: the viewer lies over the page under the band
 - **Only the item shown is fetched**, into files of the visit's own that closing the
   viewer, signing out or switching accounts removes; at most eight items' files are kept
   (`backend::stories::KEPT_FILES`), so a step back shows at once and a long highlight
-  never fills the disk. Saving the story shown keeps that copy and sends nothing.
+  never fills the disk. What was coming for an item the person went past stops there.
+  Saving the story shown keeps that copy and sends nothing.
 - **A photo stays five seconds** (`state::stories::PHOTO_LASTS`, chosen), a video to its
   end, and the viewer closes after the last item. With "Go on by itself" off, remembered
   with the other preferences, a video plays again and a photo stays until the person
   goes on.
 - **Its sound is the Reels section's**: muted in one is muted in the other, and a video
-  Instagram says has no sound shows no control for it.
+  Instagram says has no sound shows no control for it. A video left stops as the step is
+  made, its sound with it: none is heard over a photo, or while the next is fetched.
 - **A song, whose story it shares, whom it tags and what it was made with are labels**:
   none opens a profile, and no sticker, reply or reaction is drawn.
 - **Reduced motion opens it paused**, and the window hidden, minimized, locked or asleep

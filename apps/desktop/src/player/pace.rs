@@ -308,6 +308,9 @@ pub enum Command {
     /// The reel playing stopped being the one shown: its [`Played`] is
     /// handed over, and nothing more of it is counted.
     Close(Ended),
+    /// What is shown is no reel any more: the one playing stops, its sound
+    /// with it, and nothing plays until the next [`Command::Play`].
+    Stop,
     Shutdown(Sender<()>),
 }
 
@@ -548,6 +551,9 @@ struct Pacer {
     loops: bool,
     /// The reel playing reached its end and is not played again.
     ended: bool,
+    /// Nothing plays since a [`Command::Stop`]: the output rests, paused,
+    /// until a reel is asked for.
+    stopped: bool,
     resize: Option<PendingResize>,
     /// A pair started ahead gave no frame: the decoder those are given (the
     /// hardware one, where one is chosen) does not work on this machine, and
@@ -650,6 +656,7 @@ impl Pacer {
             loop_wanted: false,
             loops: config.loops,
             ended: false,
+            stopped: false,
             resize: None,
             software_only: false,
             pending: None,
@@ -949,6 +956,7 @@ impl Pacer {
                 }
             }
             Command::Close(ended) => self.close(ended),
+            Command::Stop => self.stop(),
             Command::Play { .. } | Command::Shutdown(_) => {}
         }
     }
@@ -1016,6 +1024,41 @@ impl Pacer {
         }
     }
 
+    /// Lets go of the reel playing and of those started around it: nothing
+    /// plays, and nothing sounds, until a reel is asked for.
+    fn stop(&mut self) {
+        self.close(Ended::Closed);
+        self.cancel_resize();
+        for pair in [
+            self.cur.take(),
+            self.next_pair.take(),
+            self.loop_next.take(),
+            self.behind_pair.take(),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            self.send_reap(ReapItem::Pair(pair));
+        }
+        if let Some(sink) = &self.sink {
+            sink.set_track(None);
+        }
+        // An output left playing would ask for silence all the while, and
+        // keep the sound device awake for it.
+        if let Some(output) = &self.output {
+            output.pause();
+        }
+        self.stopped = true;
+        self.current_reel = None;
+        self.next_reel = None;
+        self.behind_reel = None;
+        self.next_asked = None;
+        self.behind_asked = None;
+        self.released = None;
+        self.pending = None;
+        self.ended = false;
+    }
+
     fn decode_for(&self, reel: u64) -> (u32, u32) {
         match self.opener.meta(reel) {
             Some(meta) => fit_decode_size(self.column, (meta.width, meta.height)),
@@ -1057,7 +1100,8 @@ impl Pacer {
             self.send_reap(ReapItem::Pair(old_loop));
         }
 
-        if self.paused {
+        let stopped = std::mem::take(&mut self.stopped);
+        if self.paused || stopped {
             self.paused = false;
             self.paused_since = None;
             if let Some(output) = &self.output {
@@ -1167,15 +1211,16 @@ impl Pacer {
 
     fn make_current(&mut self, pair: Pair) {
         self.wall = WallClock::reset(pair.audio_start);
-        self.audio_pending = match (&self.sink, &pair.audio) {
-            (Some(sink), Some(audio)) => sink.current_id() != Some(audio.track.id),
-            _ => false,
-        };
+        let track = pair.audio.as_ref().map(|audio| audio.track.id);
+        self.audio_pending = false;
         self.audio_attached_at = None;
-        if self.audio_pending
-            && let Some(sink) = &self.sink
+        // The sound of the pair before is cut whatever this one has: a pair
+        // with no sound would leave what its ring still held playing.
+        if let Some(sink) = &self.sink
+            && sink.current_id() != track
         {
             sink.set_track(None);
+            self.audio_pending = track.is_some();
         }
         if let Some(old) = self.cur.replace(pair) {
             self.send_reap(ReapItem::Pair(old));
@@ -1629,7 +1674,7 @@ impl Pacer {
         if let Some(output) = &self.output {
             if paused {
                 output.pause();
-            } else {
+            } else if !self.stopped {
                 output.play();
             }
         }
@@ -2719,6 +2764,152 @@ mod tests {
         })
         .expect("how it played");
         assert_eq!((played.reel, played.loops), (1, 1));
+        stop(&cmds);
+    }
+
+    /// [`TenSeconds`] whose reel 1 sounds, every sample of it heard, and
+    /// whose other reels have no sound at all.
+    struct OneSounds;
+
+    impl MediaOpener for OneSounds {
+        fn meta(&self, reel: u64) -> Option<ReelMeta> {
+            TenSeconds.meta(reel)
+        }
+
+        fn open_pair(&self, req: OpenRequest) -> anyhow::Result<OpenedPair> {
+            let audio = match (req.reel, req.sound) {
+                (1, Some(rate)) => Some(self.open_audio(req.reel, req.from, rate)?),
+                _ => None,
+            };
+            Ok(OpenedPair {
+                video: TenSeconds::video(req.from),
+                audio,
+                meta: self.meta(req.reel).unwrap(),
+            })
+        }
+
+        fn open_video(
+            &self,
+            reel: u64,
+            from: u64,
+            decode: (u32, u32),
+            when: When,
+        ) -> anyhow::Result<OpenedVideo> {
+            TenSeconds.open_video(reel, from, decode, when)
+        }
+
+        fn open_audio(&self, _: u64, _: u64, rate: u32) -> anyhow::Result<AudioStream> {
+            use std::io::Read as _;
+            let bytes = 10 * u64::from(rate) * 8;
+            Ok(AudioStream::from_reader(
+                rate,
+                Box::new(std::io::repeat(0x3e).take(bytes)),
+            ))
+        }
+    }
+
+    /// Reel 1 of [`OneSounds`] playing unmuted and heard, on a device that
+    /// asks for sound by itself.
+    fn one_sounding() -> (
+        Sender<Command>,
+        tokio::sync::mpsc::UnboundedReceiver<PlayerEvent>,
+        SimulatedAudio,
+    ) {
+        let audio = SimulatedAudio::new(48_000, Duration::from_millis(10));
+        let (events, mut told) = tokio::sync::mpsc::unbounded_channel();
+        let cmds = spawn(
+            Config {
+                column: (16, 16),
+                muted: false,
+                ..Config::default()
+            },
+            Arc::new(OneSounds),
+            Arc::new(audio.clone()),
+            events,
+        );
+        cmds.send(Command::Play {
+            reel: 1,
+            next: None,
+        })
+        .unwrap();
+        wait_for(&mut told, Duration::from_secs(3), frame_of(1)).expect("reel 1 plays");
+        let heard = Instant::now() + Duration::from_secs(3);
+        while audio.nonzero_samples() == 0 {
+            assert!(Instant::now() < heard, "reel 1 was never heard");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        (cmds, told, audio)
+    }
+
+    /// How many samples that sound `audio` hands over in 400 ms, from once
+    /// what was already on its way has been.
+    fn heard_from_now(audio: &SimulatedAudio) -> u64 {
+        std::thread::sleep(Duration::from_millis(100));
+        let before = audio.nonzero_samples();
+        std::thread::sleep(Duration::from_millis(400));
+        audio.nonzero_samples() - before
+    }
+
+    #[test]
+    fn a_reel_with_no_sound_plays_without_the_sound_of_the_one_before() {
+        let (cmds, mut told, audio) = one_sounding();
+        cmds.send(Command::Play {
+            reel: 2,
+            next: None,
+        })
+        .unwrap();
+        wait_for(&mut told, Duration::from_secs(3), frame_of(2)).expect("reel 2 plays");
+        assert_eq!(heard_from_now(&audio), 0, "reel 1 is still heard");
+        stop(&cmds);
+    }
+
+    #[test]
+    fn a_reel_stopped_is_neither_shown_nor_heard_until_one_is_played() {
+        let (cmds, mut told, audio) = one_sounding();
+        cmds.send(Command::Close(Ended::Next)).unwrap();
+        cmds.send(Command::Stop).unwrap();
+        let played = wait_for(&mut told, Duration::from_secs(3), |event| match event {
+            PlayerEvent::Played(played) => Some(played),
+            _ => None,
+        })
+        .expect("how it played");
+        assert_eq!((played.reel, played.ended), (1, Ended::Next));
+        assert_eq!(heard_from_now(&audio), 0, "reel 1 is still heard");
+        let asked = audio.frames_played();
+        let more = wait_for(&mut told, Duration::from_millis(300), |event| match event {
+            PlayerEvent::Frame(frame) => Some(format!("frame {}", frame.index)),
+            PlayerEvent::Played(played) => Some(format!("reel {} played twice", played.reel)),
+            _ => None,
+        });
+        assert_eq!(more, None);
+        assert_eq!(
+            audio.frames_played(),
+            asked,
+            "the device is asked for silence while nothing plays"
+        );
+
+        cmds.send(Command::Play {
+            reel: 1,
+            next: None,
+        })
+        .unwrap();
+        let first = wait_for(&mut told, Duration::from_secs(3), frame_of(1));
+        assert_eq!(first, Some(0), "it plays again from its start");
+        assert!(heard_from_now(&audio) > 0, "reel 1 is not heard again");
+
+        // Stopped while it waited, a reel played after waits and plays on
+        // as any other.
+        cmds.send(Command::SetPaused(true)).unwrap();
+        cmds.send(Command::Stop).unwrap();
+        cmds.send(Command::Play {
+            reel: 1,
+            next: None,
+        })
+        .unwrap();
+        wait_for(&mut told, Duration::from_secs(3), frame_of(1)).expect("it plays");
+        cmds.send(Command::SetPaused(true)).unwrap();
+        cmds.send(Command::SetPaused(false)).unwrap();
+        assert!(heard_from_now(&audio) > 0, "it is silent after a pause");
         stop(&cmds);
     }
 
