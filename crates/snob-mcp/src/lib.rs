@@ -2513,11 +2513,12 @@ mod tests {
     };
 
     /// What the tools' descriptions cost an agent's context in every session,
-    /// with everything on offer: 24,702 bytes when measured (2026-12-11), of
-    /// which `snob_login` is 707; 24,317 before it (2026-12-04), from 28,748
-    /// before the mechanics of a call moved into its arguments' descriptions
-    /// and what lies between the tools into the instructions.
-    const DESCRIBED_AT_MOST: usize = 24_750;
+    /// with everything on offer: 25,064 bytes when measured (2026-12-11), of
+    /// which `snob_login` is 707 and the two configuration tools most of the
+    /// rest; 24,317 before them (2026-12-04), from 28,748 before the mechanics
+    /// of a call moved into its arguments' descriptions and what lies between
+    /// the tools into the instructions.
+    const DESCRIBED_AT_MOST: usize = 25_100;
 
     /// The most one description takes, and the most each of the four that
     /// were longest (2,978, 2,399, 2,117 and 1,604 bytes) takes now.
