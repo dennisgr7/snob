@@ -51,6 +51,40 @@ fn the_status_is_its_use_case_and_spends_nothing() {
     }
 }
 
+/// The sections a call may name are the command line's, in the document's
+/// order; one named narrows the request and leaves the updater out, as
+/// `snob status --budget` does; a word that is no section, an empty list or
+/// another type is refused before anything runs.
+#[test]
+fn the_status_takes_the_sections_the_command_line_names() {
+    use snob_engine::accounts::status::Sections;
+    assert_eq!(
+        Sections::all().names(),
+        crate::tools::accounts::STATUS_SECTIONS
+    );
+    let binding = |args: Value| case_of("snob_status", args).binding("snob_status", None);
+    let everything = binding(json!({}));
+    assert!(everything.contains(r#""update":true"#), "{everything}");
+    let some = binding(json!({ "sections": ["cooldown", "budget"] }));
+    assert!(some.contains(r#""update":false"#), "{some}");
+    assert!(some.contains(r#""budget":true"#) && some.contains(r#""cooldown":true"#));
+    assert!(some.contains(r#""lists":false"#), "{some}");
+    for wrong in [
+        json!({ "sections": [] }),
+        json!({ "sections": ["budget", "config"] }),
+        json!({ "sections": "budget" }),
+        json!({ "sections": [1] }),
+    ] {
+        assert!(
+            matches!(
+                call("snob_status", wrong.clone()),
+                Err(Unplannable::Invalid(_))
+            ),
+            "{wrong}"
+        );
+    }
+}
+
 /// An agent is handed the status with its exit beside it when it is not
 /// ok: a cooldown, and no session with the sign-in that is the person's.
 #[test]

@@ -6,13 +6,33 @@ expression: "serde_json::to_string_pretty(&listed).unwrap()"
   {
     "name": "snob_status",
     "title": "Session, budget and cooldown",
-    "description": "What snob knows without asking Instagram anything: whether a session is stored, how much of today's request budget is left, whether the account is cooling down after a push-back and until when, how long Instagram's answers have been taking, and which lists are stored and how old they are. Sends no request. Call it before anything that walks a list.",
+    "description": "What snob knows without asking Instagram anything: whether a session is stored, how much of today's request budget is left, how long Instagram's answers have been taking, whether the account is cooling down after a push-back and until when, which lists are stored and how old they are, the monitor's last runs, what agents were told yes to in the last 24 hours, the walks running as jobs, and whether a newer snob is waiting. Sends no request. Call it before anything that walks a list.",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {
         "as_account": {
           "description": "Which of the accounts signed in on this machine the call acts as, by username or pk, as snob_accounts lists them. Leave it out for the active one. Each account has its own request budget, cooldown, stored lists and jobs; a confirmation given for one account is no confirmation for another.",
           "type": "string"
+        },
+        "sections": {
+          "description": "Only these sections, as \"snob status --budget\" names them; every section and the updater's state when left out. Whatever is named, a cooldown is said in exit.",
+          "items": {
+            "enum": [
+              "session",
+              "budget",
+              "answers",
+              "cooldown",
+              "lists",
+              "watch",
+              "agents",
+              "jobs"
+            ],
+            "type": "string"
+          },
+          "maxItems": 8,
+          "minItems": 1,
+          "type": "array",
+          "uniqueItems": true
         }
       },
       "type": "object"

@@ -7,18 +7,42 @@ use serde_json::json;
 
 use super::{Spec, confirmation};
 
+/// The sections `snob_status` may be narrowed to, in the document's order:
+/// the command line's `snob status --<section>`.
+pub const STATUS_SECTIONS: [&str; 8] = [
+    "session", "budget", "answers", "cooldown", "lists", "watch", "agents", "jobs",
+];
+
 pub fn core_specs() -> Vec<Spec> {
     vec![
         Spec {
             name: "snob_status",
             title: "Session, budget and cooldown",
             description: "What snob knows without asking Instagram anything: whether a session \
-                          is stored, how much of today's request budget is left, whether the \
-                          account is cooling down after a push-back and until when, how long \
-                          Instagram's answers have been taking, and which lists are stored and \
-                          how old they are. Sends no request. Call it \
-                          before anything that walks a list.",
-            input: json!({ "type": "object", "properties": {}, "additionalProperties": false }),
+                          is stored, how much of today's request budget is left, how long \
+                          Instagram's answers have been taking, whether the account is cooling \
+                          down after a push-back and until when, which lists are stored and how \
+                          old they are, the monitor's last runs, what agents were told yes to \
+                          in the last 24 hours, the walks running as jobs, and whether a newer \
+                          snob is waiting. Sends no request. Call it before anything that walks \
+                          a list.",
+            input: json!({
+                "type": "object",
+                "properties": {
+                    "sections": {
+                        "type": "array",
+                        "items": { "type": "string", "enum": STATUS_SECTIONS },
+                        "minItems": 1,
+                        "maxItems": STATUS_SECTIONS.len(),
+                        "uniqueItems": true,
+                        "description": "Only these sections, as \"snob status --budget\" \
+                                        names them; every section and the updater's state \
+                                        when left out. Whatever is named, a cooldown is said \
+                                        in exit."
+                    }
+                },
+                "additionalProperties": false
+            }),
             read_only: true,
             destructive: false,
             idempotent: true,

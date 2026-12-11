@@ -150,6 +150,19 @@ async fn a_cli_and_an_mcp_status_agree_in_every_state() {
     .unwrap();
     let held = status_agrees(tmp.path(), &instagram, &mut client).await;
     assert_eq!(held["cooldown"]["active"], true, "{held}");
+    let (cli, exit, answer) = settled(
+        tmp.path(),
+        &instagram,
+        &["status", "--budget", "--lists", "--json"],
+        &mut client,
+        "snob_status",
+        json!({ "sections": ["lists", "budget"] }),
+    )
+    .await;
+    agree("snob_status", &cli, exit, &[], &answer["structuredContent"]);
+    assert_eq!(exit, "rate_limited", "a cooldown is said whatever is named");
+    let named: Vec<&String> = cli.as_object().unwrap().keys().collect();
+    assert_eq!(named, ["budget", "lists", "viewer"], "{cli}");
 
     paths.sign_out().unwrap();
     let signed_out = status_agrees(tmp.path(), &instagram, &mut client).await;

@@ -345,6 +345,7 @@ closed! {
         Target = "target",
         Ticket = "ticket",
         Yes = "yes",
+        Sections = "sections",
     }
 }
 
