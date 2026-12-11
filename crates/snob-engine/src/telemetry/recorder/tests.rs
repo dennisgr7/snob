@@ -192,7 +192,9 @@ fn stopped_it_records_nothing_more() {
     recorder.flush(Duration::from_secs(5));
     recorder.stop();
     assert!(!recorder.enabled());
-    std::fs::remove_dir_all(paths.data_dir()).unwrap();
+    // As a purge removes it: a writer slower than `STOP_WAIT` still holds
+    // the file when `stop` returns, which Windows refuses to remove.
+    crate::store::fs_security::remove_tree_patiently(paths.data_dir()).unwrap();
     recorder.record(failure());
     recorder.flush(Duration::from_secs(1));
     drop(recorder);
