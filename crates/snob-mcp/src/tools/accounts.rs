@@ -89,7 +89,7 @@ pub fn login_spec() -> Spec {
         title: "Start a sign-in for the person to do",
         description: "Starts a sign-in to Instagram that the person does themselves, in \
                       snob's own browser: a window on the computer snob runs on, or a link \
-                      their client shows them when they are elsewhere. You are handed nothing \
+                      their client shows them if they choose one there. You are handed nothing \
                       to sign in with: never ask the person for a password, a code or a \
                       session id. Without account it adds one. With account it signs in again \
                       as that one, only after a yes from the person for that one call: the \
