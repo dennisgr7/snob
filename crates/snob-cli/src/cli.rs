@@ -451,9 +451,12 @@ macro_rules! mcp_listen_help {
                       and the server does not start without one. A yes in the chat covers \
                       reading lists there and not the writes, unless --confirm-in-chat all; \
                       whoever holds the key can still confirm both in a form it answers. \
-                      --public-url names the https address the tunnel serves it at. TLS ends \
-                      at the tunnel, whose provider sees the key and every answer; put an \
-                      access layer in front where it offers one. \"snob mcp config <client> \
+                      --public-url names the https address the tunnel serves it at. Where the \
+                      tunnel's provider ends TLS (cloudflared, ngrok), it sees the key and every \
+                      answer; Tailscale Funnel ends it on this computer. A sign-in an agent \
+                      starts through it opens snob's window here; a link through the tunnel \
+                      only when the person chooses one in their client. Put an access layer in \
+                      front where the tunnel offers one. \"snob mcp config <client> \
                       --remote <URL>\" prints what a client needs to reach it there; the \
                       client reads the key from SNOB_MCP_TOKEN."
     };

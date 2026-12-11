@@ -515,9 +515,17 @@ stateless revision of MCP has no session, so a chat yes it is handed is bound to
 the call alone, and any client with the key may redeem it once.
 
 > [!WARNING]
-> TLS ends at the tunnel, whose provider sees the key and every answer, other
-> people's names and lists included; put an access layer in front where the
-> tunnel offers one.
+> Where the tunnel's provider ends TLS, as cloudflared and ngrok do, it sees the
+> key and every answer, other people's names and lists included, and what you
+> type when you sign in through a link. Tailscale Funnel ends TLS on your own
+> computer, which is why it is the tunnel to prefer. Put an access layer in
+> front where the tunnel offers one.
+
+**Signing in from an agent.** A sign-in an agent starts through the tunnel
+opens snob's own window on the computer snob runs on. Your client asks you
+first, where it can, whether you would rather sign in through a link, for when
+you are away from that computer; the link passes what you type through the
+tunnel.
 
 > [!CAUTION]
 > The server does not prove itself to its clients: they send the key to
