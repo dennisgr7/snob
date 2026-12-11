@@ -527,6 +527,16 @@ the call alone, and any client with the key may redeem it once.
 > key and make a new one (for a key in `SNOB_MCP_KEY`, put a new one there
 > instead: revoking touches only the keyring).
 
+**No key to copy.** `snob mcp --listen --oauth --public-url https://...` lets
+a client that speaks OAuth (Grok, Claude, ChatGPT, others) connect given the
+address alone. It opens a page in your browser that shows a code; nobody can
+allow the client from that page, which anybody on the internet can reach. You
+allow it on the computer snob runs on, with `snob mcp grants approve <code>`,
+which says who is asking and where its authorization code goes. Allow a code
+only when you opened its page yourself by adding snob to your agent: a code
+somebody sends you is for their client. `snob mcp grants` lists who is allowed
+and `snob mcp grants revoke <id>` ends one. The key keeps working beside it.
+
 **A socket instead of a port.** On Linux and macOS, `snob mcp --listen socket`
 closes that gap: it serves on a socket in snob's private data directory
 (`mcp.sock`, `0600`) that only you and root can connect to and nobody else can
