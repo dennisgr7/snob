@@ -12,6 +12,22 @@ and connected; the `snob` skill says how to use it.
 If a tool named `snob_status` is already available, snob is connected: skip to
 [Signing in](#5-signing-in).
 
+## The snob plugin
+
+Some products install snob as a plugin, which brings these skills and a server named
+`snob` in the client. The person installs it, from the repository `dennisgr7/snob` added
+as a marketplace; the reference for their product says how. A plugin does not install
+snob itself: that is still [step 2](#2-installing-snob).
+
+- **Claude Code and Codex**: the plugin's server starts `snob mcp` on the computer the
+  client runs on. Once snob is installed there, the person reloads the client and
+  `snob_status` appears: no tunnel, no key and no OAuth.
+- **Cursor and Grok Build**: the plugin's server is the remote one, at the address a team
+  admin gives it as `SNOB_PUBLIC_URL`, the tunnel's `<URL>`, with OAuth. The steps below
+  set up that tunnel and server.
+- Where the plugin's connection is not the one the person wants, the other is added by
+  hand as below, and the plugin's own server turned off, as the reference says.
+
 ## Rules that hold throughout
 
 - **Ask the person where snob should run before installing anything.** The choice is
@@ -118,6 +134,7 @@ The address a client is given is `<URL>/mcp`. Per product:
 - Grok Bot: [references/grok-bot.md](references/grok-bot.md)
 - Claude (claude.ai, Claude Desktop, Claude Code): [references/claude-apps.md](references/claude-apps.md)
 - Codex and ChatGPT: [references/codex.md](references/codex.md)
+- Cursor and Grok Build: [references/cursor.md](references/cursor.md)
 - Any other client: `snob mcp config <client> --remote <URL>/mcp` prints what to add to
   its configuration; `snob mcp config --help` lists the clients.
 

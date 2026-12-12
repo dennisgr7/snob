@@ -1,6 +1,27 @@
 # Connecting Codex and ChatGPT to snob
 
-## Codex, on the same computer as snob
+## Codex, from the plugin
+
+The person runs, in a terminal:
+
+1. `codex plugin marketplace add dennisgr7/snob`
+2. `codex plugin add snob@snob`
+
+It brings these skills and a server that starts `snob mcp` on this computer, so snob is
+installed here first. A plugin's server takes no timeout of its own: Codex gives up on
+its calls after 60 seconds, less than a person may take to answer snob's question. To
+have Codex ask before each tool that changes something, the person adds to
+`~/.codex/config.toml`:
+
+```
+[plugins."snob@snob".mcp_servers.snob]
+default_tools_approval_mode = "writes"
+```
+
+For the longer timeout, the person connects snob by hand instead (below) and turns the
+plugin's server off there with `enabled = false` under that same heading.
+
+## Codex, on the same computer as snob, by hand
 
 No tunnel is needed: Codex starts the server itself, over stdio.
 

@@ -1,6 +1,18 @@
 # Connecting Claude to snob
 
-## Claude Code, on the same computer as snob
+## Claude Code, from the plugin
+
+The person types, in Claude Code:
+
+1. `/plugin marketplace add dennisgr7/snob`
+2. `/plugin install snob@snob`
+
+It brings these skills and a server that starts `snob mcp` on this computer, so snob is
+installed here first. To reach a server listening elsewhere instead, the person adds it
+by hand (below) and turns the plugin's `snob` server off in `/mcp`, so the tools are not
+offered twice.
+
+## Claude Code, on the same computer as snob, by hand
 
 No tunnel is needed: Claude Code starts the server itself, over stdio.
 
