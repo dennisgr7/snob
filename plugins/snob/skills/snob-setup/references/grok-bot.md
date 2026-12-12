@@ -4,6 +4,9 @@ Grok Bot reaches a remote MCP server from its own cloud, so the address has to b
 (`<URL>` from the tunnel). Its own computer is a cloud computer every Bot of the account
 shares, which is why snob on it is the last resort.
 
+Grok Bot installs plugins from the marketplace it shows under **Connect apps**, which does
+not list snob. So the person adds snob as a custom connector, by hand, as below.
+
 ## Remote, on the person's computer (recommended)
 
 1. The tunnel and the server are running: `snob mcp --listen 127.0.0.1:8750 --public-url

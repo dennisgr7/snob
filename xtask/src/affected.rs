@@ -40,6 +40,14 @@ const SKILLS_TEST: &str = "package(snob-cli) & binary(skills)";
 /// Where the plugins and their skills are.
 const PLUGINS_DIR: &str = "plugins/";
 
+/// The marketplace files at the root, which point to the plugins and the
+/// same tests hold.
+const MARKETPLACE_FILES: [&str; 3] = [
+    ".claude-plugin/marketplace.json",
+    ".cursor-plugin/marketplace.json",
+    ".agents/plugins/marketplace.json",
+];
+
 /// snob-core's tests, the guards among them: what a change to its
 /// integration tests alone reaches.
 const CORE_FILTER: &str = "package(snob-core)";
@@ -572,7 +580,7 @@ fn plan_for(paths: &[&str], workspace: &Workspace) -> Plan {
             alone.push((AGENTS_MD_TEST, "snob-engine"));
             continue;
         }
-        if path.starts_with(PLUGINS_DIR) {
+        if path.starts_with(PLUGINS_DIR) || MARKETPLACE_FILES.contains(&path) {
             if !alone.contains(&(SKILLS_TEST, "snob-cli")) {
                 alone.push((SKILLS_TEST, "snob-cli"));
             }
@@ -988,6 +996,18 @@ mod tests {
             .as_deref(),
             Some("(package(snob-cli) & binary(skills)) | (package(snob-core) & kind(test))")
         );
+    }
+
+    #[test]
+    fn a_marketplace_file_reaches_the_tests_that_hold_the_plugin() {
+        let ws = sample_workspace();
+        for file in MARKETPLACE_FILES {
+            assert_eq!(
+                filter_for(&[file], &ws).as_deref(),
+                Some("(package(snob-cli) & binary(skills)) | (package(snob-core) & kind(test))"),
+                "{file}"
+            );
+        }
     }
 
     #[test]
