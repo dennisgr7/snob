@@ -241,9 +241,9 @@ Description: |-
   Walks an Instagram account's followers and following, crosses them, and
   reports who does not follow you back, who you never followed back, and who
   you and somebody else both know. Almost all of it reads: it changes exactly
-  two things, one account per command and after asking, which are following an
-  account and unfollowing one. It never blocks, never removes a follower, and
-  never marks a story as seen.
+  three things, one per command and after asking: following an account,
+  unfollowing one, and liking a reel or taking the like back. It never blocks,
+  never removes a follower, never comments, and never marks anything as seen.
 Moniker: $moniker
 Tags:
 EOF
