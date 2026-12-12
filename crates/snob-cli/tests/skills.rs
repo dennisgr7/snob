@@ -12,6 +12,11 @@
 //! starts with `snob` and a space. A word in angle brackets (`<URL>`) stands
 //! for a value, and where a command is expected it ends the check of that
 //! line.
+//!
+//! The plugin around them (docs/plugins.md, "Plugins") is held here too: its
+//! manifests and marketplace files parse and agree, name what exists, carry
+//! snob's version, and start no server but `snob mcp` or the address the
+//! person gives.
 
 #![cfg(feature = "mcp-http")]
 
@@ -19,9 +24,11 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use clap::CommandFactory as _;
+use serde_json::Value;
 use snob_cli::cli::Cli;
 use snob_mcp::tools::{Offer, specs};
 
+const PLUGIN: &str = "plugins/snob";
 const SKILLS: &str = "plugins/snob/skills";
 
 /// The frontmatter a skill carries (docs/plugins.md, "Skills").
@@ -61,13 +68,19 @@ fn markdown_under(dir: &Path, found: &mut Vec<PathBuf>) {
     }
 }
 
-/// Every Markdown file of the skills, with its text.
+/// Every Markdown file of the plugin, its skills and its README, with its
+/// text.
 fn skill_files() -> Option<Vec<(PathBuf, String)>> {
-    let dir = repo_root()?.join(SKILLS);
+    let dir = repo_root()?.join(PLUGIN);
     let mut files = Vec::new();
     markdown_under(&dir, &mut files);
     files.sort();
-    assert!(!files.is_empty(), "{SKILLS} holds no skill");
+    assert!(
+        files
+            .iter()
+            .any(|path| path.starts_with(dir.join("skills"))),
+        "{SKILLS} holds no skill"
+    );
     Some(
         files
             .into_iter()
@@ -331,8 +344,27 @@ fn no_file_of_the_skills_is_read_as_an_instruction_file() {
     }
 }
 
+/// What an agent's harness loads from the repository it works in, read
+/// 2026-12-12: Claude Code's skills and project servers, Codex's and
+/// Antigravity's, Cursor's project servers, and a plugin's or its servers
+/// at the root, where a marketplace's git source would find them. A
+/// marketplace file loads nothing until a person installs from it.
+const LOADED_HERE: [&str; 9] = [
+    ".claude/skills",
+    ".agents/skills",
+    ".agents/mcp_config.json",
+    ".codex/config.toml",
+    ".cursor/mcp.json",
+    ".mcp.json",
+    "mcp.json",
+    "plugin.json",
+    ".claude-plugin/plugin.json",
+];
+
 /// Nothing here loads snob's skills or its server into the sessions of the
-/// agents that develop it (docs/plugins.md, "Skills", "Plugins").
+/// agents that develop it (docs/plugins.md, "Skills", "Plugins"). Nor does a
+/// `.mcp.json` in the plugin: Claude Code loads one beside its manifest's
+/// file and Cursor reads it before `mcp.json` (cursor/plugins#252).
 #[test]
 fn the_repository_offers_its_own_agents_no_skill_and_no_server() {
     let Some(root) = repo_root() else {
@@ -342,7 +374,8 @@ fn the_repository_offers_its_own_agents_no_skill_and_no_server() {
         .arg("-C")
         .arg(&root)
         .args(["ls-files", "--cached", "--others", "--exclude-standard"])
-        .args([".claude/skills", ".agents/skills", ".mcp.json"])
+        .args(LOADED_HERE)
+        .arg(format!("{PLUGIN}/.mcp.json"))
         .output()
         .ok()
         .filter(|out| out.status.success())
@@ -355,6 +388,221 @@ fn the_repository_offers_its_own_agents_no_skill_and_no_server() {
         "",
         "these load for the agents that develop snob"
     );
+}
+
+/// The plugin's manifests, with the MCP file each starts its server from:
+/// the Agent Plugins standard's (Codex and the others that read it) by its
+/// fixed name, Claude Code's and Cursor's by `mcpServers`.
+const MANIFESTS: [(&str, &str); 3] = [
+    ("plugin.json", STDIO),
+    (".claude-plugin/plugin.json", STDIO),
+    (".cursor-plugin/plugin.json", REMOTE),
+];
+
+const STDIO: &str = "mcp.json";
+const REMOTE: &str = "mcp-remote.json";
+
+/// The marketplace files at the root: Claude Code's, Cursor's and Codex's.
+const MARKETPLACES: [&str; 3] = [
+    ".claude-plugin/marketplace.json",
+    ".cursor-plugin/marketplace.json",
+    ".agents/plugins/marketplace.json",
+];
+
+/// The Agent Plugins standard, 1.0.0 (agent-plugins.org/specification, read
+/// 2026-12-12): its schemas and the closed set of a manifest's fields.
+const AGENT_PLUGINS_SCHEMA: &str = "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json";
+const AGENT_PLUGINS_MCP_SCHEMA: &str = "https://agent-plugins.org/schemas/1.0.0/mcp.schema.json";
+const AGENT_PLUGINS_FIELDS: [&str; 10] = [
+    "$schema",
+    "name",
+    "version",
+    "description",
+    "author",
+    "homepage",
+    "repository",
+    "license",
+    "keywords",
+    "extensions",
+];
+
+fn json_at(root: &Path, path: &str) -> Value {
+    let text =
+        std::fs::read_to_string(root.join(path)).unwrap_or_else(|_| panic!("{path} is not there"));
+    serde_json::from_str(&text).unwrap_or_else(|e| panic!("{path} is no JSON: {e}"))
+}
+
+fn text_of<'a>(value: &'a Value, field: &str, at: &str) -> &'a str {
+    value[field]
+        .as_str()
+        .unwrap_or_else(|| panic!("{at} has no {field}"))
+}
+
+/// The one server an MCP file declares, which is snob's.
+fn server_of(root: &Path, file: &str) -> Value {
+    let path = format!("{PLUGIN}/{file}");
+    let servers = json_at(root, &path)["mcpServers"]
+        .as_object()
+        .unwrap_or_else(|| panic!("{path} has no mcpServers"))
+        .clone();
+    let names: Vec<&String> = servers.keys().collect();
+    assert_eq!(names, ["snob"], "{path} declares snob's server alone");
+    servers["snob"].clone()
+}
+
+#[test]
+fn every_manifest_names_snob_at_this_version_and_they_agree() {
+    let Some(root) = repo_root() else {
+        return;
+    };
+    let first = json_at(&root, &format!("{PLUGIN}/{}", MANIFESTS[0].0));
+    for (manifest, _) in MANIFESTS {
+        let at = format!("{PLUGIN}/{manifest}");
+        let read = json_at(&root, &at);
+        assert_eq!(text_of(&read, "name", &at), "snob", "{at}");
+        assert_eq!(
+            text_of(&read, "version", &at),
+            env!("CARGO_PKG_VERSION"),
+            "{at} carries snob's version: a release sets it there too"
+        );
+        assert_eq!(text_of(&read, "license", &at), "MIT", "{at}");
+        assert_eq!(
+            text_of(&read, "repository", &at),
+            env!("CARGO_PKG_REPOSITORY"),
+            "{at}"
+        );
+        for field in ["description", "homepage", "author", "keywords"] {
+            assert_eq!(read[field], first[field], "{at}: {field} differs");
+        }
+        assert!(
+            read["author"].get("email").is_none(),
+            "{at}: no address of the author's in a manifest"
+        );
+    }
+    let standard = json_at(&root, &format!("{PLUGIN}/plugin.json"));
+    assert_eq!(standard["$schema"], AGENT_PLUGINS_SCHEMA);
+    for field in standard.as_object().unwrap().keys() {
+        assert!(
+            AGENT_PLUGINS_FIELDS.contains(&field.as_str()),
+            "plugin.json: the standard's manifest has no {field}"
+        );
+    }
+    for marketplace in MARKETPLACES {
+        let read = json_at(&root, marketplace);
+        assert_eq!(text_of(&read, "name", marketplace), "snob", "{marketplace}");
+        let plugins = read["plugins"]
+            .as_array()
+            .unwrap_or_else(|| panic!("{marketplace} lists no plugin"));
+        assert_eq!(plugins.len(), 1, "{marketplace} lists snob alone");
+        assert_eq!(plugins[0]["name"], "snob", "{marketplace}");
+        if let Some(description) = plugins[0].get("description") {
+            assert_eq!(*description, first["description"], "{marketplace}");
+        }
+        assert!(
+            plugins[0].get("version").is_none(),
+            "{marketplace}: the version is the manifest's alone"
+        );
+    }
+}
+
+#[test]
+fn every_path_the_plugin_files_name_is_there() {
+    let Some(root) = repo_root() else {
+        return;
+    };
+    let plugin = root.join(PLUGIN);
+    assert!(
+        plugin.join("skills").is_dir(),
+        "every product finds the skills in skills/"
+    );
+    for (manifest, mcp) in MANIFESTS {
+        let read = json_at(&root, &format!("{PLUGIN}/{manifest}"));
+        let named = match read.get("mcpServers") {
+            // The standard's manifest takes no path: its file is mcp.json.
+            None if manifest == "plugin.json" => STDIO.to_string(),
+            Some(Value::String(path)) => path
+                .strip_prefix("./")
+                .unwrap_or_else(|| panic!("{manifest}: {path} does not start with ./"))
+                .to_string(),
+            other => panic!("{manifest}: mcpServers is {other:?}, not one file's path"),
+        };
+        assert_eq!(named, mcp, "{manifest} starts its server from {mcp}");
+        assert!(
+            !named.contains(".."),
+            "{manifest}: {named} leaves the plugin"
+        );
+        assert!(
+            plugin.join(&named).is_file(),
+            "{manifest}: {named} is not there"
+        );
+        assert!(
+            read.get("skills").is_none(),
+            "{manifest}: skills/ is found by default, and a path would add it twice"
+        );
+    }
+    let sources = [
+        (MARKETPLACES[0], "/source", "./plugins/snob"),
+        (MARKETPLACES[1], "/source", "plugins/snob"),
+        (MARKETPLACES[2], "/source/path", "./plugins/snob"),
+    ];
+    for (marketplace, pointer, expected) in sources {
+        let read = json_at(&root, marketplace);
+        let source = read["plugins"][0].pointer(pointer).and_then(Value::as_str);
+        assert_eq!(source, Some(expected), "{marketplace} points to {PLUGIN}");
+        assert!(root.join(expected).join(".claude-plugin").is_dir());
+    }
+    let codex = json_at(&root, MARKETPLACES[2]);
+    assert_eq!(
+        codex["plugins"][0]["policy"]["installation"], "AVAILABLE",
+        "Codex installs a plugin only when a person asks for it"
+    );
+}
+
+#[test]
+fn the_servers_are_snob_mcp_or_the_address_the_person_gives_and_hold_no_secret() {
+    let Some(root) = repo_root() else {
+        return;
+    };
+    assert_eq!(
+        json_at(&root, &format!("{PLUGIN}/{STDIO}"))["$schema"],
+        AGENT_PLUGINS_MCP_SCHEMA
+    );
+    let stdio = server_of(&root, STDIO);
+    assert_eq!(stdio["type"], "stdio");
+    let args: Vec<&str> = stdio["args"]
+        .as_array()
+        .expect("the stdio server has its arguments")
+        .iter()
+        .map(|arg| arg.as_str().expect("an argument is a string"))
+        .collect();
+    let line = format!("{} {}", text_of(&stdio, "command", STDIO), args.join(" "));
+    assert_eq!(line, "snob mcp", "{STDIO} starts snob's server");
+    assert_eq!(refused(&built(), &line), None, "{line}");
+
+    let remote = server_of(&root, REMOTE);
+    let url = text_of(&remote, "url", REMOTE);
+    let variable = url
+        .strip_prefix("${")
+        .and_then(|rest| rest.split_once('}'))
+        .map(|(name, path)| {
+            assert_eq!(path, "/mcp", "{REMOTE}: the server answers at /mcp");
+            name
+        })
+        .unwrap_or_else(|| panic!("{REMOTE}: {url} is a real address, not the person's"));
+    let cursor = json_at(&root, &format!("{PLUGIN}/.cursor-plugin/plugin.json"));
+    assert!(
+        cursor["variables"]["properties"].get(variable).is_some(),
+        "{variable} is declared where Cursor asks for it"
+    );
+
+    for (file, server) in [(STDIO, &stdio), (REMOTE, &remote)] {
+        for field in ["headers", "env", "auth", "oauth"] {
+            assert!(
+                server.get(field).is_none(),
+                "{file}: no {field}; the key never sits in a file, and OAuth is found from the 401"
+            );
+        }
+    }
 }
 
 #[test]
