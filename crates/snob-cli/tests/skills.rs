@@ -540,6 +540,35 @@ fn every_path_the_plugin_files_name_is_there() {
             "{manifest}: skills/ is found by default, and a path would add it twice"
         );
     }
+    // Each product names the icon its own way; all of them are the app's, which
+    // apps/desktop/assets/app/generate.py draws.
+    let icons = [
+        (".claude-plugin/plugin.json", "/icon", "./assets/icon.png"),
+        (".cursor-plugin/plugin.json", "/logo", "assets/icon.png"),
+        (
+            "plugin.json",
+            "/extensions/com.openai/interface/logo",
+            "./assets/icon.png",
+        ),
+        (
+            "plugin.json",
+            "/extensions/com.openai/interface/composerIcon",
+            "./assets/icon.png",
+        ),
+    ];
+    for (manifest, pointer, expected) in icons {
+        let read = json_at(&root, &format!("{PLUGIN}/{manifest}"));
+        let icon = read.pointer(pointer).and_then(Value::as_str);
+        assert_eq!(
+            icon,
+            Some(expected),
+            "{manifest}{pointer} is the app's icon"
+        );
+    }
+    assert!(
+        plugin.join("assets/icon.png").is_file(),
+        "assets/icon.png is not there: run apps/desktop/assets/app/generate.py"
+    );
     let sources = [
         (MARKETPLACES[0], "/source", "./plugins/snob"),
         (MARKETPLACES[1], "/source", "plugins/snob"),

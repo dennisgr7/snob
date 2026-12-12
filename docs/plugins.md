@@ -109,6 +109,7 @@ plugins/snob/
   mcp.json                 the server as the command `snob mcp`, in the standard's shape
   mcp-remote.json          the server at the address the person gives
   skills/                  the three skills, found there by every product
+  assets/icon.png          the app's icon, 512 pixels
   README.md
 ```
 
@@ -130,6 +131,12 @@ the plugin is `snob@snob`.
   repository, MIT) **and the version is snob's.** A release commit sets it in the three
   manifests with the workspace's; the guard fails until it does. The marketplace entries
   carry no version, so there is one place to change.
+- **The icon is the app's**, `assets/icon.png`, drawn by
+  `apps/desktop/assets/app/generate.py` with the app's other pictures and never by hand.
+  Each product names it its own way: Claude Code's `icon` (read for Anthropic's
+  directory only), Cursor's `logo`, and Codex's `composerIcon` and `logo` under
+  `extensions["com.openai"].interface` in the standard's manifest, the one place the
+  standard leaves for a product's own fields.
 
 ### Which server each product starts
 

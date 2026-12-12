@@ -6,6 +6,7 @@
   "homepage": "https://snob.dennisgr7.dev",
   "repository": "https://github.com/dennisgr7/snob",
   "license": "MIT",
+  "logo": "assets/icon.png",
   "keywords": ["instagram", "mcp", "skills"],
   "mcpServers": "./mcp-remote.json",
   "variables": {

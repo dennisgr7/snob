@@ -7,5 +7,10 @@
   "homepage": "https://snob.dennisgr7.dev",
   "repository": "https://github.com/dennisgr7/snob",
   "license": "MIT",
-  "keywords": ["instagram", "mcp", "skills"]
+  "keywords": ["instagram", "mcp", "skills"],
+  "extensions": {
+    "com.openai": {
+      "interface": { "composerIcon": "./assets/icon.png", "logo": "./assets/icon.png" }
+    }
+  }
 }
