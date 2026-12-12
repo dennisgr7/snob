@@ -7,6 +7,7 @@
 
 pub mod accounts;
 pub mod automations;
+pub mod config;
 pub mod content;
 pub mod history;
 pub mod jobs;
@@ -66,6 +67,7 @@ fn listed_use_case(name: &str) -> Option<Listed> {
         "snob_account_use" => accounts::use_account::LISTED,
         "snob_logout" | "snob_logout_all" => accounts::sign_out::LISTED,
         "snob_purge" => accounts::purge::LISTED,
+        "snob_login" => accounts::sign_in::LISTED,
         "snob_list" => lists::list::LISTED,
         "snob_scan" => lists::scan::LISTED,
         "snob_snapshots" => history::snapshots::LISTED,
@@ -89,6 +91,8 @@ fn listed_use_case(name: &str) -> Option<Listed> {
         "snob_job" => jobs::show::LISTED,
         "snob_jobs" => jobs::list::LISTED,
         "snob_job_cancel" => jobs::cancel::LISTED,
+        "snob_config" => config::show::LISTED,
+        "snob_config_change" => config::change::LISTED,
         _ => return None,
     })
 }
@@ -118,5 +122,6 @@ pub fn parse(
         .or_else(|| writes::parse(name, args, offer))
         .or_else(|| automations::parse(name, args, offer))
         .or_else(|| jobs::parse(name, args, offer))
+        .or_else(|| config::parse(name, args, offer))
         .transpose()
 }

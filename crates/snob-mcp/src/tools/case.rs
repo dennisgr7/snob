@@ -40,6 +40,11 @@ pub trait Case: Send + Sync + std::fmt::Debug {
     /// The use case run in the engine's order, and its document as an
     /// agent is handed it.
     fn run(self: Box<Self>, engine: Engine, call: Call) -> Run<Answer>;
+    /// The request of a sign-in, for the server to say where its person
+    /// signs in (`login.rs`); `None` of every other case.
+    fn sign_in(&mut self) -> Option<&mut snob_engine::api::accounts::sign_in::Request> {
+        None
+    }
     fn clone_box(&self) -> Box<dyn Case>;
 }
 
@@ -98,6 +103,13 @@ pub fn walked<U: UseCase>(
         ..plan
     };
     (action, plan)
+}
+
+/// A case of the tool's own, made of one or more use cases, answered in
+/// the whole: what a tool that is no single use case hands back.
+pub fn erased(case: Box<dyn Case>) -> Found {
+    let plan = plan_of(case.spec(), &Shape::Whole);
+    (ToolAction::Case(case), plan)
 }
 
 /// `found`, its list held where `first`'s is: a later page of a list is
@@ -263,6 +275,10 @@ impl<U: UseCase> Case for Prepared<U> {
             let pictures = pictures.map_or_else(Vec::new, |pictures| pictures(&out));
             Ok(document::pictured(&out, &shape, addresses, pictures))
         })
+    }
+
+    fn sign_in(&mut self) -> Option<&mut snob_engine::api::accounts::sign_in::Request> {
+        (&mut self.request as &mut dyn std::any::Any).downcast_mut()
     }
 
     fn clone_box(&self) -> Box<dyn Case> {

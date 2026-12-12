@@ -1,11 +1,17 @@
 //! How the account, session and status tools are told to a client:
 //! `snob_status`, `snob_whoami`, `snob_accounts`, `snob_account_use`,
-//! `snob_logout`, `snob_logout_all`, `snob_purge`. They run as use cases
+//! `snob_login`, `snob_logout`, `snob_logout_all`, `snob_purge`. They run as use cases
 //! (`cases/accounts/`).
 
 use serde_json::json;
 
 use super::{Spec, confirmation};
+
+/// The sections `snob_status` may be narrowed to, in the document's order:
+/// the command line's `snob status --<section>`.
+pub const STATUS_SECTIONS: [&str; 8] = [
+    "session", "budget", "answers", "cooldown", "lists", "watch", "agents", "jobs",
+];
 
 pub fn core_specs() -> Vec<Spec> {
     vec![
@@ -13,12 +19,30 @@ pub fn core_specs() -> Vec<Spec> {
             name: "snob_status",
             title: "Session, budget and cooldown",
             description: "What snob knows without asking Instagram anything: whether a session \
-                          is stored, how much of today's request budget is left, whether the \
-                          account is cooling down after a push-back and until when, how long \
-                          Instagram's answers have been taking, and which lists are stored and \
-                          how old they are. Sends no request. Call it \
-                          before anything that walks a list.",
-            input: json!({ "type": "object", "properties": {}, "additionalProperties": false }),
+                          is stored, how much of today's request budget is left, how long \
+                          Instagram's answers have been taking, whether the account is cooling \
+                          down after a push-back and until when, which lists are stored and how \
+                          old they are, the monitor's last runs, what agents were told yes to \
+                          in the last 24 hours, the walks running as jobs, and whether a newer \
+                          snob is waiting. Sends no request. Call it before anything that walks \
+                          a list.",
+            input: json!({
+                "type": "object",
+                "properties": {
+                    "sections": {
+                        "type": "array",
+                        "items": { "type": "string", "enum": STATUS_SECTIONS },
+                        "minItems": 1,
+                        "maxItems": STATUS_SECTIONS.len(),
+                        "uniqueItems": true,
+                        "description": "Only these sections, as \"snob status --budget\" \
+                                        names them; every section and the updater's state \
+                                        when left out. Whatever is named, a cooldown is said \
+                                        in exit."
+                    }
+                },
+                "additionalProperties": false
+            }),
             read_only: true,
             destructive: false,
             idempotent: true,
@@ -35,8 +59,8 @@ pub fn core_specs() -> Vec<Spec> {
                           cooldown, or signed_out). One request to Instagram, none in a \
                           cooldown or with offline, which answers from what is stored. A \
                           session that no longer works comes back as an answer with alive \
-                          false and an error, not as a failure: the person signs in again with \
-                          \"snob login\" in their own terminal, which you cannot do for them. \
+                          false and an error, not as a failure: the person signs in again, \
+                          which snob_login starts for them. \
                           Call it before a long walk when snob_status says a session is stored \
                           but nothing has used it for a while.",
             input: json!({
@@ -59,6 +83,48 @@ pub fn core_specs() -> Vec<Spec> {
     ]
 }
 
+pub fn login_spec() -> Spec {
+    Spec {
+        name: "snob_login",
+        title: "Start a sign-in for the person to do",
+        description: "Starts a sign-in to Instagram that the person does themselves, in \
+                      snob's own browser: a window on the computer snob runs on, or a link \
+                      their client shows them if they choose one there. You are handed nothing \
+                      to sign in with: never ask the person for a password, a code or a \
+                      session id. Without account it adds one. With account it signs in again \
+                      as that one, only after a yes from the person for that one call: the \
+                      client asks, or the call comes back with status confirmation_required \
+                      and a question to put to them, word for word. Whoever signs in becomes \
+                      the active account. The call waits wait_seconds, then answers how it \
+                      ended or status waiting; call again to keep waiting, which opens \
+                      nothing new. snob gives up after 10 minutes.",
+        input: json!({
+            "type": "object",
+            "properties": {
+                "account": {
+                    "type": "string",
+                    "description": "The account to sign in again as, by username or pk. \
+                                    Leave it out to add an account."
+                },
+                "wait_seconds": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": crate::login::MOST_WAIT,
+                    "default": crate::login::DEFAULT_WAIT,
+                    "description": "How long this call waits for the person before it \
+                                    answers that it is still waiting."
+                },
+                "confirmation": confirmation()
+            },
+            "additionalProperties": false
+        }),
+        read_only: false,
+        destructive: false,
+        idempotent: false,
+        open_world: true,
+    }
+}
+
 pub fn logout_spec() -> Spec {
     Spec {
         name: "snob_logout",
@@ -71,10 +137,10 @@ pub fn logout_spec() -> Spec {
                       lists stays. Nothing is closed on Instagram's side, where the session \
                       stays active until the person ends it under \"Active sessions\" in the \
                       app. After it, nothing can act as the account until the person signs \
-                      in again with \"snob login\" in their own terminal, which you cannot \
-                      do for them. Name the account: snob_status says which one is signed \
-                      in. A server not started for any account signs out only the one it \
-                      acts as, and refuses another with not_this_account.",
+                      in again, which snob_login starts for them. Name the account: \
+                      snob_status says which one is signed in. A server not started for \
+                      any account signs out only the one it acts as, and refuses another \
+                      with not_this_account.",
         input: json!({
             "type": "object",
             "properties": {
@@ -103,7 +169,8 @@ pub fn accounts_list_spec() -> Spec {
                       username, whether it is the active one (the one a call acts as \
                       when it names none), whether a session is stored for it (session: \
                       null means it was signed out and can act as nobody until the \
-                      person signs in again), and when it was last used. Sends nothing. \
+                      person signs in again), and when it was last used. Sends nothing: \
+                      whether a session still works is snob_whoami's. \
                       One with access not_allowed is not allowed to agents: its note says \
                       how the person allows it, and a call as it is refused. Pass a username or \
                       a pk from here as as_account on any other tool to act as that \
@@ -153,12 +220,13 @@ pub fn account_specs() -> [Spec; 3] {
             description: "Signs every account out of snob on this machine, as snob_logout \
                           does one: their stored sessions and browser profiles are deleted \
                           and their running walks stopped; what was stored of their lists \
-                          stays. Accounts not allowed to agents are left alone (left_alone). Only after a yes from the person for that one call: the \
-                          client asks, or the call comes back with status \
+                          stays. Accounts not allowed to agents are left alone \
+                          (left_alone). Only after a yes from the person for that one \
+                          call: the client asks, or the call comes back with status \
                           confirmation_required and a question to put to them, word for \
                           word. Nothing is closed on Instagram's side. After it, nothing can \
-                          act as any account until the person signs in again with \"snob \
-                          login\" in their own terminal, which you cannot do for them.",
+                          act as any account until the person signs in again, which \
+                          snob_login starts for them.",
             input: json!({
                 "type": "object",
                 "properties": { "confirmation": confirmation() },

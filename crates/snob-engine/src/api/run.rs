@@ -197,6 +197,7 @@ fn about(about: About) -> telemetry::About {
         About::SignOut => telemetry::About::SignOut,
         About::Accounts => telemetry::About::Accounts,
         About::Automation => telemetry::About::Automation,
+        About::Settings => telemetry::About::Settings,
     }
 }
 
@@ -434,6 +435,7 @@ mod tests {
         Yes::Agent(AgentYes {
             via: Via::Form,
             client: Some("a client".into()),
+            agent: None,
             bound_to,
         })
     }

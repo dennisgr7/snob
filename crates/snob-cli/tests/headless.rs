@@ -3470,7 +3470,7 @@ async fn logged_in_through_the_relay(
     assert!(!opened.contains("Set-Cookie"), "{opened}");
     let key = opened
         .lines()
-        .find_map(|l| l.strip_prefix("Location: /#"))
+        .find_map(|l| l.strip_prefix("Location: ./#"))
         .expect("a key for the spent token")
         .to_string();
     let again = through_the_relay(

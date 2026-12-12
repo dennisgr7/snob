@@ -179,6 +179,7 @@ mod tests {
                         crate::api::AgentYes {
                             via: crate::api::Via::Chat,
                             client: None,
+                            agent: None,
                             bound_to: B,
                         },
                     ))

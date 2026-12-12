@@ -301,6 +301,7 @@ fn a_job_run_on_a_yes_is_told_how_it_was_given_after_the_binding() {
             Some(&Confirmed {
                 via: ConfirmedVia::Chat,
                 client: Some("Claude Code 2.1"),
+                agent: Some(snob_core::doc::mcp::AgentKind::Claude),
             }),
         )
         .unwrap();
@@ -309,6 +310,7 @@ fn a_job_run_on_a_yes_is_told_how_it_was_given_after_the_binding() {
         line[after + 1..].ends_with(&[
             "--confirmed-via=chat".to_string(),
             "--confirmed-for=Claude Code 2.1".to_string(),
+            "--confirmed-agent=claude".to_string(),
         ]),
         "{line:?}"
     );
@@ -323,6 +325,7 @@ fn a_job_run_on_a_yes_is_told_how_it_was_given_after_the_binding() {
             Some(&Confirmed {
                 via: ConfirmedVia::Form,
                 client: None,
+                agent: None,
             }),
         )
         .unwrap();
@@ -459,6 +462,7 @@ fn wait_seconds_and_offset_stay_out_of_the_command_line() {
             Some(&Confirmed {
                 via: ConfirmedVia::Chat,
                 client: Some("client 1"),
+                agent: None,
             }),
         )
         .unwrap();
@@ -539,9 +543,15 @@ fn only_the_tools_that_may_reach_instagram_are_open_world() {
     let id = format!("j{}", "0".repeat(26));
     let reaching = |name: &str| match name {
         "snob_status" | "snob_accounts" | "snob_snapshots" | "snob_changes" | "snob_whoami"
-        | "snob_automations" | "snob_scans" => vec![json!({})],
+        | "snob_automations" | "snob_scans" | "snob_config" => vec![json!({})],
+        "snob_config_change" => vec![
+            json!({"mcp": {"card": true}}),
+            json!({"flags": {"turn": "reset"}}),
+            json!({"recording": "off"}),
+        ],
         "snob_automation_run" => vec![json!({"id": "watch"})],
         "snob_logout" => vec![json!({"account": "me"})],
+        "snob_login" => vec![json!({}), json!({"account": "me"})],
         "snob_logout_all" => vec![json!({})],
         "snob_purge" => vec![json!({}), json!({"account": "x"})],
         "snob_jobs" => vec![json!({}), json!({"all": true})],
@@ -562,11 +572,15 @@ fn only_the_tools_that_may_reach_instagram_are_open_world() {
         _ => vec![json!({"account": "x"})],
     };
     let every = specs(EVERYTHING);
-    assert_eq!(every.len(), 32, "every tool is pinned here");
+    assert_eq!(every.len(), 35, "every tool is pinned here");
     for spec in every {
         // Its child sends nothing, and starts a run that does.
         let starts_a_run = spec.name == "snob_automation_run";
+        // The call spends nothing of an account's budget, and the browser it
+        // opens is on Instagram's login page.
+        let starts_a_sign_in = spec.name == "snob_login";
         let may_reach = starts_a_run
+            || starts_a_sign_in
             || reaching(spec.name)
                 .into_iter()
                 .map(|args| call(spec.name, args).unwrap())

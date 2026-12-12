@@ -30,6 +30,12 @@ What the command line says and records of itself is `crates/snob-cli/src/telemet
 `snob flags` is `api::flags` (docs/engine.md, "Flags"); `crates/snob-cli/tests/parity/flags.rs`
 holds its exits.
 
+## The desktop app's settings
+
+`snob app` is `api::app::Settings` (docs/engine.md, "The desktop app's settings"): it
+shows them, and changes them only where the app is installed; a person at the terminal
+is asked nothing. `crates/snob-cli/tests/parity/config.rs` holds it to `snob_config`.
+
 ## Terminal UI
 
 - **A view entered from another is lent its guard and scratch directory**; from the

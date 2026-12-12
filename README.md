@@ -515,9 +515,17 @@ stateless revision of MCP has no session, so a chat yes it is handed is bound to
 the call alone, and any client with the key may redeem it once.
 
 > [!WARNING]
-> TLS ends at the tunnel, whose provider sees the key and every answer, other
-> people's names and lists included; put an access layer in front where the
-> tunnel offers one.
+> Where the tunnel's provider ends TLS, as cloudflared and ngrok do, it sees the
+> key and every answer, other people's names and lists included, and what you
+> type when you sign in through a link. Tailscale Funnel ends TLS on your own
+> computer, which is why it is the tunnel to prefer. Put an access layer in
+> front where the tunnel offers one.
+
+**Signing in from an agent.** A sign-in an agent starts through the tunnel
+opens snob's own window on the computer snob runs on. Your client asks you
+first, where it can, whether you would rather sign in through a link, for when
+you are away from that computer; the link passes what you type through the
+tunnel.
 
 > [!CAUTION]
 > The server does not prove itself to its clients: they send the key to
@@ -526,6 +534,16 @@ the call alone, and any client with the key may redeem it once.
 > nobody else can run code, and if the port could have been taken, revoke the
 > key and make a new one (for a key in `SNOB_MCP_KEY`, put a new one there
 > instead: revoking touches only the keyring).
+
+**No key to copy.** `snob mcp --listen --oauth --public-url https://...` lets
+a client that speaks OAuth (Grok, Claude, ChatGPT, others) connect given the
+address alone. It opens a page in your browser that shows a code; nobody can
+allow the client from that page, which anybody on the internet can reach. You
+allow it on the computer snob runs on, with `snob mcp grants approve <code>`,
+which says who is asking and where its authorization code goes. Allow a code
+only when you opened its page yourself by adding snob to your agent: a code
+somebody sends you is for their client. `snob mcp grants` lists who is allowed
+and `snob mcp grants revoke <id>` ends one. The key keeps working beside it.
 
 **A socket instead of a port.** On Linux and macOS, `snob mcp --listen socket`
 closes that gap: it serves on a socket in snob's private data directory

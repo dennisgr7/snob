@@ -33,12 +33,17 @@ const NAMES: [&str; 4] = ["username", "user_name", "handle", "screen_name"];
 /// count of today and its reason: **no row keys an account in the store**.
 /// Rows marked "under review" key accounts by a name on purpose today, and are
 /// the places to move to `Pk`.
-const HOLDS: [(&str, usize, &str); 23] = [
+const HOLDS: [(&str, usize, &str); 26] = [
     (
         "apps/desktop/src/backend/engine/stories.rs",
         1,
         "the title of each reel a story viewer's visit read, by the reel's id (an account's pk as text, or \
          `highlight:<id>`)",
+    ),
+    (
+        "apps/desktop/src/background.rs",
+        1,
+        "the clients asking over OAuth a notification was shown for, by the request's id",
     ),
     (
         "apps/desktop/src/backend/scripted/mod.rs",
@@ -55,6 +60,11 @@ const HOLDS: [(&str, usize, &str); 23] = [
         2,
         "the diagnostic report's stand-ins: a name or an id is replaced by the same number through one report; \
          a redaction map, not a store",
+    ),
+    (
+        "apps/desktop/src/state/prefs.rs",
+        1,
+        "what the app's file holds that this app does not read, by key, kept through a write",
     ),
     (
         "apps/desktop/src/state/steps.rs",
@@ -152,6 +162,11 @@ const HOLDS: [(&str, usize, &str); 23] = [
         "crates/snob-mcp/src/card.rs",
         2,
         "the writes waiting on a card, by their ids",
+    ),
+    (
+        "crates/snob-mcp/src/http/oauth.rs",
+        2,
+        "OAuth clients' redirect addresses by their client id, and the fields of one request by name",
     ),
 ];
 

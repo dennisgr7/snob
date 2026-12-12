@@ -1,18 +1,29 @@
 //! The app with its window closed: what closing it does, the timer that
-//! runs the automations' schedules, and what an end of the session saves,
-//! all of which live as long as the app and not as long as a window.
+//! runs the automations' schedules, what an end of the session saves, and
+//! the notification of a client asking to be allowed, all of which live as
+//! long as the app and not as long as a window.
+//!
+//! **A client asking is heard by the time of a file alone**
+//! ([`follow_clients_asking`]): what is kept of OAuth is read, and that
+//! read recorded, only when that time changed.
 //!
 //! **Closing the window leaves the app running next to the clock** while
 //! its icon is there to be found (`system::tray`) and the person did not
 //! turn that off; otherwise closing is leaving, as before, but on macOS,
 //! where an app stays in the Dock.
 
+use std::cell::RefCell;
+use std::collections::HashSet;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
+use gpui_kit::{AnyWindowHandle, WeakEntity};
+use snob_core::doc::mcp::{McpGrantAsked, McpGrants};
+
 use crate::backend::Backend;
-use crate::system::System;
+use crate::system::{Notice, Notification, System};
+use crate::ui::shell::Shell;
 
 /// How often what is due is run: as often as the system timers `snob watch
 /// unit` writes ask.
@@ -110,6 +121,100 @@ pub fn follow_sessions_ending(
     .detach();
 }
 
+/// How often the app looks whether a client asks to be allowed: the time
+/// of one file, nothing read, so that a person who just pressed Allow in
+/// their client's page hears of it within seconds.
+pub const CLIENTS_LOOKED_EVERY: Duration = Duration::from_secs(3);
+
+/// The window open now, and its shell, when one is: where a client asking
+/// is listed, and what a click on its notification shows.
+pub type Shown = Rc<RefCell<Option<(AnyWindowHandle, WeakEntity<Shell>)>>>;
+
+/// What the app last heard of the clients asking.
+#[derive(Debug, Default)]
+pub struct ClientsAsking {
+    /// When what is kept of OAuth last changed, as last looked at.
+    looked: Option<Option<SystemTime>>,
+    /// The requests a notification was shown for.
+    told: HashSet<String>,
+}
+
+impl ClientsAsking {
+    /// Whether what is kept changed since the last look: the first look
+    /// always reads it.
+    pub fn changed(&mut self, now: Option<SystemTime>) -> bool {
+        let changed = self.looked != Some(now);
+        self.looked = Some(now);
+        changed
+    }
+
+    /// The requests asking that nothing was shown for yet, and not allowed
+    /// already; those gone are forgotten.
+    pub fn new_ones(&mut self, grants: &McpGrants) -> Vec<McpGrantAsked> {
+        self.told
+            .retain(|id| grants.asking.iter().any(|asked| asked.id == *id));
+        grants
+            .asking
+            .iter()
+            .filter(|asked| !asked.approved && self.told.insert(asked.id.clone()))
+            .cloned()
+            .collect()
+    }
+}
+
+/// Follows the clients asking to be allowed over OAuth, window open or
+/// not: each new one is a notification, unless the settings are in front,
+/// where the list shows it at once. **A click on it only shows it**
+/// (`Shell::show_clients_asking`): allowing takes the code its page shows.
+pub fn follow_clients_asking(
+    system: Rc<dyn System>,
+    backend: Arc<dyn Backend>,
+    shown: Shown,
+    cx: &mut gpui_kit::App,
+) {
+    cx.spawn(async move |cx| {
+        let mut asking = ClientsAsking::default();
+        loop {
+            if asking.changed(backend.mcp_grants_changed())
+                && let Ok(Some(grants)) = backend.mcp_grants().await
+            {
+                cx.update(|cx| {
+                    let new = asking.new_ones(&grants);
+                    let open = shown.borrow().clone();
+                    let mut looking = false;
+                    if let Some((window, shell)) = open
+                        && let Some(shell) = shell.upgrade()
+                    {
+                        let active = cx.active_window() == Some(window);
+                        shell.update(cx, |shell, cx| {
+                            looking = active && shell.shows_clients();
+                            shell.grants_changed(grants.clone(), cx);
+                        });
+                    }
+                    if looking {
+                        return;
+                    }
+                    let look = crate::ui::look::Look::now(cx).clone();
+                    for asked in new {
+                        tracing::info!(agent = asked.agent.as_str(), "a client asks to be allowed");
+                        let agent = [("agent", asked.agent.as_str())];
+                        system.notify(
+                            Notification {
+                                about: Notice::ClientAsking,
+                                title: look.tr_with("notify-client-asking-title", &agent),
+                                body: look.tr("notify-client-asking-body"),
+                            },
+                            cx,
+                        );
+                    }
+                });
+            }
+            cx.background_executor().timer(CLIENTS_LOOKED_EVERY).await;
+        }
+    })
+    .detach();
+}
+
 /// Waits for whichever of `one` and `other` finishes first.
 async fn first_of(one: impl Future, other: impl Future) {
     let mut one = std::pin::pin!(one);
@@ -156,5 +261,48 @@ mod tests {
         // A clock set back asks again rather than wait for it.
         assert!(asks.due(at(60)));
         assert!(LOOKED_EVERY < SCHEDULES_ASKED_EVERY);
+    }
+
+    fn asked(id: &str, approved: bool) -> McpGrantAsked {
+        McpGrantAsked {
+            id: id.into(),
+            agent: snob_core::doc::mcp::AgentKind::Grok,
+            client_id: "https://grok.com/oauth/client".into(),
+            sends_to: "grok.com".into(),
+            loopback: false,
+            asked_at: snob_core::EpochMs::new(0),
+            expires_at: snob_core::EpochMs::new(600_000),
+            approved,
+        }
+    }
+
+    #[test]
+    fn what_is_kept_is_read_only_when_its_time_changes() {
+        let at = |secs| Some(SystemTime::UNIX_EPOCH + Duration::from_secs(secs));
+        let mut asking = ClientsAsking::default();
+        assert!(asking.changed(None), "the first look reads, file or not");
+        assert!(!asking.changed(None));
+        assert!(asking.changed(at(1)));
+        assert!(!asking.changed(at(1)));
+        assert!(asking.changed(at(2)));
+        assert!(asking.changed(None), "removed");
+    }
+
+    #[test]
+    fn each_request_is_told_once_and_none_allowed_already() {
+        let mut asking = ClientsAsking::default();
+        let mut grants = McpGrants {
+            grants: Vec::new(),
+            asking: vec![asked("a", false), asked("b", true)],
+        };
+        let told: Vec<String> = asking.new_ones(&grants).into_iter().map(|a| a.id).collect();
+        assert_eq!(told, ["a"]);
+        assert!(asking.new_ones(&grants).is_empty(), "told already");
+        grants.asking.push(asked("c", false));
+        let told: Vec<String> = asking.new_ones(&grants).into_iter().map(|a| a.id).collect();
+        assert_eq!(told, ["c"]);
+        grants.asking.clear();
+        assert!(asking.new_ones(&grants).is_empty());
+        assert!(asking.told.is_empty(), "those gone are forgotten");
     }
 }

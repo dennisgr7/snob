@@ -65,6 +65,11 @@ impl Cx {
         self.call.by
     }
 
+    /// The yes the call carried, checked or not ([`Self::given`]).
+    pub fn yes(&self) -> Option<&Yes> {
+        self.call.yes.as_ref()
+    }
+
     /// Whether the call carried a yes the engine checked.
     pub fn given(&self) -> bool {
         self.given
@@ -89,6 +94,7 @@ impl Cx {
             let confirmation = crate::agents::mcp_acts::Confirmation {
                 via: yes.via,
                 client: yes.client.as_deref(),
+                agent: yes.agent,
             };
             self.act_id = crate::agents::mcp_acts::record(
                 &mut app,
@@ -99,6 +105,28 @@ impl Cx {
             )?;
         }
         Ok(app)
+    }
+
+    /// For a use case that sends nothing and changes what is kept here: the
+    /// act an agent's yes was given for, recorded beside the acts of the
+    /// calls that send, in the database of the account the yes is bound to,
+    /// **before anything is changed**. Nothing for a call with no agent's yes.
+    pub fn record_act(&self) -> Result<(), Failure> {
+        let (true, Some(Yes::Agent(yes))) = (self.given, &self.call.yes) else {
+            return Ok(());
+        };
+        let confirmation = crate::agents::mcp_acts::Confirmation {
+            via: yes.via,
+            client: yes.client.as_deref(),
+            agent: yes.agent,
+        };
+        crate::agents::mcp_acts::record_unsent(
+            &self.engine.paths().account(yes.bound_to),
+            confirmation,
+            self.act.action,
+            self.act.target.as_deref(),
+        )?;
+        Ok(())
     }
 
     /// The account opened to read what is stored: no `spend.lock` and no

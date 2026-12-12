@@ -70,6 +70,10 @@ closed! {
         JobStart = "job_start",
         StoryViewer = "story_viewer",
         KeepStory = "keep_story",
+        Login = "login",
+        McpGrants = "mcp_grants",
+        McpGrantChange = "mcp_grant_change",
+        AppSettings = "app_settings",
     }
 }
 
@@ -240,6 +244,11 @@ closed! {
         FlagsOn = "flags_on",
         FlagsOff = "flags_off",
         FlagsReset = "flags_reset",
+        McpGrants = "mcp_grants",
+        McpGrantsApprove = "mcp_grants_approve",
+        McpGrantsDeny = "mcp_grants_deny",
+        McpGrantsRevoke = "mcp_grants_revoke",
+        App = "app",
     }
 }
 
@@ -300,6 +309,9 @@ closed! {
         Purge = "snob_purge",
         Card = "snob_card",
         CardAnswer = "snob_card_answer",
+        Config = "snob_config",
+        ConfigChange = "snob_config_change",
+        Login = "snob_login",
     }
 }
 
@@ -347,6 +359,11 @@ closed! {
         Target = "target",
         Ticket = "ticket",
         Yes = "yes",
+        Sections = "sections",
+        Mcp = "mcp",
+        Flags = "flags",
+        Recording = "recording",
+        App = "app",
     }
 }
 
@@ -383,6 +400,7 @@ closed! {
         McpConnect = "mcp_connect",
         Stories = "stories",
         StoriesMenu = "stories_menu",
+        McpAllow = "mcp_allow",
     }
 }
 
@@ -499,6 +517,12 @@ closed! {
         OpenMcpConnect = "open_mcp_connect",
         NewMcpKey = "new_mcp_key",
         RevokeMcpKey = "revoke_mcp_key",
+        AskToAllowMcpClient = "ask_to_allow_mcp_client",
+        AllowMcpClient = "allow_mcp_client",
+        DenyMcpClient = "deny_mcp_client",
+        RevokeMcpGrant = "revoke_mcp_grant",
+        RevokeMcpGrants = "revoke_mcp_grants",
+        OpenClientAsking = "open_client_asking",
         GoToSettingsSection = "go_to_settings_section",
         OpenHighlight = "open_highlight",
         StoriesStep = "stories_step",

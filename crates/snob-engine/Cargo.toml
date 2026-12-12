@@ -108,9 +108,10 @@ base64.workspace = true
 # `Diagnostics_Debug` and `Kernel` (its `EXCEPTION_POINTERS`), the image's size
 # `ProcessStatus` (`K32GetModuleInformation`), and `WriteFile` `IO`. No crate
 # is added. "Notify me" (`automation::automations::notify`): `Shell_NotifyIconW`
-# needs `Win32_UI_Shell`.
+# needs `Win32_UI_Shell`. Starting the desktop app with the system
+# (`platform::system::autostart`): the `Run` value, `Win32_System_Registry`.
 [target.'cfg(windows)'.dependencies]
-windows-sys = { workspace = true, features = ["Wdk_System_SystemServices", "Win32_System_Diagnostics_Debug", "Win32_System_IO", "Win32_System_Kernel", "Win32_System_ProcessStatus", "Win32_System_SystemInformation", "Win32_UI_Shell"] }
+windows-sys = { workspace = true, features = ["Wdk_System_SystemServices", "Win32_System_Diagnostics_Debug", "Win32_System_IO", "Win32_System_Kernel", "Win32_System_ProcessStatus", "Win32_System_Registry", "Win32_System_SystemInformation", "Win32_UI_Shell"] }
 # Native Windows Credential Manager store.
 windows-native-keyring-store.workspace = true
 

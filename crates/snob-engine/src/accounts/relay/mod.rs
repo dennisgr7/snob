@@ -100,6 +100,22 @@ impl Relay {
         format!("http://127.0.0.1:{}/{}", self.local_port, self.token)
     }
 
+    /// The link's path, for a listener that hands the relay everything
+    /// under a path of its own ([`Self::door`]): relative, with its token.
+    pub fn link_path(&self) -> &str {
+        &self.token
+    }
+
+    /// Where the relay listens on this computer, for such a listener to
+    /// connect to: never an address to hand a person.
+    pub fn door(&self) -> Result<Door> {
+        Ok(match &self.listener {
+            Listener::Tcp(tcp) => Door::Tcp(tcp.local_addr()?),
+            #[cfg(unix)]
+            Listener::Socket { path, .. } => Door::Socket(path.clone()),
+        })
+    }
+
     /// Relays the tab `tab` of `cdp` to whoever opens the link, until the
     /// browser holds an Instagram session, and returns it.
     pub async fn serve(
@@ -137,6 +153,14 @@ impl Relay {
             never = accept(&listener, Arc::clone(&shared)) => match never {},
         }
     }
+}
+
+/// Where a relay listens ([`Relay::door`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Door {
+    Tcp(std::net::SocketAddr),
+    #[cfg(unix)]
+    Socket(PathBuf),
 }
 
 /// The relaying itself, for [`Relay::serve`].
@@ -528,7 +552,9 @@ async fn redeem<S: AsyncWrite + Unpin>(
         && !shared.spent.swap(true, Ordering::SeqCst);
     if first {
         shared.opened.send_replace(true);
-        let page = format!("/#{}", shared.key);
+        // Relative, as everything the page asks for is: the relay is also
+        // reached under a path of somebody else's listener ([`Relay::door`]).
+        let page = format!("./#{}", shared.key);
         http::respond(
             stream,
             "303 See Other",
@@ -837,7 +863,7 @@ mod tests {
         )
         .await;
         assert!(first.starts_with("HTTP/1.1 303"), "{first}");
-        assert!(first.contains("Location: /#the-key\r\n"), "{first}");
+        assert!(first.contains("Location: ./#the-key\r\n"), "{first}");
         assert!(!first.contains("Set-Cookie"), "{first}");
         assert!(*shared.opened.borrow());
 

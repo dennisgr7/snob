@@ -59,6 +59,10 @@ Case
   job_start
   story_viewer
   keep_story
+  login
+  mcp_grants
+  mcp_grant_change
+  app_settings
 Op
   profile_page
   hover_card
@@ -209,6 +213,11 @@ CliCommand
   flags_on
   flags_off
   flags_reset
+  mcp_grants
+  mcp_grants_approve
+  mcp_grants_deny
+  mcp_grants_revoke
+  app
 CliFlag
   json
   format
@@ -259,6 +268,9 @@ McpTool
   snob_purge
   snob_card
   snob_card_answer
+  snob_config
+  snob_config_change
+  snob_login
 McpArg
   account
   address
@@ -301,6 +313,11 @@ McpArg
   target
   ticket
   yes
+  sections
+  mcp
+  flags
+  recording
+  app
 Screen
   splash
   start
@@ -331,6 +348,7 @@ Screen
   mcp_connect
   stories
   stories_menu
+  mcp_allow
 FlowEvent
   loaded
   chose
@@ -437,6 +455,12 @@ AppAction
   open_mcp_connect
   new_mcp_key
   revoke_mcp_key
+  ask_to_allow_mcp_client
+  allow_mcp_client
+  deny_mcp_client
+  revoke_mcp_grant
+  revoke_mcp_grants
+  open_client_asking
   go_to_settings_section
   open_highlight
   stories_step
@@ -532,6 +556,7 @@ About
   sign_out
   accounts
   automation
+  settings
 Reaction
   retry
   cooldown

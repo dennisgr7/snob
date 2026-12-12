@@ -1,0 +1,13 @@
+---
+source: crates/snob-core/src/doc/app.rs
+expression: "serde_json::to_string_pretty(&told).unwrap()"
+---
+{
+  "diagnostics": "failures",
+  "done": "changed",
+  "installed": true,
+  "keep_in_tray": false,
+  "language": "es",
+  "start_with_system": true,
+  "theme": "dark"
+}

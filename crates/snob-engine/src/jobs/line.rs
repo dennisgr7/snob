@@ -24,6 +24,7 @@ pub const ALLOWED: &[&str] = &[
     "--yes",
     "--confirmed-via",
     "--confirmed-for",
+    "--confirmed-agent",
     "--no-progress",
     "--same-day",
 ];
@@ -38,6 +39,7 @@ pub const TAKES_A_VALUE: &[&str] = &[
     "--only",
     "--confirmed-via",
     "--confirmed-for",
+    "--confirmed-agent",
 ];
 
 /// The commands a job may run and the lists each walks, in order.
@@ -141,6 +143,7 @@ const NOT_THE_WALK: &[&str] = &[
     "--yes",
     "--confirmed-via",
     "--confirmed-for",
+    "--confirmed-agent",
     "--no-interactive",
     "--no-progress",
     "--format",

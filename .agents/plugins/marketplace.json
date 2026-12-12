@@ -1,0 +1,12 @@
+{
+  "name": "snob",
+  "interface": { "displayName": "snob" },
+  "plugins": [
+    {
+      "name": "snob",
+      "source": { "source": "local", "path": "./plugins/snob" },
+      "policy": { "installation": "AVAILABLE", "authentication": "ON_USE" },
+      "category": "Productivity"
+    }
+  ]
+}

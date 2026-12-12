@@ -17,6 +17,7 @@
 pub mod accounts;
 pub mod case;
 pub mod cases;
+pub mod config;
 pub mod content;
 pub mod jobs;
 pub mod lists;
@@ -29,6 +30,7 @@ use anyhow::Result;
 use serde_json::{Map, Value, json};
 
 use crate::args::ConfirmedVia;
+use snob_core::doc::mcp::AgentKind;
 use snob_core::outcome::Outcome;
 
 pub use content::{
@@ -165,6 +167,9 @@ pub enum Run {
     Show { offset: usize },
     /// One job asked to stop in-process (`cases::jobs::cancel::job`).
     Cancel,
+    /// A sign-in started on the server, and waited for `wait` seconds
+    /// (`login.rs`).
+    SignIn { wait: u64 },
 }
 
 /// Which page of a list a call hands back.
@@ -260,6 +265,9 @@ impl Plan {
             if let Some(client) = confirmed.client {
                 line.push(format!("--confirmed-for={client}"));
             }
+            if let Some(agent) = confirmed.agent {
+                line.push(format!("--confirmed-agent={}", agent.as_str()));
+            }
         }
         line
     }
@@ -281,6 +289,8 @@ pub struct Confirmed<'a> {
     pub via: ConfirmedVia,
     /// The client, as [`client_label`] gave it.
     pub client: Option<&'a str>,
+    /// Which agent, as the OAuth grant the call came in under says.
+    pub agent: Option<AgentKind>,
 }
 
 /// What a command may send to Instagram.
@@ -319,6 +329,8 @@ pub enum About {
     Accounts,
     /// Starting an automation's run.
     Automation,
+    /// Changing what snob is set to do.
+    Settings,
 }
 
 impl About {
@@ -332,6 +344,7 @@ impl About {
             Asked::SignOut => Self::SignOut,
             Asked::Accounts => Self::Accounts,
             Asked::Automation => Self::Automation,
+            Asked::Settings => Self::Settings,
         }
     }
 }
@@ -402,7 +415,9 @@ pub fn specs(offer: Offer<'_>) -> Vec<Spec> {
             offer.writes.likes
         }
     }));
+    specs.push(accounts::login_spec());
     specs.push(accounts::logout_spec());
+    specs.extend(config::specs());
     if offer.accounts || offer.naming {
         specs.push(accounts::accounts_list_spec());
         if offer.accounts {
@@ -411,7 +426,12 @@ pub fn specs(offer: Offer<'_>) -> Vec<Spec> {
         for spec in &mut specs {
             if matches!(
                 spec.name,
-                "snob_accounts" | "snob_logout" | "snob_automations"
+                "snob_accounts"
+                    | "snob_login"
+                    | "snob_logout"
+                    | "snob_automations"
+                    | "snob_config"
+                    | "snob_config_change"
             ) || ACCOUNT_TOOLS.contains(&spec.name)
             {
                 continue;
@@ -441,8 +461,10 @@ pub fn prepare(
     let Some(named) = named else {
         return Ok(PreparedCall { action, plan });
     };
-    if matches!(name, "snob_accounts" | "snob_logout" | "snob_automations")
-        || ACCOUNT_TOOLS.contains(&name)
+    if matches!(
+        name,
+        "snob_accounts" | "snob_login" | "snob_logout" | "snob_automations"
+    ) || ACCOUNT_TOOLS.contains(&name)
     {
         return Err(Unplannable::Invalid(format!(
             "this tool takes no argument \"{AS_ACCOUNT}\""

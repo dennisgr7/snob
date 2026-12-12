@@ -6,12 +6,15 @@ use std::time::Duration;
 
 use crate::store::db::Store;
 use crate::store::db::mcp_acts::{self, NewAct, Recorded};
-pub use crate::store::db::mcp_acts::{Act, MOST_WRITES_A_DAY, Via, WRITES_A_DAY, is_write};
+pub use crate::store::db::mcp_acts::{
+    Act, BY_THE_PERSON, MOST_WRITES_A_DAY, SIGN_IN, Via, WRITES_A_DAY, is_write,
+};
 use crate::store::db::rate_budget::BudgetState;
 use crate::store::fs_security::lock_is_held;
 use crate::store::paths::AccountPaths;
 use crate::store::secrets::SessionStore;
 use anyhow::Result;
+use snob_core::doc::mcp::AgentKind;
 use snob_core::session::Session;
 use snob_core::{EpochMs, Pk};
 
@@ -24,6 +27,8 @@ use snob_core::outcome::Outcome;
 pub struct Confirmation<'a> {
     pub via: Via,
     pub client: Option<&'a str>,
+    /// Which agent, as the OAuth grant the call came in under says.
+    pub agent: Option<AgentKind>,
 }
 
 /// Records what an agent was told yes to through `snob mcp`, **before the run
@@ -50,10 +55,55 @@ pub fn record(
         target: target.map(crate::actions::lists::target::clean),
         via: confirmation.via,
         client: confirmation.client.filter(|client| !client.is_empty()),
+        agent: confirmation.agent,
     };
     match mcp_acts::record(app.db_mut(), &act, cap, snob_core::clock::now_ms())? {
         Recorded::Done(id) => Ok(Some(id)),
         Recorded::Capped { writes, free_at } => Err(write_cap_reached(writes, free_at)),
+    }
+}
+
+/// Records what an agent was told yes to that sends nothing and changes what
+/// is kept here (`Cx::record_act`): never a write, so no cap applies.
+pub fn record_unsent(
+    paths: &AccountPaths,
+    confirmation: Confirmation<'_>,
+    action: &str,
+    target: Option<&str>,
+) -> Result<()> {
+    let mut store = Store::open(paths)?;
+    let act = NewAct {
+        action,
+        target,
+        via: confirmation.via,
+        client: confirmation.client.filter(|client| !client.is_empty()),
+        agent: confirmation.agent,
+    };
+    mcp_acts::record(&mut store, &act, None, snob_core::clock::now_ms())?;
+    Ok(())
+}
+
+/// Records a sign-in an agent started in the account that signed in, where
+/// the person reads what agents did (`snob status --agents`). **Never an
+/// error**: the session is stored by now, and the sign-in is not undone for
+/// a line that could not be written.
+pub fn signed_in(
+    paths: &AccountPaths,
+    via: Option<Via>,
+    client: Option<&str>,
+    agent: Option<AgentKind>,
+) {
+    let recorded = Store::open(paths).and_then(|mut store| {
+        mcp_acts::signed_in(
+            &mut store,
+            via,
+            client.filter(|client| !client.is_empty()),
+            agent,
+            snob_core::clock::now_ms(),
+        )
+    });
+    if let Err(e) = recorded {
+        tracing::debug!(error = %e, "a sign-in an agent started could not be recorded");
     }
 }
 
@@ -304,6 +354,7 @@ mod tests {
                 target: Some("someone"),
                 via: Via::Chat,
                 client: None,
+                agent: None,
             };
             assert!(matches!(
                 mcp_acts::record(&mut db, &act, Some(1), now).unwrap(),

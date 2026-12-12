@@ -3,6 +3,7 @@
 //! `report`. `snob mcp` (but its `config`, `settings` and `key`) is `snob_mcp`'s, and `snob jobs` is `crate::jobs`'.
 
 pub mod account;
+pub mod app;
 pub mod background;
 pub mod changes;
 pub mod common;
@@ -19,6 +20,8 @@ pub mod login;
 pub mod logout;
 #[cfg(feature = "mcp")]
 pub mod mcp;
+#[cfg(feature = "mcp-http")]
+pub mod mcp_grants;
 #[cfg(feature = "mcp-http")]
 pub mod mcp_key;
 pub mod pfp;

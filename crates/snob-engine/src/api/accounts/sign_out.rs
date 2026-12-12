@@ -27,16 +27,16 @@ fn question(leaving: &Leaving) -> Question {
         Leaving::One(name) => (
             format!(
                 "Sign the account {} out of snob on this computer? Its stored session and \
-                 browser profile are deleted and its running walks stopped; signing in again \
-                 is done with \"snob login\" in a terminal.",
+                 browser profile are deleted and its running walks stopped; it stays signed \
+                 out until you sign in again.",
                 name.as_deref().unwrap_or("in use")
             ),
             About::SignOut,
         ),
         Leaving::All => (
             "Sign every account out of snob on this computer? Their stored sessions and \
-             browser profiles are deleted and their running walks stopped; signing in again \
-             is done with \"snob login\" in a terminal."
+             browser profiles are deleted and their running walks stopped; they stay signed \
+             out until you sign in again."
                 .to_string(),
             About::Accounts,
         ),
@@ -120,8 +120,7 @@ impl UseCase for SignOut {
                 "Sign the accounts agents may use ({}) out of snob on this computer? The \
                  other accounts ({}) are left alone, since the person has not allowed agents \
                  to use them. Their stored sessions and browser profiles are deleted and \
-                 their running walks stopped; signing in again is done with \"snob login\" in \
-                 a terminal.",
+                 their running walks stopped; they stay signed out until you sign in again.",
                 pks(&who.leaving),
                 pks(&left)
             );

@@ -5,11 +5,12 @@
 use std::time::Duration;
 
 use anyhow::Result;
+use snob_core::doc::mcp::AgentKind;
 use snob_core::doc::status::{Act, Answers, Bucket, Found, Report};
 use snob_core::model::printable;
 use snob_core::outcome::Outcome;
 use snob_core::{Epoch, EpochMs};
-use snob_engine::agents::mcp_acts::Via;
+use snob_engine::agents::mcp_acts::{self, Via};
 use snob_engine::api;
 use snob_engine::api::Document;
 use snob_engine::foundations::sentences;
@@ -265,11 +266,26 @@ fn format_text(report: &Report) -> String {
         }
         blocks.push(lines);
     }
+    if let Some(waiting) = report.doc.update.as_ref().and_then(update_waiting) {
+        blocks.push(vec![field("Update", &waiting)]);
+    }
     blocks
         .iter()
         .map(|block| block.join("\n"))
         .collect::<Vec<_>>()
         .join("\n\n")
+}
+
+/// The release waiting, in the words of `snob update --status`: `None` when
+/// none is.
+fn update_waiting(update: &serde_json::Value) -> Option<String> {
+    let available = update["available"].as_str()?;
+    let staged = update["staged"]["version"].as_str() == Some(available);
+    Some(match (staged, update["by_hand"].as_str()) {
+        (true, _) => format!("snob {available} is downloaded and waiting to be applied"),
+        (false, Some(command)) => format!("snob {available} is out; update with: {command}"),
+        (false, None) => format!("snob {available} is out"),
+    })
 }
 
 /// The answers of the day, as the text form says them.
@@ -346,7 +362,9 @@ fn when(now: EpochMs, at: Epoch) -> String {
 
 /// One act an agent was told yes to, as a line: what, how the yes was
 /// given, and through which client. Its names are the document's, already
-/// printable.
+/// printable. **The agent an OAuth grant names comes first**, as it was
+/// checked; the name a client gave itself follows it, or stands alone over
+/// standard input and output or with the key, where no grant names one.
 fn told_yes(act: &Act) -> String {
     let who = act
         .target
@@ -355,6 +373,12 @@ fn told_yes(act: &Act) -> String {
         .map(|name| format!("@{name}"));
     let code = act.reel.as_ref().map(|reel| reel.code.as_str());
     let what = match (act.action.as_str(), &who, code) {
+        ("mcp_settings", _, _) => "change the MCP server's settings".to_string(),
+        ("flag_change", _, _) => "change the development flags".to_string(),
+        ("app_settings", _, _) => "change the desktop app's settings".to_string(),
+        ("recording_on", _, _) => "turn on snob's record of its own use".to_string(),
+        ("recording_off", _, _) => "turn off snob's record of its own use".to_string(),
+        (mcp_acts::SIGN_IN, _, _) => "started a sign-in as this account".to_string(),
         (verb, _, Some(code)) => format!("{verb} the reel {code}"),
         (verb @ ("follow" | "unfollow"), Some(who), None) => format!("{verb} {who}"),
         (list, Some(who), None) => format!("read {who}'s {}", printable(list)),
@@ -364,11 +388,18 @@ fn told_yes(act: &Act) -> String {
         Some(Via::Form | Via::Elicitation) => "yes given in a form".to_string(),
         Some(Via::Chat) => "yes given in the chat".to_string(),
         Some(Via::Card) => "yes given on a card".to_string(),
+        None if act.via == mcp_acts::BY_THE_PERSON => "the person signed in".to_string(),
         None => format!("yes given by {}", printable(&act.via)),
     };
-    match &act.client {
-        Some(client) => format!("{what}, {how}, through {client}"),
-        None => format!("{what}, {how}"),
+    let agent = act.agent.map(|agent| match agent {
+        AgentKind::Agent => "an agent",
+        named => named.name(),
+    });
+    match (agent, &act.client) {
+        (Some(agent), Some(client)) => format!("{what}, {how}, through {agent} ({client})"),
+        (Some(agent), None) => format!("{what}, {how}, through {agent}"),
+        (None, Some(client)) => format!("{what}, {how}, through {client}"),
+        (None, None) => format!("{what}, {how}"),
     }
 }
 
@@ -426,7 +457,8 @@ mod tests {
                 "Lists",
                 "Monitor",
                 "Agents",
-                "Jobs"
+                "Jobs",
+                field("Update", "snob 0.9.1 is out; update with: snob update").as_str()
             ],
             "{text}"
         );
@@ -443,6 +475,30 @@ mod tests {
         assert!(text.contains("; a walk is left to resume"), "{text}");
         assert!(text.contains("@someone  ok "), "{text}");
         assert!(text.contains("  j0123456789ABCDEFGHJKMNPQRS"), "{text}");
+    }
+
+    /// A release waiting is said once the updater was read, and nothing is
+    /// said with none waiting.
+    #[test]
+    fn a_release_waiting_is_said_in_a_line() {
+        let mut staged = doc::an_update();
+        staged["staged"] = serde_json::json!({ "at": 1, "at_iso": null, "version": "0.9.1" });
+        assert_eq!(
+            update_waiting(&staged).as_deref(),
+            Some("snob 0.9.1 is downloaded and waiting to be applied")
+        );
+        let mut by_itself = doc::an_update();
+        by_itself["by_hand"] = serde_json::Value::Null;
+        assert_eq!(
+            update_waiting(&by_itself).as_deref(),
+            Some("snob 0.9.1 is out")
+        );
+        let mut current = doc::an_update();
+        current["available"] = serde_json::Value::Null;
+        assert_eq!(update_waiting(&current), None);
+        let mut report = with(Found::default());
+        report.doc.update = Some(current);
+        assert_eq!(format_text(&report), "");
     }
 
     /// The text says only what was asked for.
@@ -473,6 +529,7 @@ mod tests {
             reel: reel.map(|code| Reel { code: code.into() }),
             via: via.into(),
             client: client.map(str::to_string),
+            agent: None,
         };
         let acts = vec![
             act("unfollow", Some("someone"), None, "chat", Some("test 0")),
@@ -499,6 +556,30 @@ mod tests {
         assert_eq!(
             told_yes(&act("follow", Some("someone"), None, "card", None)),
             "follow @someone, yes given on a card"
+        );
+        assert_eq!(
+            told_yes(&act("login", None, None, "person", Some("x"))),
+            "started a sign-in as this account, the person signed in, through x"
+        );
+        assert_eq!(
+            told_yes(&act("login", None, None, "form", None)),
+            "started a sign-in as this account, yes given in a form"
+        );
+        let granted = |agent, client: Option<&str>| Act {
+            agent: Some(agent),
+            ..act("follow", Some("someone"), None, "chat", client)
+        };
+        assert_eq!(
+            told_yes(&granted(AgentKind::Grok, Some("grok-bot 1.0"))),
+            "follow @someone, yes given in the chat, through Grok (grok-bot 1.0)"
+        );
+        assert_eq!(
+            told_yes(&granted(AgentKind::Chatgpt, None)),
+            "follow @someone, yes given in the chat, through ChatGPT"
+        );
+        assert_eq!(
+            told_yes(&granted(AgentKind::Agent, Some("Codex 1.0"))),
+            "follow @someone, yes given in the chat, through an agent (Codex 1.0)"
         );
         let text = format_text(&with(Found {
             agents: Some(Some(Agents { writes: 2, acts })),

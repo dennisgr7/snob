@@ -165,6 +165,7 @@ pub(crate) fn yes(walk: &WalkArgs, agent: &AgentArgs, pk: Pk) -> Option<Yes> {
         Some(via) => Some(Yes::Agent(AgentYes {
             via,
             client: agent.confirmed_for.clone(),
+            agent: agent.confirmed_agent,
             bound_to: pk,
         })),
         None => walk.consent.yes.then_some(Yes::Person),

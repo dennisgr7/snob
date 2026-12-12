@@ -69,6 +69,13 @@ pub struct McpArgs {
     )]
     pub public_url: Option<url::Url>,
 
+    /// With --listen and a public address, let a client connect with no key
+    /// to copy: given the address alone, it opens a page that shows a code,
+    /// and you allow it on this computer with "snob mcp grants approve"
+    #[cfg(feature = "http")]
+    #[arg(long, requires = "listen")]
+    pub oauth: bool,
+
     /// The writes (follows, unfollows and likes) agents may make in any 24
     /// hours on the account, with --allow-writes, --allow-follows or --allow-likes
     /// [default: 10; at most 99, what the write budget allows in a day anyway]
@@ -194,6 +201,68 @@ pub enum McpCommand {
     )]
     #[cfg(feature = "http")]
     Key(McpKeyCommand),
+
+    /// List the clients allowed to connect with a token of their own, allow
+    /// one that is asking, or end what one was given
+    #[command(
+        after_help = "With \"snob mcp --listen --oauth\", a client given the server's public \
+                      address and no key opens a page in your browser that shows a code. \
+                      Nobody can allow the client from that page, which anybody on the \
+                      internet can reach: you allow it here, on the computer snob runs on, \
+                      with \"snob mcp grants approve <CODE>\" in a terminal, or in snob's \
+                      app (Settings, Agents, Allowed clients), after reading \
+                      who is asking and where its authorization code would be sent.\n\n\
+                      Allow a code only when you opened its page yourself, just now, by \
+                      adding snob to your agent: a code somebody else sends you is for their \
+                      client, and allowing it hands them what the server offers of your \
+                      account. No list shows the codes, for that reason.\n\n\
+                      A client allowed keeps a token that lasts an hour and renews it by \
+                      itself; left unused for sixty days it asks again. \"snob mcp grants \
+                      revoke <ID>\" ends one at once, --all every one. snob keeps no token, \
+                      only what tells one apart, in its data directory; \"snob purge\" \
+                      removes that too."
+    )]
+    #[cfg(feature = "http")]
+    Grants(McpGrantsArgs),
+}
+
+/// `snob mcp grants` (`snob-cli`'s `commands/mcp_grants.rs`).
+#[cfg(feature = "http")]
+#[derive(Args, Debug)]
+pub struct McpGrantsArgs {
+    #[command(subcommand)]
+    pub command: Option<McpGrantsCommand>,
+
+    /// Print the list as JSON
+    #[arg(long)]
+    pub json: bool,
+}
+
+#[cfg(feature = "http")]
+#[derive(Subcommand, Debug)]
+pub enum McpGrantsCommand {
+    /// Allow the client whose page shows this code, after a question, in a
+    /// terminal
+    Approve {
+        /// The code on the page your own client opened
+        #[arg(value_name = "CODE")]
+        code: String,
+    },
+    /// Refuse the client whose page shows this code
+    Deny {
+        #[arg(value_name = "CODE")]
+        code: String,
+    },
+    /// End a grant: its client stops being let in at once
+    Revoke {
+        /// The grant, as "snob mcp grants" names it
+        #[arg(value_name = "ID", required_unless_present = "all")]
+        id: Option<String>,
+
+        /// Every grant
+        #[arg(long, conflicts_with = "id")]
+        all: bool,
+    },
 }
 
 /// `snob mcp key` (`snob-cli`'s `commands/mcp_key.rs`).

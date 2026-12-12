@@ -1,7 +1,6 @@
-//! `snob flags`: the command line alone offers the development flags (the
-//! use cases' `Offer::No` says why the MCP server does not), so its
-//! `--json` is held to the document the files make, and the server to
-//! offering no tool of them.
+//! `snob flags`: its `--json` is held to the document the files make, and
+//! the server's `snob_config` hands an agent the same document
+//! (`config.rs` holds the change).
 
 use serde_json::Value;
 use snob_core::doc::flags::{Done, Flags};
@@ -26,7 +25,7 @@ fn kept(root: &std::path::Path) -> Stored {
 /// answers the document of what the file and the variable hold; an id this
 /// build does not know is a bad command line, and nothing is written.
 #[tokio::test]
-async fn the_command_answers_the_flags_document_and_the_server_offers_none() {
+async fn the_command_answers_the_flags_document_and_the_server_the_same() {
     let tmp = tempfile::tempdir().unwrap();
     let ok = |out: &std::process::Output| {
         assert!(out.status.success(), "{}{}", stdout(out), stderr(out));
@@ -67,13 +66,10 @@ async fn the_command_answers_the_flags_document_and_the_server_offers_none() {
 
     let instagram = fake_instagram(1, 1).await;
     let mut client = McpClient::start(tmp.path(), &instagram, &[]).await;
-    let tools = client.ask("tools/list", serde_json::json!({})).await;
-    let names: Vec<&str> = tools["result"]["tools"]
-        .as_array()
-        .expect("tools are listed")
-        .iter()
-        .filter_map(|tool| tool["name"].as_str())
-        .collect();
-    assert!(!names.is_empty());
-    assert!(names.iter().all(|name| !name.contains("flag")), "{names:?}");
+    let told = client.call("snob_config", serde_json::json!({})).await;
+    assert_eq!(
+        told["structuredContent"]["flags"],
+        expected(&nothing, &Env::default(), Done::Shown),
+        "{told}"
+    );
 }

@@ -386,7 +386,7 @@ const STDERR_LINES: usize = 40;
 
 /// The screens a picture is taken of and an audit made of, and how each is
 /// reached from the screen before it.
-const SCREENS: [&str; 71] = [
+const SCREENS: [&str; 73] = [
     "start",
     "paste",
     "failed",
@@ -405,6 +405,8 @@ const SCREENS: [&str; 71] = [
     "settings-mcp-permissions",
     "settings-mcp-exposed",
     "settings-mcp-advanced",
+    "settings-mcp-clients",
+    "settings-mcp-allow",
     "settings-storage",
     "settings-accounts",
     "settings-forget",
@@ -576,9 +578,7 @@ async fn reach(stage: &mut Stage<'_>, screen: &str) -> anyhow::Result<()> {
                 !shown(seen, "settings-mcp-connect")
             })
             .await?;
-            app.click("settings-mcp-permissions").await?;
-            app.until("the permissions", |seen| shown(seen, "settings-mcp-expose"))
-                .await?;
+            // Brought up first: the allowed clients above leave it under the fold.
             turned_to(
                 app,
                 "settings-list",
@@ -586,6 +586,9 @@ async fn reach(stage: &mut Stage<'_>, screen: &str) -> anyhow::Result<()> {
                 "settings-search",
             )
             .await?;
+            app.click("settings-mcp-permissions").await?;
+            app.until("the permissions", |seen| shown(seen, "settings-mcp-expose"))
+                .await?;
         }
         "settings-mcp-exposed" => {
             let app = stage.app()?;
@@ -613,7 +616,12 @@ async fn reach(stage: &mut Stage<'_>, screen: &str) -> anyhow::Result<()> {
             )
             .await?;
         }
+        // Steps of their own, boxed: every arm's locals are on one frame in a
+        // debug build, which the main thread's stack no longer holds.
+        "settings-mcp-clients" => Box::pin(a_client_asking(stage)).await?,
+        "settings-mcp-allow" => Box::pin(allowing_a_client(stage)).await?,
         "settings-storage" => {
+            Box::pin(no_client_allowed(stage)).await?;
             let app = stage.app()?;
             for fold in ["settings-mcp-advanced", "settings-mcp-permissions"] {
                 turned_to(app, "settings-list", fold, "settings-search").await?;
@@ -1512,6 +1520,70 @@ fn seed_reels_cooldown(root: &Path, until_secs: i64) -> anyhow::Result<()> {
         "rate_limited",
         1,
     )
+}
+
+/// A client asks while the app is open: the list shows it.
+async fn a_client_asking(stage: &mut Stage<'_>) -> anyhow::Result<()> {
+    seed_a_client_asking(&stage.root)?;
+    let app = stage.app()?;
+    app.until("the client asking", |seen| {
+        shown(seen, "settings-mcp-asking-0")
+    })
+    .await?;
+    turned_to(
+        app,
+        "settings-list",
+        "settings-mcp-grants-label",
+        "settings-search",
+    )
+    .await
+}
+
+/// Allow… asks for the code the client's page shows.
+async fn allowing_a_client(stage: &mut Stage<'_>) -> anyhow::Result<()> {
+    let app = stage.app()?;
+    app.click("settings-mcp-allow-0").await?;
+    app.until("the question", |seen| shown(seen, "mcp-allow-question"))
+        .await?;
+    Ok(())
+}
+
+/// The question allowing a client closed, when it is open.
+async fn no_client_allowed(stage: &mut Stage<'_>) -> anyhow::Result<()> {
+    let app = stage.app()?;
+    if shown(&app.look().await?, "mcp-allow-question") {
+        app.click("mcp-allow-cancel").await?;
+        app.until("the question closed", |seen| {
+            !shown(seen, "mcp-allow-question")
+        })
+        .await?;
+    }
+    Ok(())
+}
+
+/// A client of Grok's asking to be allowed, as `snob mcp --listen --oauth`
+/// keeps one: its code goes to grok.com.
+fn seed_a_client_asking(root: &Path) -> anyhow::Result<()> {
+    use snob_engine::agents::mcp_server::oauth::{Ask, Oauth, Redirect};
+    let paths = snob_engine::local::paths::AppPaths::rooted_at(root);
+    let oauth = Oauth::at(&paths);
+    let now = snob_core::clock::now_ms();
+    let sends_to = "https://grok.com/oauth/callback";
+    let client = oauth
+        .register(&[sends_to.to_string()], now)?
+        .context("the client was not registered")?;
+    let redirect = Redirect::parse(sends_to).context("no redirect")?;
+    oauth.ask(
+        &Ask {
+            client_id: &client.id,
+            document: None,
+            redirect: &redirect,
+            state: None,
+            challenge: "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM",
+        },
+        now,
+    )?;
+    Ok(())
 }
 
 fn seed_an_offer(root: &Path) -> anyhow::Result<()> {

@@ -7,6 +7,7 @@ expression: "serde_json::to_string_pretty(&json(&populated_sections())).unwrap()
     "acts": [
       {
         "action": "unfollow",
+        "agent": "claude",
         "at": 1773575700,
         "client": "claude",
         "reel": null,

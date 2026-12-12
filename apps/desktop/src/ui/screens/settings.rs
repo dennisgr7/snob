@@ -48,6 +48,9 @@ use snob_core::doc::mcp::KeyHeld;
 use snob_core::doc::telemetry::OffBy;
 use snob_core::telemetry::Depth;
 
+mod clients;
+pub(crate) use clients::{allow_question, clients_said_words};
+
 /// How wide the sections are at most.
 const WIDTH: f32 = 680.0;
 
@@ -431,6 +434,7 @@ fn words(row: Row, storage: Option<&Storage>, look: &Look) -> String {
             "settings-mcp-copy-address",
             "settings-mcp-keywords",
         ]),
+        Row::McpGrants => all(&clients::WORDS),
         Row::McpPermissions => all(&[
             "settings-mcp-permissions",
             "settings-mcp-permissions-note",
@@ -1762,6 +1766,7 @@ fn row(
                 )
                 .into_any_element()
         }
+        Row::McpGrants => clients::row(page_entity, first, look, cx),
         Row::McpPermissions => {
             let Some(mcp) = mcp else {
                 return mcp_unread(mcp_reading, first, look);

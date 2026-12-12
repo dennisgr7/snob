@@ -62,6 +62,7 @@ use crate::runtime::Runtime;
 use crate::state::flow::Named;
 use crate::state::prefs::Prefs;
 
+mod app;
 mod auth;
 mod automations;
 mod mcp;
@@ -72,6 +73,8 @@ mod scans;
 mod storage;
 mod stories;
 mod telemetry;
+
+pub use app::chosen_at_start;
 
 /// The name the other files of this backend still give it.
 type Engine = EngineBackend;
@@ -93,9 +96,6 @@ pub struct EngineBackend {
     reels: Arc<reels::EngineReels>,
     /// The story viewer's backend: its reads, its scratch files, its opener.
     stories: Arc<stories::EngineStories>,
-    /// Where the app is started with the system from: none where the
-    /// system has no place for it, and a test build's never written.
-    autostart: Option<crate::system::autostart::Autostart>,
     /// Ensures engine teardown and telemetry finish run at most once.
     shutdown: Arc<tokio::sync::OnceCell<()>>,
     /// One save before a shutdown at a time: one asked again waits for the
@@ -147,11 +147,6 @@ impl EngineBackend {
             cursors: Arc::default(),
             reels,
             stories,
-            autostart: if cfg!(feature = "testing") {
-                Some(crate::system::autostart::Autostart::simulated())
-            } else {
-                crate::system::autostart::Autostart::of_this_program()
-            },
             shutdown: Arc::new(tokio::sync::OnceCell::new()),
             saving: Arc::default(),
             #[cfg(feature = "testing")]

@@ -1,10 +1,12 @@
 //! What an agent is offered stays inside what an agent may have
 //! (docs/mcp.md, "Tools"): over every tool the server
 //! registers, in every combination of its flags, no argument is a path, a file
-//! or a folder; no tool logs in, imports, updates or sets up an automation; a
-//! write takes one target, never a list; and nothing names what was recorded of
-//! a person's use (its export or forgetting), which is the person's to hand
-//! over and never an agent's.
+//! or a folder; no tool imports, updates or sets up an automation; the one
+//! tool that starts a sign-in takes an account's name and nothing to sign in
+//! with, since the person signs in and never the agent; a write takes one
+//! target, never a list; and nothing names what was recorded of a person's
+//! use (its export or forgetting), which is the person's to hand over and
+//! never an agent's.
 //!
 //! A new tool that breaks one of these is a change of what agents may do: say so
 //! in the commit and change this file, never loosen a pattern below.
@@ -91,11 +93,21 @@ const PLACES: [&str; 11] = [
 ];
 
 /// Words that make a tool a login, an import, an update or an automation's
-/// set-up.
+/// set-up. **A login but for [`SIGN_IN`]**, held to [`SIGN_IN_TAKES`].
 const NEVER_A_TOOL: [&str; 12] = [
     "login", "signin", "import", "update", "upgrade", "install", "library", "watch", "webhook",
     "schedule", "monitor", "setup",
 ];
+
+/// The one tool with a word of [`NEVER_A_TOOL`] in its name: it starts a
+/// sign-in the person does, in snob's own browser (docs/mcp.md, "Signing
+/// in").
+const SIGN_IN: &str = "snob_login";
+
+/// Everything a call of [`SIGN_IN`] may say: which account, how long the
+/// call waits, and the token of a yes. **Never a password, a code, a
+/// session id or a cookie**, under any name.
+const SIGN_IN_TAKES: [&str; 3] = ["account", "confirmation", "wait_seconds"];
 
 /// The only tools that name an automation: listing them and running one the
 /// person set up.
@@ -139,11 +151,11 @@ fn no_argument_of_any_tool_is_a_path_a_file_or_a_folder() {
 }
 
 #[test]
-fn no_tool_logs_in_imports_updates_or_sets_up_an_automation() {
+fn no_tool_imports_updates_or_sets_up_an_automation_and_one_starts_a_sign_in() {
     let mut found = BTreeSet::new();
     for (_, spec) in listed_everywhere() {
         let named = words(spec.name);
-        if named.iter().any(|word| NEVER_A_TOOL.contains(word)) {
+        if spec.name != SIGN_IN && named.iter().any(|word| NEVER_A_TOOL.contains(word)) {
             found.insert(spec.name);
         }
         if spec.name.contains("automation") && !AUTOMATION_TOOLS.contains(&spec.name) {
@@ -152,9 +164,37 @@ fn no_tool_logs_in_imports_updates_or_sets_up_an_automation() {
     }
     assert!(
         found.is_empty(),
-        "a tool an agent must never have: {found:?}\n\nSigning in, importing, updating and \
-         setting up an automation are the person's, on the command line or in the app."
+        "a tool an agent must never have: {found:?}\n\nImporting, updating and setting up an \
+         automation are the person's, on the command line or in the app; so is signing in, \
+         which {SIGN_IN} alone starts for them."
     );
+}
+
+#[test]
+fn the_sign_in_tool_takes_nothing_to_sign_in_with() {
+    let mut seen = 0;
+    for (offer, spec) in listed_everywhere() {
+        if spec.name != SIGN_IN {
+            continue;
+        }
+        seen += 1;
+        let mut names = Vec::new();
+        property_names(&spec.input, &mut names);
+        names.sort();
+        assert_eq!(names, SIGN_IN_TAKES, "{offer:?}");
+        assert_eq!(spec.input["additionalProperties"], false, "{offer:?}");
+    }
+    assert_eq!(seen, every_offer().len(), "every server offers it");
+    // A call that brings anything else is refused, whatever it is called.
+    for extra in ["password", "sessionid", "code", "cookie"] {
+        let mut args = serde_json::Map::new();
+        args.insert(extra.into(), "x".into());
+        let refused = super::super::prepare(SIGN_IN, &args, Offer::default());
+        assert!(
+            matches!(refused, Err(super::super::Unplannable::Invalid(_))),
+            "{extra}: {refused:?}"
+        );
+    }
 }
 
 #[test]
@@ -244,9 +284,15 @@ fn a_planted_place_a_tool_and_a_word_are_caught() {
             .any(|word| PLACES.contains(word))
     );
     assert!(
-        words("snob_login")
+        words("snob_signin")
             .iter()
             .any(|word| NEVER_A_TOOL.contains(word))
+    );
+    assert!(
+        words("snob_login_all")
+            .iter()
+            .any(|word| NEVER_A_TOOL.contains(word)),
+        "a login under another name is no exception"
     );
     assert!(
         !words("snob_logout")

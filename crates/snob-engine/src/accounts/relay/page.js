@@ -78,7 +78,7 @@
       }
       const batch = queue.splice(0, 64);
       try {
-        const response = await fetch("/input", {
+        const response = await fetch("input", {
           method: "POST",
           headers: { "Content-Type": "application/json", "X-Snob-Key": key },
           body: JSON.stringify(batch),
@@ -304,7 +304,7 @@
   // port after the tunnel dropped would write in its log. A dropped
   // connection is tried again; an answer that is not the relay's is not.
   async function stream() {
-    const response = await fetch("/events", {
+    const response = await fetch("events", {
       headers: { "X-Snob-Key": key },
       credentials: "omit",
       cache: "no-store",

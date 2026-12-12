@@ -49,6 +49,19 @@ impl Browser {
         ua
     }
 
+    /// The browser a test's scripted login is told it happened in, where
+    /// none is installed.
+    #[cfg(feature = "testing")]
+    pub(crate) fn scripted() -> Self {
+        Self {
+            name: "Chrome",
+            path: PathBuf::from("scripted"),
+            major_version: 138,
+            full_version: "138.0.0.0".to_string(),
+            suffix: None,
+        }
+    }
+
     /// A browser nobody detected, for the tests of what is kept about one.
     #[cfg(test)]
     pub(crate) fn at(path: &str, full_version: &str) -> Self {

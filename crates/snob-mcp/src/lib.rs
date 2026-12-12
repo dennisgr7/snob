@@ -32,6 +32,7 @@ pub(crate) mod front;
 pub mod http;
 pub(crate) mod job;
 pub(crate) mod limits;
+pub(crate) mod login;
 pub(crate) mod pages;
 pub(crate) mod seal;
 pub(crate) mod tasks;
@@ -62,6 +63,7 @@ use snob_engine::api::{AgentYes, Ahead, By, Call, Who, Yes};
 
 use crate::args::{ConfirmInChat, ConfirmedVia};
 use child::Launch;
+use snob_core::doc::mcp::AgentKind;
 use snob_core::outcome::Outcome;
 use snob_core::telemetry::{YesAnswer, YesVia};
 use tools::{About, Run};
@@ -140,7 +142,7 @@ impl Waits {
     fn flag(&self, run: Run) -> String {
         let wait = match run {
             Run::Job { .. } => self.job,
-            Run::Inline | Run::Show { .. } | Run::Cancel => self.call,
+            Run::Inline | Run::Show { .. } | Run::Cancel | Run::SignIn { .. } => self.call,
         };
         format!("--max-wait={}s", wait.as_secs())
     }
@@ -204,8 +206,12 @@ pub async fn serve(
     let server = Server::new(config, launch, &settings, in_chat, CancelToken::default())?;
     let in_flight = Arc::clone(&server.in_flight);
     let env = Arc::clone(&server.env);
+    let logins = Arc::clone(&server.logins);
     let running = server.serve(rmcp::transport::stdio()).await?;
     running.waiting().await?;
+    // Nobody is left to be told how a sign-in ends, and its browser is not
+    // left open behind the client that asked for it.
+    logins.stop();
     in_flight
         .settled(child::GRACE + Duration::from_secs(5))
         .await;
@@ -297,6 +303,11 @@ struct Server {
     /// Canceled when the whole server is stopping, which stops every call's
     /// child as its own call being canceled would.
     closing: CancelToken,
+    /// The sign-in an agent started, while the person does it (`login.rs`).
+    logins: Arc<login::Desk>,
+    /// The origin this server is reached at from other computers
+    /// (`--public-url`), where a person is handed a sign-in's link.
+    public: Option<Arc<str>>,
 }
 
 impl Server {
@@ -333,6 +344,8 @@ impl Server {
             limits: Arc::new(limits::Limits::default()),
             pages: Arc::new(pages::Held::default()),
             closing,
+            logins: Arc::default(),
+            public: None,
         })
     }
 
@@ -365,7 +378,7 @@ impl Server {
             .and_then(|arguments| arguments.get("account"))
             .and_then(Value::as_str);
         match (tool, named) {
-            ("snob_account_use", Some(account)) => self.unreachable(Some(account)),
+            ("snob_account_use" | login::TOOL, Some(account)) => self.unreachable(Some(account)),
             _ => None,
         }
     }
@@ -417,6 +430,26 @@ fn session_of(context: &RequestContext<RoleServer>) -> Option<String> {
             .and_then(|parts| parts.headers.get("mcp-session-id"))
             .and_then(|id| id.to_str().ok())
             .map(str::to_string)
+    }
+    #[cfg(not(feature = "http"))]
+    {
+        let _ = context;
+        None
+    }
+}
+
+/// Which agent the call came from, as the OAuth grant it came in under says
+/// (`agents::mcp_server::oauth::identify`). **None over standard input and
+/// output or with the key**, which name no agent: the client's own name is
+/// all there is then, and it is not checked.
+pub(crate) fn agent_of(context: &RequestContext<RoleServer>) -> Option<AgentKind> {
+    #[cfg(feature = "http")]
+    {
+        context
+            .extensions
+            .get::<::http::request::Parts>()
+            .and_then(|parts| parts.extensions.get::<AgentKind>())
+            .copied()
     }
     #[cfg(not(feature = "http"))]
     {
@@ -516,9 +549,9 @@ const BASE_SAID: &str = " Prefer stored answers (mode \"stored\") and dry runs w
                          have seen and hand the newest few to snob_posts as until. Ask for \
                          pictures to see what was posted: they come back as images. Reading a \
                          post, a story or a highlight never tells its owner you looked. \
-                         Signing in is the person's: they run \"snob login\" in their own \
-                         terminal. Never ask for a password or a session id, and never run \
-                         \"snob login\" yourself. snob_logout signs one account out of snob \
+                         Signing in is the person's: snob_login starts it and they do it, \
+                         in snob's own browser. Never ask for a password, a code or a \
+                         session id, and never type one. snob_logout signs one account out of snob \
                          here, only after the person says yes to its question. A call that \
                          came back account_not_exposed did nothing: the person has not allowed \
                          agents to use that account. They allow it in snob, under Settings, \
@@ -1210,13 +1243,17 @@ impl Server {
     /// engine said on the way.
     async fn call_case(
         &self,
-        case: Box<dyn tools::case::Case>,
+        mut case: Box<dyn tools::case::Case>,
         mut plan: tools::Plan,
         offered: Option<Value>,
         request: &CallToolRequestParams,
         context: RequestContext<RoleServer>,
     ) -> Result<CallToolResponse, McpError> {
         let tool: &str = &request.name;
+        let signing_in = match plan.run {
+            Run::SignIn { wait } => Some(Duration::from_secs(wait)),
+            Run::Inline | Run::Job { .. } | Run::Show { .. } | Run::Cancel => None,
+        };
         let offered = match offered {
             None | Some(Value::Null) => None,
             Some(Value::String(token)) => Some(token),
@@ -1241,14 +1278,42 @@ impl Server {
             Ok(engine) => engine.clone(),
             Err(error) => return Ok(failed(&error)),
         };
+        // **A sign-in under way is joined, whatever this call asks for**,
+        // and one that ended is told once: neither opens anything.
+        let mut seat = None;
+        let unwrapped;
+        let mut request = request;
+        if let Some(wait) = signing_in {
+            if let Some(told) = self.sign_in_already(wait, request, &context).await {
+                return Ok(told);
+            }
+            let earlier = match login::chosen_earlier(request) {
+                Some((place, rest)) => {
+                    unwrapped = rest;
+                    request = &unwrapped;
+                    Some(place)
+                }
+                None => None,
+            };
+            match self.sign_in_seat(earlier, &context) {
+                Ok(seated) => {
+                    login::seated(&mut *case, seated.place, &seated.said);
+                    seat = Some(seated);
+                }
+                Err(answered) => return Ok(*answered),
+            }
+        }
         let acting = plan
             .acting_as
             .clone()
             .or_else(|| self.pinned.as_deref().map(str::to_string));
-        if let Some(why) = self
-            .unreachable(acting.as_deref())
-            .or_else(|| self.unreachable_by(tool, request.arguments.as_ref()))
+        // A sign-in acts as the account it names, or as nobody yet.
+        if signing_in.is_none()
+            && let Some(why) = self.unreachable(acting.as_deref())
         {
+            return Ok(refusal("account_not_exposed", &why).into());
+        }
+        if let Some(why) = self.unreachable_by(tool, request.arguments.as_ref()) {
             return Ok(refusal("account_not_exposed", &why).into());
         }
         let named = case.who(Who::given(acting.as_deref()));
@@ -1256,8 +1321,27 @@ impl Server {
             Ok(viewer) => viewer.map(|viewer| viewer.pk),
             Err(failure) => return Ok(failed(failure.error())),
         };
+        // As a sign-out: a server started for no account signs in again
+        // only as the one it acts as.
+        if signing_in.is_some()
+            && !self.any_account
+            && pk.is_some()
+            && engine
+                .resolve(&Who::given(self.pinned.as_deref()))
+                .ok()
+                .flatten()
+                .map(|viewer| viewer.pk)
+                != pk
+        {
+            return Ok(refusal(
+                "not_this_account",
+                "this server signs in again only as the account it acts as; without an \
+                 account, the call adds one",
+            )
+            .into());
+        }
         let who = pk.map_or(named, Who::Pk);
-        let binding = case.binding(tool, pk);
+        let mut binding = case.binding(tool, pk);
         if let Some(page) = &mut plan.page {
             page.of = case.page_key(tool, pk);
         }
@@ -1323,6 +1407,20 @@ impl Server {
         {
             return Ok(failed(&error));
         }
+        // **Where the person signs in is asked once nothing is left to
+        // refuse the call for**, and before the yes.
+        if let Some(seated) = seat.as_mut().filter(|seated| seated.asks) {
+            match self.ask_where(request, &context).await {
+                Ok((place, carried)) => {
+                    seated.place = place;
+                    seated.carried = carried;
+                    login::seated(&mut *case, place, &seated.said);
+                    // The yes is bound to where the person signs in too.
+                    binding = case.binding(tool, pk);
+                }
+                Err(answered) => return Ok(*answered),
+            }
+        }
         let mut given = None;
         if let Some(question) = &plan.ask {
             let Some(bound_to) = pk else {
@@ -1340,7 +1438,12 @@ impl Server {
             };
             match self.consent(&asked, request, &context).await? {
                 Consent::Given(via) => given = Some((via, bound_to)),
-                Consent::Pending(asking) => return Ok(asking.into()),
+                Consent::Pending(asking) => {
+                    return Ok(match seat.as_ref().filter(|seat| seat.carried) {
+                        Some(seat) => login::carrying(asking, seat.place).into(),
+                        None => asking.into(),
+                    });
+                }
                 Consent::InChat(asking) | Consent::OnCard(asking) => return Ok(asking.into()),
                 Consent::Refused { code, why, .. } => return Ok(refusal(code, &why).into()),
             }
@@ -1362,6 +1465,7 @@ impl Server {
             let confirmed = given.map(|(via, _)| tools::Confirmed {
                 via,
                 client: client.as_deref(),
+                agent: agent_of(&context),
             });
             let arguments = request.arguments.clone().unwrap_or_default();
             return self
@@ -1380,9 +1484,27 @@ impl Server {
             Yes::Agent(AgentYes {
                 via,
                 client,
+                agent: agent_of(&context),
                 bound_to,
             })
         });
+        // Its permits go back now: the wait is the person's, and sends
+        // nothing.
+        if let (Some(wait), Some(login::Seated { place, said, .. })) = (signing_in, seat) {
+            drop(permits);
+            let start = login::Start {
+                case,
+                engine,
+                call,
+                front,
+                rx,
+                running,
+                place,
+                said,
+                wait,
+            };
+            return Ok(self.start_sign_in(start, request, &context).await);
+        }
 
         let notices = Arc::clone(&front.notices);
         let progress = Arc::clone(&front.progress);
@@ -1778,6 +1900,7 @@ fn cannot_confirm(about: About) -> String {
         About::SignOut => ("signing an account out", "all"),
         About::Accounts => ("changing the accounts signed in here", "all"),
         About::Automation => ("starting an automation's run", "all"),
+        About::Settings => ("changing what snob is set to do", "all"),
     };
     format!(
         "this client cannot ask, and this server takes no yes from the chat for {what}, so \
@@ -2051,8 +2174,8 @@ mod tests {
             .collect()
     }
 
-    /// The writes, a sign-out and a purge, each of which already asks a
-    /// yes, and nothing else: Claude Code asks the person before each call
+    /// The writes, a sign-out, a purge and a change of what snob is set to
+    /// do, each of which may ask a yes, and nothing else: Claude Code asks the person before each call
     /// of them, whatever their allow rules.
     #[test]
     fn what_changes_something_on_a_yes_asks_a_person_every_time() {
@@ -2072,6 +2195,7 @@ mod tests {
                 "snob_like",
                 "snob_unlike",
                 "snob_logout",
+                "snob_config_change",
                 "snob_logout_all",
                 "snob_purge",
             ]
@@ -2102,6 +2226,10 @@ mod tests {
         // `outputSchema`. Every other use-case tool must declare one.
         const MULTI_SHAPE: &[&str] = &[
             "snob_changes",
+            // Its areas' documents, with the accounts only where a call may
+            // name one; a change answers with the area it changed.
+            "snob_config",
+            "snob_config_change",
             "snob_highlights",
             "snob_job",
             "snob_job_cancel",
@@ -2200,6 +2328,11 @@ mod tests {
             ("snob_status", whole(&status::nobody())),
             ("snob_accounts", whole(&accounts::listed())),
             ("snob_account_use", whole(&accounts::used())),
+            ("snob_login", whole(&accounts::signed_in())),
+            (
+                "snob_login",
+                login::waiting(snob_engine::api::accounts::sign_in::Place::Link).body,
+            ),
             (
                 "snob_unlike",
                 whole(&writes::Liked {
@@ -2432,10 +2565,12 @@ mod tests {
     };
 
     /// What the tools' descriptions cost an agent's context in every session,
-    /// with everything on offer: 24,317 bytes when measured (2026-12-04), from
-    /// 28,748 before the mechanics of a call moved into its arguments'
-    /// descriptions and what lies between the tools into the instructions.
-    const DESCRIBED_AT_MOST: usize = 24_400;
+    /// with everything on offer: 25,064 bytes when measured (2026-12-11), of
+    /// which `snob_login` is 707 and the two configuration tools most of the
+    /// rest; 24,317 before them (2026-12-04), from 28,748 before the mechanics
+    /// of a call moved into its arguments' descriptions and what lies between
+    /// the tools into the instructions.
+    const DESCRIBED_AT_MOST: usize = 25_100;
 
     /// The most one description takes, and the most each of the four that
     /// were longest (2,978, 2,399, 2,117 and 1,604 bytes) takes now.
@@ -2484,7 +2619,8 @@ mod tests {
             "snob_highlights",
             "snob_post_likers",
         ];
-        const AFTER_A_YES: [&str; 12] = [
+        const AFTER_A_YES: [&str; 13] = [
+            "snob_login",
             "snob_automation_run",
             "snob_list",
             "snob_scan",
@@ -2517,6 +2653,15 @@ mod tests {
         for name in AFTER_A_YES {
             assert!(described(name).contains("only after a yes"), "{name}");
         }
+        // The person signs in, never the agent.
+        assert!(
+            described("snob_login")
+                .contains("never ask the person for a password, a code or a session id")
+        );
+        assert!(
+            instructions(false, false, false)
+                .contains("Never ask for a password, a code or a session id")
+        );
     }
 
     /// `tools/list` with everything on offer, as a client is handed it: the

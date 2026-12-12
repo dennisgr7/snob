@@ -7,12 +7,15 @@
 use std::path::PathBuf;
 
 use clap::{Args, Parser, Subcommand, ValueEnum};
+use snob_core::doc::mcp::AgentKind;
 #[cfg(feature = "mcp")]
 pub use snob_mcp::args::{
     ConfirmInChat, McpArgs, McpClient, McpCommand, McpConfigArgs, McpSettingsArgs,
 };
 #[cfg(feature = "mcp-http")]
-pub use snob_mcp::args::{McpKeyCommand, McpKeyNewArgs, McpKeyShowArgs};
+pub use snob_mcp::args::{
+    McpGrantsArgs, McpGrantsCommand, McpKeyCommand, McpKeyNewArgs, McpKeyShowArgs,
+};
 
 #[derive(Parser, Debug)]
 #[command(
@@ -449,9 +452,12 @@ macro_rules! mcp_listen_help {
                       and the server does not start without one. A yes in the chat covers \
                       reading lists there and not the writes, unless --confirm-in-chat all; \
                       whoever holds the key can still confirm both in a form it answers. \
-                      --public-url names the https address the tunnel serves it at. TLS ends \
-                      at the tunnel, whose provider sees the key and every answer; put an \
-                      access layer in front where it offers one. \"snob mcp config <client> \
+                      --public-url names the https address the tunnel serves it at. Where the \
+                      tunnel's provider ends TLS (cloudflared, ngrok), it sees the key and every \
+                      answer; Tailscale Funnel ends it on this computer. A sign-in an agent \
+                      starts through it opens snob's window here; a link through the tunnel \
+                      only when the person chooses one in their client. Put an access layer in \
+                      front where the tunnel offers one. \"snob mcp config <client> \
                       --remote <URL>\" prints what a client needs to reach it there; the \
                       client reads the key from SNOB_MCP_TOKEN."
     };
@@ -848,6 +854,18 @@ pub enum Command {
     )]
     Flags(FlagsArgs),
 
+    /// The desktop app's settings: how it looks, its language, the
+    /// notification area, starting with the system, diagnostic data
+    #[command(
+        after_help = "With no flag, shows them; each flag given changes that setting. They are \
+                      the app's own, kept by snob, so the app follows them, from its next start \
+                      for the theme and the language. On a computer where the app is not \
+                      installed they are shown as kept and none can be changed. \
+                      --start-with-system writes, or removes, the entry the system starts the \
+                      app with at your sign-in, and never one snob did not write."
+    )]
+    App(AppArgs),
+
     /// The process that runs the browsers for every command (`owner`).
     /// Started by the commands themselves; nobody types it.
     #[command(name = snob_engine::browser::owner::COMMAND, hide = true)]
@@ -916,6 +934,85 @@ fn flag_id(id: &str) -> Result<snob_core::flags::Flag, String> {
             known.join(", ")
         )
     })
+}
+
+/// `snob app`: each flag given changes that setting.
+#[derive(Args, Debug)]
+pub struct AppArgs {
+    /// How the app looks: the system's theme, or one of the two whatever the
+    /// system says
+    #[arg(long, value_enum, value_name = "THEME")]
+    pub theme: Option<AppTheme>,
+
+    /// The language the app speaks, or "system" for the system's
+    #[arg(long, value_name = "TAG|system", value_parser = app_language)]
+    pub language: Option<AppLanguage>,
+
+    /// Whether closing the window leaves the app running in the notification
+    /// area, where the automations go on
+    #[arg(long, value_enum, value_name = "ON|OFF")]
+    pub keep_in_tray: Option<OnOff>,
+
+    /// Whether the app starts, hidden, at your sign-in
+    #[arg(long, value_enum, value_name = "ON|OFF")]
+    pub start_with_system: Option<OnOff>,
+
+    /// How much the diagnostic data you hand over from the app holds
+    #[arg(long, value_enum, value_name = "DEPTH")]
+    pub diagnostics: Option<ExportDepth>,
+
+    #[command(flatten)]
+    pub output: StatusOutputArgs,
+}
+
+/// `snob app --theme`'s value.
+#[derive(ValueEnum, Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AppTheme {
+    System,
+    Light,
+    Dark,
+}
+
+impl From<AppTheme> for snob_core::doc::app::Theme {
+    fn from(theme: AppTheme) -> Self {
+        match theme {
+            AppTheme::System => Self::System,
+            AppTheme::Light => Self::Light,
+            AppTheme::Dark => Self::Dark,
+        }
+    }
+}
+
+/// `snob app --language`'s value: a tag the app speaks, or none for the
+/// system's.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AppLanguage(pub Option<String>);
+
+fn app_language(value: &str) -> Result<AppLanguage, String> {
+    if value == "system" {
+        return Ok(AppLanguage(None));
+    }
+    let tag = value.to_ascii_lowercase();
+    if snob_core::doc::app::LANGUAGES.contains(&tag.as_str()) {
+        return Ok(AppLanguage(Some(tag)));
+    }
+    Err(format!(
+        "the app speaks {}, or \"system\" for the system's language",
+        snob_core::doc::app::LANGUAGES.join(", ")
+    ))
+}
+
+/// On or off.
+#[derive(ValueEnum, Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OnOff {
+    On,
+    Off,
+}
+
+impl OnOff {
+    pub fn on(self) -> bool {
+        self == Self::On
+    }
 }
 
 /// `snob telemetry`.
@@ -2897,6 +2994,18 @@ pub struct AgentArgs {
     /// The client the yes came through, by its name and version
     #[arg(long, hide = true, requires = "confirmed_via", value_name = "CLIENT")]
     pub confirmed_for: Option<String>,
+
+    /// Which agent the yes came from, as the OAuth grant its call came in
+    /// under says
+    #[arg(long, value_parser = confirmed_agent, hide = true, requires = "confirmed_via", value_name = "AGENT")]
+    pub confirmed_agent: Option<AgentKind>,
+}
+
+fn confirmed_agent(word: &str) -> Result<AgentKind, String> {
+    AgentKind::parse(word).ok_or_else(|| {
+        let words: Vec<&str> = AgentKind::ALL.into_iter().map(AgentKind::as_str).collect();
+        format!("one of {}", words.join(", "))
+    })
 }
 
 pub use snob_engine::agents::mcp_acts::Via as ConfirmedVia;

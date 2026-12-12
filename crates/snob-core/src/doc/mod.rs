@@ -6,6 +6,7 @@
 //! another way, so its keys come out sorted whatever map a build compiles.
 
 pub mod accounts;
+pub mod app;
 pub mod automations;
 pub mod confirm;
 pub mod error;
@@ -120,6 +121,7 @@ pub type Sample = (&'static str, serde_json::Value);
 pub fn samples() -> Vec<Sample> {
     [
         accounts::samples(),
+        app::samples(),
         automations::samples(),
         confirm::samples(),
         error::samples(),

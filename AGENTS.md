@@ -1,6 +1,6 @@
 # AGENTS.md
 
-Docs, read the one your change touches before you start: [engine](docs/engine.md) (any action or rule, the door, use cases, the fronts' exceptions, the crates and the engine's parts, storage, secrets, the monitor, automations, updates, telemetry, development flags) · [instagram](docs/instagram.md) (anything sent to Instagram: transport, allowlist, pace, push-back, consent, the writes, stored lists, known walls, open questions) · [cli](docs/cli.md) (commands, the output contract, exit codes, the terminal views, the hidden workers) · [mcp](docs/mcp.md) (protocol revisions, tools, settings, the yes, the card, limits, jobs and tasks, HTTP) · [app](docs/app.md) (`apps/desktop`: its screens, how it is put together, its harness) · [icons](docs/icons.md) (the app icon, and what each system does with it) · [web](docs/web.md) (`web/`) · [testing](docs/testing.md) (the flows, setting up a checkout, CI, the guards, the rules every test keeps) · [release](docs/release.md) (platforms, packaging, releasing, git, comments and language).
+Docs, read the one your change touches before you start: [engine](docs/engine.md) (any action or rule, the door, use cases, the fronts' exceptions, the crates and the engine's parts, storage, secrets, the monitor, automations, updates, telemetry, development flags) · [instagram](docs/instagram.md) (anything sent to Instagram: transport, allowlist, pace, push-back, consent, the writes, stored lists, known walls, open questions) · [cli](docs/cli.md) (commands, the output contract, exit codes, the terminal views, the hidden workers) · [mcp](docs/mcp.md) (protocol revisions, tools, settings, the yes, the card, limits, jobs and tasks, HTTP) · [app](docs/app.md) (`apps/desktop`: its screens, how it is put together, its harness) · [icons](docs/icons.md) (the app icon, and what each system does with it) · [web](docs/web.md) (`web/`) · [plugins](docs/plugins.md) (`plugins/`: the Agent Skills, what a skill must say, their guard, the plugin's manifests, MCP files and marketplaces) · [testing](docs/testing.md) (the flows, setting up a checkout, CI, the guards, the rules every test keeps) · [release](docs/release.md) (platforms, packaging, releasing, git, comments and language).
 
 snob is a native Instagram client for the desktop with its tools beside it: the `snob`
 command line, the MCP server for AI agents and the monitor. It signs in as the user and
@@ -38,12 +38,13 @@ What no test can undo or judge:
 
 The use cases there are (`api::entries()`; a test holds this list to it):
   <!-- api::entries() -->
-  `accounts::{Accounts, Purge, SignOut, Status, Storage, UseAccount, Whoami}`,
+  `accounts::{Accounts, Purge, SignIn, SignOut, Status, Storage, UseAccount, Whoami}`,
+  `app::{Settings}`,
   `automations::{AutomationEdit, AutomationInspect, AutomationLibrary, AutomationStart, AutomationsDue, AutomationsList, WatchDiff, WatchStatus}`,
   `content::{Likers, Post, Posts, Profile, ProfilePage}`, `flags::{FlagChange, Flags}`,
   `history::{Changes, Scans, Snapshots}`, `jobs::{JobCancel, JobList, JobShow, JobStart}`,
   `lists::{DryRun, ImportDyi, List, Scan, StoredList, StoredScan}`,
-  `mcp::{ClientConfig, Key, KeyChange, Settings}`,
+  `mcp::{ClientConfig, GrantChange, Grants, Key, KeyChange, Settings}`,
   `media::{DownloadHighlightTray, DownloadHighlights, DownloadPost, DownloadPosts, DownloadStories, Fetch, Highlights, KeepStory, Pfp, Stories, StoryViewer}`,
   `telemetry::{Export, Recorded, Settings}`, `writes::{Card, Follow, Like}`.
   <!-- end of api::entries() -->

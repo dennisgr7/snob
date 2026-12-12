@@ -3,7 +3,7 @@
 
 use super::{Spec, UseCase};
 use super::{
-    accounts, automations, content, flags, history, jobs, lists, mcp, media, telemetry, writes,
+    accounts, app, automations, content, flags, history, jobs, lists, mcp, media, telemetry, writes,
 };
 
 /// One use case, as the parity guard reads it.
@@ -37,11 +37,13 @@ pub fn entries() -> Vec<Entry> {
     [
         Entry::of::<accounts::Accounts>(),
         Entry::of::<accounts::Purge>(),
+        Entry::of::<accounts::SignIn>(),
         Entry::of::<accounts::SignOut>(),
         Entry::of::<accounts::Status>(),
         Entry::of::<accounts::Storage>(),
         Entry::of::<accounts::UseAccount>(),
         Entry::of::<accounts::Whoami>(),
+        Entry::of::<app::Settings>(),
         Entry::of::<automations::AutomationEdit>(),
         Entry::of::<automations::AutomationInspect>(),
         Entry::of::<automations::AutomationLibrary>(),
@@ -71,6 +73,8 @@ pub fn entries() -> Vec<Entry> {
         Entry::of::<lists::StoredList>(),
         Entry::of::<lists::StoredScan>(),
         Entry::of::<mcp::ClientConfig>(),
+        Entry::of::<mcp::GrantChange>(),
+        Entry::of::<mcp::Grants>(),
         Entry::of::<mcp::Key>(),
         Entry::of::<mcp::KeyChange>(),
         Entry::of::<mcp::Settings>(),

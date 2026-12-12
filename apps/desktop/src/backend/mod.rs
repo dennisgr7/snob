@@ -33,7 +33,9 @@ use crate::state::profile::{Side, Tab};
 
 pub use snob_core::automation::{Automation, Problem};
 pub use snob_core::doc::automations::{Kept, KeptKind, Library};
-pub use snob_core::doc::mcp::{ChatYes, McpClient, McpClientConfig, McpSettings};
+pub use snob_core::doc::mcp::{
+    AgentKind, ChatYes, McpClient, McpClientConfig, McpGrantAsked, McpGrants, McpSettings,
+};
 pub use snob_core::doc::telemetry::{Exported, Recorded, Telemetry};
 pub use snob_core::filters::Narrow;
 pub use snob_core::sets::ScanSet;
@@ -463,7 +465,7 @@ pub trait AutomationsBackend: Send + Sync + 'static {
     fn run_due_automations(&self);
 
     /// Whether the app starts with the person's sign-in, hidden in the
-    /// notification area (`system::autostart`): read from the system.
+    /// notification area (`api::app::Settings`): read from the system.
     fn starts_with_system(&self) -> Answer<bool>;
 
     /// Turns starting with the system on or off: the answer is whether the
@@ -594,6 +596,27 @@ pub trait McpBackend: Send + Sync + 'static {
 
     /// Removes the key from the keyring, or says it was not.
     fn revoke_mcp_key(&self) -> Answer<Result<(), NotKept>>;
+
+    /// The clients allowed over OAuth (`snob mcp --listen --oauth`) and those
+    /// asking to be (`api::mcp::Grants`); `None` when they could not be read.
+    fn mcp_grants(&self) -> Answer<Option<McpGrants>>;
+
+    /// When what is kept of OAuth last changed, `None` while nothing is:
+    /// looked at every few seconds to hear a client asking, **reading
+    /// nothing else**, so the grants are read (and their reading recorded)
+    /// only when there is something new.
+    fn mcp_grants_changed(&self) -> Option<std::time::SystemTime>;
+
+    /// Allows the request `id` with the code its page shows, which the
+    /// person typed; that it was not, when the code is not that request's,
+    /// it ended, or the file could not be written.
+    fn allow_mcp_client(&self, id: String, code: String) -> Answer<Result<McpGrantAsked, NotKept>>;
+
+    /// Refuses the request `id`.
+    fn deny_mcp_client(&self, id: String) -> Answer<Result<(), NotKept>>;
+
+    /// Ends the grant `id`, or every one with `None`.
+    fn revoke_mcp_grants(&self, id: Option<String>) -> Answer<Result<(), NotKept>>;
 }
 
 /// What snob records of its own use (`snob_engine::telemetry`,

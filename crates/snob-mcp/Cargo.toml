@@ -60,7 +60,7 @@ rmcp = { workspace = true, features = ["server", "transport-io", "elicitation"] 
 # HTTP/1.1, which every tunnel speaks to its origin, and `http2` would be a
 # second protocol to bound for no client that needs it. `http1` is already
 # compiled by reqwest; `server` is the part this adds.
-hyper = { workspace = true, optional = true, features = ["server", "http1"] }
+hyper = { workspace = true, optional = true, features = ["server", "http1", "client"] }
 # For `TokioIo`, which hands hyper a tokio socket, and `TokioTimer`, without
 # which hyper's header timeout panics instead of timing out. Nothing else:
 # not its `server` module, whose graceful shutdown is a few lines here.
