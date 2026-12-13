@@ -40,7 +40,7 @@ impl UseCase for PostViewer {
                 "a viewer reads on as a person scrolls a post opened from a tab: `snob_post` \
                  answers the same post and its comments by its link",
             ),
-            app: Offer::No("the post viewer's backend is LATER"),
+            app: Offer::Yes,
         },
     };
     type Request = Request;

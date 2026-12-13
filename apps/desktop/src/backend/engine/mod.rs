@@ -31,6 +31,13 @@
 //! `api::media::KeepStory` and the three downloads. **None of it marks a
 //! story as seen.**
 //!
+//! **The post viewer reads a post as the app opens one** (`posts`): one
+//! `api::content::PostViewer` for the post and its first page of comments,
+//! one for each page after and each thread of replies asked for, and the
+//! files of the item shown through `api::media::Fetch`, kept in a scratch
+//! folder emptied as the viewer closes. **None of it likes, comments,
+//! marks anything as seen or reports a play.**
+//!
 //! **A scan is `snob scan` as a job** (`api::jobs::JobStart`), started
 //! through the `snob` beside the app after the app's question, its cost the
 //! dry run's (`api::lists::DryRun`) and its progress read from the job's
@@ -66,6 +73,7 @@ mod auth;
 mod automations;
 mod mcp;
 mod playing;
+mod posts;
 mod profile;
 mod reels;
 mod scans;
@@ -93,6 +101,8 @@ pub struct EngineBackend {
     reels: Arc<reels::EngineReels>,
     /// The story viewer's backend: its reads, its scratch files, its opener.
     stories: Arc<stories::EngineStories>,
+    /// The post viewer's backend: its reads, its scratch files, its opener.
+    posts: Arc<posts::EnginePosts>,
     /// Where the app is started with the system from: none where the
     /// system has no place for it, and a test build's never written.
     autostart: Option<crate::system::autostart::Autostart>,
@@ -136,6 +146,10 @@ impl EngineBackend {
             Arc::clone(&runtime),
             engine.clone(),
         ));
+        let posts = Arc::new(posts::EnginePosts::new(
+            Arc::clone(&runtime),
+            engine.clone(),
+        ));
         Self {
             engine,
             runtime,
@@ -147,6 +161,7 @@ impl EngineBackend {
             cursors: Arc::default(),
             reels,
             stories,
+            posts,
             autostart: if cfg!(feature = "testing") {
                 Some(crate::system::autostart::Autostart::simulated())
             } else {
@@ -176,6 +191,9 @@ impl EngineBackend {
         );
         self.stories = Arc::new(
             stories::EngineStories::new(Arc::clone(&self.runtime), self.engine.clone()).still(),
+        );
+        self.posts = Arc::new(
+            posts::EnginePosts::new(Arc::clone(&self.runtime), self.engine.clone()).still(),
         );
         self
     }

@@ -238,7 +238,7 @@ fn files_of(scratch: &Path, id: u64) -> [PathBuf; 6] {
 /// serves bytes that are no picture: a calm tone of its own per item, so
 /// two photos are told apart in a run's pictures.
 #[cfg(feature = "testing")]
-fn still_photo(id: u64, to: &Path) -> std::io::Result<()> {
+pub(super) fn still_photo(id: u64, to: &Path) -> std::io::Result<()> {
     let (wide, tall) = (540u32, 960u32);
     let seed = (id.wrapping_mul(2_654_435_761) >> 8) as u32;
     let base = [

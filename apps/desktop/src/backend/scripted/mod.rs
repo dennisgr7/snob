@@ -24,6 +24,7 @@ use crate::state::profile::{Side, Tab};
 mod auth;
 mod automations;
 mod mcp;
+pub mod posts;
 mod profile;
 pub mod reels;
 mod scans;
@@ -187,6 +188,7 @@ struct State {
     reels: Arc<reels::ScriptedReels>,
     /// Scripted story viewer shared with views.
     stories: Arc<stories::ScriptedStories>,
+    posts: Arc<posts::ScriptedPosts>,
     /// How many accounts each list holds; the people are invented.
     list_size: usize,
     /// The account whose profile answers as kept from the viewer.
@@ -353,6 +355,7 @@ impl Scripted {
             scheduler_alive: false,
             reels: Arc::new(reels::ScriptedReels::default()),
             stories: Arc::new(stories::ScriptedStories::default()),
+            posts: Arc::new(posts::ScriptedPosts::default()),
             list_size: 30,
             private: None,
             kept_trays: HashMap::new(),
