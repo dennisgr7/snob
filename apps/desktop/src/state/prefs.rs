@@ -233,6 +233,10 @@ pub struct Prefs {
     /// automation was saved: it is offered once.
     #[serde(default)]
     pub offered_start_with_system: bool,
+    /// The automations whose runs the app shows no notification of, by
+    /// their ids: every other one is told.
+    #[serde(default)]
+    pub quiet_automations: Vec<String>,
     /// How much the diagnostic data written to a file holds: the counts
     /// alone until the person chooses more.
     #[serde(default = "least_diagnostics")]
@@ -255,6 +259,7 @@ impl Default for Prefs {
             stories_advance: true,
             keeps_in_tray: true,
             offered_start_with_system: false,
+            quiet_automations: Vec::new(),
             diagnostics: least_diagnostics(),
         }
     }
@@ -417,6 +422,7 @@ mod tests {
             stories_advance: false,
             keeps_in_tray: false,
             offered_start_with_system: true,
+            quiet_automations: vec!["abcd1234".to_string()],
             diagnostics: Depth::Full,
         };
         prefs.save(&paths);

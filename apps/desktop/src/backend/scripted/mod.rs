@@ -65,6 +65,8 @@ pub enum Asked {
     RunDueAutomations,
     StartWithSystem(bool),
     RememberKeepsInTray(bool),
+    RememberQuietAutomation(String, bool),
+    TellOfRuns(bool),
     RememberOfferedStartWithSystem,
     Profile(Pk),
     Tiles(Pk, Tab),
@@ -226,6 +228,12 @@ struct State {
     /// would once the run begins.
     started_runs: Vec<Run>,
     next_run: Next,
+    /// What each run going says it reads, by the run.
+    runs_going: HashMap<i64, crate::backend::RunGoing>,
+    /// The automations whose runs no notification tells of.
+    quiet_automations: Vec<String>,
+    /// When the app is said to have been open last.
+    last_open: Option<Epoch>,
     ids_made: u32,
     /// Whether every save of an automation fails.
     save_fails: bool,
@@ -373,6 +381,9 @@ impl Scripted {
             runs: Vec::new(),
             started_runs: Vec::new(),
             next_run: Next::Never,
+            runs_going: HashMap::new(),
+            quiet_automations: Vec::new(),
+            last_open: None,
             ids_made: 0,
             save_fails: false,
             webhook_secrets: HashMap::new(),

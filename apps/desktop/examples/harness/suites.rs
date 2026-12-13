@@ -386,7 +386,7 @@ const STDERR_LINES: usize = 40;
 
 /// The screens a picture is taken of and an audit made of, and how each is
 /// reached from the screen before it.
-const SCREENS: [&str; 71] = [
+const SCREENS: [&str; 72] = [
     "start",
     "paste",
     "failed",
@@ -412,6 +412,7 @@ const SCREENS: [&str; 71] = [
     "automations-list",
     "automations-editor",
     "automations-listed",
+    "automation-card-menu",
     "automation-page",
     "automation-flow",
     "automation-search",
@@ -683,8 +684,29 @@ async fn reach(stage: &mut Stage<'_>, screen: &str) -> anyhow::Result<()> {
             })
             .await?;
         }
+        "automation-card-menu" => {
+            // A card's menu, opened with the keyboard: its runs are told.
+            let app = stage.app()?;
+            for _ in 0..60 {
+                let seen = app.press("tab").await?;
+                if node(&seen, "automation#0").is_ok_and(|card| card.focused == Some(true)) {
+                    break;
+                }
+            }
+            app.press("shift-f10").await?;
+            app.until("the card's menu", |seen| {
+                scenarios::bounds(seen, "automation-menu-notify").is_ok()
+            })
+            .await?;
+            pictures_settled(stage).await;
+        }
         "automation-page" => {
             let app = stage.app()?;
+            app.press("escape").await?;
+            app.until("the menu closed", |seen| {
+                node(seen, "automation-menu-notify").is_err()
+            })
+            .await?;
             app.click("automation#0").await?;
             app.until("the history", |seen| {
                 scenarios::bounds(seen, "automation-run-row#0").is_ok()
@@ -1990,7 +2012,7 @@ fn acted_on(role: Option<&str>) -> bool {
 /// while it is open, and nothing under it. A list of suggestions or a
 /// select's options is no such thing: **the arrows walk them, not Tab**,
 /// and Tab leaves the field they hang from, which closes them.
-const OVER: [&str; 18] = [
+const OVER: [&str; 19] = [
     "account-menu",
     "sign-out",
     "palette",
@@ -2004,6 +2026,7 @@ const OVER: [&str; 18] = [
     "scan-question",
     "step-dialog",
     "node-menu",
+    "automation-menu",
     "reels-comments-panel",
     "reels-share-menu",
     "settings-mcp-connect",

@@ -64,11 +64,17 @@ const STATE_ROWS: [(&str, &str, &str); 2] = [
 ];
 
 /// The crates that reach an operating system.
-const PLATFORM: [&str; 9] = [
+const PLATFORM: [&str; 14] = [
     "windows_sys",
+    // The `windows` crate by its modules: the word alone is also `cfg(windows)`.
+    "windows::core",
+    "windows::Data",
+    "windows::Foundation",
+    "windows::UI",
     "objc2",
     "objc2_foundation",
     "objc2_app_kit",
+    "objc2_user_notifications",
     "dispatch2",
     "block2",
     "zbus",

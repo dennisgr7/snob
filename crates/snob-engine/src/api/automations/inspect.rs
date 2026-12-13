@@ -1,5 +1,5 @@
-//! Read-only inspection of an automation's problems, runs, next run,
-//! scheduler activity and webhook keyring entries. Offered by the app alone:
+//! Read-only inspection of an automation's problems, runs, what a run going
+//! reads, next run, scheduler activity and webhook keyring entries. Offered by the app alone:
 //! the command line and MCP read the summary listing (`AutomationsList`), and
 //! an agent never inspects drafts or keyring entries.
 
@@ -26,6 +26,8 @@ pub enum Request {
     /// Whether the keyring holds a token and signing key for webhook `node`
     /// of automation `id`. Never returns the secrets themselves.
     WebhookKept { id: String, node: u32 },
+    /// What the run `run` reads now, when it goes and says.
+    Going { run: i64 },
 }
 
 impl UseCase for AutomationInspect {
@@ -88,6 +90,10 @@ impl UseCase for AutomationInspect {
                         signing_key,
                     })
                 }
+                Request::Going { run } => Ok(Inspected::Going {
+                    run,
+                    going: automations::going::of(paths, run)?,
+                }),
             }
         })
     }

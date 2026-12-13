@@ -12,7 +12,7 @@ use gpui_kit::{App, Window, WindowBounds};
 use snob_engine::platform::system::sync;
 use tokio::sync::mpsc;
 
-use super::{Event, Notification, Settings, System};
+use super::{Event, Notice, Notification, Settings, Shows, System};
 
 #[derive(Default)]
 struct State {
@@ -24,7 +24,15 @@ struct State {
     /// What happened before anybody listened, handed over when they do.
     early: Vec<Event>,
     notified: Vec<Notification>,
+    /// The notifications changed where they were, oldest first.
+    changed: Vec<Notification>,
+    /// What the notifications taken away were about.
+    taken: Vec<Notice>,
+    /// What its notifications show: everything unless the test says less.
+    shows: Option<Shows>,
     opened: Vec<PathBuf>,
+    /// The files shown in their folders.
+    revealed: Vec<PathBuf>,
     /// The addresses opened in the person's browser, refused ones left out.
     links: Vec<String>,
     clipboard: Option<String>,
@@ -126,6 +134,27 @@ impl Simulated {
         self.state().notified.clone()
     }
 
+    /// The notifications changed where they were so far, oldest first.
+    pub fn changed(&self) -> Vec<Notification> {
+        self.state().changed.clone()
+    }
+
+    /// What the notifications taken away so far were about.
+    pub fn taken(&self) -> Vec<Notice> {
+        self.state().taken.clone()
+    }
+
+    /// Has its notifications show `shows` and nothing more, as a system
+    /// that cannot would.
+    pub fn show_only(&self, shows: Shows) {
+        self.state().shows = Some(shows);
+    }
+
+    /// The files shown in their folders so far.
+    pub fn revealed(&self) -> Vec<PathBuf> {
+        self.state().revealed.clone()
+    }
+
     /// The folders opened so far.
     pub fn opened(&self) -> Vec<PathBuf> {
         self.state().opened.clone()
@@ -206,6 +235,23 @@ impl System for Simulated {
 
     fn notify(&self, notification: Notification, _: &mut App) {
         self.show(notification);
+    }
+
+    fn renotify(&self, notification: Notification, _: &mut App) {
+        self.state().changed.push(notification);
+    }
+
+    fn unnotify(&self, about: &Notice, _: &mut App) {
+        self.state().taken.push(about.clone());
+    }
+
+    fn shows(&self) -> Shows {
+        self.state().shows.unwrap_or(Shows::ALL)
+    }
+
+    // No file manager is opened: what would be shown is kept.
+    fn reveal(&self, path: &Path, _: &mut App) {
+        self.state().revealed.push(path.to_path_buf());
     }
 
     fn open_folder(&self, folder: &Path, _: &mut App) {
@@ -391,11 +437,11 @@ mod tests {
     #[test]
     fn what_the_app_asked_for_is_read_back() {
         let system = Simulated::new(Settings::default());
-        system.show(Notification {
-            about: Notice::UpdateReady,
-            title: "snob".into(),
-            body: "A new version is ready.".into(),
-        });
+        system.show(Notification::words(
+            Notice::UpdateReady,
+            "snob".into(),
+            "A new version is ready.".into(),
+        ));
         system.open(Path::new("/data/logs"));
         system.put_on_clipboard("a report");
         system.attended(false);

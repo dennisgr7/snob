@@ -1,18 +1,19 @@
 //! What opens over the automations' list and an automation's page: the
-//! menu of a card ("Run now" first, then "Rename", "Open editor" and
-//! "Delete"), the question deleting asks, and the dialog that renames.
+//! menu of a card ("Run now" first, then "Rename", "Open editor",
+//! "Notifications" with a check while its runs are told, and "Delete"),
+//! the question deleting asks, and the dialog that renames.
 //! What they do is `ui::automations_menu`.
 
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, Context, MouseButton, Window};
 
-use super::automation_dialogs::{item, labeled, modal};
+use super::automation_dialogs::{item, item_said, labeled, modal};
 use super::words::automation_name;
 use crate::ui::automations::AutomationsPage;
 use crate::ui::automations_menu::is_the_persons_own;
 use crate::ui::look::{Look, color};
 use crate::ui::parts::dialog::{Dialog, paragraph};
-use crate::ui::parts::{self, Kind};
+use crate::ui::parts::{self, Kind, icon};
 use crate::ui::shell::Shell;
 use crate::ui::{MenuDown, MenuUp, assets};
 
@@ -77,6 +78,31 @@ fn menu(page: &AutomationsPage, look: &Look, cx: &mut Context<AutomationsPage>) 
             look,
         )
         .on_click(cx.listener(|page, _, window, cx| page.edit_from_the_menu(window, cx)))
+        .into_any_element(),
+    );
+    let told = !page.quiet.contains(&automation.id);
+    items.push(
+        // What it says to a screen reader holds its state, which the check
+        // alone shows.
+        item_said(
+            "automation-menu-notify",
+            look.tr(if told {
+                "automation-menu-notify-on"
+            } else {
+                "automation-menu-notify-off"
+            }),
+            look.tr("automation-menu-notify"),
+            assets::NOTIFY,
+            look,
+        )
+        .when(told, |row| {
+            row.child(
+                icon(assets::CHECK, 14.)
+                    .flex_none()
+                    .text_color(color(palette.accent)),
+            )
+        })
+        .on_click(cx.listener(move |page, _, _, cx| page.tell_or_not_from_the_menu(told, cx)))
         .into_any_element(),
     );
     if own {
