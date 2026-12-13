@@ -59,6 +59,7 @@ Case
   job_start
   story_viewer
   keep_story
+  post_viewer
 Op
   profile_page
   hover_card

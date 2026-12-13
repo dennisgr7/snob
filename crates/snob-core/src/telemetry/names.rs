@@ -70,6 +70,7 @@ closed! {
         JobStart = "job_start",
         StoryViewer = "story_viewer",
         KeepStory = "keep_story",
+        PostViewer = "post_viewer",
     }
 }
 

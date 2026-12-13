@@ -195,6 +195,13 @@ impl Shortcode {
         Self::of(code, opens.unwrap_or(Opens::Post))
     }
 
+    /// `code` alone, opened on the page `opens` names: what a front that
+    /// holds a post's code rather than its link asks with. Never read as a
+    /// link: a slash or a dot is no code's.
+    pub fn of_code(code: &str, opens: Opens) -> Result<Self, NotALink> {
+        Self::of(code, opens)
+    }
+
     fn of(code: &str, opens: Opens) -> Result<Self, NotALink> {
         // A code is never a dash first: eleven characters hold 66 bits and a
         // pk 64, so its first is one of `A` to `P`, which `pk_of` holds to;
@@ -367,6 +374,32 @@ mod tests {
         assert_eq!(reel.pk(), MediaPk::new(3_900_000_000_000_000_011));
         let post = Shortcode::parse("DTYHCKvDNxy").unwrap();
         assert_eq!(post.page(), "/p/DTYHCKvDNxy/");
+    }
+
+    #[test]
+    fn a_bare_code_opens_on_the_page_named_and_nothing_else_is_one() {
+        let reel = Shortcode::of_code("DYflVZABgAL", Opens::Reel).unwrap();
+        assert_eq!(reel.page(), "/reel/DYflVZABgAL/");
+        assert_eq!(reel.pk(), MediaPk::new(3_900_000_000_000_000_011));
+        let post = Shortcode::of_code("DYflVZABgAL", Opens::Post).unwrap();
+        assert_eq!(post.page(), "/p/DYflVZABgAL/");
+        for bad in [
+            "",
+            "DYflVZABgA",
+            "instagram.com/p/DYflVZABgAL/",
+            "/p/DYflVZABgAL/",
+            "DYflVZABgAL/..",
+            "DYflVZABgAL?a=b",
+            "-YflVZABgAL",
+            "AAAAAAAAAAA",
+            " DYflVZABgAL",
+        ] {
+            assert_eq!(
+                Shortcode::of_code(bad, Opens::Reel),
+                Err(NotALink::Code),
+                "{bad}"
+            );
+        }
     }
 
     /// The links the app makes under a post, to its likers, a comment and a
