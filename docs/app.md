@@ -105,6 +105,41 @@ it, or to the cover of the highlight it shows by then, which takes focus.
 - **A video needs `ffmpeg`**, as a reel does; without it the viewer shows the video's
   cover and the command that installs it, and photos as ever.
 
+### Posts and reels
+
+A profile's tabs are Instagram's: its posts, its reels, its reposts and the posts it is
+mentioned in. A tile opens its post or reel over the page under the band, by a press,
+Enter or Space (`ui/screens/post.rs`, `ui/shell/post.rs`): the media at the left, and at
+the right whose it is, its words, its counts and its comments, under the media where the
+window or the text leaves no room beside it. Closed, focus goes back to the tile.
+
+- **A tile under the pointer or focus sends nothing.** Its counts are those the tab's
+  page already holds: likes unless they are hidden, comments, and on the Reels tab
+  plays. They lie over a blurred copy of its small picture, made on the CPU off the
+  window's thread from the file the tile shows, since GPUI blurs nothing
+  (`ui/shell/tiles.rs`).
+- **Two requests open a post, the pair the web app sends** (`api::content::PostViewer`):
+  its first page of comments, then its info, asked about from `/p/<code>/`, or from
+  `/reel/<code>/` when it was opened from the Reels tab. Comments Instagram refuses
+  leave the post open, and the panel says so.
+- **Comments are read on as the panel nears the end of those read**, one page at a time,
+  and a thread of replies on a press. A page that could not be read is said once, and
+  nothing is read again until "Try again" is pressed.
+- **Only the item shown is fetched**, into files of the visit's own that closing the
+  viewer, signing out or switching accounts removes; at most six items' files are kept
+  (`backend::posts::KEPT_FILES`). Nothing is read ahead.
+- **Nothing it sends marks anything as seen, and a reel played here reports no play**,
+  which the Reels section does. "Open on Instagram" is the person's browser, where
+  Instagram counts the visit, and says so.
+- **A reel's media is 9:16**; a post's keeps its first item's shape between 4:5 and
+  1.91:1 for every item, so a step never moves the card (`state::post::layout`).
+- **Its sound is the Reels section's**, and a video waits on its first frame where a
+  story's waits: under reduced motion, and with the window hidden, minimized, locked or
+  asleep. **A video needs `ffmpeg`**; without it the viewer shows its cover and the
+  command that installs it.
+- **Who it tags, mentions or is made with, its song and its labels are words**: none
+  opens a profile.
+
 ### What it does not offer
 
 Each is a use case's `Offer::No` (docs/engine.md, "One engine, every front"), said here
@@ -112,12 +147,11 @@ with what the app shows instead:
 
 - **No follow or unfollow**: rows chosen are only copied. The app's one write is a reel's
   like in the Reels section.
-- **No reels tab on a profile**, so no reel's plays and no video's views: `snob posts
-  --tab reels` and `snob_posts` with `tab` read them.
-- **No post opened**, so no post's comments, no comment's `edited` and no post's likers
-  (a reel's comments in the Reels section are read as `/reels/` reads them, with
-  `edited` shown): `snob post` and `snob_post` read a post's comments, `snob likers` and
-  `snob_post_likers` the likers. A post's `ai_label` shows on its tile ("AI info").
+- **No post's likers, and no like or comment on a post**: the viewer says who liked it as
+  far as the post's own line does ("Liked by"); `snob likers` and `snob_post_likers` read
+  the likers.
+- **No post's files kept**: `snob post -d` saves a post's, `snob posts -d` a tab's, and
+  `snob_post_download` one post's.
 - **No reply or reaction to a story, and none of the home tray's stories**: the viewer
   opens the stories and highlights of the profile shown. `snob stories` reads the tray.
 - **Nothing agents did is listed**: `snob status --agents` and `snob_status` say what each

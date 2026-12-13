@@ -279,6 +279,16 @@ pub fn all() -> Vec<Scenario> {
             stories_and_highlights
         ),
         scenario!(
+            "a profile's posts and reels opened from their tiles, read on and closed by keys",
+            "F",
+            posts_and_reels
+        ),
+        scenario!(
+            "no secret, post code, file address or cursor of a post reaches the log, the report or the disk",
+            "9 10 F",
+            no_secret_from_a_post
+        ),
+        scenario!(
             "the keyboard alone reads the notice, chooses the diagnostic data's level and exports it",
             "8 9",
             telemetry_settings_by_keys
@@ -2540,6 +2550,375 @@ async fn stories_and_highlights(stage: &mut Stage<'_>) -> anyhow::Result<()> {
     })
     .await
     .map(drop)
+}
+
+/// How many posts the reels tab of `someone` holds.
+const REELS_OF_SOMEONE: u64 = 6;
+
+/// What the posts the viewer opens say of themselves beyond what every post
+/// of the fake says: where the carousel of `someone` was taken, what its
+/// pictures show and its video's length and sound; and its reels tab, its
+/// second reel's length, sound and comments.
+pub fn posts_shown(world: &World) {
+    world.person(world::SOMEONE, |someone| {
+        someone.tab_posts = REELS_OF_SOMEONE;
+    });
+    world.post_shows(
+        world::post_pk(world::SOMEONE, 0),
+        world::PostShows {
+            location: Some("Alfama, Lisbon".into()),
+            alt: Some("A narrow street of tiled houses in the evening light".into()),
+            seconds: Some(14.0),
+            sound: Some(true),
+            ..world::PostShows::default()
+        },
+    );
+    if let Some(reel) = world::tab_post_pk(world::SOMEONE, "reels", 1) {
+        world.post_shows(
+            reel,
+            world::PostShows {
+                seconds: Some(22.0),
+                sound: Some(true),
+                comments: Some(4),
+                ..world::PostShows::default()
+            },
+        );
+    }
+}
+
+/// Whether the post viewer shows a post read, its first comment in.
+fn post_read(seen: &Answer) -> bool {
+    node(seen, "post-owner").is_ok()
+        && node(seen, "post-comment#0").is_ok()
+        && node(seen, "post-loading").is_err()
+}
+
+/// The scratch files of the post viewer under `root`: what it fetched of
+/// the item shown.
+fn post_scratch(root: &Path) -> Vec<PathBuf> {
+    std::fs::read_dir(root.join("stories"))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|path| {
+            path.file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(|name| name.starts_with("posts-"))
+        })
+        .flat_map(|visit| {
+            std::fs::read_dir(visit)
+                .into_iter()
+                .flatten()
+                .flatten()
+                .map(|entry| entry.path())
+        })
+        .collect()
+}
+
+/// The posts of `someone` from its own profile: under the pointer a tile
+/// shows its counts and sends nothing; pressed, the carousel opens with its
+/// first page of comments, steps both ways and stops at its ends, reads on
+/// as the panel nears its end and opens a thread on a press; Escape gives
+/// focus back to the tile. A reel of the Reels tab played there reports no
+/// play and marks nothing as seen, and closing removes what was fetched.
+async fn posts_and_reels(stage: &mut Stage<'_>) -> anyhow::Result<()> {
+    let start = Start {
+        reduce_motion: false,
+        still_reels: true,
+        through_the_browser: true,
+        ..stage.start.clone()
+    };
+    let world = stage.lab.world.clone();
+    let root = stage.root.clone();
+    stage.open_with(start).await?;
+    stage.sign_in(world::SOMEONE, "posts").await?;
+    let app = stage.app()?;
+    app.click("account").await?;
+    app.click("menu-profile").await?;
+    let seen = app
+        .until("the own posts", |seen| node(seen, "profile-tile#0").is_ok())
+        .await?;
+    posts_shown(&world);
+
+    // Under the pointer, the counts the page holds, and nothing asked.
+    let reads = world.post_reads().len();
+    let (left, top, width, height) = bounds(&seen, "profile-tile#0")?;
+    app.point(left + width / 2.0, top + height / 2.0, Pointing::Move)
+        .await?;
+    let since = std::time::Instant::now();
+    loop {
+        // Drawn again: they fade in, and a hidden window may draw no frame
+        // by itself.
+        let seen = app.draw().await?;
+        if node(&seen, "profile-tile-likes#0").is_ok() && node(&seen, "profile-tile-blur#0").is_ok()
+        {
+            break;
+        }
+        expect(since.elapsed() < crate::drive::SOON, || {
+            "the tile under the pointer never showed its counts".to_string()
+        })?;
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    expect_eq(world.post_reads().len(), reads, "reads of a post on hover")?;
+
+    app.click("profile-tile#0").await?;
+    let seen = app.until("the post read", post_read).await?;
+    let viewer = node(&seen, "post-viewer")?;
+    expect_eq(viewer.role.as_deref(), Some("Dialog"), "the viewer")?;
+    expect_eq(
+        label(&seen, "post-viewer")?.as_str(),
+        "Post by @someone",
+        "the viewer's name",
+    )?;
+    let opened = world.post_reads()[reads..].to_vec();
+    expect(
+        opened.len() == 2 && opened[0].ends_with("/comments/") && opened[1].ends_with("/info/"),
+        || format!("an open reads its comments, then its info: {opened:?}"),
+    )?;
+    expect(
+        label(&seen, "post-media")?.starts_with("Photo, 1 of 2"),
+        || "the carousel opens on its first item".to_string(),
+    )?;
+    expect(node(&seen, "post-previous").is_err(), || {
+        "the first item offers one before it".to_string()
+    })?;
+
+    app.press("right").await?;
+    let seen = app
+        .until("its second item", |seen| {
+            label(seen, "post-media").is_ok_and(|said| said.starts_with("Video, 2 of 2"))
+        })
+        .await?;
+    expect(node(&seen, "post-next").is_err(), || {
+        "the last item offers one after it".to_string()
+    })?;
+    app.press("left").await?;
+    app.until("its first item again", |seen| {
+        label(seen, "post-media").is_ok_and(|said| said.starts_with("Photo, 1 of 2"))
+    })
+    .await?;
+
+    // Read on once as the end nears, and no further than the last.
+    let reads = world.post_reads().len();
+    let seen = app.look().await?;
+    let (left, top, width, height) = bounds(&seen, "post-panel-scroll")?;
+    let (x, y) = (left + width / 2.0, top + height / 2.0);
+    let last = format!("post-comment#{}", world::COMMENTS - 1);
+    let since = std::time::Instant::now();
+    loop {
+        let seen = app.point(x, y, Pointing::Wheel(100_000.0)).await?;
+        if node(&seen, &last).is_ok() {
+            break;
+        }
+        expect(since.elapsed() < crate::drive::SOON, || {
+            "the comments were never read to the last".to_string()
+        })?;
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    app.point(x, y, Pointing::Wheel(100_000.0)).await?;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let more = world.post_reads()[reads..].to_vec();
+    expect(more.len() == 1 && more[0].ends_with("/comments/"), || {
+        format!("one page more and no other: {more:?}")
+    })?;
+
+    // A thread on a press, the first comment's, back at the top.
+    app.point(x, y, Pointing::Wheel(-100_000.0)).await?;
+    let reads = world.post_reads().len();
+    app.click("post-replies#0").await?;
+    app.until("the replies", |seen| node(seen, "post-reply#2").is_ok())
+        .await?;
+    let thread = world.post_reads()[reads..].to_vec();
+    expect(
+        thread.len() == 1 && thread[0].ends_with("/child_comments/"),
+        || format!("a thread is one read: {thread:?}"),
+    )?;
+
+    app.press("escape").await?;
+    app.until("the post closed, focus back on its tile", |seen| {
+        node(seen, "post-viewer").is_err()
+            && node(seen, "profile-tile#0").is_ok_and(|tile| tile.focused == Some(true))
+    })
+    .await?;
+    expect(post_scratch(&root).is_empty(), || {
+        format!(
+            "scratch files left after closing: {:?}",
+            post_scratch(&root)
+        )
+    })?;
+
+    // A reel of the tab, played: no play reported, nothing marked as seen.
+    let app = stage.app()?;
+    app.click("profile-tab#1").await?;
+    app.until("the reels", |seen| {
+        label(seen, "profile-tile#1").is_ok_and(|said| said.starts_with("Reel"))
+    })
+    .await?;
+    let (reports, feed) = (world.play_reports().len(), world.clips_calls().len());
+    app.click("profile-tile#1").await?;
+    let seen = app
+        .until("the reel playing", |seen| {
+            post_read(seen) && label(seen, "post-play-pause").is_ok_and(|said| said == "Pause")
+        })
+        .await?;
+    expect_eq(
+        label(&seen, "post-viewer")?.as_str(),
+        "Reel by @someone",
+        "the viewer's name",
+    )?;
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    expect_eq(world.play_reports().len(), reports, "plays reported")?;
+    expect_eq(
+        world.clips_calls().len(),
+        feed,
+        "reels feed calls (where reels are marked seen)",
+    )?;
+    let app = stage.app()?;
+    app.press("escape").await?;
+    app.until("the reel closed, focus back on its tile", |seen| {
+        node(seen, "post-viewer").is_err()
+            && node(seen, "profile-tile#1").is_ok_and(|tile| tile.focused == Some(true))
+    })
+    .await?;
+    expect(post_scratch(&root).is_empty(), || {
+        format!(
+            "scratch files left after closing: {:?}",
+            post_scratch(&root)
+        )
+    })
+}
+
+/// A post opened, its comments read on and a thread opened: neither the log
+/// nor the diagnostic report holds the session, the post's code, the
+/// addresses of its files or a cursor, the report names no account, the
+/// usage record names nobody, and signing out leaves no scratch file.
+async fn no_secret_from_a_post(stage: &mut Stage<'_>) -> anyhow::Result<()> {
+    let start = Start {
+        still_reels: true,
+        through_the_browser: true,
+        ..stage.start.clone()
+    };
+    let world = stage.lab.world.clone();
+    let root = stage.root.clone();
+    posts_shown(&world);
+    stage.open_with(start).await?;
+    stage.sign_in(world::SOMEONE, "PostSecretZq").await?;
+    let app = stage.app()?;
+    app.click("account").await?;
+    app.click("menu-profile").await?;
+    app.until("the own posts", |seen| node(seen, "profile-tile#0").is_ok())
+        .await?;
+    app.click("profile-tile#0").await?;
+    app.until("the post read", post_read).await?;
+    app.press("right").await?;
+    app.until("its video", |seen| label(seen, "post-play-pause").is_ok())
+        .await?;
+    let seen = app.look().await?;
+    let (left, top, width, height) = bounds(&seen, "post-panel-scroll")?;
+    let last = format!("post-comment#{}", world::COMMENTS - 1);
+    let since = std::time::Instant::now();
+    loop {
+        let seen = app
+            .point(
+                left + width / 2.0,
+                top + height / 2.0,
+                Pointing::Wheel(100_000.0),
+            )
+            .await?;
+        if node(&seen, &last).is_ok() {
+            break;
+        }
+        expect(since.elapsed() < crate::drive::SOON, || {
+            "the comments were never read to the last".to_string()
+        })?;
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    app.point(
+        left + width / 2.0,
+        top + height / 2.0,
+        Pointing::Wheel(-100_000.0),
+    )
+    .await?;
+    app.click("post-replies#0").await?;
+    app.until("the replies", |seen| node(seen, "post-reply#2").is_ok())
+        .await?;
+    expect(!post_scratch(&root).is_empty(), || {
+        "nothing fetched while the post is shown".to_string()
+    })?;
+    app.press("escape").await?;
+    app.until("the post closed", |seen| node(seen, "post-viewer").is_err())
+        .await?;
+
+    app.click("account").await?;
+    app.click("menu-settings").await?;
+    app.until_screen("settings").await?;
+    app.click("settings-search").await?;
+    app.type_in("diagnostic data").await?;
+    app.click("settings-detailed").await?;
+    app.click("settings-copy-report").await?;
+    let seen = app
+        .until("the report on the clipboard", |seen| {
+            seen.clipboard
+                .as_deref()
+                .is_some_and(|text| text.starts_with("snob desktop"))
+        })
+        .await?;
+    let report = seen.clipboard.unwrap_or_default();
+    let log = app.log();
+    let carousel = world::post_pk(world::SOMEONE, 0);
+    let never = [
+        "PostSecretZq".to_string(),
+        world::code_of(carousel),
+        format!("/media/{carousel}-"),
+        ".mp4".to_string(),
+        "cached_comments_cursor".to_string(),
+        "bifilter_token".to_string(),
+    ];
+    for (what, written) in [("the log", &log), ("the diagnostic report", &report)] {
+        for needle in &never {
+            expect(!written.contains(needle.as_str()), || {
+                format!("{what} holds {needle}")
+            })?;
+        }
+    }
+    expect(!report.contains("@someone"), || {
+        "the diagnostic report names an account".to_string()
+    })?;
+    // The browser's own cache keeps what it was answered, as any browser's
+    // does: what snob writes itself is what is held to this.
+    let cursors: Vec<PathBuf> = files_holding(&root, "cached_comments_cursor", "")
+        .into_iter()
+        .filter(|path| {
+            !path
+                .components()
+                .any(|part| part.as_os_str() == "browser-profile")
+        })
+        .collect();
+    expect(cursors.is_empty(), || {
+        format!("a cursor of comments is in plain files: {cursors:?}")
+    })?;
+
+    let app = stage.app()?;
+    app.click("rail-home").await?;
+    app.until_screen("home").await?;
+    app.click("account").await?;
+    app.click("menu-profile").await?;
+    app.until("the own posts", |seen| node(seen, "profile-tile#0").is_ok())
+        .await?;
+    app.click("profile-tile#0").await?;
+    app.until("the post read again", post_read).await?;
+    app.click("account").await?;
+    app.click("menu-sign-out").await?;
+    app.click("sign-out-confirm").await?;
+    app.until_screen("start").await?;
+    expect(post_scratch(&root).is_empty(), || {
+        format!(
+            "scratch files left after signing out: {:?}",
+            post_scratch(&root)
+        )
+    })?;
+    no_secret_or_name_is_recorded(stage).await
 }
 
 async fn reels_watch_and_pause(stage: &mut Stage<'_>) -> anyhow::Result<()> {

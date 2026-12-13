@@ -386,7 +386,7 @@ const STDERR_LINES: usize = 40;
 
 /// The screens a picture is taken of and an audit made of, and how each is
 /// reached from the screen before it.
-const SCREENS: [&str; 73] = [
+const SCREENS: [&str; 79] = [
     "start",
     "paste",
     "failed",
@@ -450,6 +450,12 @@ const SCREENS: [&str; 73] = [
     "stories",
     "stories-menu",
     "stories-highlights",
+    "profile-hover",
+    "post",
+    "post-carousel",
+    "post-comments",
+    "profile-reels",
+    "post-reel",
     "reels-paused",
     "reels",
     "reels-comments",
@@ -1310,6 +1316,107 @@ async fn reach(stage: &mut Stage<'_>, screen: &str) -> anyhow::Result<()> {
             .await?;
             pictures_settled(stage).await;
         }
+        "profile-hover" => {
+            // The highlight closed; the first post of the grid under the
+            // pointer, its counts over its blurred picture. What the posts
+            // opened next say of themselves is declared first.
+            let app = stage.app()?;
+            app.press("escape").await?;
+            app.until("the highlight closed", |seen| {
+                node(seen, "stories-viewer").is_err() && node(seen, "stories-leaving").is_err()
+            })
+            .await?;
+            scenarios::posts_shown(&stage.lab.world);
+            let app = stage.app()?;
+            hovered(app, "profile-tile#0").await?;
+            app.until("its counts over its blur", |seen| {
+                node(seen, "profile-tile-blur#0").is_ok()
+                    && node(seen, "profile-tile-likes#0").is_ok()
+            })
+            .await?;
+        }
+        "post" => {
+            // The carousel opened from its tile, at its first item, a photo,
+            // its first page of comments read.
+            let app = stage.app()?;
+            app.click("profile-tile#0").await?;
+            app.until("the post open", |seen| {
+                post_shown(seen)
+                    && label(seen, "post-media").is_ok_and(|said| said.starts_with("Photo, 1 of 2"))
+            })
+            .await?;
+            pictures_settled(stage).await;
+            pointer_away(stage.app()?).await?;
+        }
+        "post-carousel" => {
+            // Its second item, a video, held at its first frame as reduced
+            // motion holds it.
+            let app = stage.app()?;
+            app.click("post-next").await?;
+            app.until("the video held", |seen| {
+                label(seen, "post-media").is_ok_and(|said| said.starts_with("Video, 2 of 2"))
+                    && label(seen, "post-play-pause").is_ok_and(|said| said == "Play")
+            })
+            .await?;
+            pointer_away(app).await?;
+        }
+        "post-comments" => {
+            // Every comment read on to the last, then the panel turned to
+            // them, the first one's replies open.
+            let app = stage.app()?;
+            let seen = app.look().await?;
+            let (left, top, width, height) = scenarios::bounds(&seen, "post-panel-scroll")?;
+            let (x, y) = (left + width / 2.0, top + height / 2.0);
+            let last = format!("post-comment#{}", world::COMMENTS - 1);
+            let since = Instant::now();
+            loop {
+                let seen = app
+                    .point(x, y, snob_desktop::control::Pointing::Wheel(100_000.0))
+                    .await?;
+                if node(&seen, &last).is_ok() {
+                    break;
+                }
+                if since.elapsed() > crate::drive::SOON {
+                    bail!("never got to: every comment read");
+                }
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+            panel_turned_to(app, "post-replies#0", -8.0).await?;
+            app.click("post-replies#0").await?;
+            app.until("the replies open", |seen| {
+                node(seen, "post-reply#2").is_ok()
+            })
+            .await?;
+            panel_turned_to(app, "post-comments", 1.0).await?;
+            pointer_away(app).await?;
+        }
+        "profile-reels" => {
+            // The post closed, focus back on its tile; the Reels tab chosen,
+            // its tiles in.
+            let app = stage.app()?;
+            app.press("escape").await?;
+            app.until("the post closed", |seen| node(seen, "post-viewer").is_err())
+                .await?;
+            app.click("profile-tab#1").await?;
+            app.until("the reels", |seen| {
+                node(seen, "profile-tile#0").is_ok()
+                    && label(seen, "profile-tile#0").is_ok_and(|said| said.starts_with("Reel"))
+            })
+            .await?;
+            pictures_settled(stage).await;
+            pointer_away(stage.app()?).await?;
+        }
+        "post-reel" => {
+            // A reel of the tab opened, held at its first frame.
+            let app = stage.app()?;
+            app.click("profile-tile#1").await?;
+            app.until("the reel held", |seen| {
+                post_shown(seen) && label(seen, "post-play-pause").is_ok_and(|said| said == "Play")
+            })
+            .await?;
+            pictures_settled(stage).await;
+            pointer_away(stage.app()?).await?;
+        }
         "reels-loading" => {
             // Hold the reels feed's first page so the loading spinner and label
             // stay visible across every look. Kept last in SCREENS so no later
@@ -1897,9 +2004,88 @@ async fn turned_for(app: &mut Driven, screen: &str, looks: Looks) -> anyhow::Res
         "settings-accounts" => ("settings-list", 100_000.0),
         "profile-scrolled" => ("panel", PROFILE_TURN * looks.text_scale),
         "people-scrolled" => ("people-list", PEOPLE_TURN * looks.text_scale),
+        "profile-hover" => return hovered(app, "profile-tile#0").await,
+        "post-comments" => {
+            panel_turned_to(app, "post-comments", 1.0).await?;
+            return pointer_away(app).await;
+        }
+        "post" | "post-carousel" | "profile-reels" | "post-reel" => {
+            return pointer_away(app).await;
+        }
         _ => return Ok(()),
     };
     turned(app, over, by).await
+}
+
+/// The pointer over `id`, the page turned first from its top just far
+/// enough to bring it whole into the window.
+async fn hovered(app: &mut Driven, id: &str) -> anyhow::Result<()> {
+    use snob_desktop::control::Pointing;
+    let seen = app.look().await?;
+    let (left, top, width, _) = crate::scenarios::bounds(&seen, id)?;
+    let (x, y) = (
+        left + width / 2.0,
+        (top + 8.0).clamp(frame_top(&seen) + 8.0, seen.window[1] - 40.0),
+    );
+    app.point(x, y, Pointing::Wheel(-100_000.0)).await?;
+    let seen = app.look().await?;
+    let (_, top, _, height) = crate::scenarios::bounds(&seen, id)?;
+    let below = top + height + UNDER_WHAT_STAYS - seen.window[1];
+    if below > 0.0 {
+        app.point(x, y, Pointing::Wheel(below)).await?;
+    }
+    // Off it first: a turn under a still pointer is no coming over it.
+    pointer_away(app).await?;
+    let seen = app.look().await?;
+    let (left, top, width, height) = crate::scenarios::bounds(&seen, id)?;
+    app.point(left + width / 2.0, top + height / 2.0, Pointing::Move)
+        .await?;
+    // The scrollbar a turn showed fades out first.
+    tokio::time::sleep(Duration::from_millis(2300)).await;
+    Ok(())
+}
+
+/// Where what lies under the band starts.
+fn frame_top(seen: &Answer) -> f32 {
+    crate::scenarios::bounds(seen, "band").map_or(0.0, |(_, top, _, height)| top + height)
+}
+
+/// The post's panel turned from its top until the top of `to` is `past`
+/// its own top (under it when negative), once the scrollbar the turn
+/// showed has gone again. A section's top line, a pixel past it, never
+/// doubles the header's.
+async fn panel_turned_to(app: &mut Driven, to: &str, past: f32) -> anyhow::Result<()> {
+    use snob_desktop::control::Pointing;
+    let seen = app.look().await?;
+    let (left, top, width, height) = crate::scenarios::bounds(&seen, "post-panel-scroll")?;
+    let (x, y) = (left + width / 2.0, top + height / 2.0);
+    app.point(x, y, Pointing::Wheel(-100_000.0)).await?;
+    let seen = app.look().await?;
+    let (_, at, _, _) = crate::scenarios::bounds(&seen, to)?;
+    let (_, from, _, _) = crate::scenarios::bounds(&seen, "post-panel-scroll")?;
+    app.point(x, y, Pointing::Wheel(at - from + past)).await?;
+    tokio::time::sleep(Duration::from_millis(2300)).await;
+    Ok(())
+}
+
+/// The pointer moved off what a picture shows, to the window's bottom left
+/// corner: under a post it is the veil's, and on a page an empty rail's.
+async fn pointer_away(app: &mut Driven) -> anyhow::Result<()> {
+    let seen = app.look().await?;
+    app.point(
+        4.0,
+        seen.window[1] - 4.0,
+        snob_desktop::control::Pointing::Move,
+    )
+    .await?;
+    Ok(())
+}
+
+/// Whether the post viewer shows a post read, its first comment in.
+fn post_shown(seen: &Answer) -> bool {
+    node(seen, "post-owner").is_ok()
+        && node(seen, "post-comment#0").is_ok()
+        && node(seen, "post-loading").is_err()
 }
 
 /// What `over` holds, turned from its top down until the heading `to` is
@@ -1946,14 +2132,21 @@ async fn turned(app: &mut Driven, over: &str, by: f32) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// The screens a reel's video is drawn on.
-const REEL_SHOWN: [&str; 5] = [
+/// The screens a reel's video, or a post's, is drawn on.
+const REEL_SHOWN: [&str; 8] = [
+    "post-carousel",
+    "post-comments",
+    "post-reel",
     "reels-paused",
     "reels",
     "reels-comments",
     "reels-share",
     "reels-end",
 ];
+
+/// The screens pictured with the pointer where the test left it: what
+/// shows only under it.
+const POINTED: [&str; 1] = ["profile-hover"];
 
 /// How long after its column changed a reel's video is the new size: the
 /// player starts it again `RESIZE_SETTLE` after the last change and draws
@@ -2016,7 +2209,7 @@ async fn visual(lab: &Lab, asked: &Asked) -> Vec<Outcome> {
                 look_like(app, look).await?;
                 settled(app).await?;
                 turned_for(app, screen, look).await?;
-                app.capture(&taken).await?;
+                app.capture_as(&taken, POINTED.contains(&screen)).await?;
                 if REEL_SHOWN.contains(&screen) && resized(look) {
                     tokio::time::sleep(VIDEO_RESIZED_WITHIN).await;
                 }
@@ -2062,7 +2255,7 @@ fn acted_on(role: Option<&str>) -> bool {
 /// while it is open, and nothing under it. A list of suggestions or a
 /// select's options is no such thing: **the arrows walk them, not Tab**,
 /// and Tab leaves the field they hang from, which closes them.
-const OVER: [&str; 18] = [
+const OVER: [&str; 19] = [
     "account-menu",
     "sign-out",
     "palette",
@@ -2081,6 +2274,7 @@ const OVER: [&str; 18] = [
     "settings-mcp-connect",
     "stories-viewer",
     "stories-menu",
+    "post-viewer",
 ];
 
 /// What is wrong with a screen for somebody who does not see it, does not

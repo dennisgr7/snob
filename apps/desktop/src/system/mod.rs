@@ -290,6 +290,18 @@ pub fn reel_address(code: &str) -> Option<String> {
     (parsed.code() == code).then(|| format!("{PROFILES}reel/{code}/"))
 }
 
+/// Where Instagram shows the post named by `code`: `/reel/<code>/` for a
+/// reel, `/p/<code>/` for any other, and nothing else. Refused for what
+/// [`reel_address`] refuses.
+pub fn post_address(code: &str, reel: bool) -> Option<String> {
+    let address = reel_address(code)?;
+    Some(if reel {
+        address
+    } else {
+        format!("{PROFILES}p/{code}/")
+    })
+}
+
 /// Where Instagram shows the story numbered `media` of `username`:
 /// `https://www.instagram.com/stories/<username>/<media>/` and nothing
 /// else. None for a name that cannot be a username, or a number that is
@@ -318,9 +330,9 @@ fn is_a_number(text: &str) -> bool {
 const PROFILES: &str = "https://www.instagram.com/";
 
 /// Whether `url` is one the app may open: an account's address on
-/// Instagram, a story's or a highlight's, as [`profile_address`],
-/// [`story_address`] and [`highlight_address`] write them, and nothing
-/// more.
+/// Instagram, a story's, a highlight's or a post's, as [`profile_address`],
+/// [`story_address`], [`highlight_address`] and [`post_address`] write
+/// them, and nothing more.
 pub fn opens(url: &str) -> bool {
     let Some(rest) = url
         .strip_prefix(PROFILES)
@@ -337,6 +349,8 @@ pub fn opens(url: &str) -> bool {
             highlight_address(number).filter(|_| !number.starts_with("highlight:"))
         }
         ["stories", name, media] if !name.starts_with('@') => story_address(name, media),
+        ["p", code] => post_address(code, false),
+        ["reel", code] => post_address(code, true),
         _ => None,
     };
     made.as_deref() == Some(url)
@@ -460,8 +474,49 @@ mod tests {
             "https://www.instagram.com/stories/@someone/12/",
             "https://www.instagram.com/stories/highlights/highlight:12/",
             "https://www.instagram.com/stories/highlights/12/?next=x",
-            "https://www.instagram.com/reel/DYflVZABgAL/",
             "https://www.instagram.com/stories/a%2Fb/12/",
+        ] {
+            assert!(!opens(refused), "{refused}");
+        }
+    }
+
+    #[test]
+    fn a_post_is_opened_at_its_own_address_or_its_reels_and_nothing_else() {
+        assert_eq!(
+            post_address("DYflVZABgAL", false).as_deref(),
+            Some("https://www.instagram.com/p/DYflVZABgAL/")
+        );
+        assert_eq!(
+            post_address("DYflVZABgAL", true).as_deref(),
+            Some("https://www.instagram.com/reel/DYflVZABgAL/")
+        );
+        for wrong in [
+            "",
+            "short",
+            "DYflVZABgAL/extra",
+            "../DYflVZABgAL",
+            "AAAAAAAAAAA",
+        ] {
+            assert_eq!(post_address(wrong, false), None, "{wrong:?}");
+            assert_eq!(post_address(wrong, true), None, "{wrong:?}");
+        }
+        for opened in [
+            "https://www.instagram.com/p/DYflVZABgAL/",
+            "https://www.instagram.com/reel/DYflVZABgAL/",
+            "https://www.instagram.com/p/",
+            "https://www.instagram.com/reel/",
+        ] {
+            assert!(opens(opened), "{opened}");
+        }
+        for refused in [
+            "https://www.instagram.com/p/DYflVZABgAL",
+            "https://www.instagram.com/p/DYflVZABgAL/?igsh=abc",
+            "https://www.instagram.com/p/DYflVZABgAL/liked_by/",
+            "https://www.instagram.com/reels/DYflVZABgAL/",
+            "https://www.instagram.com/tv/DYflVZABgAL/",
+            "https://www.instagram.com/someone/p/DYflVZABgAL/",
+            "https://www.instagram.com/p/AAAAAAAAAAA/",
+            "https://www.instagram.com/p/../",
         ] {
             assert!(!opens(refused), "{refused}");
         }

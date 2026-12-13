@@ -50,8 +50,14 @@ pub enum Request {
     Copy { text: String },
     /// Has the system say something.
     System { say: Said },
-    /// Draws the window to a PNG file.
-    Capture { to: PathBuf },
+    /// Draws the window to a PNG file, the pointer taken off it first unless
+    /// `pointed`: then it stays where the test last put it ([`Pointing`]),
+    /// for a picture of what shows under it.
+    Capture {
+        to: PathBuf,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        pointed: bool,
+    },
     /// Makes the window this large, in logical pixels.
     Resize { width: f32, height: f32 },
     /// Does one thing with the pointer at `x`, `y`, in logical pixels of
@@ -474,20 +480,22 @@ impl Driven {
                     window.render_frame(cx);
                 })
                 .map_err(|e| e.to_string()),
-            Request::Capture { to } => self
+            Request::Capture { to, pointed } => self
                 .window
                 .update(cx, |_, window, cx| {
                     // **The pointer is taken off the window first**: the
                     // real one lies wherever the person left it, and a
                     // control under it would be pictured hovered.
-                    window.dispatch_event(
-                        gpui_kit::PlatformInput::MouseMove(gpui_kit::MouseMoveEvent {
-                            position: gpui_kit::point(px(-100.), px(-100.)),
-                            pressed_button: None,
-                            modifiers: gpui_kit::Modifiers::default(),
-                        }),
-                        cx,
-                    );
+                    if !pointed {
+                        window.dispatch_event(
+                            gpui_kit::PlatformInput::MouseMove(gpui_kit::MouseMoveEvent {
+                                position: gpui_kit::point(px(-100.), px(-100.)),
+                                pressed_button: None,
+                                modifiers: gpui_kit::Modifiers::default(),
+                            }),
+                            cx,
+                        );
+                    }
                     window.render_frame(cx);
                     window
                         .render_to_image()

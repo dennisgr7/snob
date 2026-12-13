@@ -44,6 +44,7 @@ pub use snob_engine::automation::AutomationRun as Run;
 pub use snob_engine::automation::automations::Next;
 
 pub mod engine;
+pub mod posts;
 pub mod reels;
 #[cfg(feature = "testing")]
 pub mod scripted;
@@ -569,6 +570,12 @@ pub trait StoriesBackend: Send + Sync + 'static {
     fn remember_stories_advance(&self, on: bool);
 }
 
+/// The post viewer.
+pub trait PostsBackend: Send + Sync + 'static {
+    /// The post viewer's backend.
+    fn posts(&self) -> std::sync::Arc<dyn posts::Posts>;
+}
+
 /// Who answers the views: the full set of domain backends composed together.
 /// The MCP server's settings (`snob_engine::api::mcp`): what every `snob mcp`
 /// started on this computer takes, changed here as `snob mcp settings`
@@ -687,6 +694,7 @@ pub trait Backend:
     + StorageBackend
     + ReelsBackend
     + StoriesBackend
+    + PostsBackend
     + McpBackend
     + TelemetryBackend
 {
@@ -700,6 +708,7 @@ impl<
         + StorageBackend
         + ReelsBackend
         + StoriesBackend
+        + PostsBackend
         + McpBackend
         + TelemetryBackend,
 > Backend for T
@@ -1018,7 +1027,8 @@ pub enum TileKind {
     Carousel(usize),
 }
 
-/// One post as a grid or a list shows it, from afar: it is not opened.
+/// One post as a grid or a list shows it, from afar: what its tab's page
+/// said of it. Opened, it is read again whole (`backend::posts`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Tile {
     /// As its address carries it.
@@ -1031,8 +1041,11 @@ pub struct Tile {
     /// Whose it is, on a tab of other accounts' posts.
     pub owner: Option<String>,
     pub taken_at: Option<Epoch>,
+    /// None under hidden counts.
     pub likes: Option<u64>,
     pub comments: Option<u64>,
+    /// A video's plays, or its views where Instagram counts views instead.
+    pub plays: Option<u64>,
     pub pinned: bool,
     /// Instagram labels it as made or changed with AI: the method its label
     /// names (`snob_core::model::post::Post::ai_label`).

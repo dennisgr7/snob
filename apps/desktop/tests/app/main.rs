@@ -23,6 +23,7 @@ mod glow;
 mod home;
 mod parts;
 mod player;
+mod post;
 mod profile;
 mod reels;
 mod results;

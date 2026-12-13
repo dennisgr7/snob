@@ -233,6 +233,12 @@ pub struct KeptPost {
     /// label names; none in a file kept before it was kept.
     #[serde(default)]
     pub ai_label: Option<String>,
+    /// A video's plays, and its views where Instagram counts views instead;
+    /// none in a file kept before they were kept.
+    #[serde(default)]
+    pub plays: Option<u64>,
+    #[serde(default)]
+    pub views: Option<u64>,
 }
 
 /// What a kept post is.
@@ -676,10 +682,27 @@ mod tests {
                 taken_at: Some(Epoch::new(1_790_000_000)),
                 likes: Some(12),
                 pinned: true,
+                plays: Some(3_400),
                 ..KeptPost::default()
             }],
             more: true,
         }
+    }
+
+    #[test]
+    fn a_post_kept_before_its_plays_were_kept_reads_as_none_of_them() {
+        let root = tempfile::tempdir().unwrap();
+        let one = account(root.path(), 42);
+        let file = one.cached_grid(Pk::new(7), Tab::Reels);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(
+            &file,
+            r#"{"posts":[{"code":"Cabc","kind":"reel","likes":5}],"more":false}"#,
+        )
+        .unwrap();
+        let kept = load_grid(&one, Pk::new(7), Tab::Reels).expect("read back");
+        assert_eq!((kept.posts[0].plays, kept.posts[0].views), (None, None));
+        assert_eq!(kept.posts[0].likes, Some(5));
     }
 
     #[test]

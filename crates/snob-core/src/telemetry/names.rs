@@ -74,6 +74,7 @@ closed! {
         McpGrants = "mcp_grants",
         McpGrantChange = "mcp_grant_change",
         AppSettings = "app_settings",
+        PostViewer = "post_viewer",
     }
 }
 
@@ -401,6 +402,7 @@ closed! {
         Stories = "stories",
         StoriesMenu = "stories_menu",
         McpAllow = "mcp_allow",
+        Post = "post",
     }
 }
 
@@ -539,5 +541,14 @@ closed! {
         StoriesStopSaving = "stories_stop_saving",
         StoriesRetry = "stories_retry",
         StoriesClose = "stories_close",
+        OpenPost = "open_post",
+        PostStep = "post_step",
+        PostTogglePause = "post_toggle_pause",
+        PostToggleMute = "post_toggle_mute",
+        PostReplies = "post_replies",
+        PostCopyLink = "post_copy_link",
+        PostOpenInBrowser = "post_open_in_browser",
+        PostRetry = "post_retry",
+        PostClose = "post_close",
     }
 }

@@ -29,7 +29,10 @@ impl UseCase for Likers {
         sends: Sends::Reads,
         held: WhenHeld::Refuse,
         fronts: Fronts {
-            app: Offer::No("the app opens no post"),
+            app: Offer::No(
+                "the app's post viewer shows a post as it opens and names no likers, other \
+                 people's accounts that are read only after a yes",
+            ),
             ..Fronts::ALL
         },
     };

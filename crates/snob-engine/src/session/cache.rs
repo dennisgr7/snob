@@ -159,6 +159,8 @@ pub fn kept_post(post: &Post) -> KeptPost {
         comments: post.comments,
         pinned: post.pinned,
         ai_label: post.ai_label.clone(),
+        plays: post.plays,
+        views: post.views,
     }
 }
 
@@ -647,8 +649,16 @@ mod tests {
             "carousel_media":[{"pk":"21","media_type":1},{"pk":"22","media_type":1}]}"#,
         )
         .unwrap();
+        let reel = serde_json::from_str(
+            r#"{"pk":"3","code":"AAAAAAAAAAD","product_type":"clips","media_type":2,
+            "taken_at":1790000002,"like_count":3,"comment_count":1,"play_count":1234}"#,
+        )
+        .unwrap();
         let mut grid = Grid::of("someone", Some(ProfileTab::Tagged), Some(Pk::new(7)));
-        grid.posts = vec![Post::from_media(&media, "owner.two")];
+        grid.posts = vec![
+            Post::from_media(&media, "owner.two"),
+            Post::from_media(&reel, "owner.three"),
+        ];
         grid.next = Some("cursor".into());
 
         keeper.grid(Pk::new(7), &grid);
@@ -657,17 +667,34 @@ mod tests {
         assert_eq!(
             grid_of(&paths, Some(ProfileTab::Tagged)),
             Some(KeptGrid {
-                posts: vec![KeptPost {
-                    code: "AAAAAAAAAAC".into(),
-                    kind: Some(KeptKind::Carousel(2)),
-                    caption: Some("first line".into()),
-                    owner: Some("owner.two".into()),
-                    taken_at: Some(Epoch::new(1_790_000_001)),
-                    likes: None,
-                    comments: Some(4),
-                    pinned: false,
-                    ai_label: None,
-                }],
+                posts: vec![
+                    KeptPost {
+                        code: "AAAAAAAAAAC".into(),
+                        kind: Some(KeptKind::Carousel(2)),
+                        caption: Some("first line".into()),
+                        owner: Some("owner.two".into()),
+                        taken_at: Some(Epoch::new(1_790_000_001)),
+                        likes: None,
+                        comments: Some(4),
+                        pinned: false,
+                        ai_label: None,
+                        plays: None,
+                        views: None,
+                    },
+                    KeptPost {
+                        code: "AAAAAAAAAAD".into(),
+                        kind: Some(KeptKind::Reel),
+                        caption: None,
+                        owner: Some("owner.three".into()),
+                        taken_at: Some(Epoch::new(1_790_000_002)),
+                        likes: Some(3),
+                        comments: Some(1),
+                        pinned: false,
+                        ai_label: None,
+                        plays: Some(1234),
+                        views: None,
+                    }
+                ],
                 more: true,
             })
         );

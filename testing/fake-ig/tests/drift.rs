@@ -26,7 +26,7 @@ use serde_json::Value;
 use snob_core::Pk;
 use snob_core::session::{Session, SessionOrigin};
 use snob_fake_ig::tab::TestTab;
-use snob_fake_ig::world::{FIRST_USER, SOMEONE, Story, World, post_pk};
+use snob_fake_ig::world::{FIRST_USER, PostShows, SOMEONE, Story, World, post_pk};
 use snob_ig::allowlist::Operation;
 use snob_ig::client::page::Page;
 use snob_ig::graphql::PROFILE_ROUTE;
@@ -469,6 +469,18 @@ fn build_world() -> World {
             video: true,
         });
     });
+    // What a post may say of itself, so its keys are held to the
+    // dictionary too.
+    world.post_shows(
+        post_pk(SOMEONE, 0),
+        PostShows {
+            location: Some("A harbor".into()),
+            alt: Some("Boats at dusk".into()),
+            seconds: Some(12.5),
+            sound: Some(true),
+            ..PostShows::default()
+        },
+    );
     world
 }
 

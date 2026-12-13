@@ -18,12 +18,14 @@
 //! decoration is paced ([`pace`]), how a
 //! control answers the pointer ([`touch`]), what the band shows of the
 //! pictures that go under it ([`glow`]), the story viewer's cards, time and
-//! carousel ([`stories`]), and what the recorder is told of it
+//! carousel ([`stories`]), the post viewer's item, comments and layout
+//! ([`post`]), and what the recorder is told of it
 //! ([`telemetry`]).
 //! No window, no clock and no network in any of it.
 
 pub mod automations;
 pub mod commands;
+pub mod comments;
 pub mod editing;
 pub mod filters;
 pub mod flow;
@@ -36,6 +38,7 @@ pub mod pace;
 pub mod panel;
 pub mod paste;
 pub mod people;
+pub mod post;
 pub mod prefs;
 pub mod profile;
 pub mod reels;

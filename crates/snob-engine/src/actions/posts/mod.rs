@@ -6,7 +6,8 @@
 //! A post and the read of one are here; its parts each have a file: a
 //! profile's grid and tabs (`grid`), a post's comments and their threads
 //! (`comments`), the accounts that liked it (`likers`), how its files
-//! are kept (`save`) and what the JSON contract has of it (`document`).
+//! are kept (`save`), what the JSON contract has of it (`document`) and
+//! what the app's post viewer reads (`viewer`).
 //! Every front names them as `posts::<name>`.
 //!
 //! What is read: a grid is its profile and one read per page of twelve, a
@@ -40,6 +41,7 @@ mod document;
 mod grid;
 pub mod likers;
 pub mod save;
+pub mod viewer;
 
 pub use comments::{
     CommentLine, Comments, MOST_COMMENT_PAGES, MOST_THREADS, Thread, first_comments, more_comments,
@@ -198,6 +200,9 @@ pub struct Item {
     /// A small picture of it for a view to draw: a photo's own, a video's
     /// cover ([`thumb_of`]). Not in the JSON contract.
     pub thumb: Option<String>,
+    /// Whether a video has sound, where its answer says (`has_audio`). Not
+    /// in the JSON contract.
+    pub sound: Option<bool>,
 }
 
 /// One post or reel, reduced to what a listing, a view and a download need.
@@ -321,6 +326,7 @@ impl Post {
                     // A carousel the grid handed over without its items is
                     // one item, the post itself, and so its own pictures.
                     thumb: thumb_of(item),
+                    sound: if video { item.has_audio } else { None },
                 }
             })
             .collect();

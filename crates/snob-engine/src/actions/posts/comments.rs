@@ -7,7 +7,7 @@ use snob_core::model::printable;
 use snob_ig::error::IgError;
 use snob_ig::model::post::{Comment, CommentsPage};
 use snob_ig::pace::Pace;
-use snob_ig::shortcode::CommentPk;
+use snob_ig::shortcode::{CommentPk, MediaPk};
 
 use super::{Post, digits};
 use crate::actions::lists::rest_before_a_page;
@@ -126,11 +126,18 @@ impl Thread {
 /// `found: false`, since a comment named by a person may be gone or on another
 /// post.
 pub async fn read_thread(app: &Acting, post: &Post, comment: CommentPk) -> Result<Thread> {
-    let page = match app
-        .client()
-        .comment_replies(post.pk, comment, &post.page())
-        .await
-    {
+    thread_on(app, post.pk, &post.page(), comment).await
+}
+
+/// [`read_thread`] of the post `pk`, asked about from `from`, by a front
+/// that holds no read of the post.
+pub(super) async fn thread_on(
+    app: &Acting,
+    pk: MediaPk,
+    from: &str,
+    comment: CommentPk,
+) -> Result<Thread> {
+    let page = match app.client().comment_replies(pk, comment, from).await {
         Ok(page) => page,
         Err(IgError::NotFound { .. }) => return Ok(Thread::not_found(comment)),
         Err(IgError::Unexpected { status, .. }) if (400..500).contains(&status) => {
@@ -138,7 +145,7 @@ pub async fn read_thread(app: &Acting, post: &Post, comment: CommentPk) -> Resul
         }
         Err(e) => return Err(e.into()),
     };
-    if !page.is_on(post.pk) {
+    if !page.is_on(pk) {
         return Ok(Thread::not_found(comment));
     }
     Ok(Thread {
@@ -234,13 +241,21 @@ impl Comments {
 
 /// The next page of `post`'s comments, one read.
 pub async fn more_comments(app: &Acting, post: &Post, comments: &mut Comments) -> Result<bool> {
+    more_comments_on(app, post.pk, &post.page(), comments).await
+}
+
+/// [`more_comments`] of the post `pk`, asked about from `from`, by a front
+/// that holds no read of the post.
+pub(super) async fn more_comments_on(
+    app: &Acting,
+    pk: MediaPk,
+    from: &str,
+    comments: &mut Comments,
+) -> Result<bool> {
     let Some(after) = comments.next.clone() else {
         return Ok(false);
     };
-    let page = app
-        .client()
-        .media_comments(post.pk, Some(&after), &post.page())
-        .await?;
+    let page = app.client().media_comments(pk, Some(&after), from).await?;
     comments.take(&page);
     Ok(true)
 }

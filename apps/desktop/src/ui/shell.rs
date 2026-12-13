@@ -45,16 +45,19 @@ use crate::ui::input::act;
 use snob_core::telemetry::AppAction;
 
 mod pages;
+mod post;
 mod reels;
 mod scanning;
 mod settings;
 mod stories;
+mod tiles;
 
 pub(crate) use pages::{
     Further, Measured, Pages, PictureDrawn, PopupKind, ProfilePage, ReadDue, TabRead, eased,
     viewer_fit,
 };
 pub use pages::{PeopleList, Results, moving};
+pub(crate) use post::{PostPage, column_of, paused_words, placed};
 pub(crate) use reels::ReelsPage;
 pub(crate) use scanning::not_started_words;
 pub(crate) use settings::{ClientsSaid, Done, KeyAsk, McpSaid, SettingsPage, TelemetrySaid};
@@ -355,6 +358,10 @@ pub struct Shell {
     /// Whether stories go on by themselves
     /// (`state::prefs::Prefs::stories_advance`).
     stories_advance: bool,
+    /// The post viewer while it is open over a profile (`post`).
+    pub(crate) post: Option<Entity<post::PostPage>>,
+    _post_obs: Option<Subscription>,
+    post_visit: u64,
     /// Whether the startup update check was skipped because the system was
     /// offline and should run once when connectivity returns.
     update_check_deferred: bool,
@@ -594,6 +601,9 @@ impl Shell {
             stories_visit: 0,
             stories_leaving: None,
             stories_advance: true,
+            post: None,
+            _post_obs: None,
+            post_visit: 0,
             update_check_deferred,
             fetching_for_the_next_start: false,
             window_visible: true,
@@ -785,6 +795,7 @@ impl Shell {
         // without waiting for the 10 s rest threshold.
         self.reels_window_active(window.is_window_active(), cx);
         self.stories_window_active(window.is_window_active(), window, cx);
+        self.post_window_active(window.is_window_active(), cx);
         loop {
             match self.rest.judge(seen) {
                 rest::Next::Rest => {
@@ -792,6 +803,7 @@ impl Shell {
                     self.stop_reading_the_scan(cx);
                     self.pause_reels(crate::state::reels::PauseCause::Rest, cx);
                     self.pause_stories(window, cx);
+                    self.pause_post(window, cx);
                     self.system.rest(true);
                 }
                 rest::Next::Wake => {
@@ -1247,6 +1259,7 @@ impl Shell {
         self.forget_reading_on(cx);
         self.leave_reels(crate::state::reels::PauseCause::SwitchAccount, window, cx);
         self.leave_stories(window, cx);
+        self.leave_post(window, cx);
         let switching = self.backend.switch_to(pk);
         cx.spawn_in(window, async move |this, cx| {
             let Ok(accounts) = switching.await else {
@@ -1338,6 +1351,7 @@ impl Shell {
         act!(cx, self.backend, AppAction::SignOut);
         self.leave_reels(crate::state::reels::PauseCause::SignOut, window, cx);
         self.leave_stories(window, cx);
+        self.leave_post(window, cx);
         let signing_out = self.backend.sign_out(asked.account.pk);
         cx.spawn_in(window, async move |this, cx| {
             let Ok(signed_out) = signing_out.await else {
@@ -1755,6 +1769,7 @@ impl Shell {
         }
         self.leave_reels(crate::state::reels::PauseCause::SignOut, window, cx);
         self.leave_stories(window, cx);
+        self.leave_post(window, cx);
         self.menu = None;
         self.signing_out = None;
         self.palette = None;
@@ -2455,12 +2470,14 @@ impl Shell {
                 let (chosen, testing) = (now.chosen.clone(), now.testing);
                 self.reels_reduce_motion_changed(settings.reduce_motion, cx);
                 self.stories_reduce_motion_changed(settings.reduce_motion, cx);
+                self.post_reduce_motion_changed(settings.reduce_motion, cx);
                 super::look::wear(Look::chosen(settings, chosen, testing), cx);
             }
             system::Event::Sleeping => {
                 tracing::info!("the system is going to sleep");
                 self.pause_reels(crate::state::reels::PauseCause::Sleeping, cx);
                 self.pause_stories(window, cx);
+                self.pause_post(window, cx);
             }
             system::Event::Woke { slept } => {
                 tracing::info!(slept_secs = slept.as_secs(), "the system woke");
@@ -2486,6 +2503,7 @@ impl Shell {
             system::Event::ShuttingDown => {
                 self.pause_reels(crate::state::reels::PauseCause::ShuttingDown, cx);
                 self.pause_stories(window, cx);
+                self.pause_post(window, cx);
             }
             system::Event::Online(online) => {
                 tracing::info!(online, "the network changed");
@@ -2529,6 +2547,7 @@ impl Shell {
                 tracing::info!(visible, "the window's visibility changed");
                 self.reels_window_visible(visible, cx);
                 self.stories_window_visible(visible, window, cx);
+                self.post_window_visible(visible, cx);
             }
             system::Event::DisplaysChanged => {
                 tracing::debug!("displays or DPI changed");
@@ -2542,6 +2561,7 @@ impl Shell {
                 if locked {
                     self.pause_reels(crate::state::reels::PauseCause::WindowHidden, cx);
                     self.pause_stories(window, cx);
+                    self.pause_post(window, cx);
                 }
             }
         }
@@ -2626,7 +2646,8 @@ impl Render for Shell {
         };
         let frame_label = self
             .reels_frame_label(cx)
-            .or_else(|| self.stories_frame_label(cx));
+            .or_else(|| self.stories_frame_label(cx))
+            .or_else(|| self.post_frame_label(cx));
         if let Some(run) = self.frames.drew_as(self.stirred, asked, frame_label) {
             let seen = match run.ended {
                 Some(_) => self.drawn_in.unwrap_or(drawn_in),
