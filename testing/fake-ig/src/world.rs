@@ -192,6 +192,27 @@ pub struct Shows {
 /// How long a video story lasts when no test says ([`Shows::seconds`]).
 pub const STORY_SECONDS: f64 = 10.0;
 
+/// What a post says of itself beyond what every post of the world says
+/// ([`World::post_shows`]), in its grid's or its tab's answer and in its
+/// info alike: nothing of it unless a test says so.
+#[derive(Debug, Clone, Default)]
+pub struct PostShows {
+    /// The name of the place it was taken at.
+    pub location: Option<String>,
+    /// The description of its picture, and of each item of a carousel.
+    pub alt: Option<String>,
+    /// How long its video, or each video of a carousel, lasts in seconds.
+    pub seconds: Option<f64>,
+    /// Whether its video, or each video of a carousel, has sound.
+    pub sound: Option<bool>,
+    /// How many comments it has, [`COMMENTS`] when none is said; a page of
+    /// them holds [`COMMENTS_PER_PAGE`].
+    pub comments: Option<u64>,
+    /// Its comments are refused as a post's that is not shown, while its
+    /// info is answered.
+    pub comments_refused: bool,
+}
+
 /// One highlight under a bio, with its items.
 #[derive(Debug, Clone)]
 pub struct Highlight {
@@ -332,6 +353,8 @@ struct State {
     /// What a viewer shows of a story, by the story's pk
     /// ([`World::story_shows`]).
     story_shows: HashMap<String, Shows>,
+    /// What a post says of itself, by its pk ([`World::post_shows`]).
+    post_shows: HashMap<u64, PostShows>,
     /// The reels feed's calls answered ([`World::clips_calls`]).
     clips: crate::clips::Clips,
     base: String,
@@ -429,6 +452,7 @@ impl World {
             likers_query_retired: false,
             story_tracks: false,
             story_shows: HashMap::new(),
+            post_shows: HashMap::new(),
             clips: crate::clips::Clips::default(),
             base: String::new(),
         })))
@@ -699,6 +723,14 @@ impl World {
     /// length and whether it has sound.
     pub fn story_shows(&self, pk: &str, shows: Shows) {
         self.state().story_shows.insert(pk.into(), shows);
+    }
+
+    /// What the post `media` says of itself beyond what every post says
+    /// ([`PostShows`]): a post of a grid ([`post_pk`]) or of a tab
+    /// ([`tab_post_pk`]), as its grid, its tab, its info and its comments
+    /// answer it.
+    pub fn post_shows(&self, media: u64, shows: PostShows) {
+        self.state().post_shows.insert(media, shows);
     }
 
     /// A session Instagram no longer takes: its documents are logged out,
@@ -2735,9 +2767,50 @@ impl State {
                     }
                     _ => {}
                 }
+                self.shown(&mut post);
                 post
             })
             .collect()
+    }
+
+    /// `post` with what [`World::post_shows`] says of it.
+    fn shown(&self, post: &mut Value) {
+        let Some(shows) = post["pk"]
+            .as_str()
+            .and_then(|pk| pk.parse::<u64>().ok())
+            .and_then(|pk| self.post_shows.get(&pk))
+        else {
+            return;
+        };
+        if let Some(name) = &shows.location {
+            post["location"] =
+                json!({ "pk": "213000000", "name": name, "lat": 38.72, "lng": -9.14 });
+        }
+        if let Some(count) = shows.comments {
+            post["comment_count"] = json!(count);
+        }
+        if let Some(Value::Array(carousel)) = post.get_mut("carousel_media") {
+            for item in carousel {
+                Self::item_shown(shows, item);
+            }
+        }
+        Self::item_shown(shows, post);
+    }
+
+    /// One item, or a post of one item, with what `shows` says of each.
+    fn item_shown(shows: &PostShows, item: &mut Value) {
+        if let Some(alt) = &shows.alt {
+            item["accessibility_caption"] = json!(alt);
+        }
+        if item["media_type"] != json!(2) {
+            return;
+        }
+        if let Some(seconds) = shows.seconds {
+            item["video_duration"] = json!(seconds);
+        }
+        if let Some(sound) = shows.sound {
+            item["has_audio"] = json!(sound);
+        }
     }
 
     /// Post `k` of tab `tab` of account `pk`, as the tab's answer shapes it
@@ -2845,6 +2918,7 @@ impl State {
                 post["video_versions"] = Value::Null;
             }
         }
+        self.shown(&mut post);
         post
     }
 
@@ -3518,11 +3592,12 @@ const POSTS_PER_PAGE: usize = 12;
 const FIRST_POST: u64 = 3_800_000_000_000_000_000;
 const POST_STRIDE: u64 = 1_000;
 
-/// How many comments every post has: two pages of them.
-const COMMENTS: u64 = 20;
+/// How many comments a post has unless a test says
+/// ([`PostShows::comments`]): two pages of them.
+pub const COMMENTS: u64 = 20;
 
 /// How many comments a page of them holds.
-const COMMENTS_PER_PAGE: u64 = 15;
+pub const COMMENTS_PER_PAGE: u64 = 15;
 
 /// How many replies comment `n` of a post has, as its page counts them: the
 /// first three, the third nine, none shown under either, as no comment of
@@ -3542,6 +3617,14 @@ pub fn replies_of(n: u64) -> u64 {
 /// The pk of account `owner`'s post `n`.
 pub fn post_pk(owner: u64, n: u64) -> u64 {
     FIRST_POST + owner * POST_STRIDE + n
+}
+
+/// The pk of post `k` of tab `tab` (`reels`, `tagged` or `reposts`) of
+/// account `owner`, which [`Person::tab_posts`] says how many of it holds;
+/// `None` for another tab.
+pub fn tab_post_pk(owner: u64, tab: &str, k: u64) -> Option<u64> {
+    let at = TABS.iter().position(|t| *t == tab)? as u64;
+    Some(post_pk(owner, TAB_FROM + at * 100 + k))
 }
 
 /// Where the posts an account published later are numbered from
@@ -3588,12 +3671,17 @@ impl Respond for Posts {
         };
         let query: Vec<(String, String)> = request.url.query_pairs().into_owned().collect();
         let state = self.0.state();
-        let Some(post) = state.post(media, viewer) else {
-            return ResponseTemplate::new(400).set_body_raw(
+        let not_shown = || {
+            ResponseTemplate::new(400).set_body_raw(
                 r#"{"message":"Media not found or unavailable","status":"fail"}"#,
                 "application/json",
-            );
+            )
         };
+        let Some(post) = state.post(media, viewer) else {
+            return not_shown();
+        };
+        let shows = state.post_shows.get(&media);
+        let total = shows.and_then(|shows| shows.comments).unwrap_or(COMMENTS);
         // A thread's replies, as the captures shape them: asked with the
         // app's three keys and an empty cursor, as many replies as the
         // comment counts or fewer (`replies_of`), nothing more to read, and
@@ -3617,7 +3705,7 @@ impl Respond for Posts {
             let Some(n) = comment
                 .strip_prefix("1800000000000")
                 .and_then(|n| n.parse::<u64>().ok())
-                .filter(|n| *n < COMMENTS && replies_of(*n) > 0)
+                .filter(|n| *n < total && replies_of(*n) > 0)
             else {
                 return ResponseTemplate::new(400).set_body_raw(
                     r#"{"message":"Comment not found","status":"fail"}"#,
@@ -3705,6 +3793,9 @@ impl Respond for Posts {
                 "status": "ok",
             }));
         }
+        if shows.is_some_and(|shows| shows.comments_refused) {
+            return not_shown();
+        }
         let keys: Vec<&str> = query.iter().map(|(k, _)| k.as_str()).collect();
         let offset = match keys.as_slice() {
             ["can_support_threading", "permalink_enabled"] => 0,
@@ -3721,7 +3812,7 @@ impl Respond for Posts {
             }
             _ => return wrong(format!("not the app's comments query: {keys:?}")),
         };
-        let end = (offset + COMMENTS_PER_PAGE).min(COMMENTS);
+        let end = (offset + COMMENTS_PER_PAGE).min(total);
         let comments: Vec<Value> = (offset..end)
             .map(|n| {
                 json!({
@@ -3740,12 +3831,12 @@ impl Respond for Posts {
             .collect();
         let mut body = json!({
             "comments": comments,
-            "comment_count": COMMENTS,
+            "comment_count": total,
             "has_more_comments": false,
-            "has_more_headload_comments": end < COMMENTS,
+            "has_more_headload_comments": end < total,
             "status": "ok",
         });
-        if end < COMMENTS {
+        if end < total {
             body["next_min_id"] = json!(
                 json!({ "cached_comments_cursor": end.to_string(), "bifilter_token": "invented" })
                     .to_string()
