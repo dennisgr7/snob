@@ -59,7 +59,10 @@ impl UseCase for DownloadPosts {
                 "an agent reads a grid with snob_posts and downloads one post by its link with \
                  snob_post_download",
             ),
-            app: Offer::No("the app keeps a post's items from the view that shows them"),
+            app: Offer::No(
+                "the app's post viewer shows one post's items and keeps none of them: `snob \
+                 posts -d` saves a tab's",
+            ),
         },
     };
     type Request = Request;

@@ -1004,7 +1004,8 @@ pub enum TileKind {
     Carousel(usize),
 }
 
-/// One post as a grid or a list shows it, from afar: it is not opened.
+/// One post as a grid or a list shows it, from afar: what its tab's page
+/// said of it. Opened, it is read again whole (`backend::posts`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Tile {
     /// As its address carries it.
