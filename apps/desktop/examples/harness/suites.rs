@@ -1980,8 +1980,8 @@ fn frame_top(seen: &Answer) -> f32 {
 
 /// The post's panel turned from its top until the top of `to` is `past`
 /// its own top (under it when negative), once the scrollbar the turn
-/// showed has gone again. A section's rule 1 past it never doubles the
-/// header's.
+/// showed has gone again. A section's top line, a pixel past it, never
+/// doubles the header's.
 async fn panel_turned_to(app: &mut Driven, to: &str, past: f32) -> anyhow::Result<()> {
     use snob_desktop::control::Pointing;
     let seen = app.look().await?;
