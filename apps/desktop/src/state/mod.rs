@@ -24,6 +24,7 @@
 
 pub mod automations;
 pub mod commands;
+pub mod comments;
 pub mod editing;
 pub mod filters;
 pub mod flow;

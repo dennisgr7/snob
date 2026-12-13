@@ -1068,8 +1068,7 @@ impl ReelsPage {
         }
         let max_y = f32::from(self.comments_scroll.max_offset().y);
         let cur_y = -f32::from(self.comments_scroll.offset().y);
-        let near_end = max_y <= 0.0 || cur_y >= (max_y - 240.0);
-        if !near_end {
+        if !crate::state::comments::near_the_end(cur_y, max_y) {
             return;
         }
         let at = self.state.comments.comments.len().saturating_sub(1);

@@ -19,6 +19,7 @@ mod automation_editor;
 mod automation_menu;
 mod automation_page;
 mod automations;
+mod comments;
 mod failed;
 mod home;
 mod paste;
