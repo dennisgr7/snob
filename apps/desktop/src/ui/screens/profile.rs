@@ -1869,9 +1869,15 @@ fn posts(
             let tab = *tab;
             let on = tab == shown.tab;
             let name = tab_name(tab, shown.profile.as_ref(), look);
+            // The rail's section is "Reels" already: a screen reader is told
+            // whose these are.
+            let said = match tab {
+                Tab::Reels => look.tr("profile-tab-reels-said"),
+                _ => name.clone(),
+            };
             Button::new(("profile-tab", index))
                 .role(Role::Tab)
-                .accessibility_label(name.clone())
+                .accessibility_label(said)
                 .aria_selected(on)
                 .flex_1()
                 .min_w_0()

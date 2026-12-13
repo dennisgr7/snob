@@ -1349,7 +1349,7 @@ async fn the_reels_tab_is_read_once_when_chosen_and_its_upright_posts_show_their
     .await;
     app.in_window(cx, |window, _| {
         let tab = window.find(tab_button(Tab::Reels));
-        assert_eq!(tab.label(), Some("Reels"));
+        assert_eq!(tab.label(), Some("Reels of this profile"));
         assert_eq!(tab.selected(), Some(true));
         assert_eq!(
             window.find(("profile-tile", 0usize)).label(),

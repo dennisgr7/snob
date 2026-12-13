@@ -565,6 +565,7 @@ profile-tabs = Posts of this profile
 profile-tab-posts = Posts
 profile-tab-posts-count = Posts · { $count }
 profile-tab-reels = Reels
+profile-tab-reels-said = Reels of this profile
 profile-tab-reposts = Reposts
 profile-tab-tagged = Mentioned in
 profile-reading = Reading the posts
