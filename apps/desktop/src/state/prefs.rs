@@ -225,6 +225,10 @@ pub struct Prefs {
     /// automation was saved: it is offered once.
     #[serde(default)]
     pub offered_start_with_system: bool,
+    /// The automations whose runs the app shows no notification of, by
+    /// their ids: every other one is told.
+    #[serde(default)]
+    pub quiet_automations: Vec<String>,
     /// What the file holds that this app does not read, kept as it was.
     #[serde(flatten)]
     pub other: BTreeMap<String, serde_json::Value>,
@@ -243,6 +247,7 @@ impl Default for Prefs {
             reels_muted: true,
             stories_advance: true,
             offered_start_with_system: false,
+            quiet_automations: Vec::new(),
             other: BTreeMap::new(),
         }
     }
@@ -394,6 +399,7 @@ mod tests {
             reels_muted: false,
             stories_advance: false,
             offered_start_with_system: true,
+            quiet_automations: vec!["abcd1234".to_string()],
             other: BTreeMap::new(),
         };
         prefs.save(&paths);

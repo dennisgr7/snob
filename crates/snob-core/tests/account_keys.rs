@@ -33,7 +33,7 @@ const NAMES: [&str; 4] = ["username", "user_name", "handle", "screen_name"];
 /// count of today and its reason: **no row keys an account in the store**.
 /// Rows marked "under review" key accounts by a name on purpose today, and are
 /// the places to move to `Pk`.
-const HOLDS: [(&str, usize, &str); 27] = [
+const HOLDS: [(&str, usize, &str); 33] = [
     (
         "apps/desktop/src/backend/engine/stories.rs",
         1,
@@ -72,6 +72,11 @@ const HOLDS: [(&str, usize, &str); 27] = [
         "what the app's file holds that this app does not read, by key, kept through a write",
     ),
     (
+        "apps/desktop/src/state/notices.rs",
+        1,
+        "the last run seen of each automation and whether it went, by the automation's id",
+    ),
+    (
         "apps/desktop/src/state/steps.rs",
         1,
         "the header rows of a webhook as typed, by header name",
@@ -82,9 +87,35 @@ const HOLDS: [(&str, usize, &str); 27] = [
         "the properties of a D-Bus answer, by property name",
     ),
     (
+        "apps/desktop/src/system/notices.rs",
+        2,
+        "what each notification shown is about and what its buttons do, by the notification's tag",
+    ),
+    (
+        "apps/desktop/src/system/notices/linux.rs",
+        2,
+        "the number the notification daemon gave each notification, by its tag; and the hints of one, by \
+         hint name",
+    ),
+    (
+        "apps/desktop/src/system/notices/macos.rs",
+        1,
+        "the tags of the notifications that tell of something going on, taken away when the app goes",
+    ),
+    (
+        "apps/desktop/src/system/notices/windows.rs",
+        1,
+        "how many times each notification's data was handed to the system, by the notification's tag",
+    ),
+    (
         "apps/desktop/src/ui/automations.rs",
         1,
         "where each automation's card was last drawn, by the automation's id",
+    ),
+    (
+        "apps/desktop/src/ui/notices.rs",
+        2,
+        "the automations whose run going is being told, by the automation's id",
     ),
     (
         "apps/desktop/src/ui/shell/pages.rs",

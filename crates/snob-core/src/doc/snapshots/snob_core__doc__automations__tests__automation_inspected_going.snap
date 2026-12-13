@@ -1,0 +1,14 @@
+---
+source: crates/snob-core/src/doc/automations.rs
+expression: "serde_json::to_string_pretty(&inspected.to_json()).unwrap()"
+---
+{
+  "checked": "going",
+  "going": {
+    "list": "followers",
+    "of": 5400,
+    "read": 1200,
+    "subject": "@someone"
+  },
+  "run": 7
+}

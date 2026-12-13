@@ -94,18 +94,25 @@ windows-sys = { version = "0.61", features = ["Wdk_System_SystemServices", "Win3
 # placed and drawn by its handle, which GPUI hands out only through this
 # trait and does not re-export: the version it already locks, no features.
 raw-window-handle = { version = "0.6", optional = true, default-features = false }
+# Toasts with a bar that fills, a picture and buttons (`system/notices/windows.rs`),
+# which are WinRT classes `windows-sys` does not have: the version GPUI already
+# locks, with the notifications, their XML and the map their data is.
+windows = { version = "0.62", default-features = false, features = ["std", "Data_Xml_Dom", "Foundation", "Foundation_Collections", "UI_Notifications"] }
 
 # What macOS says and GPUI does not (`system/macos.rs`): accessibility display
 # options, low-power mode, power-off shutdown, and OS-only network reachability
 # (`NWPathMonitor` on a dispatch queue); plus a test build's unconstrained
-# window (`system/unconstrained.rs`). Every crate and version is already locked
-# by GPUI in `Cargo.lock`.
+# window (`system/unconstrained.rs`), and Notification Center with a picture
+# attached and buttons (`system/notices/macos.rs`: `NSArray`, `NSBundle`,
+# `NSError`, `NSSet`, `NSURL` and `objc2-user-notifications`).
+# Every crate and version is already locked by GPUI in `Cargo.lock`.
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6"
 block2 = "0.6"
 dispatch2 = { version = "0.3", default-features = false, features = ["std", "block2", "objc2"] }
-objc2-foundation = { version = "0.3.2", default-features = false, features = ["NSNotification", "NSObject", "NSOperation", "NSProcessInfo", "NSString", "block2", "std"] }
+objc2-foundation = { version = "0.3.2", default-features = false, features = ["NSArray", "NSBundle", "NSError", "NSNotification", "NSObject", "NSOperation", "NSProcessInfo", "NSSet", "NSString", "NSURL", "block2", "std"] }
 objc2-app-kit = { version = "0.3.2", default-features = false, features = ["NSWorkspace", "NSAccessibility"] }
+objc2-user-notifications = { version = "0.3.2", default-features = false, features = ["std", "block2", "UNNotification", "UNNotificationAction", "UNNotificationAttachment", "UNNotificationCategory", "UNNotificationContent", "UNNotificationRequest", "UNNotificationResponse", "UNNotificationSound", "UNNotificationTrigger", "UNUserNotificationCenter"] }
 
 # The app's icon in the Windows executable (`build.rs`): the version GPUI
 # already locks.

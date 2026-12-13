@@ -281,6 +281,9 @@ pub(crate) struct AutomationsPage {
     pub library_showing: crate::state::profile::Showing,
     /// Those of them with a run going when they were read, by id.
     pub running: Vec<String>,
+    /// The automations whose runs no notification tells of
+    /// (`state::notices`): the menu of a card shows which, and changes it.
+    pub quiet: Vec<String>,
     /// The automation whose page is open.
     pub open: Option<Opened>,
     /// The automation the editor holds, when it is open.
@@ -484,6 +487,7 @@ impl AutomationsPage {
             loaded: false,
             library_showing: crate::state::profile::Showing::Grid,
             running: Vec::new(),
+            quiet: Vec::new(),
             open: None,
             edit: None,
             shown: None,
@@ -534,9 +538,11 @@ impl AutomationsPage {
                     running.push(automation.id.clone());
                 }
             }
+            let quiet = backend.quiet_automations().await.unwrap_or_default();
             this.update(cx, |this, cx| {
                 this.automations = all;
                 this.running = running;
+                this.quiet = quiet;
                 this.loaded = true;
                 cx.notify();
             })

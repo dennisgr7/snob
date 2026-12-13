@@ -145,6 +145,13 @@ What it reads of posts, and how often, is docs/instagram.md, "The monitor's post
 (`snob_core::automation`), run by `automation::automations`, whose `//!` headers hold the
 rules of a run.
 
+- **A run says what it reads as it goes** (`automations::going`): the list it walks and
+  how far, in `shared.db`'s `meta` every 2 s at most, for a front that shows a run going
+  (`AutomationInspect`'s `Going`). No column: an older snob refuses a newer schema.
+- **While the desktop app is open it tells of every run itself**, so it says so each
+  minute (`notify::app_tells`) and "Notify me" shows no notification of its own beside
+  the app's (`notify::left_to_the_app`).
+
 ## The system timer
 
 `snob watch unit --install` (`platform::system::service`) puts a timer in place for the

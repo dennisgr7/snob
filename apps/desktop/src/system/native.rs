@@ -15,30 +15,12 @@ use std::sync::{Arc, Mutex};
 #[cfg(not(windows))]
 use std::time::{Duration, SystemTime};
 
-use gpui_kit::{App, ClipboardItem, PowerMode, Subscription, SystemNotification, WindowAppearance};
+use gpui_kit::{App, ClipboardItem, PowerMode, Subscription, WindowAppearance};
 use snob_engine::platform::system::sync::lock;
 use tokio::sync::mpsc;
 
-use super::{Event, Notice, Notification, Settings, System};
-
-/// What a notification is told apart by when it is clicked.
-fn tag(about: Notice) -> &'static str {
-    match about {
-        Notice::SessionExpired => "session-expired",
-        Notice::UpdateReady => "update-ready",
-        Notice::ClientAsking => "client-asking",
-    }
-}
-
-fn notice(tag: &str) -> Option<Notice> {
-    [
-        Notice::SessionExpired,
-        Notice::UpdateReady,
-        Notice::ClientAsking,
-    ]
-    .into_iter()
-    .find(|about| self::tag(*about) == tag)
-}
+use super::notices::{Center, Identity};
+use super::{Act, Event, Notice, Notification, Settings, Shows, System};
 
 fn is_dark(appearance: WindowAppearance) -> bool {
     matches!(
@@ -68,6 +50,10 @@ pub struct Native {
     _listening: Vec<Subscription>,
     /// What is told whether somebody waits on the app.
     engine: snob_engine::Engine,
+    /// The system's notifications: none shown by a test build.
+    notices: Option<Center>,
+    /// Where the small pictures of the notifications are made.
+    pictures: Option<PathBuf>,
     #[cfg(windows)]
     windows: super::windows::Windows,
     #[cfg(target_os = "macos")]
@@ -91,15 +77,19 @@ pub struct Native {
 pub struct Says {
     window: Arc<Mutex<mpsc::UnboundedSender<Event>>>,
     app: Arc<Mutex<Option<mpsc::UnboundedSender<()>>>>,
-    opened: Arc<Mutex<Option<mpsc::UnboundedSender<Notice>>>>,
+    /// The app's own listener to a notification pressed.
+    pressed: Arc<Mutex<Option<Pressed>>>,
 }
+
+/// Where a notification pressed, and what the press asks, are sent.
+type Pressed = mpsc::UnboundedSender<(Notice, Act)>;
 
 impl Says {
     fn new(window: mpsc::UnboundedSender<Event>) -> Self {
         Self {
             window: Arc::new(Mutex::new(window)),
             app: Arc::default(),
-            opened: Arc::default(),
+            pressed: Arc::default(),
         }
     }
 
@@ -108,11 +98,6 @@ impl Says {
             && let Some(app) = &*lock(&self.app)
         {
             let _ = app.send(());
-        }
-        if let Event::Opened(about) = event
-            && let Some(opened) = &*lock(&self.opened)
-        {
-            let _ = opened.send(about);
         }
         // Nobody listening is a window closed, or the app on its way out.
         let _ = lock(&self.window).send(event);
@@ -125,23 +110,37 @@ impl Says {
         heard
     }
 
+    /// A notification was pressed, or a button of it: said to the app
+    /// itself when it listens, which may have no window to say it to, and
+    /// to the window otherwise.
+    fn press(&self, about: Notice, act: Act) {
+        let unheard = match &*lock(&self.pressed) {
+            Some(app) => app.send((about, act)).err().map(|unheard| unheard.0),
+            None => Some((about, act)),
+        };
+        if let Some((about, act)) = unheard {
+            self.say(Event::Opened { about, act });
+        }
+    }
+
+    fn listen_for_presses(&self) -> mpsc::UnboundedReceiver<(Notice, Act)> {
+        let (said, heard) = mpsc::unbounded_channel();
+        *lock(&self.pressed) = Some(said);
+        heard
+    }
+
     /// The app's own listener to the end of a session.
     fn listen_for_the_end(&self) -> mpsc::UnboundedReceiver<()> {
         let (said, heard) = mpsc::unbounded_channel();
         *lock(&self.app) = Some(said);
         heard
     }
-
-    /// The app's own listener to notifications clicked.
-    fn listen_for_notices(&self) -> mpsc::UnboundedReceiver<Notice> {
-        let (said, heard) = mpsc::unbounded_channel();
-        *lock(&self.opened) = Some(said);
-        heard
-    }
 }
 
 impl Native {
-    pub fn new(engine: snob_engine::Engine, cx: &mut App) -> Self {
+    /// The real system. Its notifications are shown as `identity`'s, and
+    /// with none, in a test build, never.
+    pub fn new(engine: snob_engine::Engine, identity: Option<Identity>, cx: &mut App) -> Self {
         let low_power = cx.power_mode() == PowerMode::LowPower;
         let settings = Arc::new(Mutex::new(Settings {
             dark: is_dark(cx.window_appearance()),
@@ -211,14 +210,11 @@ impl Native {
             };
             listening.extend([sleeping, waking]);
         }
-        {
+        let pictures = identity.as_ref().map(|identity| identity.kept.clone());
+        let notices = identity.map(|identity| {
             let says = says.clone();
-            cx.on_system_notification_response(move |response, _| {
-                if let Some(about) = notice(&response.tag) {
-                    says.say(Event::Opened(about));
-                }
-            });
-        }
+            Center::new(&identity, move |about, act| says.press(about, act))
+        });
 
         Self {
             settings,
@@ -229,6 +225,8 @@ impl Native {
             woke,
             _listening: listening,
             engine,
+            notices,
+            pictures,
             #[cfg(windows)]
             windows,
             #[cfg(target_os = "macos")]
@@ -254,6 +252,12 @@ impl Native {
     /// checks re-evaluate immediately without waiting out `LOOKED_EVERY`.
     pub fn woke(&self) -> Arc<tokio::sync::Notify> {
         Arc::clone(&self.woke)
+    }
+
+    /// Each notification pressed from now on, and each button of one, to
+    /// the app itself rather than a window: heard with no window open.
+    pub fn pressed(&self) -> mpsc::UnboundedReceiver<(Notice, Act)> {
+        self.says.listen_for_presses()
     }
 
     /// What says an event from another thread.
@@ -321,13 +325,40 @@ impl System for Native {
         }
     }
 
-    fn notify(&self, notification: Notification, cx: &mut App) {
-        cx.show_system_notification(SystemNotification {
-            tag: tag(notification.about).into(),
-            title: notification.title.into(),
-            body: notification.body.into(),
-            actions: Vec::new(),
-        });
+    fn notify(&self, notification: Notification, _: &mut App) {
+        if let Some(notices) = &self.notices {
+            notices.show(&notification);
+        }
+    }
+
+    fn renotify(&self, notification: Notification, _: &mut App) {
+        if let Some(notices) = &self.notices {
+            notices.change(&notification);
+        }
+    }
+
+    fn unnotify(&self, about: &Notice, _: &mut App) {
+        if let Some(notices) = &self.notices {
+            notices.dismiss(about);
+        }
+    }
+
+    fn shows(&self) -> Shows {
+        self.notices.as_ref().map_or(Shows::WORDS, Center::shows)
+    }
+
+    fn pictures_kept_in(&self) -> Option<PathBuf> {
+        self.pictures.clone()
+    }
+
+    fn reveal(&self, path: &Path, cx: &mut App) {
+        if path.is_dir() {
+            self.open_folder(path, cx);
+        } else if !super::notices::reveal(path)
+            && let Some(folder) = path.parent()
+        {
+            self.open_folder(folder, cx);
+        }
     }
 
     fn open_folder(&self, folder: &Path, cx: &mut App) {
@@ -400,10 +431,6 @@ impl System for Native {
 
     fn sessions_ending(&self) -> mpsc::UnboundedReceiver<()> {
         self.says.listen_for_the_end()
-    }
-
-    fn notices_opened(&self) -> mpsc::UnboundedReceiver<Notice> {
-        self.says.listen_for_notices()
     }
 
     fn copy_image(&self, bytes: Vec<u8>, cx: &mut App) {
@@ -493,10 +520,25 @@ mod tests {
     }
 
     #[test]
-    fn a_notification_clicked_is_told_apart_by_its_tag() {
-        for about in [Notice::SessionExpired, Notice::UpdateReady] {
-            assert_eq!(notice(tag(about)), Some(about));
-        }
-        assert_eq!(notice("something else"), None);
+    fn a_notification_pressed_is_said_to_the_app_when_it_listens_and_to_the_window_otherwise() {
+        let (said, mut window) = mpsc::unbounded_channel();
+        let says = Says::new(said);
+        says.press(Notice::UpdateReady, Act::Open);
+        assert_eq!(
+            window.try_recv().ok(),
+            Some(Event::Opened {
+                about: Notice::UpdateReady,
+                act: Act::Open,
+            })
+        );
+
+        let mut app = says.listen_for_presses();
+        says.press(Notice::WhileAway, Act::Open);
+        assert_eq!(app.try_recv().ok(), Some((Notice::WhileAway, Act::Open)));
+        assert!(window.try_recv().is_err(), "the app decides what opens");
+
+        drop(app);
+        says.press(Notice::SessionExpired, Act::Open);
+        assert!(window.try_recv().is_ok(), "nobody of the app listens now");
     }
 }

@@ -166,7 +166,10 @@ async fn a_client_asking_is_a_notification_whose_click_shows_it(cx: &mut TestApp
         .count();
     assert_eq!(reads, 2, "once at the start, once when it asked");
 
-    app.system.say(Event::Opened(Notice::ClientAsking));
+    app.system.say(Event::Opened {
+        about: Notice::ClientAsking,
+        act: snob_desktop::system::Act::Open,
+    });
     app.until_screen(cx, |screen| *screen == Screen::Settings)
         .await;
     app.until(cx, |window, _| {

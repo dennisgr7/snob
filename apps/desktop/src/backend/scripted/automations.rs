@@ -5,6 +5,7 @@ use snob_engine::automation::automations::library::refusal;
 use snob_engine::automation::automations::problems_among;
 
 use super::{Asked, Script, Scripted};
+use crate::backend::RunGoing;
 use crate::backend::{
     Answer, Automation, AutomationsBackend, Next, NotKept, Problem, Run, RunRefused,
     TypedWebhookSecrets, WebhookSecrets, answered,
@@ -57,6 +58,24 @@ impl Script<'_> {
     /// What an automation kept of its runs.
     pub fn library(&mut self, library: crate::backend::Library) -> &mut Self {
         self.0.libraries.insert(library.automation.clone(), library);
+        self
+    }
+
+    /// What the run `id` says it reads now.
+    pub fn run_goes(&mut self, id: i64, going: RunGoing) -> &mut Self {
+        self.0.runs_going.insert(id, going);
+        self
+    }
+
+    /// When the app is said to have been open last.
+    pub fn last_open(&mut self, at: Epoch) -> &mut Self {
+        self.0.last_open = Some(at);
+        self
+    }
+
+    /// An automation whose runs no notification tells of.
+    pub fn quiet_automation(&mut self, id: &str) -> &mut Self {
+        self.0.quiet_automations.push(id.to_string());
         self
     }
 
@@ -227,6 +246,28 @@ impl AutomationsBackend for Scripted {
 
     fn scheduler_alive(&self) -> Answer<bool> {
         answered(self.state().scheduler_alive)
+    }
+
+    fn run_going(&self, run: i64) -> Answer<Option<RunGoing>> {
+        answered(self.state().runs_going.get(&run).cloned())
+    }
+
+    fn quiet_automations(&self) -> Answer<Vec<String>> {
+        answered(self.state().quiet_automations.clone())
+    }
+
+    fn remember_quiet_automation(&self, id: String, quiet: bool) {
+        let mut state = self.state();
+        state
+            .asked
+            .push(Asked::RememberQuietAutomation(id.clone(), quiet));
+        crate::state::notices::quieted(&mut state.quiet_automations, &id, quiet);
+    }
+
+    fn tell_of_runs(&self, open: bool) -> Answer<Option<Epoch>> {
+        let mut state = self.state();
+        state.asked.push(Asked::TellOfRuns(open));
+        answered(state.last_open)
     }
 
     fn remember_introduced(&self, pk: Pk) {

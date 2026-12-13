@@ -332,6 +332,10 @@ pub struct Shell {
     _automations_obs: Option<Subscription>,
     pub(crate) automations_editing: bool,
     pub(crate) automations_open: bool,
+    /// What a notification pressed is about, kept until there is a
+    /// signed-in screen to open it on: a window opened by the press itself
+    /// is still reading who is signed in.
+    asked_to_open: Option<system::Notice>,
     /// The accounts that went past the automations' introduction.
     pub(crate) introduced: Introduced,
     /// What is asked of the backend to keep automations, one at a time.
@@ -586,6 +590,7 @@ impl Shell {
             automations: None,
             _automations_obs: None,
             automations_editing: false,
+            asked_to_open: None,
             automations_open: false,
             automation_saves: crate::state::editing::Saves::default(),
             introduced: Introduced::default(),
@@ -1782,11 +1787,11 @@ impl Shell {
                 ),
                 None => look.tr("notify-expired-body-unnamed"),
             };
-            let notification = system::Notification {
-                about: system::Notice::SessionExpired,
-                title: look.tr("notify-expired-title"),
+            let notification = system::Notification::words(
+                system::Notice::SessionExpired,
+                look.tr("notify-expired-title"),
                 body,
-            };
+            );
             self.system.notify(notification, cx);
         }
         self.happened(Event::Expired(account), window, cx);
@@ -1816,11 +1821,11 @@ impl Shell {
             self.say(Status::UpdateAvailable, cx);
             if !window.is_window_active() {
                 let look = Look::now(cx);
-                let notification = system::Notification {
-                    about: system::Notice::UpdateReady,
-                    title: look.tr("notify-update-title"),
-                    body: look.tr("notify-update-body"),
-                };
+                let notification = system::Notification::words(
+                    system::Notice::UpdateReady,
+                    look.tr("notify-update-title"),
+                    look.tr("notify-update-body"),
+                );
                 self.system.notify(notification, cx);
             }
         }
@@ -1889,11 +1894,11 @@ impl Shell {
                 this.say(Status::UpdateAvailable, cx);
                 if !window.is_window_active() {
                     let look = Look::now(cx);
-                    let notification = system::Notification {
-                        about: system::Notice::UpdateReady,
-                        title: look.tr("notify-update-title"),
-                        body: look.tr("notify-update-ready-body"),
-                    };
+                    let notification = system::Notification::words(
+                        system::Notice::UpdateReady,
+                        look.tr("notify-update-title"),
+                        look.tr("notify-update-ready-body"),
+                    );
                     this.system.notify(notification, cx);
                 }
             })
@@ -2272,7 +2277,50 @@ impl Shell {
             }
             _ => {}
         }
+        if self.asked_to_open.is_some() {
+            // Once this screen is entered, not in the middle of it.
+            cx.defer_in(window, |this, window, cx| {
+                this.open_what_was_asked(window, cx);
+            });
+        }
         cx.notify();
+    }
+
+    /// Opens what the notification pressed is about, once somebody is
+    /// signed in: an automation's own page for a run of it, where its
+    /// history is, and the automations for what the start said. **Never
+    /// out of the editor**: what is being edited stays in front.
+    fn open_what_was_asked(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.is_signed_in() {
+            return;
+        }
+        if self.automations_editing {
+            self.asked_to_open = None;
+            return;
+        }
+        if self.shown != Screen::Automations {
+            // Asked again once that screen is entered.
+            if matches!(
+                self.asked_to_open,
+                Some(system::Notice::Run { .. } | system::Notice::WhileAway)
+            ) {
+                self.go(Place::Automations, window, cx);
+            } else {
+                self.asked_to_open = None;
+            }
+            return;
+        }
+        let Some(system::Notice::Run { automation }) = self.asked_to_open.take() else {
+            return;
+        };
+        if let Some(page) = self.automations.clone() {
+            // The page moves focus to the shell's title: after this update.
+            window.defer(cx, move |window, cx| {
+                page.update(cx, |page, cx| {
+                    page.show_the_automation(automation, window, cx);
+                });
+            });
+        }
     }
 
     fn enter_automations(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -2535,12 +2583,20 @@ impl Shell {
                 Rc::clone(&self.system).bring_forward(window, cx);
                 cx.activate(true);
             }
-            system::Event::Opened(notice) => {
-                tracing::info!(?notice, "a notification was opened");
-                Rc::clone(&self.system).bring_forward(window, cx);
-                cx.activate(true);
-                if notice == system::Notice::ClientAsking {
-                    self.show_clients_asking(window, cx);
+            system::Event::Opened { about, act } => {
+                tracing::info!(?about, "a notification was pressed");
+                match act {
+                    system::Act::Reveal(path) => Rc::clone(&self.system).reveal(&path, cx),
+                    system::Act::Open => {
+                        Rc::clone(&self.system).bring_forward(window, cx);
+                        cx.activate(true);
+                        if about == system::Notice::ClientAsking {
+                            self.show_clients_asking(window, cx);
+                        } else {
+                            self.asked_to_open = Some(about);
+                            self.open_what_was_asked(window, cx);
+                        }
+                    }
                 }
             }
             system::Event::Visible(visible) => {

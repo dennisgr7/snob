@@ -21,6 +21,7 @@ mod automations;
 mod clients;
 mod glow;
 mod home;
+mod notices;
 mod parts;
 mod player;
 mod post;

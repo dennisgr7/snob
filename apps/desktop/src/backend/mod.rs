@@ -32,7 +32,7 @@ use crate::state::prefs::{Appearance, Placement};
 use crate::state::profile::{Side, Tab};
 
 pub use snob_core::automation::{Automation, Problem};
-pub use snob_core::doc::automations::{Kept, KeptKind, Library};
+pub use snob_core::doc::automations::{Going as RunGoing, Kept, KeptKind, Library};
 pub use snob_core::doc::mcp::{
     AgentKind, ChatYes, McpClient, McpClientConfig, McpGrantAsked, McpGrants, McpSettings,
 };
@@ -490,6 +490,21 @@ pub trait AutomationsBackend: Send + Sync + 'static {
     /// Whether anything runs the automations on their schedules now: a
     /// timer, `snob watch`, or this app, asked within 30 minutes.
     fn scheduler_alive(&self) -> Answer<bool>;
+
+    /// What the run `run` reads now and how far it is, when it goes and
+    /// says: read from what the run writes down, nothing sent.
+    fn run_going(&self, run: i64) -> Answer<Option<RunGoing>>;
+
+    /// The automations whose runs no notification tells of, by their ids.
+    fn quiet_automations(&self) -> Answer<Vec<String>>;
+
+    /// Remembers whether the runs of the automation `id` are told.
+    fn remember_quiet_automation(&self, id: String, quiet: bool);
+
+    /// Says the app is `open` and tells of the runs itself, so a run shows
+    /// no notification of its own beside the app's, or that it leaves.
+    /// Answers with when it was last open before this, if ever.
+    fn tell_of_runs(&self, open: bool) -> Answer<Option<Epoch>>;
 }
 
 /// Local storage, preferences, updates, logging and diagnostic reports.

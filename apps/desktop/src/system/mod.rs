@@ -41,6 +41,7 @@ mod linux;
 #[cfg(target_os = "macos")]
 mod macos;
 pub mod native;
+pub mod notices;
 pub(crate) mod parse;
 #[cfg(feature = "testing")]
 pub mod simulated;
@@ -127,8 +128,8 @@ pub enum Event {
     Online(bool),
     /// Another start of the app handed over to this one.
     Activate,
-    /// A notification was clicked.
-    Opened(Notice),
+    /// A notification was pressed, or one of its buttons.
+    Opened { about: Notice, act: Act },
     /// The window became visible or hidden (minimized, occluded, or off-screen).
     Visible(bool),
     /// A display was connected, unplugged, resized, or changed scale.
@@ -138,7 +139,9 @@ pub enum Event {
 }
 
 /// What a notification is about, and so which screen a click on it opens.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+/// **One notification a thing it is about**: a newer one takes the place
+/// of the one before, so a run's end replaces its progress.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum Notice {
     /// The session of the account in use stopped working.
     SessionExpired,
@@ -148,14 +151,109 @@ pub enum Notice {
     /// where it is allowed with its code or refused. **A click allows
     /// nothing.**
     ClientAsking,
+    /// A run of this automation goes, or came to its end.
+    Run { automation: String },
+    /// What became of the automations while the app was closed.
+    WhileAway,
+}
+
+/// What pressing a notification, or a button of it, does.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum Act {
+    /// The app comes forward on what the notification is about: the
+    /// notification itself pressed does this.
+    Open,
+    /// The file is shown in its folder, or the folder opened.
+    Reveal(PathBuf),
+}
+
+/// A button of a notification.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Action {
+    pub does: Act,
+    pub label: String,
+}
+
+/// How far what a notification is about has got.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Progress {
+    /// From 0 to 1; none when nothing says how far, which is drawn as
+    /// something going on.
+    pub done: Option<f32>,
+    /// What is being done ("Reading followers of @someone").
+    pub status: String,
+    /// How far in the thing's own numbers ("1,200 of 5,400"), said in
+    /// place of a percentage.
+    pub count: Option<String>,
+}
+
+/// A small picture a notification shows.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Picture {
+    /// A PNG or a JPEG on this computer.
+    pub path: PathBuf,
+    /// Whether it is an account's picture, drawn round where the system
+    /// can.
+    pub round: bool,
 }
 
 /// A notification: only for what the person is not looking at.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Notification {
     pub about: Notice,
     pub title: String,
     pub body: String,
+    /// A bar under the words, where the system draws one ([`Shows`]).
+    pub progress: Option<Progress>,
+    pub picture: Option<Picture>,
+    /// Its buttons, where the system offers some: three at most.
+    pub actions: Vec<Action>,
+}
+
+impl Notification {
+    /// Words alone, which every system shows.
+    pub fn words(about: Notice, title: String, body: String) -> Self {
+        Self {
+            about,
+            title,
+            body,
+            progress: None,
+            picture: None,
+            actions: Vec::new(),
+        }
+    }
+}
+
+/// What this system's notifications can show beside their words: what one
+/// cannot is left out by the system, and what the words must then say is
+/// decided from this (`state::notices`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Shows {
+    /// A bar for [`Progress`].
+    pub progress: bool,
+    /// A notification shown is changed in place without coming up again
+    /// ([`System::renotify`]).
+    pub changes: bool,
+    pub pictures: bool,
+    pub buttons: bool,
+}
+
+impl Shows {
+    /// Words alone.
+    pub const WORDS: Self = Self {
+        progress: false,
+        changes: false,
+        pictures: false,
+        buttons: false,
+    };
+
+    /// Everything.
+    pub const ALL: Self = Self {
+        progress: true,
+        changes: true,
+        pictures: true,
+        buttons: true,
+    };
 }
 
 /// The operating system, as the app uses it. **Used from the window's
@@ -168,11 +266,42 @@ pub trait System {
     /// say, which is taken as there being one.
     fn online(&self) -> Option<bool>;
 
-    /// Shows a notification.
+    /// Shows a notification, in place of the one about the same thing.
     fn notify(&self, notification: Notification, cx: &mut App);
+
+    /// Changes the notification about the same thing where it is, without
+    /// showing it again: its progress and nothing else. **Nothing where the
+    /// system cannot** ([`Shows::changes`]), or once the person closed it.
+    fn renotify(&self, notification: Notification, cx: &mut App);
+
+    /// Takes the notification about `about` away, if it is still there.
+    fn unnotify(&self, about: &Notice, cx: &mut App);
+
+    /// What this system's notifications show beside their words.
+    fn shows(&self) -> Shows;
+
+    /// Where a small copy of a picture is made for a notification to show
+    /// (`notices::small`); with none, a notification is handed the picture
+    /// as it is.
+    fn pictures_kept_in(&self) -> Option<PathBuf> {
+        None
+    }
 
     /// Opens a folder in the system's file manager.
     fn open_folder(&self, folder: &Path, cx: &mut App);
+
+    /// Shows `path` in its folder, selected where the file manager can; a
+    /// folder is opened.
+    fn reveal(&self, path: &Path, cx: &mut App) {
+        let folder = if path.is_dir() {
+            Some(path)
+        } else {
+            path.parent()
+        };
+        if let Some(folder) = folder {
+            self.open_folder(folder, cx);
+        }
+    }
 
     /// Puts `text` on the clipboard.
     fn copy(&self, text: &str, cx: &mut App);
@@ -205,13 +334,6 @@ pub trait System {
     /// ([`Event::ShuttingDown`]), to the app itself rather than a window:
     /// heard with no window open. Asked again, the new listener takes over.
     fn sessions_ending(&self) -> mpsc::UnboundedReceiver<()>;
-
-    /// Each notification clicked from now on ([`Event::Opened`]), to the
-    /// app itself rather than a window: heard with no window open, which
-    /// the click then opens. Asked again, the new listener takes over.
-    fn notices_opened(&self) -> mpsc::UnboundedReceiver<Notice> {
-        mpsc::unbounded_channel().1
-    }
 
     /// Puts a picture on the clipboard: `bytes` of a PNG, a JPEG or a WebP.
     fn copy_image(&self, bytes: Vec<u8>, cx: &mut App);

@@ -19,8 +19,9 @@
 //! control answers the pointer ([`touch`]), what the band shows of the
 //! pictures that go under it ([`glow`]), the story viewer's cards, time and
 //! carousel ([`stories`]), the post viewer's item, comments and layout
-//! ([`post`]), and what the recorder is told of it
-//! ([`telemetry`]).
+//! ([`post`]), what the recorder is told of it
+//! ([`telemetry`]), and what the system's notifications tell of the
+//! automations' runs ([`notices`]).
 //! No window, no clock and no network in any of it.
 
 pub mod automations;
@@ -34,6 +35,7 @@ pub mod frames;
 pub mod glow;
 pub mod greeting;
 pub mod home;
+pub mod notices;
 pub mod pace;
 pub mod panel;
 pub mod paste;

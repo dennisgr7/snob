@@ -199,11 +199,11 @@ pub fn follow_clients_asking(
                         tracing::info!(agent = asked.agent.as_str(), "a client asks to be allowed");
                         let agent = [("agent", asked.agent.as_str())];
                         system.notify(
-                            Notification {
-                                about: Notice::ClientAsking,
-                                title: look.tr_with("notify-client-asking-title", &agent),
-                                body: look.tr("notify-client-asking-body"),
-                            },
+                            Notification::words(
+                                Notice::ClientAsking,
+                                look.tr_with("notify-client-asking-title", &agent),
+                                look.tr("notify-client-asking-body"),
+                            ),
                             cx,
                         );
                     }

@@ -1,6 +1,7 @@
 //! What is done to one automation from the menu of its card and from its
-//! page: run now, rename, open the editor, and delete, **always asked
-//! first**. `screens::automation_menu` draws them.
+//! page: run now, rename, open the editor, whether its runs are told by a
+//! notification, and delete, **always asked first**.
+//! `screens::automation_menu` draws them.
 //!
 //! **The menu and the dialogs keep focus inside them, close on Escape or a
 //! press outside, and hand focus back to where it was** (`Shell::dismiss`);
@@ -160,6 +161,23 @@ impl AutomationsPage {
         };
         self.show_the_automation(menu.id, window, cx);
         self.run_the_automation(window, cx);
+    }
+
+    /// "Notifications" of the menu: whether the system's notifications tell
+    /// of this automation's runs, set to what the item offered and
+    /// remembered (`state::notices`). The menu stays open on what it now
+    /// says, as a switch does. It is told the state and does not turn it, so
+    /// a press that reaches it twice changes it once.
+    pub(crate) fn tell_or_not_from_the_menu(&mut self, quiet: bool, cx: &mut Context<Self>) {
+        let Some(id) = self.card_menu.as_ref().map(|menu| menu.id.clone()) else {
+            return;
+        };
+        if self.quiet.contains(&id) == quiet {
+            return;
+        }
+        crate::state::notices::quieted(&mut self.quiet, &id, quiet);
+        self.backend().remember_quiet_automation(id, quiet);
+        cx.notify();
     }
 
     /// "Open editor" of the menu: the editor, which goes back to the
