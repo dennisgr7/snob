@@ -1,7 +1,7 @@
 //! The post viewer's life on [`PostPage`]: a post or a reel of a profile's
 //! tab opened over the page from its tile, by a press, Enter or Space.
-//! Reading the post (**one request**: the post and its first page of
-//! comments), fetching what it shows of the item it is at, playing a video
+//! Reading the post (**two requests**, the pair the web app sends: its
+//! first page of comments, then its info), fetching what it shows of the item it is at, playing a video
 //! through the [`Player`] Reels plays with, the next page of comments as
 //! the person nears the end of those read, a comment's thread on a press,
 //! pausing on every cause Reels pauses on, and letting go of everything as
@@ -250,8 +250,8 @@ impl PostPage {
         self.say(text, window, cx);
     }
 
-    /// Reads the post: **one request**, which brings its first page of
-    /// comments with it.
+    /// Reads the post: **two requests**, its first page of comments, then
+    /// its info.
     fn open(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.alive {
             return;
@@ -399,10 +399,13 @@ impl PostPage {
         cx.notify();
     }
 
-    /// Tells the player whether to wait, as the state says.
+    /// Tells the player whether to wait, as the state says, **never before
+    /// a video's first frame**: a player that waits draws nothing, so the
+    /// frame comes first and is held (`on_player_event`).
     fn sync_player(&self) {
         if let Some(player) = &self.player {
-            player.set_paused(self.state.player_paused());
+            let first_to_come = matches!(self.state.media, Media::Video { frame_shown: false });
+            player.set_paused(self.state.player_paused() && !first_to_come);
         }
     }
 
@@ -916,7 +919,7 @@ impl Shell {
             .map(|_| "video")
     }
 
-    /// Opens the post at `at` of the profile shown's `tab`: one request as
+    /// Opens the post at `at` of the profile shown's `tab`: two requests as
     /// the account the page was opened as. Its tile's focus is where focus
     /// goes back.
     pub(crate) fn open_the_post(
