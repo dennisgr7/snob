@@ -1,7 +1,8 @@
 //! What an opened post reads, against the fake: its comments a page at a
 //! time by the cursor the page before handed out, its info, a thread of
-//! replies, the posts of an account's reels tab, and what a test says a post
-//! shows of itself (`World::post_shows`). A tab with no browser sends;
+//! replies, the posts of an account's reels tab, what a test says a post
+//! shows of itself (`World::post_shows`), and each read kept in order
+//! (`World::post_reads`). A tab with no browser sends;
 //! nothing here reaches Instagram.
 
 use serde_json::Value;
@@ -120,6 +121,11 @@ async fn an_opened_carousel_is_served_its_pages_of_comments_its_info_and_a_threa
         asked(&tab, &server, Rest::Replies(media, comment), &THREAD, &from).await;
     assert_eq!(status, 200, "{thread}");
     assert_eq!(thread["child_comments"].as_array().map(Vec::len), Some(3));
+
+    let reads = world.post_reads();
+    assert_eq!(reads.len(), 4, "{reads:?}");
+    assert!(reads[2].ends_with("/info/"), "{reads:?}");
+    assert!(reads[3].ends_with("/child_comments/"), "{reads:?}");
 }
 
 /// What a test says a post shows reaches its info, every item of a

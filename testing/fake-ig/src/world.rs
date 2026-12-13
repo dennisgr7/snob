@@ -355,6 +355,8 @@ struct State {
     story_shows: HashMap<String, Shows>,
     /// What a post says of itself, by its pk ([`World::post_shows`]).
     post_shows: HashMap<u64, PostShows>,
+    /// The path of each read of a post asked ([`World::post_reads`]).
+    post_reads: Vec<String>,
     /// The reels feed's calls answered ([`World::clips_calls`]).
     clips: crate::clips::Clips,
     base: String,
@@ -453,6 +455,7 @@ impl World {
             story_tracks: false,
             story_shows: HashMap::new(),
             post_shows: HashMap::new(),
+            post_reads: Vec::new(),
             clips: crate::clips::Clips::default(),
             base: String::new(),
         })))
@@ -650,6 +653,13 @@ impl World {
     /// judged and kept.
     pub fn push_back_on_comments(&self, push_back: bool) {
         self.state().clips.comments.push_back = push_back;
+    }
+
+    /// The path of each read of a post asked, in order: its info, a page
+    /// of its comments, a thread of replies or its likers, whether it was
+    /// answered or refused.
+    pub fn post_reads(&self) -> Vec<String> {
+        self.state().post_reads.clone()
     }
 
     /// The route of each navigation snob sent, in order.
@@ -3654,6 +3664,10 @@ struct Posts(World);
 
 impl Respond for Posts {
     fn respond(&self, request: &Request) -> ResponseTemplate {
+        self.0
+            .state()
+            .post_reads
+            .push(request.url.path().to_string());
         let Some(viewer) = self.0.viewer_of_request(request) else {
             return login_required();
         };
