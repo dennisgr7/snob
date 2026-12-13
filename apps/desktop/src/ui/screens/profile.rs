@@ -34,7 +34,7 @@ use gpui_kit::{
 use super::handle;
 use crate::backend::{Account, Profile, Scan, Tile, TileKind, Tiles, Unread};
 use crate::state::flow::Named;
-use crate::state::profile::{self, Ending, Layout, Mark, Over, Showing, Side, Tab};
+use crate::state::profile::{self, Ending, Layout, Mark, Over, Showing, Side, Tab, TabLook};
 use crate::theme::motion;
 use crate::theme::tokens::{Rgb, frame, shape};
 use crate::ui::assets;
@@ -65,12 +65,6 @@ pub(crate) const AROUND_THE_PICTURE: f32 = RING + RING_GAP;
 /// most of the page it takes, so the posts keep the larger part.
 const CARD_WIDTH: f32 = 320.0;
 const CARD_SHARE: f32 = 0.4;
-
-/// How much room the posts need, at the default text size, for their four
-/// tabs to show their drawings beside their names: the longest, the posts
-/// tab's name with its count in Spanish, needs some 150 pixels with its
-/// drawing.
-const TAB_DRAWINGS_FROM: f32 = 640.0;
 
 /// The veil over a post under the pointer, white counts over it: black
 /// under the numbers, so they read over the whitest picture (4.7 to 1 at
@@ -294,7 +288,7 @@ pub fn render(
         Layout::Split => page_room - card_width,
     };
     let columns = profile::columns(room, WIDEST_TILE);
-    let tab_drawings = room >= TAB_DRAWINGS_FROM * scale;
+    let tab_look = profile::tab_look(room, scale);
 
     let options = options(shell, &shown, popup, &look, window, cx);
     let tools = bar(
@@ -314,7 +308,7 @@ pub fn render(
         &shown,
         showing,
         showing_from,
-        (columns, tab_drawings),
+        (columns, tab_look),
         &look,
         window,
         cx,
@@ -1840,7 +1834,7 @@ fn posts(
     shown: &Shown,
     showing: Showing,
     showing_from: Option<(Showing, Instant)>,
-    (columns, drawings): (usize, bool),
+    (columns, tab_look): (usize, TabLook),
     look: &Look,
     window: &mut Window,
     cx: &mut Context<Shell>,
@@ -1898,16 +1892,27 @@ fn posts(
                 .focus_visible(parts::focus_ring(&palette))
                 .cursor_pointer()
                 .hover(move |style| style.text_color(color(palette.text)))
-                // Short of room, the drawings go first, then the names
-                // wrap rather than lose their ends.
-                .when(drawings, |tab_button| {
-                    tab_button.child(icon(tab_icon(tab), 15.).text_color(color(if on {
-                        palette.text
-                    } else {
-                        palette.secondary
-                    })))
+                // Short of room the drawings go first, then the names, which
+                // wrap between their words and never inside one
+                // (`profile::tab_look`).
+                .map(|tab_button| {
+                    let drawn = |size| {
+                        icon(tab_icon(tab), size).text_color(color(if on {
+                            palette.text
+                        } else {
+                            palette.secondary
+                        }))
+                    };
+                    match tab_look {
+                        TabLook::DrawingsAndNames => tab_button
+                            .child(drawn(15.))
+                            .child(div().min_w_0().text_center().child(name)),
+                        TabLook::Names => {
+                            tab_button.child(div().min_w_0().text_center().child(name))
+                        }
+                        TabLook::Drawings => tab_button.tooltip(parts::tip(name)).child(drawn(20.)),
+                    }
                 })
-                .child(div().min_w_0().text_center().child(name))
                 .on_click({
                     let page = shown.page.clone();
                     let shell = cx.entity().downgrade();

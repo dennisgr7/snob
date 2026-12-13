@@ -496,6 +496,38 @@ pub fn columns(width: f32, widest: f32) -> usize {
     ((width / widest).ceil() as usize).clamp(3, 6)
 }
 
+/// How a profile's four tabs are drawn on their equal shares of the room.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TabLook {
+    DrawingsAndNames,
+    Names,
+    /// Every name is still a tab's accessible name, and its tooltip.
+    Drawings,
+}
+
+/// The room, at the default text size, for the tabs' drawings beside their
+/// names: the longest, the posts tab's name with its count in Spanish,
+/// needs some 150 pixels with its drawing.
+const TAB_DRAWINGS_FROM: f32 = 640.0;
+
+/// The room, at the default text size, for every name to wrap between its
+/// words and never inside one: the longest word, Spanish "Publicaciones",
+/// is 95 pixels in Inter SemiBold at 14, and a tab keeps 4 at each side.
+const TAB_NAMES_FROM: f32 = 420.0;
+
+/// How the tabs are drawn in `room` logical pixels at `scale` times the
+/// default text size: short of room the drawings go first, then the names,
+/// rather than break a word.
+pub fn tab_look(room: f32, scale: f32) -> TabLook {
+    if room >= TAB_DRAWINGS_FROM * scale {
+        TabLook::DrawingsAndNames
+    } else if room >= TAB_NAMES_FROM * scale {
+        TabLook::Names
+    } else {
+        TabLook::Drawings
+    }
+}
+
 /// How many windows from the end of the posts the next page is asked for.
 pub const READ_ON_WITHIN: f32 = 1.0;
 
@@ -951,6 +983,19 @@ mod tests {
                 assert_eq!(shape, 1.0, "{tab:?}");
             }
         }
+    }
+
+    #[test]
+    fn short_of_room_the_tabs_lose_their_drawings_then_their_names_and_never_break_a_word() {
+        assert_eq!(tab_look(900.0, 1.0), TabLook::DrawingsAndNames);
+        assert_eq!(tab_look(640.0, 1.0), TabLook::DrawingsAndNames);
+        assert_eq!(tab_look(639.0, 1.0), TabLook::Names);
+        assert_eq!(tab_look(420.0, 1.0), TabLook::Names);
+        assert_eq!(tab_look(419.0, 1.0), TabLook::Drawings);
+        // Larger text needs more room for the same words.
+        assert_eq!(tab_look(900.0, 2.0), TabLook::Names);
+        assert_eq!(tab_look(800.0, 2.0), TabLook::Drawings);
+        assert_eq!(tab_look(f32::NAN, 1.0), TabLook::Drawings);
     }
 
     #[test]
