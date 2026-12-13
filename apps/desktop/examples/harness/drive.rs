@@ -183,7 +183,14 @@ impl Driven {
         let answer = self.asked(request).await?;
         if acted && let Some((folder, frames)) = self.film.clone() {
             let frame = folder.join(format!("{frames:03}.png"));
-            if self.asked(Request::Capture { to: frame }).await.is_ok() {
+            // Pointed: a frame of the film takes nothing from the window,
+            // and the pointer taken off it would end a hover, and keyboard
+            // focus shown, under a scenario that is not done with them.
+            let capture = Request::Capture {
+                to: frame,
+                pointed: true,
+            };
+            if self.asked(capture).await.is_ok() {
                 self.film = Some((folder, frames + 1));
             }
         }
@@ -277,11 +284,17 @@ impl Driven {
     }
 
     pub async fn capture(&mut self, to: &Path) -> anyhow::Result<()> {
+        self.capture_as(to, false).await
+    }
+
+    /// [`Self::capture`], the pointer left where it is when `pointed`.
+    pub async fn capture_as(&mut self, to: &Path, pointed: bool) -> anyhow::Result<()> {
         if let Some(folder) = to.parent() {
             std::fs::create_dir_all(folder)?;
         }
         self.ask(Request::Capture {
             to: to.to_path_buf(),
+            pointed,
         })
         .await
         .map(drop)
