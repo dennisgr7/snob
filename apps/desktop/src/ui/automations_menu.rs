@@ -166,7 +166,7 @@ impl AutomationsPage {
     /// "Notifications" of the menu: whether the system's notifications tell
     /// of this automation's runs, set to what the item offered and
     /// remembered (`state::notices`). The menu stays open on what it now
-    /// says, as a check does. It is told the state and does not turn it, so
+    /// says, as a switch does. It is told the state and does not turn it, so
     /// a press that reaches it twice changes it once.
     pub(crate) fn tell_or_not_from_the_menu(&mut self, quiet: bool, cx: &mut Context<Self>) {
         let Some(id) = self.card_menu.as_ref().map(|menu| menu.id.clone()) else {

@@ -1,11 +1,11 @@
 //! What opens over the automations' list and an automation's page: the
 //! menu of a card ("Run now" first, then "Rename", "Open editor",
-//! "Notifications" with a check while its runs are told, and "Delete"),
-//! the question deleting asks, and the dialog that renames.
+//! "Notifications" with a switch that is on while its runs are told, and
+//! "Delete"), the question deleting asks, and the dialog that renames.
 //! What they do is `ui::automations_menu`.
 
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, Context, MouseButton, Window};
+use gpui_kit::{AnyElement, Context, MouseButton, Window, div, px};
 
 use super::automation_dialogs::{item, item_said, labeled, modal};
 use super::words::automation_name;
@@ -13,8 +13,9 @@ use crate::ui::automations::AutomationsPage;
 use crate::ui::automations_menu::is_the_persons_own;
 use crate::ui::look::{Look, color};
 use crate::ui::parts::dialog::{Dialog, paragraph};
-use crate::ui::parts::{self, Kind, icon};
+use crate::ui::parts::{self, Kind};
 use crate::ui::shell::Shell;
+use crate::ui::turns::{Shift, Thumb};
 use crate::ui::{MenuDown, MenuUp, assets};
 
 /// Everything of the list and the page that is open over the window.
@@ -82,8 +83,8 @@ fn menu(page: &AutomationsPage, look: &Look, cx: &mut Context<AutomationsPage>) 
     );
     let told = !page.quiet.contains(&automation.id);
     items.push(
-        // What it says to a screen reader holds its state, which the check
-        // alone shows.
+        // What it says to a screen reader holds its state, which the switch
+        // alone shows. The row is what is pressed; the switch is its drawing.
         item_said(
             "automation-menu-notify",
             look.tr(if told {
@@ -95,13 +96,24 @@ fn menu(page: &AutomationsPage, look: &Look, cx: &mut Context<AutomationsPage>) 
             assets::NOTIFY,
             look,
         )
-        .when(told, |row| {
-            row.child(
-                icon(assets::CHECK, 14.)
-                    .flex_none()
-                    .text_color(color(palette.accent)),
-            )
-        })
+        .child(
+            div()
+                .flex()
+                .flex_none()
+                .w(px(46.))
+                .h(px(26.))
+                .p(px(2.))
+                .rounded_full()
+                .border_1()
+                .border_color(color(palette.control_line))
+                .bg(color(if told { palette.accent } else { palette.panel }))
+                .child(Shift::new(
+                    told,
+                    color(palette.panel),
+                    color(palette.accent),
+                ))
+                .child(Thumb::new(told, &palette)),
+        )
         .on_click(cx.listener(move |page, _, _, cx| page.tell_or_not_from_the_menu(told, cx)))
         .into_any_element(),
     );
