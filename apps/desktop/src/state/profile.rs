@@ -511,7 +511,7 @@ pub enum TabLook {
 const TAB_DRAWINGS_FROM: f32 = 640.0;
 
 /// The room, at the default text size, for every name to wrap between its
-/// words and never inside one: the longest word, Spanish "Publicaciones",
+/// words and never inside one: the longest word, the posts tab's name in Spanish,
 /// is 95 pixels in Inter SemiBold at 14, and a tab keeps 4 at each side.
 const TAB_NAMES_FROM: f32 = 420.0;
 
