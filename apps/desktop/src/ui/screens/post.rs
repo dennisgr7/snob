@@ -656,7 +656,12 @@ fn panel_of(
         .flex_col()
         .gap(sp(14.))
         .children(shown.map(|post| about(page, post, look)))
-        .children(shown.map(|_| comments_of(page, entity, now, look, window)));
+        .children(shown.map(|_| comments_of(page, entity, now, look, window)))
+        // Stacked, the panel is short: the foot scrolls with the words, so
+        // they keep the room.
+        .when(layout.stacked, |body| {
+            body.child(foot(page, entity, true, look))
+        });
 
     div()
         .id("post-panel")
@@ -695,7 +700,9 @@ fn panel_of(
                 look,
             )),
         ))
-        .child(foot(page, entity, look))
+        .when(!layout.stacked, |panel| {
+            panel.child(foot(page, entity, false, look))
+        })
         .into_any_element()
 }
 
@@ -1100,8 +1107,9 @@ fn comments_of(
 }
 
 /// The post on Instagram: in the person's browser, **where Instagram counts
-/// the visit**, which the foot says, or its address copied.
-fn foot(page: &PostPage, entity: &Entity<PostPage>, look: &Look) -> Div {
+/// the visit**, which the foot says, or its address copied. `within` the
+/// panel's words, at their end, rather than under them.
+fn foot(page: &PostPage, entity: &Entity<PostPage>, within: bool, look: &Look) -> Div {
     let palette = look.palette;
     let there = page.address().is_some();
     let note = look.tr("post-open-browser-note");
@@ -1133,8 +1141,8 @@ fn foot(page: &PostPage, entity: &Entity<PostPage>, look: &Look) -> Div {
         .flex()
         .flex_col()
         .gap(sp(6.))
-        .px(sp(16.))
-        .py(sp(10.))
+        .when(!within, |foot| foot.px(sp(16.)).py(sp(10.)))
+        .when(within, |foot| foot.pt(sp(14.)))
         .border_t_1()
         .border_color(color(palette.line))
         .child(div().flex().flex_wrap().gap(sp(8.)).child(open).child(copy))
