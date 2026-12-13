@@ -45,10 +45,12 @@ use crate::ui::input::act;
 use snob_core::telemetry::AppAction;
 
 mod pages;
+mod post;
 mod reels;
 mod scanning;
 mod settings;
 mod stories;
+mod tiles;
 
 pub(crate) use pages::{
     Further, Measured, Pages, PictureDrawn, PopupKind, ProfilePage, ReadDue, TabRead, eased,
@@ -355,6 +357,10 @@ pub struct Shell {
     /// Whether stories go on by themselves
     /// (`state::prefs::Prefs::stories_advance`).
     stories_advance: bool,
+    /// The post last asked to open, by its tab and its place there, until
+    /// the viewer shows it (`post`).
+    #[cfg(feature = "testing")]
+    post_asked: Option<(crate::state::profile::Tab, usize)>,
     /// Whether the startup update check was skipped because the system was
     /// offline and should run once when connectivity returns.
     update_check_deferred: bool,
@@ -594,6 +600,8 @@ impl Shell {
             stories_visit: 0,
             stories_leaving: None,
             stories_advance: true,
+            #[cfg(feature = "testing")]
+            post_asked: None,
             update_check_deferred,
             fetching_for_the_next_start: false,
             window_visible: true,

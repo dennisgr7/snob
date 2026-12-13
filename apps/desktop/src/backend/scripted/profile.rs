@@ -63,7 +63,13 @@ pub fn profile_of(who: &Named, accounts: &[Account], private: Option<Pk>) -> Pro
     }
 }
 
-/// The invented posts `from` to `to` of a tab, numbered from its newest.
+/// The reel of the reels tab whose owner hid its likes, and the one whose
+/// small picture never came.
+pub const REEL_HIDDEN_LIKES: usize = 1;
+pub const REEL_NO_PICTURE: usize = 2;
+
+/// The invented posts `from` to `to` of a tab, numbered from its newest. A
+/// video plays; the reels tab holds reels alone.
 fn posts(tab: Tab, from: usize, to: usize) -> Vec<Tile> {
     let kinds = [
         TileKind::Photo,
@@ -72,17 +78,28 @@ fn posts(tab: Tab, from: usize, to: usize) -> Vec<Tile> {
         TileKind::Video,
     ];
     (from..to)
-        .map(|n| Tile {
-            code: format!("C{n:02}invented"),
-            kind: kinds[n % kinds.len()],
-            thumb: None,
-            caption: Some(format!("an invented caption, number {n}")),
-            owner: (tab != Tab::Posts).then(|| format!("user{n}")),
-            taken_at: Some(Epoch::new(1_790_000_000 - n as i64 * 86_400)),
-            likes: Some(100 + n as u64 * 7),
-            comments: Some(n as u64),
-            pinned: tab == Tab::Posts && n == 0,
-            ai_label: None,
+        .map(|n| {
+            let kind = if tab == Tab::Reels {
+                TileKind::Reel
+            } else {
+                kinds[n % kinds.len()]
+            };
+            let plays =
+                matches!(kind, TileKind::Reel | TileKind::Video).then_some(1_000 + n as u64 * 137);
+            let hidden = tab == Tab::Reels && n == REEL_HIDDEN_LIKES;
+            Tile {
+                code: format!("C{n:02}invented"),
+                kind,
+                thumb: None,
+                caption: Some(format!("an invented caption, number {n}")),
+                owner: matches!(tab, Tab::Reposts | Tab::Tagged).then(|| format!("user{n}")),
+                taken_at: Some(Epoch::new(1_790_000_000 - n as i64 * 86_400)),
+                likes: (!hidden).then_some(100 + n as u64 * 7),
+                comments: Some(n as u64),
+                plays,
+                pinned: tab == Tab::Posts && n == 0,
+                ai_label: None,
+            }
         })
         .collect()
 }
@@ -91,6 +108,7 @@ fn posts(tab: Tab, from: usize, to: usize) -> Vec<Tile> {
 fn tiles(tab: Tab) -> Tiles {
     let count = match tab {
         Tab::Posts => 12,
+        Tab::Reels => 9,
         Tab::Reposts => 5,
         Tab::Tagged => 0,
     };
@@ -217,8 +235,10 @@ impl ProfileBackend for Scripted {
                 return Err(Unread::Hidden);
             }
             let mut tiles = tiles(tab);
-            for tile in &mut tiles.tiles {
-                tile.thumb.clone_from(&state.thumbnail);
+            for (at, tile) in tiles.tiles.iter_mut().enumerate() {
+                if tab != Tab::Reels || at != REEL_NO_PICTURE {
+                    tile.thumb.clone_from(&state.thumbnail);
+                }
             }
             state.kept_tiles.insert((who.pk, tab), tiles.clone());
             if tab == Tab::Posts && state.more_pages > 0 {

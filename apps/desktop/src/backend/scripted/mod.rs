@@ -31,7 +31,7 @@ mod storage;
 pub mod stories;
 mod telemetry;
 
-pub use profile::profile_of;
+pub use profile::{REEL_HIDDEN_LIKES, REEL_NO_PICTURE, profile_of};
 
 /// What the backend was asked, in order. **Never the session ID itself**:
 /// only that one was handed over, and whether it was the one expected.

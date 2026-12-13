@@ -2,8 +2,9 @@
 //! the page is laid out and what it shows of the posts, what marks the
 //! account, what a click on the picture does, how the picture goes from the
 //! page into its viewer and back and how far it is zoomed and moved there,
-//! what "About this account" holds, when a tab's posts read on and what is
-//! said under them, and **when a list may be read without asking**: only
+//! what "About this account" holds, what a post of the grid shows over it,
+//! when a tab's posts read on and what is said under them, and **when a
+//! list may be read without asking**: only
 //! the account's own (docs/instagram.md, "Consent").
 //!
 //! No window, no clock and no engine here.
@@ -12,6 +13,7 @@ use std::time::Duration;
 
 use snob_core::{Epoch, Pk};
 
+use crate::backend::Tile;
 use crate::theme::motion::{self, Curve};
 
 /// How the page is laid out.
@@ -50,6 +52,8 @@ pub enum Tab {
     /// Its own posts, counted by the profile.
     #[default]
     Posts,
+    /// Its own reels.
+    Reels,
     /// Other accounts' posts it shared.
     Reposts,
     /// The posts it is tagged in.
@@ -57,8 +61,40 @@ pub enum Tab {
 }
 
 impl Tab {
-    /// In the order they are shown.
-    pub const ALL: [Self; 3] = [Self::Posts, Self::Reposts, Self::Tagged];
+    /// In the order they are shown, which is Instagram's.
+    pub const ALL: [Self; 4] = [Self::Posts, Self::Reels, Self::Reposts, Self::Tagged];
+
+    /// How wide a post of its grid is for its height: upright on the reels
+    /// tab, as Instagram draws it, square elsewhere.
+    pub fn tile_shape(self) -> f32 {
+        match self {
+            Self::Reels => 9.0 / 16.0,
+            Self::Posts | Self::Reposts | Self::Tagged => 1.0,
+        }
+    }
+}
+
+/// What a post of the grid shows over it while the pointer is over it or
+/// keyboard focus is on it, and what its name says to whoever does not see
+/// its picture: **only the counts its tile already holds**, so nothing is
+/// asked for it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Over {
+    /// None when not known, hidden by its owner included: left out, never
+    /// said as nought.
+    pub likes: Option<u64>,
+    pub comments: Option<u64>,
+    /// On the reels tab alone, as Instagram's grid shows them.
+    pub plays: Option<u64>,
+}
+
+/// What `tile` shows over it on `tab`.
+pub fn over(tile: &Tile, tab: Tab) -> Over {
+    Over {
+        likes: tile.likes,
+        comments: tile.comments,
+        plays: tile.plays.filter(|_| tab == Tab::Reels),
+    }
 }
 
 /// One of the two lists of an account.
@@ -851,6 +887,70 @@ mod tests {
         let gone = PAGE.inset(500.0);
         assert_eq!((gone.w, gone.h), (0.0, 0.0));
         assert_eq!(gone.x, PAGE.x + PAGE.w / 2.0);
+    }
+
+    fn tile(likes: Option<u64>, comments: Option<u64>, plays: Option<u64>) -> Tile {
+        Tile {
+            code: "C".into(),
+            kind: crate::backend::TileKind::Reel,
+            thumb: None,
+            caption: None,
+            owner: None,
+            taken_at: None,
+            likes,
+            comments,
+            plays,
+            pinned: false,
+            ai_label: None,
+        }
+    }
+
+    #[test]
+    fn a_post_shows_the_counts_its_tile_holds_and_its_plays_on_the_reels_tab_alone() {
+        let reel = tile(Some(120), Some(4), Some(9_000));
+        assert_eq!(
+            over(&reel, Tab::Reels),
+            Over {
+                likes: Some(120),
+                comments: Some(4),
+                plays: Some(9_000)
+            }
+        );
+        for tab in [Tab::Posts, Tab::Reposts, Tab::Tagged] {
+            assert_eq!(over(&reel, tab).plays, None, "{tab:?}");
+            assert_eq!(over(&reel, tab).likes, Some(120), "{tab:?}");
+        }
+    }
+
+    #[test]
+    fn hidden_likes_and_counts_not_read_are_left_out_never_said_as_nought() {
+        let hidden = tile(None, Some(0), None);
+        assert_eq!(
+            over(&hidden, Tab::Reels),
+            Over {
+                likes: None,
+                comments: Some(0),
+                plays: None
+            }
+        );
+        assert_eq!(over(&tile(None, None, None), Tab::Posts), Over::default());
+    }
+
+    #[test]
+    fn the_tabs_are_in_instagram_s_order_and_only_the_reels_tab_is_upright() {
+        assert_eq!(
+            Tab::ALL,
+            [Tab::Posts, Tab::Reels, Tab::Reposts, Tab::Tagged]
+        );
+        assert_eq!(Tab::default(), Tab::Posts);
+        for tab in Tab::ALL {
+            let shape = tab.tile_shape();
+            if tab == Tab::Reels {
+                assert!((shape - 9.0 / 16.0).abs() < 1e-6);
+            } else {
+                assert_eq!(shape, 1.0, "{tab:?}");
+            }
+        }
     }
 
     #[test]

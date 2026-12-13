@@ -53,6 +53,12 @@ fn me() -> Scripted {
     Scripted::with(vec![account(42, "me", true)])
 }
 
+/// The button of `tab`, among the tabs in their order.
+fn tab_button(tab: Tab) -> (&'static str, usize) {
+    let at = Tab::ALL.iter().position(|each| *each == tab).unwrap();
+    ("profile-tab", at)
+}
+
 #[gpui_kit::test]
 async fn the_account_s_own_profile_opens_from_its_menu_with_its_names_counters_and_posts(
     cx: &mut TestAppContext,
@@ -72,12 +78,12 @@ async fn the_account_s_own_profile_opens_from_its_menu_with_its_names_counters_a
             window.find("profile-following").label(),
             Some("567 following, open the list")
         );
-        let posts = window.find(("profile-tab", 0usize));
+        let posts = window.find(tab_button(Tab::Posts));
         assert_eq!(posts.role(), Some(Role::Tab));
         assert_eq!(posts.label(), Some("Posts · 48"));
         assert_eq!(posts.selected(), Some(true));
         assert_eq!(
-            window.find(("profile-tab", 2usize)).label(),
+            window.find(tab_button(Tab::Tagged)).label(),
             Some("Mentioned in")
         );
         assert_eq!(
@@ -86,7 +92,7 @@ async fn the_account_s_own_profile_opens_from_its_menu_with_its_names_counters_a
         );
         assert_eq!(
             window.find(("profile-tile", 0usize)).label(),
-            Some("Photo, pinned: an invented caption, number 0")
+            Some("Photo, pinned, 100 likes, 0 comments: an invented caption, number 0")
         );
         assert_eq!(window.find("profile-options").label(), Some("More options"));
         assert_eq!(window.find("band-back").label(), Some("Back"));
@@ -113,7 +119,7 @@ async fn the_account_s_own_profile_opens_from_its_menu_with_its_names_counters_a
 #[gpui_kit::test]
 async fn a_tab_is_read_once_when_it_is_first_shown(cx: &mut TestAppContext) {
     let app = own_profile(cx, me()).await;
-    app.in_window(cx, |window, cx| window.click(("profile-tab", 1usize), cx));
+    app.in_window(cx, |window, cx| window.click(tab_button(Tab::Reposts), cx));
     app.until(cx, |window, _| {
         window
             .try_find(("profile-tile", 0usize))
@@ -122,13 +128,13 @@ async fn a_tab_is_read_once_when_it_is_first_shown(cx: &mut TestAppContext) {
     })
     .await;
     app.in_window(cx, |window, _| {
-        assert_eq!(window.find(("profile-tab", 1usize)).selected(), Some(true));
-        assert_eq!(window.find(("profile-tab", 0usize)).selected(), Some(false));
+        assert_eq!(window.find(tab_button(Tab::Reposts)).selected(), Some(true));
+        assert_eq!(window.find(tab_button(Tab::Posts)).selected(), Some(false));
     });
-    app.in_window(cx, |window, cx| window.click(("profile-tab", 2usize), cx));
+    app.in_window(cx, |window, cx| window.click(tab_button(Tab::Tagged), cx));
     app.until(cx, |window, _| window.try_find("profile-empty").is_some())
         .await;
-    app.in_window(cx, |window, cx| window.click(("profile-tab", 1usize), cx));
+    app.in_window(cx, |window, cx| window.click(tab_button(Tab::Reposts), cx));
     let reposts = app
         .backend
         .asked()
@@ -159,7 +165,7 @@ async fn a_profile_seen_before_shows_what_was_kept_at_once_while_the_band_says_i
     app.in_window(cx, |window, _| {
         assert_eq!(
             window.find(("profile-tile", 0usize)).label(),
-            Some("Photo, pinned: an invented caption, number 0")
+            Some("Photo, pinned, 100 likes, 0 comments: an invented caption, number 0")
         );
         assert!(window.try_find(("profile-highlight", 0usize)).is_some());
         assert!(window.try_find("profile-reading").is_none(), "no ring");
@@ -1142,6 +1148,226 @@ async fn a_post_s_thumbnail_fills_its_square_however_tall_its_picture_at_every_t
     }
 }
 
+/// The account's own profile, every post's small picture but the reels
+/// tab's `REEL_NO_PICTURE` a file of one color in `dir`.
+async fn own_profile_with_pictures(cx: &mut TestAppContext, dir: &std::path::Path) -> App {
+    let file = dir.join("post.png");
+    image::RgbaImage::from_pixel(64, 64, image::Rgba([200, 60, 40, 255]))
+        .save(&file)
+        .unwrap();
+    let backend = me();
+    backend.script(|script| {
+        script.thumbnail(file.clone());
+    });
+    own_profile(cx, backend).await
+}
+
+/// Whether `id` at `at` is drawn.
+fn drawn(app: &App, cx: &mut TestAppContext, id: &'static str, at: usize) -> bool {
+    app.in_window(cx, |window, _| window.try_find((id, at)).is_some())
+}
+
+/// The post the page last asked to open.
+fn post_asked(app: &App, cx: &mut TestAppContext) -> Option<(Tab, usize)> {
+    app.shell.read_with(cx, |shell, _| shell.post_asked())
+}
+
+#[gpui_kit::test]
+async fn the_pointer_over_a_post_shows_the_counts_its_tile_holds_over_it_blurred_and_asks_nothing(
+    cx: &mut TestAppContext,
+) {
+    let dir = tempfile::tempdir().unwrap();
+    let app = own_profile_with_pictures(cx, dir.path()).await;
+    let asked = app.backend.asked();
+    assert!(!drawn(&app, cx, "profile-tile-over", 0));
+
+    app.in_window(cx, |window, cx| window.hover(("profile-tile", 0usize), cx));
+    app.until(cx, |window, _| {
+        window.try_find(("profile-tile-blur", 0usize)).is_some()
+    })
+    .await;
+    assert!(drawn(&app, cx, "profile-tile-over", 0));
+    assert!(drawn(&app, cx, "profile-tile-likes", 0));
+    assert!(drawn(&app, cx, "profile-tile-comments", 0));
+    assert!(!drawn(&app, cx, "profile-tile-over", 1));
+
+    // A reel of the posts tab: its plays are the reels tab's to show.
+    app.in_window(cx, |window, cx| window.hover(("profile-tile", 2usize), cx));
+    app.until(cx, |window, _| {
+        window.try_find(("profile-tile-blur", 2usize)).is_some()
+    })
+    .await;
+    assert!(
+        !drawn(&app, cx, "profile-tile-over", 0),
+        "the pointer left it"
+    );
+    assert!(drawn(&app, cx, "profile-tile-likes", 2));
+    assert!(!drawn(&app, cx, "profile-tile-plays", 2));
+
+    frames(&app, cx, 5);
+    assert_eq!(app.backend.asked(), asked, "nothing is asked on hover");
+    assert_eq!(post_asked(&app, cx), None, "nor opened");
+}
+
+#[gpui_kit::test]
+async fn keyboard_focus_on_a_post_shows_what_the_pointer_over_it_would(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let app = own_profile_with_pictures(cx, dir.path()).await;
+    let asked = app.backend.asked();
+    app.in_window(cx, |window, cx| window.click(tab_button(Tab::Posts), cx));
+    let focused_on = |app: &App, cx: &mut TestAppContext, at: usize| {
+        app.in_window(cx, |window, _| {
+            window.find(("profile-tile", at)).focused() == Some(true)
+        })
+    };
+    for _ in 0..12 {
+        if focused_on(&app, cx, 0) {
+            break;
+        }
+        app.press(cx, "tab");
+    }
+    assert!(focused_on(&app, cx, 0), "Tab comes to the first post");
+    app.until(cx, |window, _| {
+        window.try_find(("profile-tile-blur", 0usize)).is_some()
+    })
+    .await;
+    assert!(drawn(&app, cx, "profile-tile-likes", 0));
+
+    // The posts are walked in the order they are read.
+    app.press(cx, "tab");
+    assert!(focused_on(&app, cx, 1));
+    app.until(cx, |window, _| {
+        window.try_find(("profile-tile-over", 1usize)).is_some()
+    })
+    .await;
+    assert!(!drawn(&app, cx, "profile-tile-over", 0), "focus left it");
+    assert_eq!(app.backend.asked(), asked, "nothing is asked on focus");
+}
+
+#[gpui_kit::test]
+async fn a_press_enter_or_space_on_a_post_asks_to_open_it_and_nothing_else(
+    cx: &mut TestAppContext,
+) {
+    let app = own_profile(cx, me()).await;
+    let asked = app.backend.asked();
+    app.in_window(cx, |window, _| {
+        assert_eq!(
+            window.find(("profile-tile", 3usize)).role(),
+            Some(Role::Button)
+        );
+    });
+
+    app.in_window(cx, |window, cx| window.click(("profile-tile", 3usize), cx));
+    assert_eq!(post_asked(&app, cx), Some((Tab::Posts, 3)));
+    // Tab goes to the post after it, in the order they are read.
+    app.press(cx, "tab");
+    app.press(cx, "enter");
+    assert_eq!(post_asked(&app, cx), Some((Tab::Posts, 4)));
+    app.press(cx, "tab");
+    app.press(cx, "space");
+    assert_eq!(post_asked(&app, cx), Some((Tab::Posts, 5)));
+
+    app.click(cx, "profile-list");
+    app.until(cx, |window, _| {
+        window.try_find("profile-list-posts").is_some()
+    })
+    .await;
+    app.in_window(cx, |window, cx| window.click(("profile-tile", 1usize), cx));
+    assert_eq!(post_asked(&app, cx), Some((Tab::Posts, 1)));
+
+    assert!(matches!(
+        app.shell.read_with(cx, |shell, _| shell.shown().clone()),
+        Screen::Profile(_)
+    ));
+    assert_eq!(app.backend.asked(), asked, "a press asks nothing yet");
+}
+
+#[gpui_kit::test]
+async fn the_reels_tab_is_read_once_when_chosen_and_its_upright_posts_show_their_plays(
+    cx: &mut TestAppContext,
+) {
+    use snob_desktop::backend::scripted::{REEL_HIDDEN_LIKES, REEL_NO_PICTURE};
+    let dir = tempfile::tempdir().unwrap();
+    let app = own_profile_with_pictures(cx, dir.path()).await;
+    let reels_read = |app: &App| {
+        app.backend
+            .asked()
+            .into_iter()
+            .filter(|asked| *asked == Asked::Tiles(Pk::new(42), Tab::Reels))
+            .count()
+    };
+    assert_eq!(reels_read(&app), 0, "not before it is chosen");
+
+    app.in_window(cx, |window, cx| window.click(tab_button(Tab::Reels), cx));
+    app.until(cx, |window, _| {
+        window
+            .try_find(("profile-tile", 0usize))
+            .and_then(|tile| tile.label().map(|label| label.contains("plays")))
+            .unwrap_or(false)
+    })
+    .await;
+    app.in_window(cx, |window, _| {
+        let tab = window.find(tab_button(Tab::Reels));
+        assert_eq!(tab.label(), Some("Reels"));
+        assert_eq!(tab.selected(), Some(true));
+        assert_eq!(
+            window.find(("profile-tile", 0usize)).label(),
+            Some("Reel, 100 likes, 0 comments, 1,000 plays: an invented caption, number 0")
+        );
+        let square = window.find(("profile-thumb", 0usize)).bounds().size;
+        let tall = square.width * (16.0 / 9.0);
+        assert!(
+            (square.height - tall).abs() <= px(1.0),
+            "upright, as Instagram's reels tab: {square:?}"
+        );
+    });
+
+    let asked = app.backend.asked();
+    app.in_window(cx, |window, cx| window.hover(("profile-tile", 0usize), cx));
+    app.until(cx, |window, _| {
+        window.try_find(("profile-tile-blur", 0usize)).is_some()
+    })
+    .await;
+    assert!(drawn(&app, cx, "profile-tile-plays", 0));
+
+    let hidden = REEL_HIDDEN_LIKES;
+    app.in_window(cx, |window, cx| window.hover(("profile-tile", hidden), cx));
+    app.until(cx, |window, _| {
+        window.try_find(("profile-tile-over", hidden)).is_some()
+    })
+    .await;
+    assert!(
+        !drawn(&app, cx, "profile-tile-likes", hidden),
+        "hidden likes"
+    );
+    assert!(drawn(&app, cx, "profile-tile-comments", hidden));
+    assert!(drawn(&app, cx, "profile-tile-plays", hidden));
+    app.in_window(cx, |window, _| {
+        let label = window
+            .find(("profile-tile", hidden))
+            .label()
+            .unwrap()
+            .to_string();
+        assert!(!label.contains("likes"), "{label}");
+    });
+
+    // No picture: the veil over its drawing, and nothing blurred.
+    let bare = REEL_NO_PICTURE;
+    app.in_window(cx, |window, cx| window.hover(("profile-tile", bare), cx));
+    app.until(cx, |window, _| {
+        window.try_find(("profile-tile-over", bare)).is_some()
+    })
+    .await;
+    frames(&app, cx, 5);
+    assert!(!drawn(&app, cx, "profile-tile-blur", bare));
+    assert_eq!(app.backend.asked(), asked, "nothing is asked on hover");
+
+    app.in_window(cx, |window, cx| window.click(tab_button(Tab::Posts), cx));
+    app.in_window(cx, |window, cx| window.click(tab_button(Tab::Reels), cx));
+    frames(&app, cx, 5);
+    assert_eq!(reels_read(&app), 1, "a tab shown again is not read again");
+}
+
 #[gpui_kit::test]
 async fn every_control_of_the_page_that_shows_no_words_is_named_and_at_least_24_square(
     cx: &mut TestAppContext,
@@ -1273,7 +1499,7 @@ async fn posts_that_do_not_fill_the_window_read_on_a_page_at_a_time_to_the_tab_s
     app.in_window(cx, |window, _| {
         assert_eq!(
             window.find(("profile-tile", 12usize)).label(),
-            Some("Photo: an invented caption, number 12")
+            Some("Photo, 184 likes, 12 comments: an invented caption, number 12")
         );
     });
     assert!(!found(&app, cx, "profile-more"));
@@ -1448,7 +1674,7 @@ async fn a_page_stopped_by_leaving_its_tab_still_comes_and_the_tab_reads_on_afte
         window.try_find("profile-reading-more").is_some()
     })
     .await;
-    app.in_window(cx, |window, cx| window.click(("profile-tab", 1usize), cx));
+    app.in_window(cx, |window, cx| window.click(tab_button(Tab::Reposts), cx));
     frames(&app, cx, 5);
     assert!(backend.more_stopped(), "the page on its way is stopped");
 
@@ -1456,7 +1682,7 @@ async fn a_page_stopped_by_leaving_its_tab_still_comes_and_the_tab_reads_on_afte
     // pictures load.
     backend.release();
     frames(&app, cx, 5);
-    app.in_window(cx, |window, cx| window.click(("profile-tab", 0usize), cx));
+    app.in_window(cx, |window, cx| window.click(tab_button(Tab::Posts), cx));
     app.until(cx, |window, _| {
         window.try_find("profile-all-read").is_some()
     })
@@ -1474,9 +1700,9 @@ async fn a_full_window_asks_for_nothing_on_coming_back_from_a_shorter_tab(cx: &m
     assert!(read < 8, "a full window reads no further: {read} pages");
 
     for _ in 0..3 {
-        app.in_window(cx, |window, cx| window.click(("profile-tab", 2usize), cx));
+        app.in_window(cx, |window, cx| window.click(tab_button(Tab::Tagged), cx));
         frames(&app, cx, 10);
-        app.in_window(cx, |window, cx| window.click(("profile-tab", 0usize), cx));
+        app.in_window(cx, |window, cx| window.click(tab_button(Tab::Posts), cx));
         frames(&app, cx, 10);
     }
     assert_eq!(

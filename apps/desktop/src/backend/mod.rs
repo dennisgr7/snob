@@ -1008,8 +1008,11 @@ pub struct Tile {
     /// Whose it is, on a tab of other accounts' posts.
     pub owner: Option<String>,
     pub taken_at: Option<Epoch>,
+    /// None under hidden counts.
     pub likes: Option<u64>,
     pub comments: Option<u64>,
+    /// A video's plays, or its views where Instagram counts views instead.
+    pub plays: Option<u64>,
     pub pinned: bool,
     /// Instagram labels it as made or changed with AI: the method its label
     /// names (`snob_core::model::post::Post::ai_label`).

@@ -123,6 +123,7 @@ fn tile_of(post: snob_engine::session::cache::KeptPost, thumb: Option<PathBuf>) 
         taken_at: post.taken_at,
         likes: post.likes,
         comments: post.comments,
+        plays: post.plays.or(post.views),
         pinned: post.pinned,
         ai_label: post.ai_label,
     }
@@ -133,6 +134,7 @@ fn profile_tab(tab: Tab) -> Option<snob_engine::foundations::ig::ProfileTab> {
     use snob_engine::foundations::ig::ProfileTab;
     match tab {
         Tab::Posts => None,
+        Tab::Reels => Some(ProfileTab::Reels),
         Tab::Reposts => Some(ProfileTab::Reposts),
         Tab::Tagged => Some(ProfileTab::Tagged),
     }

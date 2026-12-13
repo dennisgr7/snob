@@ -190,6 +190,8 @@ pub(crate) struct ProfilePage {
     /// drawn: where focus goes back, and where its viewer comes from.
     highlight_buttons: RefCell<HashMap<String, FocusHandle>>,
     highlights_drawn: RefCell<HashMap<String, Rc<Cell<Bounds<Pixels>>>>>,
+    /// Its tiles under the pointer or focus, and what opens each.
+    pub(super) over: super::tiles::TilesOver,
     /// Its scan stored, read again each time the page is shown: **nothing
     /// is sent for it** (`Backend::scan_kept`).
     pub scan: Option<Scan>,
@@ -229,6 +231,7 @@ impl ProfilePage {
             picture_clip: Rc::default(),
             highlight_buttons: RefCell::default(),
             highlights_drawn: RefCell::default(),
+            over: super::tiles::TilesOver::default(),
             scan: None,
             backend,
             shell,
@@ -1702,8 +1705,12 @@ impl Shell {
                     .iter()
                     .any(|screen| matches!(screen, Screen::Profile(who) if who.pk == *pk));
             // A page held but not shown reads no further: its cursor stays.
+            // Its blurred pictures go, made again when it is shown.
             if !kept || !matches!(&self.shown, Screen::Profile(who) if who.pk == *pk) {
-                page.update(cx, |page, _| page.stop_reading_on());
+                page.update(cx, |page, _| {
+                    page.stop_reading_on();
+                    page.let_go_of_the_blurs(window);
+                });
             }
             kept
         });
