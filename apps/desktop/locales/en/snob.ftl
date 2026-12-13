@@ -1205,6 +1205,45 @@ stories-saved-all = { $saved } saved
 stories-saved-some = { $saved } saved, { $failed } could not be saved
 stories-save-failed = Could not save it.
 
+## The post viewer: a post or a reel of a profile, opened over its page.
+
+post-title = Post by @{ $username }
+post-title-reel = Reel by @{ $username }
+post-close = Close the post
+post-loading = Loading the post…
+post-gone = This post is no longer there.
+post-failed = This post could not be loaded.
+post-no-session = Sign in again to see this post.
+post-item-failed = This could not be shown.
+post-photo = Photo
+post-video = Video
+post-item-of = { $what }, { $n } of { $m }
+post-previous = Previous photo or video
+post-next = Next photo or video
+post-video-progress = Video progress
+post-pinned = Pinned
+post-paid = Paid partnership
+post-edited = Edited
+post-location = Location: { $place }
+post-with = With { $users }
+post-tagged = Tagged: { $users }
+post-mentions = Mentions { $users }
+post-music = Audio: { $title }, by { $artist }
+post-music-untitled = Audio by { $artist }
+post-likes-hidden = Likes are hidden
+post-liked-by = Liked by { $users }
+post-liked-by-one = Liked by { $users }
+post-panel = About this post
+post-counts = Counts
+post-comments = Comments
+post-comments-off = Comments are off for this post.
+post-comments-refused = Instagram did not hand out the comments of this post.
+post-comments-failed = More comments could not be loaded.
+post-replies-failed = Those replies could not be loaded.
+post-open-browser = Open on Instagram
+post-open-browser-note = In your browser, where Instagram counts the visit.
+post-copy-link = Copy link
+
 ## The agents' section of the settings: the MCP server snob runs for an
 ## agent's client.
 settings-mcp = Agents (MCP)

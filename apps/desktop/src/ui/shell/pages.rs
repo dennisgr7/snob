@@ -1669,6 +1669,10 @@ impl Shell {
         if !self.has_a_menu() {
             return;
         }
+        if self.post.is_some() {
+            self.close_the_post(window, cx);
+            return;
+        }
         if self.stories.is_some() {
             self.close_the_stories(window, cx);
             return;
@@ -1750,6 +1754,7 @@ impl Shell {
         self.pages.leaving = None;
         self.pages.about = None;
         self.leave_stories(window, cx);
+        self.leave_post(window, cx);
         match self.shown.clone() {
             Screen::Profile(who) if !self.pages.profiles.contains_key(&who.pk) => {
                 self.read_the_profile(who, window, cx);
@@ -2793,7 +2798,7 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        if self.dismiss_the_stories(window, cx) {
+        if self.dismiss_the_post(window, cx) || self.dismiss_the_stories(window, cx) {
             return true;
         }
         if self
@@ -2827,6 +2832,7 @@ impl Shell {
     pub(super) fn a_page_overlay_is_open(&self, cx: &App) -> bool {
         self.pages.viewer.is_some()
             || self.stories.is_some()
+            || self.post.is_some()
             || self.pages.asking.is_some()
             || self.scans.read(cx).asking.is_some()
             || self.pages.popup.is_some()

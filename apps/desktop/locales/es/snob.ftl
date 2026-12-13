@@ -1203,6 +1203,45 @@ stories-saved-all = { $saved } guardadas
 stories-saved-some = { $saved } guardadas, { $failed } no se pudieron guardar
 stories-save-failed = No se pudo guardar.
 
+## El visor de publicaciones: una publicación o un reel de un perfil, abierto sobre su página.
+
+post-title = Publicación de @{ $username }
+post-title-reel = Reel de @{ $username }
+post-close = Cerrar la publicación
+post-loading = Cargando la publicación…
+post-gone = Esta publicación ya no está.
+post-failed = No se pudo cargar esta publicación.
+post-no-session = Vuelve a iniciar sesión para ver esta publicación.
+post-item-failed = No se pudo mostrar.
+post-photo = Foto
+post-video = Vídeo
+post-item-of = { $what }, { $n } de { $m }
+post-previous = Foto o vídeo anterior
+post-next = Foto o vídeo siguiente
+post-video-progress = Progreso del vídeo
+post-pinned = Fijada
+post-paid = Colaboración pagada
+post-edited = Editado
+post-location = Ubicación: { $place }
+post-with = Con { $users }
+post-tagged = Etiquetados: { $users }
+post-mentions = Menciona a { $users }
+post-music = Audio: { $title }, de { $artist }
+post-music-untitled = Audio de { $artist }
+post-likes-hidden = Los me gusta están ocultos
+post-liked-by = Les gusta a { $users }
+post-liked-by-one = Le gusta a { $users }
+post-panel = Sobre esta publicación
+post-counts = Recuentos
+post-comments = Comentarios
+post-comments-off = Los comentarios están desactivados en esta publicación.
+post-comments-refused = Instagram no ha dado los comentarios de esta publicación.
+post-comments-failed = No se pudieron cargar más comentarios.
+post-replies-failed = No se pudieron cargar esas respuestas.
+post-open-browser = Abrir en Instagram
+post-open-browser-note = En tu navegador, donde Instagram cuenta la visita.
+post-copy-link = Copiar enlace
+
 ## La sección de agentes de los ajustes: el servidor MCP que snob ejecuta para
 ## el cliente de un agente.
 settings-mcp = Agentes (MCP)

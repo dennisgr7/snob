@@ -2136,17 +2136,24 @@ fn kind_words(kind: TileKind, look: &Look) -> String {
 
 /// Each count a post shows, in words, in the order they are drawn.
 fn counts(over: Over, look: &Look) -> Vec<String> {
-    let language = look.texts.language();
     [
         ("profile-likes", over.likes),
         ("profile-comments", over.comments),
         ("profile-plays", over.plays),
     ]
     .into_iter()
-    .filter_map(|(id, count)| {
-        count.map(|count| look.tr_count(id, count, &[("count", &grouped(count, language))]))
-    })
+    .filter_map(|(id, count)| count.map(|count| counted(id, count, look)))
     .collect()
+}
+
+/// `count` in the words of `id`, its digits grouped as the language groups
+/// them: a tile's counts and the post viewer's say each the same way.
+pub(crate) fn counted(id: &'static str, count: u64, look: &Look) -> String {
+    look.tr_count(
+        id,
+        count,
+        &[("count", &grouped(count, look.texts.language()))],
+    )
 }
 
 /// What a post is called, for whoever does not see its picture: what it
@@ -2269,7 +2276,6 @@ fn tile_button(
     look: &Look,
     cx: &mut Context<Shell>,
 ) -> Button {
-    let drawn = spot.drawn.clone();
     Button::new(("profile-tile", at))
         .accessibility_label(tile_label(tile, tab, look))
         .track_focus(&spot.focus)
@@ -2279,7 +2285,7 @@ fn tile_button(
         .cursor_pointer()
         .on_click(cx.listener(move |shell, _, window, cx| {
             cx.stop_propagation();
-            shell.open_the_post(tab, at, drawn.clone(), window, cx);
+            shell.open_the_post(tab, at, window, cx);
         }))
 }
 

@@ -1167,9 +1167,33 @@ fn drawn(app: &App, cx: &mut TestAppContext, id: &'static str, at: usize) -> boo
     app.in_window(cx, |window, _| window.try_find((id, at)).is_some())
 }
 
-/// The post the page last asked to open.
-fn post_asked(app: &App, cx: &mut TestAppContext) -> Option<(Tab, usize)> {
-    app.shell.read_with(cx, |shell, _| shell.post_asked())
+/// The post the viewer shows, by its tab and its code.
+fn post_open(app: &App, cx: &mut TestAppContext) -> Option<(Tab, String)> {
+    app.shell.read_with(cx, |shell, cx| shell.post_open(cx))
+}
+
+/// Opens the post `code` of `tab` by `opens`, then closes it, focus back
+/// on its tile `at`.
+async fn opens_and_closes(
+    app: &App,
+    cx: &mut TestAppContext,
+    tab: Tab,
+    code: &str,
+    at: usize,
+    opens: impl FnOnce(&App, &mut TestAppContext),
+) {
+    opens(app, cx);
+    assert_eq!(post_open(app, cx), Some((tab, code.to_string())));
+    app.until(cx, |window, _| window.try_find("post-media").is_some())
+        .await;
+    app.press(cx, "escape");
+    assert_eq!(post_open(app, cx), None);
+    assert!(
+        app.in_window(cx, |window, _| {
+            window.find(("profile-tile", at)).focused() == Some(true)
+        }),
+        "focus is back on the tile"
+    );
 }
 
 #[gpui_kit::test]
@@ -1206,7 +1230,12 @@ async fn the_pointer_over_a_post_shows_the_counts_its_tile_holds_over_it_blurred
 
     frames(&app, cx, 5);
     assert_eq!(app.backend.asked(), asked, "nothing is asked on hover");
-    assert_eq!(post_asked(&app, cx), None, "nor opened");
+    assert_eq!(
+        app.backend.posts_script().asked(),
+        [],
+        "nor of a post's viewer"
+    );
+    assert_eq!(post_open(&app, cx), None, "nor opened");
 }
 
 #[gpui_kit::test]
@@ -1245,7 +1274,7 @@ async fn keyboard_focus_on_a_post_shows_what_the_pointer_over_it_would(cx: &mut 
 }
 
 #[gpui_kit::test]
-async fn a_press_enter_or_space_on_a_post_asks_to_open_it_and_nothing_else(
+async fn a_press_enter_or_space_on_a_post_opens_it_over_the_page_and_reads_nothing_else(
     cx: &mut TestAppContext,
 ) {
     let app = own_profile(cx, me()).await;
@@ -1257,29 +1286,41 @@ async fn a_press_enter_or_space_on_a_post_asks_to_open_it_and_nothing_else(
         );
     });
 
-    app.in_window(cx, |window, cx| window.click(("profile-tile", 3usize), cx));
-    assert_eq!(post_asked(&app, cx), Some((Tab::Posts, 3)));
+    opens_and_closes(&app, cx, Tab::Posts, "C03invented", 3, |app, cx| {
+        app.in_window(cx, |window, cx| window.click(("profile-tile", 3usize), cx));
+    })
+    .await;
     // Tab goes to the post after it, in the order they are read.
-    app.press(cx, "tab");
-    app.press(cx, "enter");
-    assert_eq!(post_asked(&app, cx), Some((Tab::Posts, 4)));
-    app.press(cx, "tab");
-    app.press(cx, "space");
-    assert_eq!(post_asked(&app, cx), Some((Tab::Posts, 5)));
+    opens_and_closes(&app, cx, Tab::Posts, "C04invented", 4, |app, cx| {
+        app.press(cx, "tab");
+        app.press(cx, "enter");
+    })
+    .await;
+    opens_and_closes(&app, cx, Tab::Posts, "C05invented", 5, |app, cx| {
+        app.press(cx, "tab");
+        app.press(cx, "space");
+    })
+    .await;
 
     app.click(cx, "profile-list");
     app.until(cx, |window, _| {
         window.try_find("profile-list-posts").is_some()
     })
     .await;
-    app.in_window(cx, |window, cx| window.click(("profile-tile", 1usize), cx));
-    assert_eq!(post_asked(&app, cx), Some((Tab::Posts, 1)));
+    opens_and_closes(&app, cx, Tab::Posts, "C01invented", 1, |app, cx| {
+        app.in_window(cx, |window, cx| window.click(("profile-tile", 1usize), cx));
+    })
+    .await;
 
     assert!(matches!(
         app.shell.read_with(cx, |shell, _| shell.shown().clone()),
         Screen::Profile(_)
     ));
-    assert_eq!(app.backend.asked(), asked, "a press asks nothing yet");
+    assert_eq!(
+        app.backend.asked(),
+        asked,
+        "the viewer reads through its own backend alone"
+    );
 }
 
 #[gpui_kit::test]

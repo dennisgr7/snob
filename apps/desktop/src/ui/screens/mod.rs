@@ -24,6 +24,7 @@ mod failed;
 mod home;
 mod paste;
 pub mod people;
+pub mod post;
 pub mod profile;
 mod progress;
 mod reels;
