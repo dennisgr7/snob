@@ -361,8 +361,8 @@ impl EnginePosts {
         false
     }
 
-    /// One read of the visit `era`: one request, as the account the visit
-    /// was opened as.
+    /// One read of the visit `era` (the open's two requests, or one), as
+    /// the account the visit was opened as.
     async fn read(&self, era: u64, read: Read) -> Result<Viewed, PostsError> {
         let (viewer, code, from_reels_tab, cancel) = {
             let v = lock(&self.visit);
@@ -500,7 +500,8 @@ impl EnginePosts {
             let file = self
                 .fetch(viewer, url, scratch.join(format!("{n}.pic")), &cancel)
                 .await?;
-            Shown::Photo(self.drawn(era, n, file, &scratch)?)
+            let size = item_of(id, &item, None).size;
+            Shown::Photo(self.drawn(era, n, size, file, &scratch)?)
         } else if !playable {
             let file = match item.thumb.as_deref() {
                 Some(url) => self
@@ -610,18 +611,24 @@ impl EnginePosts {
     }
 
     /// The picture a photo fetched into `file` is drawn from: the file
-    /// itself, or in a test build that shows invented photos one of its own.
+    /// itself, or in a test build that shows invented photos one of its own,
+    /// of the photo's `size`.
     fn drawn(
         &self,
         era: u64,
         n: u64,
+        size: Option<(u32, u32)>,
         file: PathBuf,
         scratch: &Path,
     ) -> Result<PathBuf, PostsError> {
         #[cfg(feature = "testing")]
         if self.still {
             let still = scratch.join(format!("{n}-still.png"));
-            super::stories::still_photo(n, &still).map_err(|e| {
+            let made = match size {
+                Some(size) => super::stories::still_photo_shaped(n, size, &still),
+                None => super::stories::still_photo(n, &still),
+            };
+            made.map_err(|e| {
                 // The visit ended while its file came, and its scratch
                 // files went with it: nothing failed.
                 if lock(&self.visit).era == era {
@@ -632,7 +639,7 @@ impl EnginePosts {
             })?;
             return Ok(still);
         }
-        let _ = (era, n, scratch);
+        let _ = (era, n, size, scratch);
         Ok(file)
     }
 }
