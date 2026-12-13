@@ -1,0 +1,555 @@
+//! The post viewer, driven in process on the scripted backend and a
+//! simulated system: what opens it and what it asks then (the post, then
+//! the item it is at, and nothing ahead), a carousel's steps and their
+//! ends, a reel's shape, the next page of comments as the end of those
+//! read nears, a thread on a press, the counts as a tile says them, the
+//! way out and where focus goes back, and what lets go of it. **Nothing it
+//! asks likes, comments or reports a play**: the backend it asks has no
+//! such call, and the one Reels reports plays to hears nothing.
+
+#![cfg(feature = "testing")]
+
+use crate::common::{App, focused, open};
+use gpui_kit::TestAppContext;
+use gpui_kit::px;
+use gpui_kit::test::TestWindowExt as _;
+use gpui_kit::{ScrollDelta, point};
+use snob_core::Pk;
+use snob_core::telemetry::{AppAction, Event as Recorded};
+use snob_desktop::backend::posts::{ItemId, PostsError};
+use snob_desktop::backend::reels::CommentId;
+use snob_desktop::backend::scripted::posts::{A_PAGE, PostsAsked, Said};
+use snob_desktop::backend::scripted::reels::ReelsAsked;
+use snob_desktop::backend::scripted::{Asked, Scripted, account};
+use snob_desktop::state::flow::Screen;
+use snob_desktop::state::profile::Tab;
+
+fn me() -> Scripted {
+    Scripted::with(vec![account(42, "me", true)])
+}
+
+/// The profile of the account in use, opened from its menu.
+async fn own_profile(cx: &mut TestAppContext, backend: Scripted) -> App {
+    let app = open(cx, backend);
+    app.until_screen(cx, |screen| *screen == Screen::Home).await;
+    app.click(cx, "account");
+    app.click(cx, "menu-profile");
+    app.until_screen(cx, |screen| matches!(screen, Screen::Profile(_)))
+        .await;
+    app.until(cx, |window, _| {
+        window.try_find(("profile-tile", 0usize)).is_some()
+    })
+    .await;
+    app
+}
+
+/// The post at `at` of the tab shown, opened by a press on its tile, once
+/// what it is at is shown.
+async fn opened(app: &App, cx: &mut TestAppContext, at: usize) {
+    app.in_window(cx, |window, cx| window.click(("profile-tile", at), cx));
+    until_shown(app, cx, "post-counts").await;
+}
+
+async fn until_shown(app: &App, cx: &mut TestAppContext, id: impl Into<gpui_kit::ElementId>) {
+    let id = id.into();
+    app.until(cx, move |window, _| window.try_find(id.clone()).is_some())
+        .await;
+}
+
+async fn until_gone(app: &App, cx: &mut TestAppContext, id: impl Into<gpui_kit::ElementId>) {
+    let id = id.into();
+    app.until(cx, move |window, _| window.try_find(id.clone()).is_none())
+        .await;
+}
+
+async fn until_said(app: &App, cx: &mut TestAppContext, said: &str) {
+    let want = said.to_string();
+    app.until(cx, |_, cx| {
+        app.shell.read(cx).announced.to_string().contains(&want)
+    })
+    .await;
+}
+
+/// Waits until the media is named `label`.
+async fn media_says(app: &App, cx: &mut TestAppContext, label: &str) {
+    let want = label.to_string();
+    app.until(cx, |window, _| {
+        window
+            .try_find("post-media")
+            .and_then(|media| media.label().map(str::to_string))
+            .is_some_and(|label| label == want)
+    })
+    .await;
+}
+
+fn there(app: &App, cx: &mut TestAppContext, id: impl Into<gpui_kit::ElementId>) -> bool {
+    let id = id.into();
+    app.in_window(cx, |window, _| window.try_find(id).is_some())
+}
+
+fn label_at(app: &App, cx: &mut TestAppContext, id: &'static str, at: usize) -> String {
+    app.in_window(cx, |window, _| {
+        window
+            .find((id, at))
+            .label()
+            .unwrap_or_default()
+            .to_string()
+    })
+}
+
+fn asked(backend: &Scripted) -> Vec<PostsAsked> {
+    backend.posts_script().asked()
+}
+
+fn opened_as(code: &str, from: Tab) -> PostsAsked {
+    PostsAsked::Open {
+        code: code.into(),
+        from,
+        viewer: Pk::new(42),
+    }
+}
+
+#[gpui_kit::test]
+async fn a_post_opens_in_one_read_over_its_page_and_fetches_only_the_item_shown(
+    cx: &mut TestAppContext,
+) {
+    cx.executor().allow_parking();
+    let backend = me();
+    let app = own_profile(cx, backend.clone()).await;
+    let before = backend.asked();
+    opened(&app, cx, 0).await;
+    media_says(&app, cx, "Photo: An invented photo").await;
+
+    assert_eq!(
+        asked(&backend),
+        [
+            opened_as("C00invented", Tab::Posts),
+            PostsAsked::Prepare(ItemId(1)),
+        ]
+    );
+    assert_eq!(backend.asked(), before, "nothing through the app's others");
+    app.in_window(cx, |window, _| {
+        let viewer = window.find("post-viewer");
+        assert_eq!(viewer.role(), Some(gpui_kit::Role::Dialog));
+        assert_eq!(viewer.label(), Some("Post by @someone"));
+        assert_eq!(window.find("post-owner").label(), Some("@someone"));
+        assert_eq!(
+            window.find("post-caption").label(),
+            Some("An invented caption of C00invented\nand a second line of it")
+        );
+        assert_eq!(window.find("post-likes").label(), Some("1,234 likes"));
+        assert_eq!(
+            window.find("post-comments-count").label(),
+            Some("30 comments")
+        );
+        assert_eq!(
+            window.find("post-liked-by").label(),
+            Some("Liked by @a_friend")
+        );
+        assert_eq!(
+            window.find("post-tagged").label(),
+            Some("Tagged: @tagged_one")
+        );
+        // The tile knew it is pinned; the read did not say.
+        assert_eq!(window.find("post-pinned").label(), Some("Pinned"));
+        assert!(window.try_find("post-plays").is_none(), "a photo");
+        assert!(window.try_find("post-next").is_none(), "a post of one");
+        assert!(window.try_find("post-previous").is_none());
+        assert!(window.try_find("post-position").is_none());
+        assert!(window.try_find("post-mute").is_none(), "nothing to hear");
+        assert!(window.try_find(("post-comment", A_PAGE - 1)).is_some());
+        assert!(window.try_find(("post-comment", A_PAGE)).is_none());
+    });
+}
+
+#[gpui_kit::test]
+async fn a_carousel_steps_one_item_at_a_time_fetching_each_as_it_comes_and_none_past_its_ends(
+    cx: &mut TestAppContext,
+) {
+    cx.executor().allow_parking();
+    let backend = me();
+    let app = own_profile(cx, backend.clone()).await;
+    opened(&app, cx, 1).await;
+    media_says(&app, cx, "Photo, 1 of 3: The first invented photo").await;
+    assert!(!there(&app, cx, "post-previous"), "none before the first");
+    assert_eq!(app.label_of(cx, "post-position"), "Photo, 1 of 3");
+    assert_eq!(
+        app.in_window(cx, |window, _| window
+            .find("post-next")
+            .label()
+            .map(str::to_string)),
+        Some("Next photo or video".into())
+    );
+
+    app.click(cx, "post-next");
+    media_says(&app, cx, "Video, 2 of 3").await;
+    until_said(&app, cx, "Video, 2 of 3").await;
+    assert!(there(&app, cx, "post-previous"));
+    app.press(cx, "right");
+    media_says(&app, cx, "Photo, 3 of 3: The last invented photo").await;
+    assert!(!there(&app, cx, "post-next"), "none after the last");
+    let at_the_end = asked(&backend);
+    app.press(cx, "right");
+    assert_eq!(
+        asked(&backend),
+        at_the_end,
+        "a step past the end asks nothing"
+    );
+
+    assert!(
+        focused(&app, cx, "post-previous"),
+        "focus goes to the way back, not out"
+    );
+    app.press(cx, "left");
+    media_says(&app, cx, "Video, 2 of 3").await;
+    assert_eq!(
+        asked(&backend),
+        [
+            opened_as("C01invented", Tab::Posts),
+            PostsAsked::Prepare(ItemId(1)),
+            PostsAsked::Prepare(ItemId(2)),
+            PostsAsked::Prepare(ItemId(3)),
+            PostsAsked::Prepare(ItemId(2)),
+        ],
+        "only the item shown, as it is shown"
+    );
+}
+
+#[gpui_kit::test]
+async fn a_reel_is_nine_by_sixteen_plays_and_never_reports_a_play(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    let backend = me();
+    let app = own_profile(cx, backend.clone()).await;
+    opened(&app, cx, 2).await;
+    until_shown(&app, cx, "post-play-pause").await;
+    app.in_window(cx, |window, _| {
+        assert_eq!(window.find("post-viewer").label(), Some("Reel by @someone"));
+        let media = window.find("post-media").bounds();
+        let shape = f32::from(media.size.width) / f32::from(media.size.height);
+        assert!((shape - 9.0 / 16.0).abs() < 0.01, "{shape}");
+        assert!(window.try_find("post-progress").is_some());
+        assert_eq!(window.find("post-plays").label(), Some("25,000 plays"));
+        assert_eq!(window.find("post-mute").checked(), Some(true), "muted");
+    });
+
+    let label = |app: &App, cx: &mut TestAppContext| app.label_of(cx, "post-play-pause");
+    let before = label(&app, cx);
+    app.press(cx, "space");
+    assert_ne!(label(&app, cx), before, "Space plays or pauses it");
+    app.click(cx, "post-mute");
+    assert!(backend.asked().contains(&Asked::RememberReelsMuted(false)));
+    until_said(&app, cx, "Sound on").await;
+    app.press(cx, "m");
+    until_said(&app, cx, "Muted").await;
+
+    app.press(cx, "escape");
+    until_gone(&app, cx, "post-viewer").await;
+    assert!(
+        !backend
+            .reels_script()
+            .asked()
+            .iter()
+            .any(|asked| matches!(asked, ReelsAsked::Played(..))),
+        "a post's video is never reported as played"
+    );
+
+    // A reel of the reels tab opens the same way, read as the tab's.
+    app.in_window(cx, |window, cx| {
+        let at = Tab::ALL.iter().position(|tab| *tab == Tab::Reels).unwrap();
+        window.click(("profile-tab", at), cx);
+    });
+    until_shown(&app, cx, ("profile-tile", 0usize)).await;
+    backend.posts_script().forget_asked();
+    opened(&app, cx, 0).await;
+    assert_eq!(
+        asked(&backend).first(),
+        Some(&opened_as("C00invented", Tab::Reels))
+    );
+}
+
+#[gpui_kit::test]
+async fn escape_the_close_button_and_the_veil_close_it_and_focus_goes_back_to_the_tile(
+    cx: &mut TestAppContext,
+) {
+    cx.executor().allow_parking();
+    let backend = me();
+    let app = own_profile(cx, backend.clone()).await;
+    let tile_focused = |app: &App, cx: &mut TestAppContext, at: usize| -> bool {
+        app.in_window(cx, |window, _| {
+            window.find(("profile-tile", at)).focused() == Some(true)
+        })
+    };
+
+    opened(&app, cx, 0).await;
+    app.press(cx, "escape");
+    until_gone(&app, cx, "post-viewer").await;
+    assert!(tile_focused(&app, cx, 0));
+    assert_eq!(asked(&backend).last(), Some(&PostsAsked::Close));
+
+    opened(&app, cx, 1).await;
+    assert_eq!(app.label_of(cx, "post-close"), "Close the post");
+    app.click(cx, "post-close");
+    until_gone(&app, cx, "post-viewer").await;
+    assert!(tile_focused(&app, cx, 1));
+
+    opened(&app, cx, 3).await;
+    app.in_window(cx, |window, cx| {
+        window.click_at("post-viewer", point(px(4.), px(4.)), cx);
+    });
+    until_gone(&app, cx, "post-viewer").await;
+    assert!(tile_focused(&app, cx, 3));
+
+    // A press inside the card is the card's.
+    opened(&app, cx, 0).await;
+    app.click(cx, "post-likes");
+    assert!(there(&app, cx, "post-viewer"));
+
+    let recorded = backend.recorded();
+    for action in [AppAction::OpenPost, AppAction::PostClose] {
+        assert!(
+            recorded.iter().any(
+                |event| matches!(event, Recorded::Action { action: done, .. } if *done == action)
+            ),
+            "{action:?} is recorded"
+        );
+    }
+    let written = serde_json::to_string(&recorded).unwrap();
+    for never in ["C00invented", "C01invented", "someone"] {
+        assert!(!written.contains(never), "{never} is never recorded");
+    }
+}
+
+#[gpui_kit::test]
+async fn the_next_comments_are_read_once_as_the_end_nears_and_not_again_after_a_failure(
+    cx: &mut TestAppContext,
+) {
+    cx.executor().allow_parking();
+    let backend = me();
+    let posts = backend.posts_script();
+    posts.more_fails(Some(PostsError::Failed("no".into())));
+    let app = own_profile(cx, backend.clone()).await;
+    opened(&app, cx, 0).await;
+    let more = |backend: &Scripted| {
+        asked(backend)
+            .iter()
+            .filter(|asked| **asked == PostsAsked::MoreComments)
+            .count()
+    };
+    assert_eq!(more(&backend), 0, "nothing ahead of the person");
+
+    app.press(cx, "end");
+    until_shown(&app, cx, "post-comments-failed").await;
+    assert_eq!(more(&backend), 1);
+    app.press(cx, "home");
+    app.press(cx, "end");
+    app.press(cx, "pagedown");
+    assert_eq!(more(&backend), 1, "not again by itself after a failure");
+
+    posts.more_fails(None);
+    app.click(cx, "post-comments-retry");
+    until_shown(&app, cx, ("post-comment", 2 * A_PAGE - 1)).await;
+    assert_eq!(more(&backend), 2);
+    assert!(!there(&app, cx, "post-comments-failed"));
+    app.press(cx, "end");
+    app.press(cx, "end");
+    assert_eq!(more(&backend), 2, "the last page was read");
+}
+
+#[gpui_kit::test]
+async fn a_thread_shows_what_came_with_its_comment_and_is_read_whole_on_a_press(
+    cx: &mut TestAppContext,
+) {
+    cx.executor().allow_parking();
+    let backend = me();
+    let app = own_profile(cx, backend.clone()).await;
+    opened(&app, cx, 0).await;
+    let thread = CommentId(17_000_000_000_000_001);
+    assert!(
+        there(&app, cx, ("post-reply", 0usize)),
+        "the reply it came with"
+    );
+    assert!(!there(&app, cx, ("post-reply", 1usize)));
+    assert_eq!(
+        label_at(&app, cx, "post-replies", 0),
+        "View 3 replies to comment 1"
+    );
+
+    app.in_window(cx, |window, cx| window.click(("post-replies", 0usize), cx));
+    until_shown(&app, cx, ("post-reply", 2usize)).await;
+    assert_eq!(
+        asked(&backend)
+            .iter()
+            .filter(|asked| matches!(asked, PostsAsked::Replies(_)))
+            .collect::<Vec<_>>(),
+        [&PostsAsked::Replies(thread)]
+    );
+    assert_eq!(
+        label_at(&app, cx, "post-replies", 0),
+        "Hide replies to comment 1"
+    );
+
+    // Read whole, they close and open again with nothing asked.
+    let before = asked(&backend);
+    app.in_window(cx, |window, cx| window.click(("post-replies", 0usize), cx));
+    until_gone(&app, cx, ("post-reply", 0usize)).await;
+    app.in_window(cx, |window, cx| window.click(("post-replies", 0usize), cx));
+    until_shown(&app, cx, ("post-reply", 2usize)).await;
+    // Every reply of the second came with it.
+    app.in_window(cx, |window, cx| {
+        window.scroll(
+            ("post-comment", 0usize),
+            ScrollDelta::Pixels(point(px(0.), px(-120.))),
+            cx,
+        );
+    });
+    assert!(there(&app, cx, ("post-reply", 101usize)));
+    app.in_window(cx, |window, cx| window.click(("post-replies", 1usize), cx));
+    until_gone(&app, cx, ("post-reply", 101usize)).await;
+    assert_eq!(asked(&backend), before);
+}
+
+#[gpui_kit::test]
+async fn hidden_likes_say_so_and_comments_turned_off_or_refused_say_why(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    let backend = me();
+    let posts = backend.posts_script();
+    posts
+        .likes_hidden("C00invented")
+        .comments_of("C00invented", Said::Off)
+        .comments_of("C01invented", Said::Refused)
+        .comments_of("C03invented", Said::None);
+    let app = own_profile(cx, backend.clone()).await;
+
+    opened(&app, cx, 0).await;
+    app.in_window(cx, |window, _| {
+        assert_eq!(window.find("post-likes").label(), Some("Likes are hidden"));
+        assert!(window.try_find("post-liked-by").is_none());
+        assert_eq!(
+            window.find("post-comments-off").label(),
+            Some("Comments are off for this post.")
+        );
+    });
+    app.press(cx, "escape");
+    until_gone(&app, cx, "post-viewer").await;
+
+    opened(&app, cx, 1).await;
+    until_shown(&app, cx, "post-comments-refused").await;
+    app.press(cx, "escape");
+    until_gone(&app, cx, "post-viewer").await;
+
+    opened(&app, cx, 3).await;
+    assert_eq!(app.label_of(cx, "post-comments-empty"), "No comments yet.");
+}
+
+#[gpui_kit::test]
+async fn a_post_not_opened_says_why_in_the_apps_words(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    let backend = me();
+    let posts = backend.posts_script();
+    posts.open_fails(Some(PostsError::Gone));
+    let app = own_profile(cx, backend.clone()).await;
+    app.in_window(cx, |window, cx| window.click(("profile-tile", 0usize), cx));
+    until_shown(&app, cx, "post-gone").await;
+    assert_eq!(
+        app.label_of(cx, "post-gone"),
+        "This post is no longer there."
+    );
+    assert!(!there(&app, cx, "post-retry"), "nothing to ask again");
+    app.press(cx, "escape");
+    until_gone(&app, cx, "post-viewer").await;
+
+    posts.open_fails(Some(PostsError::Failed("no".into())));
+    app.in_window(cx, |window, cx| window.click(("profile-tile", 0usize), cx));
+    until_shown(&app, cx, "post-failed").await;
+    posts.open_fails(None);
+    posts.forget_asked();
+    app.click(cx, "post-retry");
+    until_shown(&app, cx, "post-counts").await;
+    assert_eq!(
+        asked(&backend).first(),
+        Some(&opened_as("C00invented", Tab::Posts))
+    );
+    app.press(cx, "escape");
+    until_gone(&app, cx, "post-viewer").await;
+
+    posts.open_fails(Some(PostsError::Paused(None)));
+    app.in_window(cx, |window, cx| window.click(("profile-tile", 0usize), cx));
+    until_shown(&app, cx, "post-paused").await;
+    assert!(there(&app, cx, "post-retry"));
+}
+
+#[gpui_kit::test]
+async fn the_post_is_copied_or_opened_on_instagram_at_its_own_address(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    let backend = me();
+    let app = own_profile(cx, backend.clone()).await;
+    opened(&app, cx, 0).await;
+    app.click(cx, "post-copy-link");
+    assert_eq!(
+        app.system.clipboard().as_deref(),
+        Some("https://www.instagram.com/p/C00invented/")
+    );
+    until_said(&app, cx, "Link copied").await;
+    app.click(cx, "post-open-on-instagram");
+    assert_eq!(
+        app.system.links().last().map(String::as_str),
+        Some("https://www.instagram.com/p/C00invented/")
+    );
+    app.press(cx, "escape");
+    until_gone(&app, cx, "post-viewer").await;
+
+    opened(&app, cx, 2).await;
+    app.click(cx, "post-copy-link");
+    assert_eq!(
+        app.system.clipboard().as_deref(),
+        Some("https://www.instagram.com/reel/C02invented/")
+    );
+}
+
+#[gpui_kit::test]
+async fn an_account_switched_under_an_open_viewer_closes_it_and_asks_nothing(
+    cx: &mut TestAppContext,
+) {
+    cx.executor().allow_parking();
+    let backend = Scripted::with(vec![
+        account(42, "me", true),
+        account(9001, "someone", false),
+    ]);
+    let app = own_profile(cx, backend.clone()).await;
+    opened(&app, cx, 1).await;
+    backend.posts_script().forget_asked();
+
+    // The band stays over the viewer: its menu is walked with the keys.
+    app.click(cx, "account");
+    for _ in 0..12 {
+        if focused(&app, cx, "menu-switch") {
+            break;
+        }
+        app.press(cx, "down");
+    }
+    app.press(cx, "enter");
+    until_shown(&app, cx, ("menu-account", 0usize)).await;
+    for _ in 0..12 {
+        if app.in_window(cx, |window, _| {
+            window.find(("menu-account", 0usize)).focused() == Some(true)
+        }) {
+            break;
+        }
+        app.press(cx, "down");
+    }
+    app.press(cx, "enter");
+    let shell = app.shell.clone();
+    app.until(cx, move |_, cx| {
+        shell
+            .read(cx)
+            .active()
+            .is_some_and(|active| active.named.pk == 9001.into())
+    })
+    .await;
+    assert!(!there(&app, cx, "post-viewer"));
+    assert_eq!(
+        asked(&backend),
+        [PostsAsked::Close],
+        "let go of, and nothing asked"
+    );
+}
