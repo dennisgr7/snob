@@ -56,10 +56,14 @@ pub const PEOPLE: [(Option<Pk>, &str, Role); 5] = [
     (Some(commenter(1)), "commenter_1", Role::Tagged),
 ];
 
+/// A tag of an invented carousel: its item, the person's place in
+/// [`PEOPLE`], and where on the photo.
+pub type Tagged = (usize, usize, Option<(f32, f32)>);
+
 /// Where on its photos an invented carousel tags [`PEOPLE`]: by its item,
 /// the person's place in [`PEOPLE`] and where on the photo; the second, a
 /// video, with no place.
-pub const TAGS: [(usize, usize, Option<(f32, f32)>); 4] = [
+pub const TAGS: [Tagged; 4] = [
     (0, 1, Some((0.3, 0.4))),
     (0, 2, Some((0.95, 0.97))),
     (1, 3, None),

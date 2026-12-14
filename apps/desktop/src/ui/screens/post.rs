@@ -38,13 +38,14 @@ use std::sync::Arc;
 use gpui_kit::base::{Button, FocusTrapElement as _, TestSupportExt as _};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Context, Div, Entity, FocusHandle, FontWeight, KeyDownEvent, MouseButton,
+    AnyElement, Context, Div, Entity, FocusHandle, FontWeight, KeyDownEvent, MouseButton,
     ObjectFit, RenderImage, Role, ScrollEvent, TextRun, Toggled, Window, div, img, point, px,
     relative, svg,
 };
 use snob_core::Pk;
 
 use super::comments::{self, label_node};
+use super::people::Open;
 use super::profile::{as_account, counted};
 use super::words::moment_words;
 use crate::backend::posts::{ItemTag, Person, PostShown, Spot};
@@ -1563,7 +1564,7 @@ fn when_and_where(when: Option<String>, place: Option<String>, look: &Look) -> O
 }
 
 /// What opens a profile from the viewer: the viewer closes first.
-fn to_a_profile(cx: &Context<Shell>) -> Rc<dyn Fn(Named, &mut Window, &mut App)> {
+fn to_a_profile(cx: &Context<Shell>) -> Open {
     let shell = cx.weak_entity();
     Rc::new(move |who, window, cx| {
         shell

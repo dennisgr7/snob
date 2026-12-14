@@ -1006,7 +1006,8 @@ mod tests {
     #[test]
     fn each_item_keeps_its_own_tags_and_a_video_tag_has_no_place() {
         let post = collaboration();
-        let tags = |index: usize| -> Vec<(Option<&str>, &str, Option<(f64, f64)>)> {
+        type Tag<'a> = (Option<&'a str>, &'a str, Option<(f64, f64)>);
+        let tags = |index: usize| -> Vec<Tag<'_>> {
             post.items[index]
                 .tags
                 .iter()

@@ -31,6 +31,7 @@ use crate::ui::assets;
 use crate::ui::lively::Lively;
 use crate::ui::look::{Look, color, color_at, sp};
 use crate::ui::parts::{self, icon};
+use crate::ui::screens::people::Open;
 use crate::ui::screens::words;
 
 /// The circle a comment's author is known by, and a reply's.
@@ -58,7 +59,7 @@ pub(crate) struct Authors {
     pub pictures: HashMap<Pk, (PathBuf, f32)>,
     /// What opens an author's profile: none where the list offers no way to
     /// one.
-    pub open: Option<Rc<dyn Fn(Named, &mut Window, &mut App)>>,
+    pub open: Option<Open>,
 }
 
 impl Authors {
@@ -221,7 +222,7 @@ pub(crate) struct Way {
     pub id: ElementId,
     pub label: String,
     pub who: Named,
-    pub open: Rc<dyn Fn(Named, &mut Window, &mut App)>,
+    pub open: Open,
 }
 
 impl Way {
