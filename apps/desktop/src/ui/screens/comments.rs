@@ -379,7 +379,9 @@ fn author_drawn(
                 img(picture)
                     .absolute()
                     .inset_0()
+                    .size_full()
                     .rounded_full()
+                    .object_fit(gpui_kit::ObjectFit::Cover)
                     .opacity(shown.clamp(0.0, 1.0))
                     .with_fallback(|| div().into_any_element()),
             )

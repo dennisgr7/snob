@@ -1354,7 +1354,8 @@ async fn reach(stage: &mut Stage<'_>, screen: &str) -> anyhow::Result<()> {
         }
         "post-comments" => {
             // Every comment read on to the last, then the panel turned to
-            // them, the first one's replies open.
+            // them, the first one's replies open and every author's picture
+            // in.
             let app = stage.app()?;
             let seen = app.look().await?;
             let (left, top, width, height) = scenarios::bounds(&seen, "post-panel-scroll")?;
@@ -1379,6 +1380,8 @@ async fn reach(stage: &mut Stage<'_>, screen: &str) -> anyhow::Result<()> {
                 node(seen, "post-reply#2").is_ok()
             })
             .await?;
+            pictures_settled(stage).await;
+            let app = stage.app()?;
             panel_turned_to(app, "post-comments", 1.0).await?;
             pointer_away(app).await?;
         }
