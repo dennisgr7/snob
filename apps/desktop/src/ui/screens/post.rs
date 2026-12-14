@@ -683,6 +683,9 @@ fn tags_of(
                             .truncate()
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_size(sp(PILL_TEXT))
+                            // Taller than the letters, so the underline
+                            // under them is not cut.
+                            .line_height(sp(PILL_TEXT + 4.0))
                             .text_color(color(INK))
                             .underline()
                             .text_decoration_2()
@@ -1019,7 +1022,12 @@ fn pictures_now(page: &PostPage, look: &Look, window: &mut Window) -> HashMap<Pk
 /// their initial otherwise.
 fn owner_circle(page: &PostPage, look: &Look) -> Div {
     match page.picture() {
-        Some(picture) => parts::avatar(&as_account(&page.who, None, Some(picture)), 32., look, 1.0),
+        Some(picture) => parts::avatar(
+            &as_account(&page.who, None, Some(picture)),
+            post::OWNER_CIRCLE * look.settings.text_scale(),
+            look,
+            1.0,
+        ),
         None => comments::author(Some(page.owner()), post::OWNER_CIRCLE, look),
     }
 }
@@ -1127,6 +1135,7 @@ fn people_of(
         }
         .opacity(if stacked { 1.0 } else { unfolded.rest });
         let drawn = div()
+            .w_full()
             .h(sp(post::ROW))
             .px(sp(post::LIST_LEFT))
             .flex()
