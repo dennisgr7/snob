@@ -50,6 +50,17 @@ const SCHEDULER_ASKED: &str = "scheduler_asked_at";
 /// due again at every look.
 const STARTED_AT: &str = "monitor_started_at";
 
+/// When the desktop app last said it is open and tells of the runs itself
+/// (`automations::notify`).
+const APP_TELLS: &str = "app_tells_of_runs_at";
+/// When the desktop app was last open, kept once it has left.
+const APP_SAW: &str = "app_saw_runs_until";
+
+/// What a run going reads now, under this and its row
+/// (`automations::going`): gone when the run ends, and when the next one of
+/// any automation starts after a run was killed.
+const RUN_GOING: &str = "automation_run_going:";
+
 /// Since when the monitor has held a due run back for a critical battery.
 const WAITING_FOR_POWER: &str = "monitor_waiting_for_power_since";
 
@@ -245,6 +256,15 @@ impl Shared {
             params![automation, at.get()],
         )?;
         let id = self.conn.last_insert_rowid();
+        // What a run killed left of where it was.
+        self.conn.execute(
+            "DELETE FROM meta WHERE key LIKE ?1 || '%' AND CAST(substr(key, ?2) AS INTEGER) NOT IN
+               (SELECT id FROM automation_runs WHERE ended_at IS NULL)",
+            params![
+                RUN_GOING,
+                i64::try_from(RUN_GOING.len() + 1).unwrap_or(i64::MAX)
+            ],
+        )?;
         self.conn.execute(
             "DELETE FROM automation_runs WHERE automation = ?1 AND id NOT IN
                (SELECT id FROM automation_runs WHERE automation = ?1
@@ -281,7 +301,51 @@ impl Shared {
              WHERE id = ?1",
             params![id, at.get(), outcome, i64::from(requests), summary, found],
         )?;
+        self.conn.execute(
+            "DELETE FROM meta WHERE key = ?1",
+            params![format!("{RUN_GOING}{id}")],
+        )?;
         Ok(())
+    }
+
+    /// Writes down what the run `id` reads now, as `going` says it
+    /// (`automations::going`), and that it still goes at `at`. Nothing once
+    /// it has ended.
+    pub fn automation_run_goes(&self, id: i64, going: &str, at: Epoch) -> Result<(), StoreError> {
+        let still = self.conn.execute(
+            "UPDATE automation_runs SET alive_at = ?2 WHERE id = ?1 AND ended_at IS NULL",
+            params![id, at.get()],
+        )?;
+        if still > 0 {
+            super::meta_set(&self.conn, &format!("{RUN_GOING}{id}"), going)?;
+        }
+        Ok(())
+    }
+
+    /// What the run `id` last said it reads, if it goes and said.
+    pub fn automation_run_going(&self, id: i64) -> Result<Option<String>, StoreError> {
+        super::meta_get(&self.conn, &format!("{RUN_GOING}{id}"))
+    }
+
+    /// Writes down that the desktop app is open at `at` and tells of the
+    /// runs itself, or, not `open`, that it leaves at `at` and no longer
+    /// does. Answers with the moment it was last open before this, which
+    /// stays written when it leaves: what ended since is what it missed.
+    pub fn app_tells_of_runs(&self, at: Epoch, open: bool) -> Result<Option<Epoch>, StoreError> {
+        let before = self.moment(APP_SAW)?;
+        if open {
+            super::meta_set(&self.conn, APP_TELLS, &at.get().to_string())?;
+        } else {
+            self.conn
+                .execute("DELETE FROM meta WHERE key = ?1", params![APP_TELLS])?;
+        }
+        super::meta_set(&self.conn, APP_SAW, &at.get().to_string())?;
+        Ok(before)
+    }
+
+    /// When the desktop app last said it tells of the runs, if it does.
+    pub fn app_told_of_runs_at(&self) -> Result<Option<Epoch>, StoreError> {
+        self.moment(APP_TELLS)
     }
 
     /// The newest `limit` runs of `automation`, the newest first, as they
@@ -566,6 +630,55 @@ mod tests {
             shared.monitor_last_started().unwrap(),
             Some(Epoch::new(3_000))
         );
+    }
+
+    #[test]
+    fn what_a_run_reads_is_kept_while_it_goes_and_gone_once_it_ends() {
+        let (_tmp, shared) = shared();
+        let killed = shared
+            .record_automation_run("abcd1234", Epoch::new(1_000))
+            .unwrap();
+        shared
+            .automation_run_goes(killed, "{\"read\":1}", Epoch::new(1_010))
+            .unwrap();
+        assert_eq!(
+            shared.automation_run_going(killed).unwrap().as_deref(),
+            Some("{\"read\":1}")
+        );
+
+        let id = shared
+            .record_automation_run("ef567890", Epoch::new(2_000))
+            .unwrap();
+        shared
+            .automation_run_goes(id, "{\"read\":2}", Epoch::new(2_010))
+            .unwrap();
+        shared
+            .finish_automation_run(id, Epoch::new(2_020), "ok", 1, "", None)
+            .unwrap();
+        assert_eq!(shared.automation_run_going(id).unwrap(), None);
+        shared
+            .automation_run_goes(id, "{\"read\":3}", Epoch::new(2_030))
+            .unwrap();
+        assert_eq!(
+            shared.automation_run_going(id).unwrap(),
+            None,
+            "a run ended says nothing more"
+        );
+
+        // The run killed is ended by nobody: what it left stays until it
+        // is told apart from one going, and goes with the next start.
+        assert!(shared.automation_run_going(killed).unwrap().is_some());
+        shared
+            .conn
+            .execute(
+                "UPDATE automation_runs SET ended_at = 1 WHERE id = ?1",
+                params![killed],
+            )
+            .unwrap();
+        shared
+            .record_automation_run("ef567890", Epoch::new(3_000))
+            .unwrap();
+        assert_eq!(shared.automation_run_going(killed).unwrap(), None);
     }
 
     #[test]

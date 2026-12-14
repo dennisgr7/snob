@@ -23,8 +23,9 @@ use snob_desktop::instance::{self, Instance};
 use snob_desktop::runtime::Runtime;
 use snob_desktop::state::prefs::{Placement, Prefs};
 use snob_desktop::system::native::Native;
+use snob_desktop::system::notices::Identity;
 use snob_desktop::system::tray::{self, Asked, Tray};
-use snob_desktop::system::{Event, Settings, System, autostart};
+use snob_desktop::system::{Act, Event, Settings, System, autostart};
 use snob_desktop::ui::assets::Assets;
 use snob_desktop::{backend, front, ui};
 use snob_engine::Engine;
@@ -143,8 +144,12 @@ type Spoken = ();
 
 /// The real system, which also follows the theme the window is drawn in and
 /// tells `engine` whether somebody waits.
-fn native(engine: &Engine, cx: &mut gpui_kit::App) -> (Wired, Rc<Native>) {
-    let native = Rc::new(Native::new(engine.clone(), cx));
+fn native(
+    engine: &Engine,
+    identity: Option<Identity>,
+    cx: &mut gpui_kit::App,
+) -> (Wired, Rc<Native>) {
+    let native = Rc::new(Native::new(engine.clone(), identity, cx));
     let says = native.says();
     let activate = Box::new(move || says.say(Event::Activate));
     ((native.clone(), activate), native)
@@ -154,6 +159,7 @@ fn native(engine: &Engine, cx: &mut gpui_kit::App) -> (Wired, Rc<Native>) {
 fn system(
     simulated: Option<(Settings, bool)>,
     engine: &Engine,
+    identity: Option<Identity>,
     cx: &mut gpui_kit::App,
 ) -> (Wired, Option<Rc<Native>>, Spoken) {
     use snob_desktop::system::simulated::Simulated;
@@ -173,7 +179,7 @@ fn system(
             ((Rc::new(system.clone()), activate), None, Some(system))
         }
         None => {
-            let (wired, native) = native(engine, cx);
+            let (wired, native) = native(engine, identity, cx);
             (wired, Some(native), None)
         }
     }
@@ -183,9 +189,10 @@ fn system(
 fn system(
     _: Option<(Settings, bool)>,
     engine: &Engine,
+    identity: Option<Identity>,
     cx: &mut gpui_kit::App,
 ) -> (Wired, Option<Rc<Native>>, Spoken) {
-    let (wired, native) = native(engine, cx);
+    let (wired, native) = native(engine, identity, cx);
     (wired, Some(native), ())
 }
 
@@ -250,6 +257,12 @@ fn in_the_foreground(cx: &mut gpui_kit::App) {
 
 /// What opens the window: at the start, and again from the Dock.
 type Opens = Box<dyn Fn(&mut gpui_kit::App)>;
+
+/// The window open now, and the view in it.
+type Shown = (
+    gpui_kit::AnyWindowHandle,
+    gpui_kit::Entity<ui::shell::Shell>,
+);
 
 /// What this program is, for a crash report and a diagnostic one.
 fn about() -> String {
@@ -371,7 +384,14 @@ fn main() -> anyhow::Result<()> {
         // Whether closing the window leaves is decided below, when it
         // closes (`background::when_closed`).
         cx.set_quit_mode(QuitMode::Explicit);
-        let ((system, activate), native, spoken) = system(simulated, &engine, cx);
+        // Whose notifications the system shows: nobody's in a test build,
+        // which shows none.
+        let identity = (!testing).then(|| Identity {
+            id: ui::window::APP_ID.to_string(),
+            name: "snob".to_string(),
+            kept: paths.data_dir().join("notices"),
+        });
+        let ((system, activate), native, spoken) = system(simulated, &engine, identity, cx);
         let to_open = asked.clone();
         runtime.handle().spawn(instance::serve(listener, move || {
             let _ = to_open.send(Asked::Open);
@@ -427,6 +447,30 @@ fn main() -> anyhow::Result<()> {
         let ticking = Arc::clone(&backend);
         let leaving_backend = Arc::clone(&backend);
         background::follow_sessions_ending(Rc::clone(&system), backend.clone(), cx);
+        // The window open now and its view, for what asks what is looked
+        // at, and for a notification pressed.
+        let shown: Rc<RefCell<Option<Shown>>> = Rc::default();
+        let telling = {
+            let shown = Rc::clone(&shown);
+            let looking = Rc::new(move |cx: &mut gpui_kit::App| {
+                let Some((window, shell)) = shown.borrow().clone() else {
+                    return false;
+                };
+                window
+                    .update(cx, |_, window, cx| {
+                        window.is_window_active()
+                            && *shell.read(cx).shown()
+                                == snob_desktop::state::flow::Screen::Automations
+                    })
+                    .unwrap_or(false)
+            });
+            ui::notices::follow_runs(Rc::clone(&system), backend.clone(), looking, cx)
+        };
+        let pressed = native.as_ref().map(|native| native.pressed());
+        let (reveals, says) = (
+            Rc::clone(&system),
+            native.as_ref().map(|native| native.says()),
+        );
         let real_system = native.is_some();
         let tray_host = native.clone();
         let woke = native.as_ref().map(|native| native.woke());
@@ -458,6 +502,7 @@ fn main() -> anyhow::Result<()> {
                         tracing::warn!(error = %e, "the system's theme is not followed");
                     }
                 }
+                *shown.borrow_mut() = Some((window, shell.clone()));
                 Some((window, shell))
             }
         };
@@ -527,6 +572,33 @@ fn main() -> anyhow::Result<()> {
             })
             .detach();
         }
+        // A notification pressed, or a button of one: heard here and not
+        // by the window, which may be closed with the app next to the
+        // clock. "Open" opens it again first; a file is shown in its folder
+        // with no window at all.
+        if let (Some(mut pressed), Some(says)) = (pressed, says) {
+            let reopen = Rc::clone(&reopen);
+            cx.spawn(async move |cx| {
+                while let Some((about, act)) = pressed.recv().await {
+                    cx.update(|cx| match act {
+                        Act::Reveal(path) => reveals.reveal(&path, cx),
+                        Act::Open => {
+                            if cx.windows().is_empty()
+                                && let Some(open) = &*reopen.borrow()
+                            {
+                                tracing::info!("the window is opened again by a notification");
+                                open(cx);
+                            }
+                            says.say(Event::Opened {
+                                about,
+                                act: Act::Open,
+                            });
+                        }
+                    });
+                }
+            })
+            .detach();
+        }
         let kept = paths.clone();
         cx.on_window_closed(move |cx, _| {
             if !cx.windows().is_empty() {
@@ -587,7 +659,8 @@ fn main() -> anyhow::Result<()> {
         // The browsers kept each session current while the app ran: the stored
         // copy learns what they kept before the process goes
         // (`headless::write_back`), and what still runs on the engine stops.
-        cx.on_app_quit(move |_| {
+        cx.on_app_quit(move |cx| {
+            telling.leave(cx);
             let shutting_down = leaving_backend.prepare_shutdown();
             async move {
                 let _ = shutting_down.await;

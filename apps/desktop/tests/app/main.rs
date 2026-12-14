@@ -20,6 +20,7 @@ mod automation_flow;
 mod automations;
 mod glow;
 mod home;
+mod notices;
 mod parts;
 mod player;
 mod profile;

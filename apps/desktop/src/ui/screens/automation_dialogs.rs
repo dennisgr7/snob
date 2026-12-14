@@ -66,7 +66,19 @@ pub(super) fn item(
     drawing: &'static str,
     look: &Look,
 ) -> Button {
-    parts::menu_row(id, label.clone(), 36., 13.5, look)
+    item_said(id, label.clone(), label, drawing, look)
+}
+
+/// A menu's item that says more to a screen reader (`said`) than its words
+/// show (`label`): a state drawn beside them.
+pub(super) fn item_said(
+    id: impl Into<gpui_kit::ElementId>,
+    said: String,
+    label: String,
+    drawing: &'static str,
+    look: &Look,
+) -> Button {
+    parts::menu_row(id, said, 36., 13.5, look)
         .child(
             icon(drawing, 16.)
                 .flex_none()

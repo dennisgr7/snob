@@ -849,6 +849,7 @@ async fn a_cards_menu_offers_run_now_first_then_rename_the_editor_and_delete(
         ("automation-menu-run", "Run now"),
         ("automation-menu-rename", "Rename"),
         ("automation-menu-edit", "Open editor"),
+        ("automation-menu-notify", "Notifications: on"),
         ("automation-menu-delete", "Delete"),
     ];
     app.in_window(cx, |window, _| {
@@ -900,6 +901,57 @@ async fn a_cards_menu_offers_run_now_first_then_rename_the_editor_and_delete(
     app.click(cx, "title");
     settle(&app, cx);
     assert!(!shown(&app, cx, "automation-menu"));
+}
+
+#[gpui_kit::test]
+async fn a_cards_menu_turns_the_notifications_of_its_automation_off_and_on(
+    cx: &mut TestAppContext,
+) {
+    let (app, backend) = listing(cx, vec![kept("a1", "Daily lists"), kept("a2", "Weekly")]).await;
+    let said = |app: &App, cx: &mut TestAppContext| {
+        app.in_window(cx, |window, _| {
+            window
+                .find("automation-menu-notify")
+                .label()
+                .map(str::to_string)
+        })
+    };
+
+    // On until turned off; the menu stays open on what it now says.
+    open_the_menu(&app, cx);
+    assert_eq!(said(&app, cx).as_deref(), Some("Notifications: on"));
+    app.click(cx, "automation-menu-notify");
+    settle(&app, cx);
+    assert!(shown(&app, cx, "automation-menu"), "a check, not a command");
+    assert_eq!(said(&app, cx).as_deref(), Some("Notifications: off"));
+    assert!(
+        backend
+            .asked()
+            .contains(&Asked::RememberQuietAutomation("a1".to_string(), true))
+    );
+    assert!(!shown(&app, cx, "automation-body"), "no page is opened");
+
+    app.click(cx, "automation-menu-notify");
+    settle(&app, cx);
+    assert_eq!(said(&app, cx).as_deref(), Some("Notifications: on"));
+    assert!(
+        backend
+            .asked()
+            .contains(&Asked::RememberQuietAutomation("a1".to_string(), false))
+    );
+
+    // Each card's own: off on the first is still on on the second.
+    app.click(cx, "automation-menu-notify");
+    app.press(cx, "escape");
+    settle(&app, cx);
+    app.in_window(cx, |window, cx| {
+        window.right_click(("automation", 1usize), cx)
+    });
+    settle(&app, cx);
+    assert_eq!(said(&app, cx).as_deref(), Some("Notifications: on"));
+    app.press(cx, "escape");
+    open_the_menu(&app, cx);
+    assert_eq!(said(&app, cx).as_deref(), Some("Notifications: off"));
 }
 
 #[gpui_kit::test]

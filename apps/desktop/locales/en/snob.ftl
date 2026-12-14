@@ -525,6 +525,23 @@ notify-expired-body-unnamed = Sign in again to keep using snob.
 notify-update-title = A new version of snob is available
 notify-update-body = Update it the way you installed it.
 notify-update-ready-body = It is put in place the next time snob starts.
+# The system's notifications of an automation's runs (`ui::notices`).
+notify-run-going = Running
+notify-run-working = Working
+notify-run-reading-followers = Reading the followers of { $account }
+notify-run-reading-following = Reading who { $account } follows
+notify-run-reading = Reading the accounts of { $account }
+notify-run-count = { $read } of { $of }
+notify-run-read = { $read } read
+notify-open = Open
+notify-show-in-folder = Show in folder
+notify-away-title = While snob was closed
+notify-away-failed = { $count } automations did not go well: { $names }.
+notify-away-failed-one = { $names } did not go well.
+notify-away-due = { $count } automations were due and run now: { $names }.
+notify-away-due-one = { $names } was due and runs now.
+notify-away-done = { $count } others ran to their end.
+notify-away-done-one = One other ran to its end.
 
 ## A profile, its lists and its picture. Nothing here opens a post or a
 ## story, or marks anything as seen.
@@ -920,6 +937,9 @@ automation-menu = Options of “{ $name }”
 automation-menu-run = Run now
 automation-menu-rename = Rename
 automation-menu-edit = Open editor
+automation-menu-notify = Notifications
+automation-menu-notify-on = Notifications: on
+automation-menu-notify-off = Notifications: off
 automation-menu-delete = Delete
 automation-rename-title = Rename the automation
 automation-rename-name = Name
