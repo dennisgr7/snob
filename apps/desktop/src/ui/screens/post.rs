@@ -13,8 +13,11 @@
 //! a way to a profile. No glass: the veil and the card are flat, as a
 //! photo is looked at.
 //!
-//! What moves: the veil and the card come in; each control under the
-//! pointer. Under "reduce motion" the card fades.
+//! What moves: the veil and the card come in; the card eases to another
+//! shape; a carousel's step slides the picture left out as the next comes
+//! in; each control under the pointer. Under "reduce motion" the card
+//! fades in and changes shape at once, and a step's picture fades in over
+//! the one left.
 
 use std::sync::Arc;
 
@@ -72,6 +75,7 @@ pub fn render(
     cx: &mut Context<Shell>,
 ) -> Option<AnyElement> {
     let entity = shell.post.clone()?;
+    entity.update(cx, |page, _| page.settle(window));
     let (_, layout) = placed(entity.read(cx), window, look);
     let column = column_of(&layout, window);
     entity.update(cx, |page, _| page.column_measured(column));
@@ -212,11 +216,38 @@ fn stage_of(
     // own where it meets the card's.
     let fills_tall = inside.y <= 0.5 && inside.h >= stage.h - 0.5;
     let fills_wide = inside.x <= 0.5 && inside.w >= stage.w - 0.5;
+    let rounds = Rounds {
+        stacked: layout.stacked,
+        fills_tall,
+        fills_wide,
+    };
+    // A step's two pictures, across the whole stage so neither shows past
+    // it as it goes.
+    let slide = page.slide(stage.w);
+    let (gone, come) = match page
+        .leaving
+        .as_ref()
+        .and_then(|leaving| leaving.since.map(|since| (leaving.dir, since)))
+    {
+        Some((dir, since)) => {
+            // The frame after its end lets go of the picture left.
+            crate::ui::frames::ask(window);
+            post::slid(dir, eased(since, slide.lasts, window), slide.travels)
+        }
+        None => (0.0, 0.0),
+    };
+    let leaving = page
+        .leaving
+        .as_ref()
+        .map(|leaving| picture(leaving.image.clone(), 1.0, gone, rounds));
+    let waited = page.leaving.as_ref().is_some_and(|leaving| {
+        leaving.since.is_none() && leaving.stepped.elapsed() >= post::WAIT_UNSAID
+    });
     let picture = page.image.as_ref().map(|(_, image)| {
         let shown = page
             .image_since
             .map_or(1.0, |since| eased(since, motion::FADE, window));
-        picture(image.clone(), shown, layout.stacked, fills_tall, fills_wide)
+        picture(image.clone(), shown, come, rounds)
     });
 
     let again = |id: &'static str| {
@@ -283,7 +314,7 @@ fn stage_of(
             ),
         }),
         (Phase::Showing, Media::Loading | Media::Video { frame_shown: false }) => {
-            picture.is_none().then(|| waiting(window))
+            (picture.is_none() && (leaving.is_none() || waited)).then(|| waiting(window))
         }
         (Phase::Showing, Media::Failed) => Some(said(
             "post-item-failed",
@@ -323,6 +354,7 @@ fn stage_of(
         .top(px(inside.y))
         .w(px(inside.w))
         .h(px(inside.h))
+        .children(leaving)
         .children(picture)
         .when(video, |media_box| {
             let page = entity.clone();
@@ -519,27 +551,29 @@ fn stage_of(
         .into_any_element()
 }
 
-/// The picture of the item shown, whole in its box, rounding the corners
-/// it shares with the card.
-fn picture(
-    image: Arc<RenderImage>,
-    shown: f32,
+/// Which corners of the card the media meets.
+#[derive(Clone, Copy)]
+struct Rounds {
     stacked: bool,
     fills_tall: bool,
     fills_wide: bool,
-) -> AnyElement {
+}
+
+/// A picture of the media, whole in its box and `across` from it, rounding
+/// the corners it shares with the card.
+fn picture(image: Arc<RenderImage>, shown: f32, across: f32, rounds: Rounds) -> AnyElement {
     let corner = px(CORNER);
     img(image)
         .absolute()
         .top_0()
-        .left_0()
+        .left(px(across))
         .size_full()
         .object_fit(ObjectFit::Contain)
         .opacity(shown)
-        .when(!stacked && fills_tall, |picture| {
+        .when(!rounds.stacked && rounds.fills_tall, |picture| {
             picture.rounded_tl(corner).rounded_bl(corner)
         })
-        .when(stacked && fills_wide, |picture| {
+        .when(rounds.stacked && rounds.fills_wide, |picture| {
             picture.rounded_tl(corner).rounded_tr(corner)
         })
         .into_any_element()

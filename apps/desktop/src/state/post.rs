@@ -1,7 +1,9 @@
 //! Pure state of the post viewer: the post opened and the item it is at,
 //! what is shown of that item, pause and sound, the comments read so far
-//! and when the next page is due, the threads opened, the keyboard map, and
-//! where the media and the panel are drawn for a stage and a text size.
+//! and when the next page is due, the threads opened, the keyboard map,
+//! where the media and the panel are drawn for a stage and a text size, the
+//! card's shape as it eases from one to another, and where a carousel's
+//! step draws the picture left and the one come.
 //!
 //! Zero I/O, zero GPUI types: every rule is tested directly here.
 //! **Nothing here likes, comments, marks anything as seen or reports a
@@ -504,22 +506,25 @@ const MEDIA_AT_LEAST: f32 = 320.0;
 const CARD_AT_LEAST: f32 = 520.0;
 /// The most of the card's height the media takes with the panel under it.
 const MEDIA_SHARE: f32 = 0.5;
-/// The narrowest and the widest a post's media is drawn, wide for tall:
-/// what Instagram crops a post's to (4:5 and 1.91:1).
-pub const NARROWEST: f32 = 4.0 / 5.0;
+/// The narrowest and the widest the media is drawn, wide for tall: a
+/// reel's 9:16, which no photo (3:4 at its tallest) or video of a post is
+/// narrower than, and the widest Instagram publishes (1.91:1).
+pub const NARROWEST: f32 = 9.0 / 16.0;
 pub const WIDEST: f32 = 1.91;
-/// A reel's, whatever its item says.
+/// A reel's when its answer does not say.
 pub const REEL: f32 = 9.0 / 16.0;
+/// How far a picture's own shape may be from the answer's before the card
+/// takes the picture's: a rounding of the answer's sizes or of a video's
+/// even pixels stays well under it.
+const OFF_BY: f32 = 0.02;
 
-/// How wide the media is for its height: a reel's always 9:16, a post's
-/// its own held between [`NARROWEST`] and [`WIDEST`], square when its
-/// answer does not say.
+/// How wide the media is for its height: its own held between
+/// [`NARROWEST`] and [`WIDEST`], or when its answer does not say, a reel's
+/// 9:16 and a post's square.
 pub fn shape_of(reel: bool, size: Option<(u32, u32)>) -> f32 {
-    if reel {
-        return REEL;
-    }
     match size {
         Some((w, h)) if w > 0 && h > 0 => (w as f32 / h as f32).clamp(NARROWEST, WIDEST),
+        _ if reel => REEL,
         _ => 1.0,
     }
 }
@@ -529,6 +534,74 @@ pub fn shape_of(reel: bool, size: Option<(u32, u32)>) -> f32 {
 pub fn shape_of_post(post: &PostShown) -> f32 {
     shape_of(post.reel, post.items.first().and_then(|item| item.size))
 }
+
+/// The shape the card takes once the first item's picture is drawn,
+/// `picture` pixels: the picture's own, when `shape` is off from it by more
+/// than [`OFF_BY`] (a size missing or wrong in the answer).
+pub fn picture_shape(shape: f32, picture: (u32, u32)) -> Option<f32> {
+    let own = shape_of(false, Some(picture));
+    let (w, h) = picture;
+    (w > 0 && h > 0 && (own / shape.max(0.01) - 1.0).abs() > OFF_BY).then_some(own)
+}
+
+/// The card's shape as it eases from the one it had to the one it takes,
+/// so it never jumps: the tile's guess to the post's, the post's to its
+/// picture's.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Shaping {
+    pub from: f32,
+    pub to: f32,
+}
+
+impl Shaping {
+    pub fn new(shape: f32) -> Self {
+        Self {
+            from: shape,
+            to: shape,
+        }
+    }
+
+    /// The shape at `through` of the ease, from 0 to 1 on its curve.
+    pub fn at(&self, through: f32) -> f32 {
+        self.from + (self.to - self.from) * through.clamp(0.0, 1.0)
+    }
+
+    /// Toward `to` from where it is at `through`, or there at once under
+    /// "reduce motion": whether an ease starts.
+    pub fn toward(&mut self, to: f32, through: f32, reduce: bool) -> bool {
+        if (to - self.to).abs() < 1e-4 {
+            return false;
+        }
+        self.from = if reduce { to } else { self.at(through) };
+        self.to = to;
+        !reduce
+    }
+}
+
+/// Where a carousel's step draws the picture left and the one stepped to,
+/// across, once the one stepped to has its picture: the first slides out
+/// to one side as the second comes in from the other, `travels` apart,
+/// both at `through` of their way on its curve. A step on comes from the
+/// right; one back from the left.
+pub fn slid(dir: Step, through: f32, travels: f32) -> (f32, f32) {
+    let through = through.clamp(0.0, 1.0);
+    let side = match dir {
+        Step::Next => 1.0,
+        Step::Previous => -1.0,
+    };
+    (-side * travels * through, side * travels * (1.0 - through))
+}
+
+/// Whether a slide of `lasts` is over `elapsed` after it began: the picture
+/// left is let go of then.
+pub fn slide_over(elapsed: Duration, lasts: Duration) -> bool {
+    elapsed >= lasts
+}
+
+/// How long the picture left stands alone, the one stepped to not ready,
+/// before the waiting ring shows over it: a picture at hand comes sooner,
+/// and the ring would only flash.
+pub const WAIT_UNSAID: Duration = Duration::from_millis(250);
 
 /// Where the viewer draws its parts on a stage.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -905,13 +978,82 @@ mod tests {
     }
 
     #[test]
-    fn a_reel_is_nine_by_sixteen_and_a_post_held_between_four_by_five_and_wide() {
-        assert_eq!(shape_of(true, Some((1920, 1080))), REEL);
-        assert_eq!(shape_of(false, Some((1080, 1920))), NARROWEST);
+    fn the_media_keeps_its_own_shape_between_a_reels_and_the_widest() {
+        assert_eq!(shape_of(false, Some((1080, 1440))), 0.75);
+        assert_eq!(shape_of(false, Some((1080, 1350))), 0.8);
+        assert_eq!(shape_of(true, Some((1080, 1920))), REEL);
+        assert_eq!(shape_of(true, Some((1920, 1080))), 1920.0 / 1080.0);
+        assert_eq!(shape_of(false, Some((1080, 2400))), NARROWEST);
         assert_eq!(shape_of(false, Some((3000, 1000))), WIDEST);
         assert_eq!(shape_of(false, Some((1080, 1080))), 1.0);
-        assert_eq!(shape_of(false, None), 1.0);
+        assert_eq!(shape_of(true, None), REEL, "a reel unsaid");
+        assert_eq!(shape_of(false, None), 1.0, "a post unsaid");
         assert_eq!(shape_of(false, Some((0, 10))), 1.0);
+        assert_eq!(shape_of(true, Some((10, 0))), REEL);
+    }
+
+    #[test]
+    fn the_card_takes_the_pictures_shape_only_when_the_answers_is_off() {
+        assert_eq!(picture_shape(0.8, (1080, 1350)), None, "the same");
+        assert_eq!(picture_shape(0.75, (1078, 1440)), None, "a rounding");
+        assert_eq!(picture_shape(1.0, (1080, 1440)), Some(0.75), "unsaid");
+        assert_eq!(picture_shape(0.8, (1080, 1440)), Some(0.75), "wrong");
+        assert_eq!(picture_shape(1.0, (1080, 4000)), Some(NARROWEST));
+        assert_eq!(picture_shape(1.0, (0, 1440)), None, "no picture");
+    }
+
+    #[test]
+    fn a_three_by_four_photo_fills_its_stage_beside_the_panel() {
+        for (window_w, window_h) in [(1100.0, 760.0), (1920.0, 1080.0), (1280.0, 720.0)] {
+            let (w, h) = stage(window_w, window_h);
+            let at = layout(w, h, 1.0, shape_of(false, Some((1080, 1440))));
+            assert!(!at.stacked, "{window_w}: {at:?}");
+            assert_eq!(at.media, at.stage, "{window_w}: no band beside it");
+        }
+    }
+
+    #[test]
+    fn the_card_eases_from_the_shape_it_had_and_at_once_under_reduce_motion() {
+        let mut shaping = Shaping::new(1.0);
+        assert_eq!(shaping.at(0.5), 1.0, "still");
+        assert!(!shaping.toward(1.0, 0.0, false), "already there");
+        assert!(shaping.toward(0.75, 0.0, false));
+        assert_eq!(shaping.at(0.0), 1.0, "no jump");
+        assert!((shaping.at(0.5) - 0.875).abs() < 1e-6);
+        assert_eq!(shaping.at(1.0), 0.75);
+        assert_eq!(shaping.at(7.0), 0.75);
+        // Turned again halfway, it leaves from where it is.
+        assert!(shaping.toward(0.5, 0.5, false));
+        assert!((shaping.at(0.0) - 0.875).abs() < 1e-6);
+        assert_eq!(shaping.at(1.0), 0.5);
+
+        let mut calm = Shaping::new(1.0);
+        assert!(!calm.toward(0.75, 0.0, true), "no ease");
+        assert_eq!((calm.at(0.0), calm.at(1.0)), (0.75, 0.75));
+    }
+
+    #[test]
+    fn a_step_on_comes_from_the_right_one_back_from_the_left_and_both_move_together() {
+        assert_eq!(slid(Step::Next, 0.0, 400.0), (0.0, 400.0));
+        assert_eq!(slid(Step::Next, 0.25, 400.0), (-100.0, 300.0));
+        assert_eq!(slid(Step::Next, 1.0, 400.0), (-400.0, 0.0));
+        assert_eq!(slid(Step::Previous, 0.0, 400.0), (0.0, -400.0));
+        assert_eq!(slid(Step::Previous, 0.25, 400.0), (100.0, -300.0));
+        assert_eq!(slid(Step::Previous, 1.0, 400.0), (400.0, 0.0));
+        assert_eq!(
+            slid(Step::Next, 3.0, 400.0),
+            (-400.0, 0.0),
+            "held at its end"
+        );
+        for through in [0.0, 0.3, 0.7, 1.0] {
+            let (left, come) = slid(Step::Next, through, 400.0);
+            assert!((come - left - 400.0).abs() < 1e-4, "side by side");
+            assert_eq!(slid(Step::Previous, through, 0.0), (0.0, 0.0), "no travel");
+        }
+        let lasts = Duration::from_millis(260);
+        assert!(!slide_over(Duration::from_millis(259), lasts));
+        assert!(slide_over(lasts, lasts));
+        assert!(slide_over(Duration::ZERO, Duration::ZERO));
     }
 
     /// The stage of a window `wide` by `tall`: everything under the band.

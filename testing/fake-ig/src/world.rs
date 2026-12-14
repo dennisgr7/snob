@@ -2668,8 +2668,9 @@ impl State {
 
     /// The posts of account `pk`, newest first, as the grid and the info
     /// read describe them: as many as its `posts` says, the first a carousel
-    /// of a photo and a video tagging `user1`, the second a reel, the rest
-    /// photos. Each is liked by `user2` among others, and mentions `user3`.
+    /// of a 3:4 photo (1080 by 1440, the tallest Instagram publishes) and a
+    /// video tagging `user1`, the second a reel, the rest 4:5 photos. Each
+    /// is liked by `user2` among others, and mentions `user3`.
     fn posts_of(&self, pk: u64) -> Vec<Value> {
         let person = self.account(pk);
         // The posts published since come first, the last of them first.
@@ -2682,12 +2683,13 @@ impl State {
             .map(|(place, n)| {
                 let media = post_pk(pk, n);
                 let code = code_of(media);
-                let picture = |name: &str| {
+                let shaped = |name: &str, height: u32| {
                     json!({ "candidates": [
-                        { "url": self.media(name), "width": 1080, "height": 1350 },
+                        { "url": self.media(name), "width": 1080, "height": height },
                         { "url": self.media(&format!("{name}-small")), "width": 150, "height": 150 },
                     ]})
                 };
+                let picture = |name: &str| shaped(name, 1350);
                 let mut post = json!({
                     "pk": media.to_string(),
                     "id": format!("{media}_{pk}"),
@@ -2745,7 +2747,7 @@ impl State {
                                 "pk": (media + 1).to_string(),
                                 "media_type": 1,
                                 "product_type": "carousel_item",
-                                "image_versions2": picture(&format!("{media}-1")),
+                                "image_versions2": shaped(&format!("{media}-1"), 1440),
                                 "video_versions": null,
                                 "usertags": { "in": [{ "user": { "username": "user1" }, "position": [0.5, 0.5] }] },
                             },

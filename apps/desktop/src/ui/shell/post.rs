@@ -2,7 +2,9 @@
 //! tab opened over the page from its tile, by a press, Enter or Space.
 //! Reading the post (**two requests**, the pair the web app sends: its
 //! first page of comments, then its info), fetching what it shows of the item it is at, playing a video
-//! through the [`Player`] Reels plays with, the next page of comments as
+//! through the [`Player`] Reels plays with, the card easing to its media's
+//! shape, the picture a step leaves kept until the next has its own and
+//! slid out as it comes, the next page of comments as
 //! the person nears the end of those read, a comment's thread on a press,
 //! pausing on every cause Reels pauses on, and letting go of everything as
 //! it closes.
@@ -24,7 +26,7 @@ use snob_core::Pk;
 use snob_core::telemetry::{AppAction, Event as Recorded};
 
 use super::Shell;
-use super::pages::{ProfilePage, TabRead};
+use super::pages::{ProfilePage, TabRead, eased};
 use super::stories::stage;
 use crate::backend::posts::{ItemId, Opened, PostComments, PostsError, Shown};
 use crate::backend::reels::{CommentId, RepliesPage};
@@ -36,6 +38,7 @@ use crate::state::profile::{Rect, Tab};
 use crate::state::reels::Step;
 use crate::state::status::Status;
 use crate::system::System;
+use crate::theme::motion;
 use crate::ui::frame::clock;
 use crate::ui::input::act;
 use crate::ui::look::Look;
@@ -56,6 +59,98 @@ pub(crate) struct Notice {
     pub since: Instant,
 }
 
+/// The picture a carousel's step left.
+pub(crate) struct Leaving {
+    pub image: Arc<RenderImage>,
+    pub dir: Step,
+    pub stepped: Instant,
+    /// Since when it slides out: none while the item stepped to has no
+    /// picture yet.
+    pub since: Option<Instant>,
+}
+
+impl PostPage {
+    /// How long a carousel's step slides, and how far, across a stage
+    /// `travels` wide: a fade and no travel under "reduce motion".
+    pub(crate) fn slide(&self, travels: f32) -> motion::Move {
+        motion::moved(
+            self.state.reduce_motion,
+            motion::PICTURE_ARRIVES,
+            travels,
+            1.0,
+        )
+    }
+
+    /// The card's shape now, easing to the one it takes and asking for
+    /// frames while it does.
+    pub(crate) fn shape_now(&self, window: &mut Window) -> f32 {
+        let through = eased(self.shaped_since, motion::ENTER, window);
+        self.shaping.at(through)
+    }
+
+    /// The card's shape becomes the one the post, and its first picture,
+    /// say: eased from where it is.
+    fn reshape(&mut self) {
+        let to = self.pictured.unwrap_or_else(|| self.shape());
+        let through =
+            motion::STANDARD.at(motion::progress(self.shaped_since.elapsed(), motion::ENTER));
+        if self.shaping.toward(to, through, self.state.reduce_motion) {
+            self.shaped_since = Instant::now();
+        }
+    }
+
+    /// A picture of item `id` is drawn: the first item's gives the card its
+    /// shape where the answer's was off.
+    fn pictured(&mut self, id: ItemId, image: &RenderImage) {
+        if self.state.at != 0 || self.state.item_id() != Some(id) || self.pictured.is_some() {
+            return;
+        }
+        let size = image.size(0);
+        let size = (
+            u32::try_from(size.width.0).unwrap_or(0),
+            u32::try_from(size.height.0).unwrap_or(0),
+        );
+        if let Some(own) = post::picture_shape(self.shaping.to, size) {
+            self.pictured = Some(own);
+            self.reshape();
+        }
+    }
+
+    /// The picture a step left, let go of: at once where the item stepped
+    /// to has nothing to slide in.
+    fn let_go(&mut self, window: &mut Window) {
+        if let Some(leaving) = self.leaving.take() {
+            window.drop_image(leaving.image).ok();
+        }
+    }
+
+    /// The item stepped to has its picture: the one left slides out as it
+    /// comes in, or under "reduce motion" it fades in over it.
+    fn slide_in(&mut self) {
+        let now = Instant::now();
+        match &mut self.leaving {
+            Some(leaving) if leaving.since.is_none() => {
+                leaving.since = Some(now);
+                self.image_since = self.state.reduce_motion.then_some(now);
+            }
+            _ => self.image_since = Some(now),
+        }
+    }
+
+    /// Lets go of the picture left once its slide is over.
+    pub(crate) fn settle(&mut self, window: &mut Window) {
+        let lasts = self.slide(0.0).lasts;
+        let over = self
+            .leaving
+            .as_ref()
+            .and_then(|leaving| leaving.since)
+            .is_some_and(|since| post::slide_over(since.elapsed(), lasts));
+        if over {
+            self.let_go(window);
+        }
+    }
+}
+
 /// The post viewer open over a profile.
 pub(crate) struct PostPage {
     pub state: PostState,
@@ -74,9 +169,18 @@ pub(crate) struct PostPage {
     pub previous_button: FocusHandle,
     pub next_button: FocusHandle,
     pub panel_scroll: ScrollHandle,
-    /// The picture of the item shown, and since when it is.
+    /// The picture of the item shown, and since when it fades in: none
+    /// while it slides in.
     pub image: Option<(ItemId, Arc<RenderImage>)>,
     pub image_since: Option<Instant>,
+    /// The picture of the item a step left, drawn until the one stepped to
+    /// has its own and while it slides out.
+    pub leaving: Option<Leaving>,
+    /// The card's shape, and since when it eases to the one it takes.
+    shaping: post::Shaping,
+    shaped_since: Instant,
+    /// The first item's picture's own shape, where the answer's was off.
+    pictured: Option<f32>,
     /// Since when it is open: it fades in.
     pub since: Instant,
     pub notice: Option<Notice>,
@@ -131,6 +235,11 @@ impl PostPage {
                 .clone()
                 .unwrap_or_else(|| opening.who.pk.to_string())
         });
+        let guess = if opening.tab == Tab::Reels || opening.tile.kind == TileKind::Reel {
+            post::REEL
+        } else {
+            1.0
+        };
         Self {
             state,
             code: opening.tile.code.clone(),
@@ -146,6 +255,10 @@ impl PostPage {
             panel_scroll: ScrollHandle::new(),
             image: None,
             image_since: None,
+            leaving: None,
+            shaping: post::Shaping::new(guess),
+            shaped_since: Instant::now(),
+            pictured: None,
             since: Instant::now(),
             notice: None,
             back_to: Some(opening.back_to),
@@ -191,8 +304,8 @@ impl PostPage {
     }
 
     /// How wide the media is for its height: the post's own once read, its
-    /// tile's guess until then.
-    pub(crate) fn shape(&self) -> f32 {
+    /// tile's guess until then. The card eases to it ([`Self::shape_now`]).
+    fn shape(&self) -> f32 {
         match &self.state.post {
             Some(shown) => post::shape_of_post(shown),
             None if self.is_reel() => post::REEL,
@@ -285,6 +398,7 @@ impl PostPage {
             return;
         }
         self.state.on_opened(result, self.from_tile.clone());
+        self.reshape();
         let look = Look::now(cx).clone();
         match self.state.phase.clone() {
             Phase::Showing => self.show_the_item(window, cx),
@@ -375,11 +489,18 @@ impl PostPage {
         };
         let video = matches!(result, Ok(Shown::Video { .. }));
         self.state.on_prepared(id, result);
+        // A video's picture left stays until its first frame; what cannot
+        // slide in (a failure, a cover where nothing plays it) lets it go.
+        let photo = self.state.media == Media::Photo && image.is_some();
+        if !video && !photo {
+            self.let_go(window);
+        }
         if let Some(image) = image {
+            self.pictured(id, &image);
             if let Some((_, old)) = self.image.replace((id, image)) {
                 window.drop_image(old).ok();
             }
-            self.image_since = Some(Instant::now());
+            self.slide_in();
         }
         if video {
             self.ensure_player(window, cx);
@@ -480,15 +601,19 @@ impl PostPage {
                 {
                     player.set_paused(true);
                 }
-                let previous = self.image.replace((id, shown.image)).map(|(_, old)| old);
                 if first {
-                    self.image_since = Some(Instant::now());
+                    self.pictured(id, &shown.image);
+                    self.slide_in();
                 }
+                let previous = self.image.replace((id, shown.image)).map(|(_, old)| old);
                 crate::ui::frames::present(window, previous, cx);
             }
             PlayerEvent::Failed { reel, message } => {
                 tracing::warn!(reel, %message, "a post's video failed");
                 self.state.on_player_failed(ItemId(reel));
+                if self.state.media == Media::Failed {
+                    self.let_go(window);
+                }
                 let said = Look::now(cx).tr("post-item-failed");
                 self.announce(said, cx);
                 cx.notify();
@@ -530,10 +655,36 @@ impl PostPage {
             // What comes may be a photo: the one left is never heard over it.
             player.stop();
         }
-        if let Some((_, old)) = self.image.take() {
-            window.drop_image(old).ok();
+        // The picture drawn stays until the next has its own; one still
+        // waiting turns to leave the other way.
+        let now = Instant::now();
+        match self.image.take() {
+            Some((_, image)) => {
+                self.let_go(window);
+                self.leaving = Some(Leaving {
+                    image,
+                    dir,
+                    stepped: now,
+                    since: None,
+                });
+            }
+            None => {
+                if let Some(leaving) = &mut self.leaving {
+                    leaving.dir = dir;
+                    leaving.stepped = now;
+                    leaving.since = None;
+                }
+            }
         }
         self.image_since = None;
+        if self.leaving.is_some() {
+            // The waiting ring shows over it once it is due.
+            cx.spawn_in(window, async move |this, cx| {
+                cx.background_executor().timer(post::WAIT_UNSAID).await;
+                this.update(cx, |_, cx| cx.notify()).ok();
+            })
+            .detach();
+        }
         if let Some(said) = self.item_words(cx) {
             self.announce(said, cx);
         }
@@ -759,7 +910,7 @@ impl PostPage {
     }
 
     /// Hands the person's own browser the post's address on Instagram,
-    /// **where Instagram counts the visit**: the button's note says so.
+    /// **where Instagram counts the visit**: the button's tooltip says so.
     pub(crate) fn open_in_browser(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.alive {
             return;
@@ -844,6 +995,7 @@ impl PostPage {
         if let Some((_, image)) = self.image.take() {
             window.drop_image(image).ok();
         }
+        self.let_go(window);
         self.backend.posts().close();
     }
 }
@@ -883,9 +1035,10 @@ fn decoded(file: &std::path::Path, at_most: u32) -> Option<Arc<RenderImage>> {
 
 /// Where the viewer draws `page` in `window`: the stage under the band, and
 /// the card's parts in it.
-pub(crate) fn placed(page: &PostPage, window: &Window, look: &Look) -> (Rect, Layout) {
+pub(crate) fn placed(page: &PostPage, window: &mut Window, look: &Look) -> (Rect, Layout) {
     let stage = stage(window);
-    let layout = post::layout(stage.w, stage.h, look.settings.text_scale(), page.shape());
+    let shape = page.shape_now(window);
+    let layout = post::layout(stage.w, stage.h, look.settings.text_scale(), shape);
     (stage, layout)
 }
 
