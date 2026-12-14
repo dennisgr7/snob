@@ -3740,11 +3740,20 @@ impl Respond for Posts {
                         "pk": format!("1810000000000{n:02}{r:02}"),
                         "text": format!("reply {r} to comment {n}"),
                         "created_at": 1_790_000_200 + r as i64,
-                        // As text and as a number in one answer, as captured.
+                        // As text and as a number in one answer, as captured,
+                        // with the author's small picture.
                         "user": if r % 2 == 0 {
-                            json!({ "pk": FIRST_USER + r % USERS, "username": format!("user{}", r % USERS) })
+                            json!({
+                                "pk": FIRST_USER + r % USERS,
+                                "username": format!("user{}", r % USERS),
+                                "profile_pic_url": state.picture(FIRST_USER + r % USERS, "small"),
+                            })
                         } else {
-                            json!({ "pk": (FIRST_USER + r % USERS).to_string(), "username": format!("user{}", r % USERS) })
+                            json!({
+                                "pk": (FIRST_USER + r % USERS).to_string(),
+                                "username": format!("user{}", r % USERS),
+                                "profile_pic_url": state.picture(FIRST_USER + r % USERS, "small"),
+                            })
                         },
                         "comment_like_count": 0,
                         "child_comment_index": r,
@@ -3835,7 +3844,11 @@ impl Respond for Posts {
                     "pk": format!("1800000000000{n:04}"),
                     "text": format!("comment {n}"),
                     "created_at": 1_790_000_100 + n as i64,
-                    "user": { "pk": (FIRST_USER + n % USERS).to_string(), "username": format!("user{}", n % USERS) },
+                    "user": {
+                        "pk": (FIRST_USER + n % USERS).to_string(),
+                        "username": format!("user{}", n % USERS),
+                        "profile_pic_url": state.picture(FIRST_USER + n % USERS, "small"),
+                    },
                     "comment_like_count": n,
                     "child_comment_count": replies_of(n),
                     "preview_child_comments": [],

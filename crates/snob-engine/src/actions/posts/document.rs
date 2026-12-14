@@ -318,6 +318,7 @@ pub fn populated_page() -> Page {
         replies: Vec::new(),
         pk: Some(pk.into()),
         author_pk: None,
+        author_picture: None,
         more_replies: None,
         edited: None,
     };
@@ -447,6 +448,7 @@ mod tests {
             replies: Vec::new(),
             pk: Some(pk.into()),
             author_pk: None,
+            author_picture: None,
             more_replies: None,
             edited: None,
         };

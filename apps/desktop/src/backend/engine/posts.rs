@@ -741,6 +741,7 @@ mod tests {
             replies,
             pk: pk.map(str::to_string),
             author_pk: None,
+            author_picture: None,
             more_replies: None,
             edited: Some(true),
         }

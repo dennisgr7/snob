@@ -233,6 +233,9 @@ pub struct Account {
     pub is_private: Option<bool>,
     #[serde(default)]
     pub is_verified: Option<bool>,
+    /// Its small picture on the CDN, which a comment's author is drawn with.
+    #[serde(default)]
+    pub profile_pic_url: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]

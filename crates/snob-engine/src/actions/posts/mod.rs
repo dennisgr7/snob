@@ -991,6 +991,8 @@ mod tests {
             replies: Vec::new(),
             pk: Some("18000000000000002".into()),
             author_pk: Some("2".into()),
+            // The viewer's alone: the document never prints it.
+            author_picture: Some("https://cdn.test/replier.jpg".into()),
             more_replies: None,
             edited: None,
         };
@@ -1003,6 +1005,7 @@ mod tests {
             replies: vec![reply],
             pk: Some("18000000000000001".into()),
             author_pk: None,
+            author_picture: None,
             more_replies: None,
             edited: Some(true),
         };
@@ -1023,6 +1026,10 @@ mod tests {
         assert_eq!(printed["shown_replies"][0]["author_pk"], "2");
         assert_eq!(printed["edited"], true);
         assert_eq!(printed["shown_replies"][0]["edited"], Value::Null);
+        assert!(
+            !printed.to_string().contains("cdn.test"),
+            "an author's picture is the viewer's alone: {printed}"
+        );
     }
 
     /// The line under a post names the likers the viewer knows, up to three,

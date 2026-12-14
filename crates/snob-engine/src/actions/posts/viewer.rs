@@ -156,8 +156,9 @@ pub async fn read(app: &Acting, link: &Shortcode, read: Read) -> Result<Option<V
 
 /// The viewer's document: the opened post's (`doc::posts::PostPage`) with
 /// whether its comments could be read, a page of comments with whether more
-/// follow, or a thread as `snob post --replies-of` lists it. The cursor and
-/// the items' small pictures are the viewer's alone, and no part of it.
+/// follow, or a thread as `snob post --replies-of` lists it. The cursor, the
+/// items' small pictures and the comment authors' are the viewer's alone,
+/// and no part of it.
 #[derive(Serialize)]
 #[serde(untagged)]
 enum Printed {
