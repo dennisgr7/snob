@@ -1227,8 +1227,6 @@ post-pinned = Fijada
 post-paid = Colaboración pagada
 post-edited = Editado
 post-location = Ubicación: { $place }
-post-with = Con { $users }
-post-tagged = Etiquetados: { $users }
 post-mentions = Menciona a { $users }
 post-music = Audio: { $title }, de { $artist }
 post-music-untitled = Audio de { $artist }
@@ -1245,6 +1243,18 @@ post-replies-failed = No se pudieron cargar esas respuestas.
 post-open-browser = Abrir en Instagram
 post-open-browser-tip = Abrir en Instagram, en tu navegador, donde Instagram cuenta la visita
 post-copy-link = Copiar enlace
+post-owner-and-others = @{ $username } y { $count } más
+post-owner-and-others-one = @{ $username } y 1 más
+post-people = Mostrar las { $count } personas de esta publicación
+post-people-list = Personas de esta publicación
+post-role-author = Autor
+post-role-coauthor = Colaborador
+post-role-tagged = Etiquetado
+post-person = @{ $username }, { $role }
+post-person-open = Abrir el perfil de @{ $username }, { $role }
+post-tags = Personas en esta foto
+post-tag = @{ $username }, etiquetado en esta foto
+post-tag-open = Abrir el perfil de @{ $username }, etiquetado en esta foto
 
 ## La sección de agentes de los ajustes: el servidor MCP que snob ejecuta para
 ## el cliente de un agente.

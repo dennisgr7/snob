@@ -211,6 +211,10 @@ pub struct PostShows {
     /// Its comments are refused as a post's that is not shown, while its
     /// info is answered.
     pub comments_refused: bool,
+    /// A carousel names people besides its owner: `user4` as its co-author,
+    /// `user1` and `user5` tagged at places on its first item and `user6`
+    /// with none, and `user7` on its second, each with their picture.
+    pub people: bool,
 }
 
 /// One highlight under a bio, with its items.
@@ -2800,6 +2804,30 @@ impl State {
         }
         if let Some(count) = shows.comments {
             post["comment_count"] = json!(count);
+        }
+        if shows.people && post["media_type"] == json!(8) {
+            let account = |n: u64| {
+                let pk = FIRST_USER + n;
+                json!({
+                    "pk": pk.to_string(),
+                    "username": self.account(pk).username,
+                    "profile_pic_url": self.picture(pk, "small"),
+                })
+            };
+            post["coauthor_producers"] = json!([account(4)]);
+            if let Some(Value::Array(carousel)) = post.get_mut("carousel_media") {
+                for (at, item) in carousel.iter_mut().enumerate() {
+                    item["usertags"] = if at == 0 {
+                        json!({ "in": [
+                            { "user": account(1), "position": [0.5, 0.5] },
+                            { "user": account(5), "position": [0.86, 0.93] },
+                            { "user": account(6) },
+                        ]})
+                    } else {
+                        json!({ "in": [{ "user": account(7), "position": [0.3, 0.6] }] })
+                    };
+                }
+            }
         }
         if let Some(Value::Array(carousel)) = post.get_mut("carousel_media") {
             for item in carousel {

@@ -5,25 +5,33 @@
 //! takes the media's shape, so beside the panel the media fills its stage.
 //! The media is the item the post is at (a photo, a video's frames, or its
 //! cover where nothing plays it), with the ways to the items beside it,
-//! which of how many it is, and a video's controls and progress. The
-//! panel's header says whose post it is, and when and where on as many as
-//! two lines, the place under the date where both do not fit on one, and
-//! holds the post on Instagram and the way out; under it its words, what it
-//! says of itself, its counts and its comments as every list of them is
-//! drawn (`screens::comments`), each author with their small picture.
+//! which of how many it is, a video's controls and progress, and on a photo
+//! with people placed on it the way to show them, each a pill under their
+//! point. The panel's header says whose post it is, with the people it
+//! names stacked behind its owner and counted, a way to the list of them
+//! under it; when and where, the place under the date where both do not
+//! fit on one line; and holds the post on Instagram and the way out. Under
+//! it its words, what it says of itself, its counts and its comments as
+//! every list of them is drawn (`screens::comments`), each author with
+//! their small picture.
 //!
 //! **Nothing here likes, comments or follows.** A comment's author, and a
-//! reply's, is a way to their profile, and so is the post's owner where
-//! the post is not the profile's own; every other name (who it tags,
-//! mentions or is made with, who liked it) is a label. No glass: the veil
-//! and the card are flat, as a photo is looked at.
+//! reply's, is a way to their profile, and so is each of the post's people
+//! and each person placed on it, and its owner, where that profile is not
+//! the one under the viewer; whom it mentions and who liked it are labels.
+//! No glass: the veil and the card are flat, as a photo is looked at.
 //!
 //! What moves: the veil and the card come in; the card eases to the shape
 //! of the item shown as a carousel's step slides the picture left out and
-//! the next in; an author's picture comes in over their initial; each
-//! control under the pointer. Under "reduce motion" the card fades in and
-//! changes shape at once, and a step's picture fades in over the one left.
+//! the next in; the people's list eases open as the stacked pictures fly
+//! to their rows and the rest fade in; a pill grows from its point; an
+//! author's picture comes in over their initial; each control under the
+//! pointer. Under "reduce motion" the card fades in and changes shape at
+//! once, a step's picture fades in over the one left, and the list and the
+//! pills fade.
 
+use std::collections::HashMap;
+use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -31,16 +39,18 @@ use gpui_kit::base::{Button, FocusTrapElement as _, TestSupportExt as _};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, App, Context, Div, Entity, FocusHandle, FontWeight, KeyDownEvent, MouseButton,
-    ObjectFit, RenderImage, Role, ScrollEvent, Toggled, Window, div, img, point, px, relative, svg,
+    ObjectFit, RenderImage, Role, ScrollEvent, TextRun, Toggled, Window, div, img, point, px,
+    relative, svg,
 };
+use snob_core::Pk;
 
 use super::comments::{self, label_node};
 use super::profile::{as_account, counted};
 use super::words::moment_words;
-use crate::backend::posts::PostShown;
+use crate::backend::posts::{ItemTag, Person, PostShown, Spot};
 use crate::state::comments::{scrolled_by, scrolled_to};
 use crate::state::flow::Named;
-use crate::state::post::{self, DOTS_AT_MOST, KeyAction, Layout, Media, Phase, Unshown};
+use crate::state::post::{self, DOTS_AT_MOST, KeyAction, Layout, Media, Phase, Standing, Unshown};
 use crate::state::profile::Rect;
 use crate::state::reels::Step;
 use crate::theme::motion;
@@ -216,7 +226,7 @@ fn stage_of(
     layout: &Layout,
     look: &Look,
     window: &mut Window,
-    app: &App,
+    cx: &Context<Shell>,
 ) -> AnyElement {
     let state = &page.state;
     let (stage, media) = (layout.stage, layout.media);
@@ -350,7 +360,7 @@ fn stage_of(
         (Phase::Showing, Media::Photo | Media::Video { frame_shown: true }) => None,
     };
 
-    let item_words = page.item_words(app);
+    let item_words = page.item_words(cx);
     let alt = state.item().and_then(|item| item.alt.clone());
     let media_label = match (item_words, alt) {
         (Some(words), Some(alt)) => format!("{words}: {alt}"),
@@ -358,6 +368,7 @@ fn stage_of(
         (None, _) => look.tr("post-loading"),
     };
     let video = state.phase == Phase::Showing && state.is_video();
+    let placed = state.placed_tags();
     let media_box = div()
         .id("post-media")
         .test_support()
@@ -378,7 +389,20 @@ fn stage_of(
                     page.update(cx, |page, cx| page.toggle_pause(window, cx));
                 })
                 .child(progress(state.progress(), look))
+        })
+        // A press on a photo with people placed on it shows or hides them.
+        .when(!placed.is_empty(), |media_box| {
+            let page = entity.clone();
+            media_box.cursor_pointer().on_click(move |_, window, cx| {
+                page.update(cx, |page, cx| page.toggle_tags(window, cx));
+            })
         });
+
+    // Under the ways to the other items and the dots, which stay over them,
+    // and after those ways for Tab, which take theirs first
+    // ([`arrow`]).
+    let tags = (!placed.is_empty() && page.leaving.is_none())
+        .then(|| tags_of(page, entity, &placed, inside, look, window, cx));
 
     // The ways to the items beside it, at the media's middles: none past
     // either end.
@@ -404,7 +428,7 @@ fn stage_of(
 
     let count = state.count();
     let position = (showing && count > 1).then(|| {
-        let label = page.item_words(app).unwrap_or_default();
+        let label = page.item_words(cx).unwrap_or_default();
         if count <= DOTS_AT_MOST {
             // On a pill of shade, so they read on a light picture too.
             let pill = DOT_SHOWN + 2.0 * DOTS_PAD_Y;
@@ -570,11 +594,185 @@ fn stage_of(
         })
         .child(media_box)
         .children(middle)
+        .children(tags)
         .children(arrows)
         .children(position)
         .children(controls)
         .children(notice)
         .into_any_element()
+}
+
+/// A tag's pill: its text's size and how far its sides are from it, in the
+/// text's own pixels.
+const PILL_TEXT: f32 = 12.0;
+const PILL_SIDE: f32 = 10.0;
+const PILL_TALL: f32 = 24.0;
+
+/// The way to the people placed on the photo shown, at its lower left, and
+/// each of them under their point as far as they are shown: a way to their
+/// profile where there is one, a label otherwise.
+#[allow(clippy::too_many_arguments)]
+fn tags_of(
+    page: &PostPage,
+    entity: &Entity<PostPage>,
+    placed: &[(&ItemTag, Spot)],
+    inside: Rect,
+    look: &Look,
+    window: &mut Window,
+    cx: &Context<Shell>,
+) -> AnyElement {
+    let state = &page.state;
+    let shown = page.tags_now(window);
+    let label = look.tr("post-tags");
+    let way = {
+        let page = entity.clone();
+        Button::new("post-tags")
+            .accessibility_label(label.clone())
+            .aria_toggled(if state.tags.open {
+                Toggled::True
+            } else {
+                Toggled::False
+            })
+            .tooltip(parts::tip(label))
+            .size(px(ROUND))
+            .rounded_full()
+            .relative()
+            .flex()
+            .items_center()
+            .justify_center()
+            .bg(color_at(SHADE, 0.45))
+            .focus_visible(parts::focus_ring(&look.palette))
+            .cursor_pointer()
+            .occlude()
+            .child(
+                Lively::over(INK)
+                    .round()
+                    .glyph(assets::PROFILE, 16., color(INK)),
+            )
+            .on_click(move |_, window, cx| page.update(cx, |page, cx| page.toggle_tags(window, cx)))
+    };
+    let unit = f32::from(window.rem_size()) / 16.0;
+    let tall = PILL_TALL * unit;
+    let calm = look.settings.reduce_motion;
+    let pills = (shown > 0.0).then(|| {
+        placed.iter().enumerate().map(|(at, (tag, spot))| {
+            let name = format!("@{}", tag.username);
+            let wide = (text_wide(&name, PILL_TEXT * unit, window) + 2.0 * PILL_SIDE * unit)
+                .min((inside.w - 2.0 * post::PILL_INSET).max(tall));
+            let (x, y) = post::pill_at(*spot, (inside.w, inside.h), (wide, tall));
+            // It grows from its point, or only fades in under reduce motion.
+            let grown = if calm { 1.0 } else { shown };
+            let (from_x, from_y) = (spot.x * inside.w, spot.y * inside.h);
+            let (w, h) = (wide * grown, tall * grown);
+            let (left, top) = (from_x + (x - from_x) * grown, from_y + (y - from_y) * grown);
+            let underline = look.palette.underline;
+            let written = move || {
+                div()
+                    .absolute()
+                    .left(px((w - wide) / 2.0))
+                    .top(px((h - tall) / 2.0))
+                    .w(px(wide))
+                    .h(px(tall))
+                    .px(sp(PILL_SIDE))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(
+                        div()
+                            .min_w_0()
+                            .truncate()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_size(sp(PILL_TEXT))
+                            .text_color(color(INK))
+                            .underline()
+                            .text_decoration_2()
+                            .text_decoration_color(color(underline))
+                            .child(name.clone()),
+                    )
+            };
+            let who = tag.pk.filter(|pk| *pk != page.who.pk).map(|pk| Named {
+                pk,
+                username: Some(tag.username.clone()),
+            });
+            let pill = match who {
+                Some(who) => {
+                    let open = to_a_profile(cx);
+                    Button::new(("post-tag", at))
+                        .accessibility_label(
+                            look.tr_with("post-tag-open", &[("username", &tag.username)]),
+                        )
+                        .size_full()
+                        .relative()
+                        .rounded_full()
+                        .overflow_hidden()
+                        .bg(color_at(SHADE, 0.72))
+                        .focus_visible(parts::focus_ring(&look.palette))
+                        .cursor_pointer()
+                        .occlude()
+                        .child(Lively::over(INK).round())
+                        .child(written())
+                        .on_click(move |_, window, cx| open(who.clone(), window, cx))
+                        .into_any_element()
+                }
+                None => div()
+                    .id(("post-tag", at))
+                    .test_support()
+                    .role(Role::Label)
+                    .aria_label(look.tr_with("post-tag", &[("username", &tag.username)]))
+                    .size_full()
+                    .relative()
+                    .rounded_full()
+                    .overflow_hidden()
+                    .bg(color_at(SHADE, 0.72))
+                    .child(written())
+                    .into_any_element(),
+            };
+            div()
+                .absolute()
+                .left(px(left))
+                .top(px(top))
+                .w(px(w))
+                .h(px(h))
+                .opacity(shown)
+                .child(pill)
+        })
+    });
+    div()
+        .absolute()
+        .left(px(inside.x))
+        .top(px(inside.y))
+        .w(px(inside.w))
+        .h(px(inside.h))
+        .children(pills.into_iter().flatten())
+        .child(
+            div()
+                .absolute()
+                .left(px(INSET))
+                .top(px(inside.h - INSET - ROUND))
+                .child(way),
+        )
+        .into_any_element()
+}
+
+/// How wide `text` is in the semibold the pills are written in, `size`
+/// logical pixels.
+fn text_wide(text: &str, size: f32, window: &Window) -> f32 {
+    let mut font = window.text_style().font();
+    font.weight = FontWeight::SEMIBOLD;
+    let run = TextRun {
+        len: text.len(),
+        font,
+        color: color(INK),
+        background_color: None,
+        underline: None,
+        strikethrough: None,
+    };
+    f32::from(
+        window
+            .text_system()
+            .shape_line(text.to_string().into(), px(size), &[run], None)
+            .width(),
+    )
 }
 
 /// Which corners of the card the media meets.
@@ -657,6 +855,8 @@ fn arrow(
         .child(
             Button::new(id)
                 .track_focus(focus)
+                // Before the photo's tags for Tab, which are drawn under it.
+                .tab_index(-1)
                 .accessibility_label(label.clone())
                 .aria_keyshortcuts(keys)
                 .tooltip(parts::tip(label))
@@ -703,6 +903,45 @@ fn panel_of(
     let shown = page.state.post.as_ref();
     let scroll = page.panel_scroll.clone();
 
+    // The list of the post's people, in the text's own pixels: under the
+    // header, as tall as the header was drawn last.
+    let unit = f32::from(window.rem_size()) / 16.0;
+    let reduce = look.settings.reduce_motion;
+    let open = page.people_now(window);
+    let rows = shown.map(post::rows).unwrap_or_default();
+    let header_tall = page
+        .panel_parts
+        .bounds_for_item(0)
+        .map_or(56.0, |drawn| f32::from(drawn.size.height) / unit);
+    let unfolded = post::unfolded(open, reduce, post::list_tall(rows.len(), at.h / unit));
+    let pictures = pictures_now(page, look, window);
+    let others = shown.map(post::others).unwrap_or_default();
+    let flown = others.len().min(post::STACKED);
+    let list = (open > 0.0 && rows.len() > 1)
+        .then(|| people_of(page, &rows, flown, unfolded, &pictures, look, cx));
+    let fliers =
+        unfolded.flying.then(|| {
+            div()
+                .absolute()
+                .left_0()
+                .right_0()
+                .top_0()
+                .h(sp(header_tall + unfolded.tall))
+                .overflow_hidden()
+                .children(others.iter().take(flown).enumerate().map(|(k, person)| {
+                    let to = post::row_at(k + 1, header_tall);
+                    let circle = post::stacked_at(k, header_tall).toward(to, open);
+                    div().absolute().left(sp(circle.x)).top(sp(circle.y)).child(
+                        comments::author_drawn(
+                            Some(&person.username),
+                            person.pk.and_then(|pk| pictures.get(&pk)),
+                            circle.size,
+                            look,
+                        ),
+                    )
+                }))
+        });
+
     let body = div()
         .id("post-panel-scroll")
         .test_support()
@@ -728,6 +967,7 @@ fn panel_of(
         .top(px(at.y))
         .w(px(at.w))
         .h(px(at.h))
+        .track_scroll(&page.panel_parts)
         .flex()
         .flex_col()
         .bg(color(palette.panel))
@@ -746,7 +986,10 @@ fn panel_of(
                 cx.stop_propagation();
             }
         })
-        .child(header(page, entity, now, look, cx))
+        .child(header(
+            page, entity, &others, open, &pictures, now, look, cx,
+        ))
+        .children(list)
         .child(div().flex_1().min_h_0().relative().child(body).child(
             div().absolute().inset_0().child(parts::scrollbar(
                 "post-panel-scrollbar",
@@ -755,6 +998,226 @@ fn panel_of(
                 look,
             )),
         ))
+        .children(fliers)
+        .into_any_element()
+}
+
+/// The small pictures of the post's people and its comments' authors that
+/// came, each as far as it has come in.
+fn pictures_now(page: &PostPage, look: &Look, window: &mut Window) -> HashMap<Pk, (PathBuf, f32)> {
+    let arrives = look.moved(motion::PICTURE_ARRIVES, 0.0, 1.0).lasts;
+    page.authors
+        .iter()
+        .map(|(pk, (picture, since))| {
+            let shown = since.map_or(1.0, |since| eased(since, arrives, window));
+            (*pk, (picture.clone(), shown))
+        })
+        .collect()
+}
+
+/// The owner's circle: the profile's picture where the post is its own,
+/// their initial otherwise.
+fn owner_circle(page: &PostPage, look: &Look) -> Div {
+    match page.picture() {
+        Some(picture) => parts::avatar(&as_account(&page.who, None, Some(picture)), 32., look, 1.0),
+        None => comments::author(Some(page.owner()), post::OWNER_CIRCLE, look),
+    }
+}
+
+/// The owner's circle in front, and behind it, each further right, as many
+/// of `others` as the header stacks: in a ring of the panel's color, as the
+/// account menu stacks accounts. Under "reduce motion" they fade as the list
+/// opens; otherwise they leave for it ([`panel_of`]).
+fn stack(
+    owner: Div,
+    others: &[&Person],
+    open: f32,
+    pictures: &HashMap<Pk, (PathBuf, f32)>,
+    look: &Look,
+) -> Div {
+    let palette = look.palette;
+    let stacked = others.len().min(post::STACKED);
+    let shown = if look.settings.reduce_motion {
+        1.0 - open
+    } else if open > 0.0 {
+        0.0
+    } else {
+        1.0
+    };
+    let ringed = |circle: Div, x: f32, y: f32| {
+        div()
+            .absolute()
+            .left(sp(x - RING))
+            .top(sp(y - RING))
+            .p(sp(RING))
+            .rounded_full()
+            .bg(color(palette.panel))
+            .child(circle)
+    };
+    div()
+        .relative()
+        .flex_none()
+        .w(sp(post::stack_wide(stacked)))
+        .h(sp(post::OWNER_CIRCLE))
+        .children((0..stacked).rev().map(|k| {
+            let person = others[k];
+            let at = post::stacked_at(k, post::OWNER_CIRCLE);
+            ringed(
+                comments::author_drawn(
+                    Some(&person.username),
+                    person.pk.and_then(|pk| pictures.get(&pk)),
+                    post::STACKED_CIRCLE,
+                    look,
+                ),
+                at.x - post::HEADER_LEFT,
+                at.y,
+            )
+            .opacity(shown)
+        }))
+        .child(ringed(owner, 0.0, 0.0))
+}
+
+/// The ring between two circles of the stack.
+const RING: f32 = 2.0;
+/// How far the way to the post's people reaches past its stack and its
+/// words.
+const TOGGLE_PAD: f32 = 6.0;
+
+/// The list of the post's people under the header, open as far as
+/// `unfolded` says: each a row with their picture, their name and what they
+/// are to the post, a way to their profile where they have one that is not
+/// the profile under the viewer. The first `flown` people's pictures are
+/// on their way from the stack while it opens.
+fn people_of(
+    page: &PostPage,
+    rows: &[post::Row],
+    flown: usize,
+    unfolded: post::Unfolded,
+    pictures: &HashMap<Pk, (PathBuf, f32)>,
+    look: &Look,
+    cx: &Context<Shell>,
+) -> AnyElement {
+    let palette = look.palette;
+    let rows = rows.iter().enumerate().map(|(at, row)| {
+        let stacked = (1..=flown).contains(&at);
+        let role = look.tr(match row.standing {
+            Standing::Author => "post-role-author",
+            Standing::CoAuthor => "post-role-coauthor",
+            Standing::Tagged => "post-role-tagged",
+        });
+        let picture = if stacked && unfolded.flying {
+            div().size(sp(post::ROW_CIRCLE)).flex_none()
+        } else if at == 0 {
+            match page.picture() {
+                Some(picture) => comments::author_drawn(
+                    Some(&row.username),
+                    Some(&(picture, 1.0)),
+                    post::ROW_CIRCLE,
+                    look,
+                ),
+                None => comments::author(Some(&row.username), post::ROW_CIRCLE, look),
+            }
+        } else {
+            comments::author_drawn(
+                Some(&row.username),
+                row.pk.and_then(|pk| pictures.get(&pk)),
+                post::ROW_CIRCLE,
+                look,
+            )
+        }
+        .opacity(if stacked { 1.0 } else { unfolded.rest });
+        let drawn = div()
+            .h(sp(post::ROW))
+            .px(sp(post::LIST_LEFT))
+            .flex()
+            .items_center()
+            .gap(sp(10.))
+            .child(picture)
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .items_center()
+                    .gap(sp(8.))
+                    .opacity(unfolded.names)
+                    .child(
+                        parts::username(look)
+                            .min_w_0()
+                            .truncate()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_size(sp(13.))
+                            .line_height(sp(18.))
+                            .child(format!("@{}", row.username)),
+                    )
+                    .child(
+                        div()
+                            .flex_none()
+                            .text_size(sp(12.))
+                            .line_height(sp(16.))
+                            .text_color(color(palette.secondary))
+                            .child(role.clone()),
+                    ),
+            );
+        let values = [("username", row.username.as_str()), ("role", role.as_str())];
+        match row.pk.filter(|pk| *pk != page.who.pk) {
+            Some(pk) => {
+                let open = to_a_profile(cx);
+                let who = Named {
+                    pk,
+                    username: Some(row.username.clone()),
+                };
+                Button::new(("post-person", at))
+                    .accessibility_label(look.tr_with("post-person-open", &values))
+                    .relative()
+                    .focus_visible(parts::focus_ring(&palette))
+                    .cursor_pointer()
+                    .child(Lively::tint(&palette, 0.06).radius(0.))
+                    .child(drawn)
+                    .on_click(move |_, window, cx| open(who.clone(), window, cx))
+                    .into_any_element()
+            }
+            None => div()
+                .id(("post-person", at))
+                .test_support()
+                .role(Role::Label)
+                .aria_label(look.tr_with("post-person", &values))
+                .child(drawn)
+                .into_any_element(),
+        }
+    });
+    let scroll = page.people_scroll.clone();
+    div()
+        .flex_none()
+        .relative()
+        .h(sp(unfolded.tall))
+        .opacity(unfolded.list)
+        .border_b_1()
+        .border_color(color(palette.line))
+        .child(
+            div()
+                .id("post-people")
+                .test_support()
+                .role(Role::List)
+                .aria_label(look.tr("post-people-list"))
+                .track_focus(&page.people_list)
+                .size_full()
+                .overflow_y_scroll()
+                .track_scroll(&scroll)
+                .child(
+                    div()
+                        .py(sp(post::LIST_PAD))
+                        .flex()
+                        .flex_col()
+                        .children(rows),
+                ),
+        )
+        .child(div().absolute().inset_0().child(parts::scrollbar(
+            "post-people-scrollbar",
+            &scroll,
+            sp(4.),
+            look,
+        )))
         .into_any_element()
 }
 
@@ -799,10 +1262,17 @@ fn round_button(
 /// Whose post it is, when and where; the post on Instagram, in the
 /// person's browser, **where Instagram counts the visit**, which its
 /// tooltip says, or its address copied; and the way out. Whose it is is a
-/// way to their profile where it is not the profile's own.
+/// way to their profile where it is not the profile's own. A post that
+/// names `others` stacks them behind its owner, says how many, and the
+/// stack and its words are one way to the list of them, which is then the
+/// way to every profile, the owner's too.
+#[allow(clippy::too_many_arguments)]
 fn header(
     page: &PostPage,
     entity: &Entity<PostPage>,
+    others: &[&Person],
+    open: f32,
+    pictures: &HashMap<Pk, (PathBuf, f32)>,
     now: snob_core::Epoch,
     look: &Look,
     cx: &Context<Shell>,
@@ -810,26 +1280,26 @@ fn header(
     let palette = look.palette;
     let shown = page.state.post.as_ref();
     let owner = format!("@{}", page.owner());
-    let elsewhere = page.owner_elsewhere().map(|who| comments::Way {
-        id: "post-owner-open".into(),
-        label: look.tr_with(
-            "post-owner-open",
-            &[("username", who.username.as_deref().unwrap_or_default())],
-        ),
-        who,
-        open: to_a_profile(cx),
-    });
-    let avatar = match page.picture() {
-        Some(picture) => parts::avatar(&as_account(&page.who, None, Some(picture)), 32., look, 1.0),
-        None => comments::author(Some(page.owner()), 32., look),
-    };
+    let elsewhere = page
+        .owner_elsewhere()
+        .filter(|_| others.is_empty())
+        .map(|who| comments::Way {
+            id: "post-owner-open".into(),
+            label: look.tr_with(
+                "post-owner-open",
+                &[("username", who.username.as_deref().unwrap_or_default())],
+            ),
+            who,
+            open: to_a_profile(cx),
+        });
+    let avatar = owner_circle(page, look);
     let when = shown
         .and_then(|post| post.taken_at)
         .map(|at| moment_words(at, now, look));
     let place = shown.and_then(|post| post.location.clone());
     let close_label = look.tr("post-close");
     let there = page.address().is_some();
-    let open = {
+    let browse = {
         let page = entity.clone();
         let label = look.tr("post-open-browser");
         round_button(
@@ -857,58 +1327,134 @@ fn header(
     };
     // Cut where it is longer than the panel is wide, and whole under the
     // pointer.
-    let name = div()
-        .id("post-owner-name")
-        .tooltip(parts::tip(owner.clone()))
-        .truncate()
-        .font_weight(FontWeight::SEMIBOLD)
-        .text_size(sp(14.))
-        .line_height(sp(19.))
-        .text_color(color(palette.text))
-        .child(label_node("post-owner", owner));
-    let name = match &elsewhere {
-        Some(way) => name
-            .cursor_pointer()
-            .hover(|style| style.underline())
-            .on_click({
-                let (who, open) = (way.who.clone(), Rc::clone(&way.open));
-                move |_, window, cx| open(who.clone(), window, cx)
-            })
-            .into_any_element(),
-        None => name.into_any_element(),
+    let words = |name: AnyElement, whole: String| {
+        div()
+            .id("post-owner-name")
+            .tooltip(parts::tip(whole))
+            .min_w_0()
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_size(sp(14.))
+            .line_height(sp(19.))
+            .text_color(color(palette.text))
+            .child(name)
     };
-    div()
+    let said = || {
+        parts::username(look)
+            .min_w_0()
+            .truncate()
+            .child(label_node("post-owner", owner.clone()))
+    };
+    let when_where = when_and_where(when, place, look);
+    let mut header = div()
         .flex_none()
         .flex()
         .items_center()
         .gap(sp(10.))
-        .pl(sp(16.))
+        .pl(sp(post::HEADER_LEFT))
         .pr(sp(10.))
         .py(sp(10.))
         .border_b_1()
-        .border_color(color(palette.line))
-        .child(comments::way_or_label(
-            avatar,
-            32.,
-            elsewhere.as_ref(),
-            look,
-        ))
-        .child(
-            div()
+        .border_color(color(palette.line));
+    if others.is_empty() {
+        let name = words(said().into_any_element(), owner.clone());
+        let name = match &elsewhere {
+            Some(way) => name
+                .cursor_pointer()
+                .on_click({
+                    let (who, open) = (way.who.clone(), Rc::clone(&way.open));
+                    move |_, window, cx| open(who.clone(), window, cx)
+                })
+                .into_any_element(),
+            None => name.into_any_element(),
+        };
+        header = header
+            .child(comments::way_or_label(
+                avatar,
+                post::OWNER_CIRCLE,
+                elsewhere.as_ref(),
+                look,
+            ))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .child(name)
+                    .children(when_where),
+            );
+    } else {
+        let whole = look.tr_count(
+            "post-owner-and-others",
+            others.len() as u64,
+            &[("username", page.owner())],
+        );
+        let (before, after) = whole.split_once(&owner).unwrap_or_default();
+        let line = div()
+            .flex()
+            .min_w_0()
+            .when(!before.is_empty(), |line| {
+                line.child(
+                    div()
+                        .flex_none()
+                        .whitespace_nowrap()
+                        .child(before.to_string()),
+                )
+            })
+            .child(said())
+            .child(
+                div()
+                    .flex_none()
+                    .whitespace_nowrap()
+                    .child(after.to_string()),
+            );
+        let name = words(line.into_any_element(), whole.clone())
+            .test_support()
+            .role(Role::Label)
+            .aria_label(whole.clone());
+        let count = (others.len() + 1).to_string();
+        let toggling = entity.clone();
+        header = header.child(
+            Button::new("post-people-toggle")
+                .track_focus(&page.people_button)
+                .accessibility_label(look.tr_with("post-people", &[("count", &count)]))
+                .aria_expanded(page.state.people.open)
                 .flex_1()
                 .min_w_0()
+                .relative()
                 .flex()
-                .flex_col()
-                .child(name)
-                .children(when_and_where(when, place, look)),
-        )
+                .items_center()
+                .gap(sp(10.))
+                .ml(-sp(TOGGLE_PAD))
+                .px(sp(TOGGLE_PAD))
+                .py(sp(4.))
+                .rounded(px(8.))
+                .focus_visible(parts::focus_ring(&palette))
+                .cursor_pointer()
+                .child(Lively::tint(&palette, 0.06).radius(8.))
+                .child(stack(avatar, others, open, pictures, look))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .flex_col()
+                        .child(name)
+                        .children(when_where),
+                )
+                .on_click(move |_, window, cx| {
+                    toggling.update(cx, |page, cx| page.toggle_people(window, cx));
+                }),
+        );
+    }
+    header
         .child(
             div()
                 .flex_none()
                 .flex()
                 .items_center()
                 .gap(px(2.))
-                .child(open)
+                .child(browse)
                 .child(copy),
         )
         .child(
@@ -938,11 +1484,12 @@ fn header(
 const PARTS: f32 = 14.0;
 
 /// When the post was published and where, under whose it is: on one line
-/// where both fit, else the date on one and the place on the next. **Each
-/// part is drawn behind a dot of its own**, and the line one starts is
-/// drawn a dot's width left of the box, which cuts it: so no line starts
-/// or ends with a dot. A part longer than the line alone is cut, and shown
-/// whole under the pointer; a screen reader hears both whole.
+/// where both fit, else the date on one and the place on the next, on two
+/// of its own where it needs them. **Each part is drawn behind a dot of
+/// its own**, and the line one starts is drawn a dot's width left of the
+/// box, which cuts it: so no line starts or ends with a dot. A date longer
+/// than its line, or a place than its two, is cut, and shown whole under
+/// the pointer; a screen reader hears both whole.
 fn when_and_where(when: Option<String>, place: Option<String>, look: &Look) -> Option<AnyElement> {
     let palette = look.palette;
     let whole = match (&when, &place) {
@@ -950,7 +1497,7 @@ fn when_and_where(when: Option<String>, place: Option<String>, look: &Look) -> O
         (Some(one), None) | (None, Some(one)) => one.clone(),
         (None, None) => return None,
     };
-    let part = |id: &'static str, text: String| {
+    let part = |id: &'static str, text: String, lines: usize| {
         div()
             .id(id)
             .tooltip(parts::tip(text.clone()))
@@ -965,7 +1512,18 @@ fn when_and_where(when: Option<String>, place: Option<String>, look: &Look) -> O
                     .justify_center()
                     .child("·"),
             )
-            .child(div().min_w_0().truncate().child(text))
+            .child(
+                div()
+                    .min_w_0()
+                    .map(|cut| {
+                        if lines > 1 {
+                            cut.line_clamp(lines).text_ellipsis()
+                        } else {
+                            cut.truncate()
+                        }
+                    })
+                    .child(text),
+            )
     };
     Some(
         div()
@@ -982,8 +1540,8 @@ fn when_and_where(when: Option<String>, place: Option<String>, look: &Look) -> O
                     .ml(-sp(PARTS))
                     .flex()
                     .flex_wrap()
-                    .children(when.map(|when| part("post-when-date", when)))
-                    .children(place.map(|place| part("post-when-place", place))),
+                    .children(when.map(|when| part("post-when-date", when, 1)))
+                    .children(place.map(|place| part("post-when-place", place, 2))),
             )
             .into_any_element(),
     )
@@ -1115,32 +1673,17 @@ fn about(post: &PostShown, look: &Look) -> Div {
             .collect::<Vec<_>>()
             .join(", ")
     };
-    let mut people = Vec::new();
-    if !post.with.is_empty() {
-        people.push((
-            "post-with",
-            look.tr_with("post-with", &[("users", &names(&post.with))]),
-        ));
-    }
-    if !post.tagged.is_empty() {
-        people.push((
-            "post-tagged",
-            look.tr_with("post-tagged", &[("users", &names(&post.tagged))]),
-        ));
-    }
+    // Who it is with and whom it tags are the header's list.
     if !post.mentions.is_empty() {
-        people.push((
-            "post-mentions",
-            look.tr_with("post-mentions", &[("users", &names(&post.mentions))]),
-        ));
-    }
-    for (id, said) in people {
         about = about.child(
             div()
                 .text_size(sp(12.))
                 .line_height(sp(17.))
                 .text_color(color(palette.secondary))
-                .child(label_node(id, said)),
+                .child(label_node(
+                    "post-mentions",
+                    look.tr_with("post-mentions", &[("users", &names(&post.mentions))]),
+                )),
         );
     }
 
@@ -1254,16 +1797,8 @@ fn comments_of(
             look,
         ));
     }
-    let arrives = look.moved(motion::PICTURE_ARRIVES, 0.0, 1.0).lasts;
     let authors = comments::Authors {
-        pictures: page
-            .authors
-            .iter()
-            .map(|(pk, (picture, since))| {
-                let shown = since.map_or(1.0, |since| eased(since, arrives, window));
-                (*pk, (picture.clone(), shown))
-            })
-            .collect(),
+        pictures: pictures_now(page, look, window),
         open: Some(to_a_profile(cx)),
     };
     for (idx, comment) in c.list.iter().enumerate() {

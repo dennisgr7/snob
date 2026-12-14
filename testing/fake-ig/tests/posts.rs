@@ -130,7 +130,7 @@ async fn an_opened_carousel_is_served_its_pages_of_comments_its_info_and_a_threa
 
 /// What a test says a post shows reaches its info, every item of a
 /// carousel and its comments: the place, the description, a video's length
-/// and sound, and how many comments it has.
+/// and sound, how many comments it has, and the people it names.
 #[tokio::test]
 async fn what_a_post_shows_reaches_its_info_its_items_and_its_comments() {
     let world = World::new();
@@ -144,6 +144,7 @@ async fn what_a_post_shows_reaches_its_info_its_items_and_its_comments() {
             sound: Some(true),
             comments: Some(3),
             comments_refused: false,
+            people: true,
         },
     );
     let (server, tab) = served(&world).await;
@@ -167,6 +168,31 @@ async fn what_a_post_shows_reaches_its_info_its_items_and_its_comments() {
         "a photo lasts no time"
     );
 
+    assert_eq!(post["coauthor_producers"][0]["username"], "user4");
+    let tags = |item: &serde_json::Value| -> Vec<(String, serde_json::Value)> {
+        item["usertags"]["in"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|tag| {
+                assert!(tag["user"]["profile_pic_url"].is_string());
+                (
+                    tag["user"]["username"].as_str().unwrap().to_string(),
+                    tag.get("position").cloned().unwrap_or_default(),
+                )
+            })
+            .collect()
+    };
+    assert_eq!(
+        tags(&items[0]),
+        [
+            ("user1".to_string(), serde_json::json!([0.5, 0.5])),
+            ("user5".to_string(), serde_json::json!([0.86, 0.93])),
+            ("user6".to_string(), serde_json::Value::Null),
+        ]
+    );
+    assert_eq!(tags(&items[1])[0].0, "user7");
+
     let (_, comments) = asked(&tab, &server, Rest::Comments(pk), &FIRST, &from).await;
     assert_eq!(comments["comments"].as_array().map(Vec::len), Some(3));
     assert_eq!(comments["comment_count"], 3);
@@ -176,6 +202,10 @@ async fn what_a_post_shows_reaches_its_info_its_items_and_its_comments() {
     let other = MediaPk::new(post_pk(SOMEONE, 2));
     let (_, info) = asked(&tab, &server, Rest::MediaInfo(other), &[], &from).await;
     assert!(info["items"][0].get("location").is_none());
+    assert_eq!(
+        info["items"][0]["coauthor_producers"],
+        serde_json::json!([])
+    );
 }
 
 /// A post whose comments are refused is still answered by its info.

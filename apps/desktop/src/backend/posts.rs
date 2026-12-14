@@ -6,6 +6,9 @@
 //! **No address on the CDN, cursor or tracking value crosses this trait**: a
 //! visit holds opaque [`ItemId`]s and [`CommentId`]s, what it shows of each,
 //! and the file of this computer or the [`MediaOpener`] it draws one from.
+//! The one exception is the small picture of someone it names, a
+//! [`Person`] as a comment's author, which a view hands back to be fetched
+//! ([`crate::backend::ProfileBackend::pictures`]).
 //! **Nothing here likes, comments, marks anything as seen or reports a
 //! play.**
 
@@ -49,6 +52,46 @@ pub struct PostItem {
     pub sound: bool,
     /// The picture's description, as Instagram wrote it.
     pub alt: Option<String>,
+    /// The accounts tagged on it, each once; a video's have no place.
+    pub tags: Vec<ItemTag>,
+}
+
+/// An account tagged on one item.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ItemTag {
+    pub pk: Option<Pk>,
+    pub username: String,
+    /// Where on the photo, when the answer said.
+    pub at: Option<Spot>,
+}
+
+/// A point of a photo, as fractions of its width and height from its top
+/// left, each in `0..=1`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Spot {
+    pub x: f32,
+    pub y: f32,
+}
+
+// Never NaN: a spot is read from fractions in `0..=1` alone.
+impl Eq for Spot {}
+
+/// What someone other than its owner is to a post.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Role {
+    CoAuthor,
+    Tagged,
+}
+
+/// Someone a post names besides its owner: a co-author, or an account
+/// tagged on it or on one of its items.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Person {
+    pub pk: Option<Pk>,
+    pub username: String,
+    /// Where their small picture is on the CDN, as the answer named it.
+    pub picture_from: Option<String>,
+    pub role: Role,
 }
 
 /// What a post plays.
@@ -88,6 +131,9 @@ pub struct PostShown {
     pub liked_by: Vec<String>,
     pub tagged: Vec<String>,
     pub with: Vec<String>,
+    /// Its co-authors, then the accounts tagged on it, each once and never
+    /// its owner.
+    pub people: Vec<Person>,
     pub mentions: Vec<String>,
     pub music: Option<Music>,
     pub paid_partnership: bool,

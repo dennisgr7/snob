@@ -7,15 +7,18 @@
 //! the picture a step leaves kept until the next has its own and slid out
 //! as it comes, the next page of comments as the person nears the end of
 //! those read, a comment's thread on a press, the small pictures of the
-//! authors of the comments read, an author's profile on a press, pausing
-//! on every cause Reels pauses on, and letting go of everything as it
-//! closes.
+//! authors of the comments read and of the post's people, the list of
+//! those people and a photo's tags opened and closed, a profile on a
+//! press, pausing on every cause Reels pauses on, and letting go of
+//! everything as it closes.
 //!
 //! **Nothing here likes, comments, marks anything as seen or reports a
 //! play** (the backend it asks has no such call), and nothing is read
-//! ahead: an item is fetched when it is the one shown, and an author's
-//! picture once their comment or reply is read, **once a visit**, never
-//! again when it did not come. A profile opened from an author is read
+//! ahead: an item is fetched when it is the one shown, an author's
+//! picture once their comment or reply is read, and a person's of the
+//! post once the header stacks them or their list first opens, **each
+//! once a visit**, an author and a person alike, never again when it did
+//! not come. A profile opened from an author is read
 //! as any way into a profile reads it, once it is shown. The recorder is
 //! told what the person did (`AppAction::Post*`), **never which account
 //! or post**.
@@ -27,7 +30,9 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use gpui_kit::prelude::*;
-use gpui_kit::{App, Context, FocusHandle, RenderImage, ScrollHandle, WeakEntity, Window};
+use gpui_kit::{
+    App, Context, FocusHandle, RenderImage, ScrollHandle, WeakEntity, Window, point, px,
+};
 use snob_core::Pk;
 use snob_core::telemetry::{AppAction, Event as Recorded};
 use snob_engine::api::CancelToken;
@@ -132,6 +137,8 @@ impl PostPage {
     fn let_go(&mut self, window: &mut Window) {
         if let Some(leaving) = self.leaving.take() {
             window.drop_image(leaving.image).ok();
+            // The photo's tags come in once it stands alone.
+            self.tags_since = Instant::now();
         }
     }
 
@@ -147,8 +154,33 @@ impl PostPage {
                 leaving.since = Some(now);
                 self.image_since = self.state.reduce_motion.then_some(now);
             }
-            _ => self.image_since = Some(now),
+            _ => {
+                self.image_since = Some(now);
+                self.tags_since = now;
+            }
         }
+    }
+
+    /// How long the list of people and a photo's tags take to open or
+    /// close: a fade under "reduce motion".
+    fn opens(&self) -> Duration {
+        motion::moved(self.state.reduce_motion, motion::ENTER, 0.0, 1.0).lasts
+    }
+
+    /// How far open the list of the post's people is now, asking for frames
+    /// while it moves.
+    pub(crate) fn people_now(&self, window: &mut Window) -> f32 {
+        self.state
+            .people
+            .at(eased(self.people_since, self.opens(), window))
+    }
+
+    /// How far the photo's tags are shown now, asking for frames while they
+    /// move.
+    pub(crate) fn tags_now(&self, window: &mut Window) -> f32 {
+        self.state
+            .tags
+            .at(eased(self.tags_since, self.opens(), window))
     }
 
     /// Lets go of the picture left once its slide is over.
@@ -183,6 +215,20 @@ pub(crate) struct PostPage {
     pub previous_button: FocusHandle,
     pub next_button: FocusHandle,
     pub panel_scroll: ScrollHandle,
+    /// The way to the list of the post's people, the list, and how far it
+    /// scrolled.
+    pub people_button: FocusHandle,
+    pub people_list: FocusHandle,
+    pub people_scroll: ScrollHandle,
+    /// Where the panel's parts were drawn, its header first: the stacked
+    /// pictures fly from it.
+    pub panel_parts: ScrollHandle,
+    /// Since when the list of people, and the photo's tags, ease to where
+    /// they go.
+    people_since: Instant,
+    tags_since: Instant,
+    /// Every person's picture was asked for, as their list first opened.
+    people_listed: bool,
     /// The picture of the item shown, and since when it fades in: none
     /// while it slides in.
     pub image: Option<(ItemId, Arc<RenderImage>)>,
@@ -195,10 +241,11 @@ pub(crate) struct PostPage {
     shaped_since: Instant,
     /// Each item's picture's own shape, where the answer's was off.
     pictured: HashMap<ItemId, f32>,
-    /// The small pictures of the comments' authors on disk, each with
-    /// since when it comes in, when it was downloaded now.
+    /// The small pictures of the comments' authors and the post's people on
+    /// disk, each with since when it comes in, when it was downloaded now.
     pub authors: HashMap<Pk, (PathBuf, Option<Instant>)>,
-    /// The authors whose picture was asked for this visit, come or not.
+    /// The authors and people whose picture was asked for this visit, come
+    /// or not.
     asked_authors: HashSet<Pk>,
     /// Those not asked for yet, while a batch is on its way.
     authors_waiting: Vec<(Pk, String)>,
@@ -276,6 +323,13 @@ impl PostPage {
             previous_button: cx.focus_handle(),
             next_button: cx.focus_handle(),
             panel_scroll: ScrollHandle::new(),
+            people_button: cx.focus_handle(),
+            people_list: cx.focus_handle(),
+            people_scroll: ScrollHandle::new(),
+            panel_parts: ScrollHandle::new(),
+            people_since: Instant::now(),
+            tags_since: Instant::now(),
+            people_listed: false,
             image: None,
             image_since: None,
             leaving: None,
@@ -440,6 +494,8 @@ impl PostPage {
         }
         self.state.on_opened(result, self.from_tile.clone());
         self.reshape();
+        self.people_listed = false;
+        self.want_people_pictures(false, cx);
         let c = &self.state.comments;
         let came: Vec<CommentItem> = c
             .list
@@ -956,6 +1012,67 @@ impl PostPage {
         cx.notify();
     }
 
+    /// The list of the post's people opens or closes, from where it is: the
+    /// first time it opens, every person's picture is asked for.
+    pub(crate) fn toggle_people(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
+        if !self.alive {
+            return;
+        }
+        let through = through(self.people_since, self.opens());
+        let Some(open) = self.state.toggle_people(through) else {
+            return;
+        };
+        self.people_since = Instant::now();
+        self.people_scroll.set_offset(point(px(0.), px(0.)));
+        if open && !self.people_listed {
+            self.people_listed = true;
+            self.want_people_pictures(true, cx);
+        }
+        cx.notify();
+    }
+
+    /// Escape: the list of the post's people closes before the viewer does,
+    /// focus back on its way where it was in the list. Whether it closed.
+    pub(crate) fn escape(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let inside = self.people_list.contains_focused(window, cx);
+        let through = through(self.people_since, self.opens());
+        if !self.alive || !self.state.escape(through) {
+            return false;
+        }
+        self.people_since = Instant::now();
+        self.people_scroll.set_offset(point(px(0.), px(0.)));
+        if inside {
+            window.focus(&self.people_button.clone(), cx);
+        }
+        cx.notify();
+        true
+    }
+
+    /// The tags of the photo shown are shown or hidden, by a press on their
+    /// way or on the photo: the choice holds for the next photos.
+    pub(crate) fn toggle_tags(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
+        if !self.alive {
+            return;
+        }
+        let through = through(self.tags_since, self.opens());
+        if self.state.toggle_tags(through).is_some() {
+            self.tags_since = Instant::now();
+            cx.notify();
+        }
+    }
+
+    /// The small pictures of the post's people: those the header stacks, or
+    /// every one once `listed`, through the same batches and the same once a
+    /// visit as the authors'.
+    fn want_people_pictures(&mut self, listed: bool, cx: &mut Context<Self>) {
+        let Some(shown) = self.state.post.as_ref() else {
+            return;
+        };
+        let wanted = post::people_pictures_wanted(shown, listed, &mut self.asked_authors);
+        self.authors_waiting.extend(wanted);
+        self.ask_for_pictures(cx);
+    }
+
     /// The small pictures of the authors of `came`, just read: each author's
     /// once a visit (`state::comments::pictures_wanted`), from the CDN
     /// alone (`ProfileBackend::pictures`), **one batch at a time** so no
@@ -1139,6 +1256,11 @@ impl Drop for PostPage {
             player.shutdown();
         }
     }
+}
+
+/// How far an ease of `lasts` begun at `since` is now, on its curve.
+fn through(since: Instant, lasts: Duration) -> f32 {
+    motion::STANDARD.at(motion::progress(since.elapsed(), lasts))
 }
 
 /// What a push-back is said as.
@@ -1328,16 +1450,20 @@ impl Shell {
         }
     }
 
-    /// Closes the viewer: whether there was one.
+    /// Closes the list of the post's people when it is open, and the viewer
+    /// otherwise: whether there was one.
     pub(crate) fn dismiss_the_post(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        if self.post.is_none() {
+        let Some(page) = self.post.clone() else {
             return false;
+        };
+        if !page.update(cx, |page, cx| page.escape(window, cx)) {
+            self.close_the_post(window, cx);
         }
-        self.close_the_post(window, cx);
         true
     }
 
-    /// The authors of the open post's comments whose small picture came.
+    /// The people of the open post and the authors of its comments whose
+    /// small picture came.
     #[cfg(feature = "testing")]
     pub fn post_pictured(&self, cx: &App) -> Vec<Pk> {
         let mut pictured: Vec<Pk> = self

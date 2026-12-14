@@ -1229,8 +1229,6 @@ post-pinned = Pinned
 post-paid = Paid partnership
 post-edited = Edited
 post-location = Location: { $place }
-post-with = With { $users }
-post-tagged = Tagged: { $users }
 post-mentions = Mentions { $users }
 post-music = Audio: { $title }, by { $artist }
 post-music-untitled = Audio by { $artist }
@@ -1247,6 +1245,18 @@ post-replies-failed = Those replies could not be loaded.
 post-open-browser = Open on Instagram
 post-open-browser-tip = Open on Instagram, in your browser, where Instagram counts the visit
 post-copy-link = Copy link
+post-owner-and-others = @{ $username } and { $count } others
+post-owner-and-others-one = @{ $username } and 1 other
+post-people = Show the { $count } people of this post
+post-people-list = People of this post
+post-role-author = Author
+post-role-coauthor = Collaborator
+post-role-tagged = Tagged
+post-person = @{ $username }, { $role }
+post-person-open = Open the profile of @{ $username }, { $role }
+post-tags = People in this photo
+post-tag = @{ $username }, tagged in this photo
+post-tag-open = Open the profile of @{ $username }, tagged in this photo
 
 ## The agents' section of the settings: the MCP server snob runs for an
 ## agent's client.

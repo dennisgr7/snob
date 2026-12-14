@@ -3,7 +3,9 @@
 //! carousel of photos and a video, a reel, a video), their comments read a
 //! page at a time with a thread of replies, videos that are invented frames
 //! (no `ffmpeg`, no network), and every call kept in order so a test reads
-//! back what the viewer asked. **Only a `testing` build has it.**
+//! back what the viewer asked. An invented carousel names people besides
+//! its owner and tags them on its items ([`PEOPLE`]). **Only a `testing`
+//! build has it.**
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -18,7 +20,8 @@ use tokio::sync::oneshot;
 
 use super::Scripted;
 use crate::backend::posts::{
-    ItemId, Music, Opened, PostComments, PostItem, PostShown, Posts, PostsError, Shown,
+    ItemId, ItemTag, Music, Opened, Person, PostComments, PostItem, PostShown, Posts, PostsError,
+    Role, Shown, Spot,
 };
 use crate::backend::reels::{
     CommentId, CommentItem, RepliesPage, StillAudio, StillVideo, synthetic_meta,
@@ -40,6 +43,28 @@ pub const ANSWERED: usize = 1;
 
 /// Whose every invented post is: the scripted account `someone`.
 pub const OWNER: Pk = Pk::new(9001);
+
+/// Who an invented carousel names besides its owner, in its order: a
+/// co-author, two accounts tagged on its first photo, one tagged on its
+/// video and named by name alone, and a commenter tagged on its last photo,
+/// whose picture its comments share.
+pub const PEOPLE: [(Option<Pk>, &str, Role); 5] = [
+    (Some(Pk::new(700)), "partner_one", Role::CoAuthor),
+    (Some(Pk::new(701)), "tagged_one", Role::Tagged),
+    (Some(Pk::new(702)), "tagged_two", Role::Tagged),
+    (None, "tagged_three", Role::Tagged),
+    (Some(commenter(1)), "commenter_1", Role::Tagged),
+];
+
+/// Where on its photos an invented carousel tags [`PEOPLE`]: by its item,
+/// the person's place in [`PEOPLE`] and where on the photo; the second, a
+/// video, with no place.
+pub const TAGS: [(usize, usize, Option<(f32, f32)>); 4] = [
+    (0, 1, Some((0.3, 0.4))),
+    (0, 2, Some((0.95, 0.97))),
+    (1, 3, None),
+    (2, 4, Some((0.5, 0.25))),
+];
 
 /// How long an invented video lasts.
 pub const LASTS: Duration = Duration::from_secs(6);
@@ -120,7 +145,7 @@ pub const NO_ID: usize = 5;
 pub const NO_PICTURE: usize = 6;
 
 /// The pk of invented commenter `n`, and of the author of a reply `i`.
-pub fn commenter(n: u64) -> Pk {
+pub const fn commenter(n: u64) -> Pk {
     Pk::new(500 + n)
 }
 
@@ -218,6 +243,7 @@ impl State {
             lasts: video.then_some(LASTS),
             sound: video,
             alt: (!alt.is_empty()).then(|| alt.to_string()),
+            tags: Vec::new(),
         };
         self.items.insert(self.made, item.clone());
         item
@@ -225,7 +251,8 @@ impl State {
 
     fn post(&mut self, code: &str, from: Tab) -> PostShown {
         let kind = kind_of(code, from);
-        let items = match kind {
+        let carousel = matches!(kind, TileKind::Carousel(_));
+        let mut items = match kind {
             TileKind::Photo => vec![self.item(false, (1080, 1350), "An invented photo")],
             TileKind::Carousel(_) => vec![
                 self.item(false, (1080, 1080), "The first invented photo"),
@@ -234,6 +261,40 @@ impl State {
             ],
             TileKind::Reel => vec![self.item(true, (1080, 1920), "")],
             TileKind::Video => vec![self.item(true, (1920, 1080), "")],
+        };
+        let people: Vec<Person> = if carousel {
+            PEOPLE
+                .iter()
+                .map(|&(pk, username, role)| Person {
+                    pk,
+                    username: username.into(),
+                    picture_from: pk.map(picture_of),
+                    role,
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
+        if carousel {
+            for &(item, person, at) in &TAGS {
+                let (pk, username, _) = PEOPLE[person];
+                let tag = ItemTag {
+                    pk,
+                    username: username.into(),
+                    at: at.map(|(x, y)| Spot { x, y }),
+                };
+                items[item].tags.push(tag.clone());
+                if let Some(kept) = self.items.get_mut(&items[item].id.get()) {
+                    kept.tags.push(tag);
+                }
+            }
+        }
+        let names = |role: Role| -> Vec<String> {
+            people
+                .iter()
+                .filter(|p| p.role == role)
+                .map(|p| p.username.clone())
+                .collect()
         };
         let hidden = self.likes_hidden.contains(code);
         let video = matches!(kind, TileKind::Reel | TileKind::Video);
@@ -255,8 +316,9 @@ impl State {
             comments: Some(COMMENTS),
             plays: video.then_some(25_000),
             liked_by: vec!["a_friend".into()],
-            tagged: vec!["tagged_one".into()],
-            with: Vec::new(),
+            tagged: names(Role::Tagged),
+            with: names(Role::CoAuthor),
+            people,
             mentions: Vec::new(),
             music: video.then(|| Music {
                 song: true,

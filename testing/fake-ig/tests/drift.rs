@@ -478,6 +478,7 @@ fn build_world() -> World {
             alt: Some("Boats at dusk".into()),
             seconds: Some(12.5),
             sound: Some(true),
+            people: true,
             ..PostShows::default()
         },
     );

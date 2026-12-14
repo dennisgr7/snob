@@ -101,9 +101,9 @@ mentioned in. A tile opens its post or reel over the page under the band, by a p
 Enter or Space (`ui/screens/post.rs`, `ui/shell/post.rs`): the media at the left, and at
 the right whose it is, its words, its counts and its comments, under the media where the
 window or the text leaves no room beside it. Closed, focus goes back to the tile. Its
-header says whose it is, then when and where on up to two lines, the date first and the
-place under it when both do not fit; what is still cut is whole in its tooltip and in
-what a screen reader hears.
+header says whose it is, then when and where, the date first and the place under it, on
+up to two lines of its own, when both do not fit; what is still cut is whole in its
+tooltip and in what a screen reader hears.
 
 - **A tile under the pointer or focus sends nothing.** Its counts are those the tab's
   page already holds: likes unless they are hidden, comments, and on the Reels tab
@@ -144,13 +144,26 @@ what a screen reader hears.
   arrow returns to the profile it was opened over. So is the post's owner when the
   viewer is open over someone else's profile. An author the answer names without an id
   is a label, and nothing about a profile is read before the press.
+- **A post made with others or tagging them says "@owner and N others"**, its owner's
+  picture in front of up to two of theirs: the stack and the words are one button,
+  which opens the list of them under the header and pushes the rest down. Its rows
+  are the owner, then those it was made with, then those it tags, each once, and each
+  is a way to their profile like an author's unless their profile is the one under the
+  viewer or the answer names them without an id. The list eases open, the stacked pictures flying to their
+  rows and the rest fading in; under reduced motion it fades. Escape folds it before it
+  closes the viewer. A post naming nobody keeps its owner's own control.
+- **A photo with people placed on it has a round button at its lower left**: it, or a
+  press on the photo, shows each of them under their point, a pill kept inside the
+  photo and a way to their profile where there is one. Shown, they stay shown from one
+  photo to the next; a video's tags have no place, and no button.
 - **An author's small picture comes from the CDN once per visit**, as the comments,
   the next page or a thread read whole name them, at most 48 a request
   (`MOST_PICTURES`) and never asked again; until it comes, or when it does not, the
-  initial stays. Closing the viewer lets them go. The Reels panel's authors are labels
-  drawn by their initials: it neither opens profiles nor fetches pictures.
-- **Who it tags, mentions or is made with, its song and its labels are words**: none
-  opens a profile.
+  initial stays. The people's pictures share them: the stack's as the post opens, the
+  rest when the list first opens. Closing the viewer lets them go. The Reels panel's
+  authors are labels drawn by their initials: it neither opens profiles nor fetches
+  pictures.
+- **Whom it mentions, its song and its labels are words**: none opens a profile.
 
 ### What it does not offer
 

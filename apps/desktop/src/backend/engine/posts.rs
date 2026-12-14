@@ -21,7 +21,7 @@ use snob_engine::actions::fetch::To;
 use snob_engine::actions::media::{Kind, USUAL_RATE};
 use snob_engine::actions::posts::viewer::{Read, Viewed};
 use snob_engine::actions::posts::{
-    CommentLine, Comments, Item, MOST_COMMENT_PAGES, Post, PostKind, Thread,
+    self, CommentLine, Comments, Item, MOST_COMMENT_PAGES, Post, PostKind, Thread,
 };
 use snob_engine::api::{self, Call, CancelToken, Who};
 use snob_engine::foundations::ig::IgError;
@@ -35,7 +35,8 @@ use snob_engine::platform::system::sync::lock;
 use super::playing::{EngineOpener, PreparedSource, Sources, frame_rate};
 use super::{Engine, acting_as, said_as};
 use crate::backend::posts::{
-    ItemId, KEPT_FILES, Music, Opened, PostComments, PostItem, PostShown, Posts, PostsError, Shown,
+    ItemId, ItemTag, KEPT_FILES, Music, Opened, Person, PostComments, PostItem, PostShown, Posts,
+    PostsError, Role, Shown, Spot,
 };
 #[cfg(feature = "testing")]
 use crate::backend::reels::synthetic_meta;
@@ -193,6 +194,18 @@ fn item_of(id: ItemId, item: &Item, lasts: Option<f64>) -> PostItem {
             .flatten(),
         sound: video && item.sound.unwrap_or(true),
         alt: item.alt.clone(),
+        tags: item
+            .tags
+            .iter()
+            .map(|tag| ItemTag {
+                pk: tag.pk.as_deref().and_then(|pk| pk.parse().ok()),
+                username: tag.username.clone(),
+                at: tag.at.map(|(x, y)| Spot {
+                    x: x as f32,
+                    y: y as f32,
+                }),
+            })
+            .collect(),
     }
 }
 
@@ -232,6 +245,19 @@ fn shown_of(post: &Post, from_reels_tab: bool, items: Vec<PostItem>) -> PostShow
         liked_by,
         tagged: post.tagged.clone(),
         with: post.with.clone(),
+        people: post
+            .people
+            .iter()
+            .map(|person| Person {
+                pk: person.pk.as_deref().and_then(|pk| pk.parse().ok()),
+                username: person.username.clone(),
+                picture_from: person.picture.clone(),
+                role: match person.role {
+                    posts::Role::CoAuthor => Role::CoAuthor,
+                    posts::Role::Tagged => Role::Tagged,
+                },
+            })
+            .collect(),
         mentions: post.mentions.clone(),
         music: post.music.as_ref().map(|music| Music {
             song: music.kind == "song",
@@ -763,6 +789,7 @@ mod tests {
             best: None,
             thumb: None,
             sound: Some(false),
+            tags: Vec::new(),
         }
     }
 
@@ -793,6 +820,63 @@ mod tests {
         assert!(visit.items.is_empty());
         let again = visit.take_in(&post);
         assert_eq!(again[0].id.get(), 3, "an id is never handed out twice");
+    }
+
+    #[test]
+    fn a_posts_people_and_an_items_tags_reach_the_view_with_their_places() {
+        let mut photo = item(Kind::Photo);
+        photo.tags = vec![
+            posts::Tag {
+                pk: Some("12".into()),
+                username: "friend".into(),
+                at: Some((0.25, 0.75)),
+            },
+            posts::Tag {
+                pk: None,
+                username: "nameless".into(),
+                at: None,
+            },
+        ];
+        let mut post = post(vec![photo]);
+        post.people = vec![
+            posts::Person {
+                pk: Some("11".into()),
+                username: "partner".into(),
+                picture: Some("https://cdn.test/11.jpg".into()),
+                role: posts::Role::CoAuthor,
+            },
+            posts::Person {
+                pk: Some("12".into()),
+                username: "friend".into(),
+                picture: None,
+                role: posts::Role::Tagged,
+            },
+        ];
+        let item = item_of(ItemId(1), &post.items[0], None);
+        assert_eq!(
+            item.tags,
+            [
+                ItemTag {
+                    pk: Some(Pk::new(12)),
+                    username: "friend".into(),
+                    at: Some(Spot { x: 0.25, y: 0.75 }),
+                },
+                ItemTag {
+                    pk: None,
+                    username: "nameless".into(),
+                    at: None,
+                },
+            ]
+        );
+        let shown = shown_of(&post, false, vec![item]);
+        assert_eq!(shown.people.len(), 2);
+        assert_eq!(shown.people[0].pk, Some(Pk::new(11)));
+        assert_eq!(shown.people[0].role, Role::CoAuthor);
+        assert_eq!(
+            shown.people[0].picture_from.as_deref(),
+            Some("https://cdn.test/11.jpg")
+        );
+        assert_eq!(shown.people[1].role, Role::Tagged);
     }
 
     #[test]

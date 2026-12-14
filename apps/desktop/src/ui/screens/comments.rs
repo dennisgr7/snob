@@ -349,7 +349,7 @@ pub(crate) fn author(username: Option<&str>, size: f32, look: &Look) -> Div {
 /// The circle with the author's small picture, on disk, coming in over the
 /// initial as far as `shown`: the initial stays under it, and is all there
 /// is where the picture never came or is no picture.
-fn author_drawn(
+pub(crate) fn author_drawn(
     username: Option<&str>,
     picture: Option<&(PathBuf, f32)>,
     size: f32,
