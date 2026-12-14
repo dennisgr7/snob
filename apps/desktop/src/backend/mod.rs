@@ -97,6 +97,22 @@ pub struct Loaded {
     pub flags: Flags,
 }
 
+/// When the session of the account in use is asked about.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SessionCheck {
+    /// The person just opened the window: the account's browser is started
+    /// now, behind what is shown, rather than at the first profile, list or
+    /// reel, which then waited some seconds for it. **The document the
+    /// browser loads to be ready is the check**, so where requests leave
+    /// from a browser it is asked at every opening and costs Instagram what
+    /// the first read would have: its home page, once, and nothing when the
+    /// browser is still up. Left alone, the browser closes as any other
+    /// (`snob_engine::browser::IDLE`).
+    Opening,
+    /// Any other time, the app left open: once a day at most.
+    Later,
+}
+
 /// The browsers a pasted session can be said to come from.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Browsers {
@@ -205,8 +221,9 @@ pub trait AuthBackend: Send + Sync + 'static {
     /// The account in use, when Instagram no longer takes its session.
     /// **Asked of Instagram once a day at most, and never during a pause**:
     /// `None` is a session that works, one found to work lately, or one
-    /// that could not be asked about.
-    fn expired_session(&self) -> Answer<Option<Named>>;
+    /// that could not be asked about. **At the window's opening it also
+    /// starts the account's browser** ([`SessionCheck::Opening`]).
+    fn expired_session(&self, check: SessionCheck) -> Answer<Option<Named>>;
 
     /// Remembers the method chosen before a restart for an update, or with
     /// `None` forgets it.

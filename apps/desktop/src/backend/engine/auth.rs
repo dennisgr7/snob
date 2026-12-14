@@ -20,7 +20,7 @@ use snob_engine::session::app::{OpenConfig, Viewer};
 
 use super::{EngineBackend, accounts_here, paused, signed_in};
 use crate::backend::reels::Reels as _;
-use crate::backend::{Account, Answer, AuthBackend, Browsers, Loaded, SignIn};
+use crate::backend::{Account, Answer, AuthBackend, Browsers, Loaded, SessionCheck, SignIn};
 use crate::state::flow::{Found, Method, Named};
 use crate::state::prefs::{Prefs, Resume, checked_within_a_day};
 
@@ -367,15 +367,19 @@ impl AuthBackend for EngineBackend {
         })
     }
 
-    fn expired_session(&self) -> Answer<Option<Named>> {
+    fn expired_session(&self, check: SessionCheck) -> Answer<Option<Named>> {
         let (paths, engine) = (self.paths.clone(), self.engine.clone());
         self.runtime.run(move || async move {
             let registry = account::load_registry(&paths).ok()?;
             let pk = registry.active?;
             let account = paths.account(pk);
             let now = snob_core::clock::now();
+            // Without a browser there is none to start, and the check is a
+            // request of its own: the day's, as ever.
+            let starts_the_browser = check == SessionCheck::Opening
+                && snob_engine::foundations::ig::a_client_would_use_a_page();
             if !account.anybody_signed_in()
-                || Prefs::load(&paths).checked_lately(pk, now)
+                || (!starts_the_browser && Prefs::load(&paths).checked_lately(pk, now))
                 // Nothing is sent in a pause, this included.
                 || paused(&paths, pk).is_some()
             {
@@ -405,18 +409,27 @@ impl AuthBackend for EngineBackend {
             };
             // What is stored first, sending nothing: a session Instagram took
             // less than a day ago, at a login or a check on any front, is not
-            // asked about again.
+            // asked about again, unless its browser is being started, whose
+            // first document answers for nothing more.
             match whoami(true).await {
                 // Signed in, and no session kept: as good as dead.
                 Ok(stored) if stored.doc.not_checked == Some(NotChecked::NoSession) => {
                     return found_dead();
                 }
                 Ok(stored) if stored.doc.not_checked == Some(NotChecked::SignedOut) => return None,
-                Ok(stored) if checked_within_a_day(stored.doc.validated_at, now) => return None,
+                Ok(stored)
+                    if !starts_the_browser
+                        && checked_within_a_day(stored.doc.validated_at, now) =>
+                {
+                    return None;
+                }
                 Ok(_) => {}
                 Err(e) => return unknown(&e),
             }
-            tracing::info!("asking whether the session still works");
+            tracing::info!(
+                starts_the_browser,
+                "asking whether the session still works"
+            );
             match whoami(false).await {
                 // Instagram took it, and the check marked it so.
                 Ok(checked) if checked.doc.alive == Some(true) => {

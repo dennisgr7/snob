@@ -9,7 +9,9 @@ use snob_engine::api::CancelToken;
 
 use super::{Asked, Script, Scripted, State};
 use crate::backend::reels::Reels as _;
-use crate::backend::{Account, Answer, AuthBackend, Browsers, Loaded, SignIn, answered};
+use crate::backend::{
+    Account, Answer, AuthBackend, Browsers, Loaded, SessionCheck, SignIn, answered,
+};
 use crate::state::flow::{Found, Method, Named};
 
 /// What a sign-in that ended well leaves signed in.
@@ -28,6 +30,12 @@ impl Scripted {
     /// How many times the session was asked about.
     pub fn session_checks(&self) -> usize {
         self.state().session_checks
+    }
+
+    /// How many of those checks were a window's opening, which starts the
+    /// account's browser.
+    pub fn browser_starts(&self) -> usize {
+        self.state().browser_starts
     }
 
     /// The browser the last paste was said to come from.
@@ -187,9 +195,12 @@ impl AuthBackend for Scripted {
 
     // Not among what was asked: a view may ask it at any time, and a test
     // counts it apart (`session_checks`).
-    fn expired_session(&self) -> Answer<Option<Named>> {
+    fn expired_session(&self, check: SessionCheck) -> Answer<Option<Named>> {
         let mut state = self.state();
         state.session_checks += 1;
+        if check == SessionCheck::Opening {
+            state.browser_starts += 1;
+        }
         let dead = state.dies.take();
         if dead.is_some() {
             state.expired = dead.clone();

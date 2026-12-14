@@ -14,8 +14,8 @@ use snob_core::Pk;
 use snob_core::secret::Secret;
 use snob_desktop::backend::engine::EngineBackend as Engine;
 use snob_desktop::backend::{
-    Account, AuthBackend, AutomationsBackend, ProfileBackend, ScansBackend, SignIn, Storage,
-    StorageBackend,
+    Account, AuthBackend, AutomationsBackend, ProfileBackend, ScansBackend, SessionCheck, SignIn,
+    Storage, StorageBackend,
 };
 use snob_desktop::runtime::Runtime;
 use snob_desktop::state::flow::{Found, Update};
@@ -491,7 +491,12 @@ fn a_session_is_asked_about_once_a_day_and_one_found_dead_is_asked_back() {
     };
     let id = session_id(world::ME, "dies");
     let account = signed_in(&engine, &id);
-    let asked = || engine.expired_session().blocking_recv().unwrap();
+    let asked = || {
+        engine
+            .expired_session(SessionCheck::Later)
+            .blocking_recv()
+            .unwrap()
+    };
     assert_eq!(asked(), None, "it just signed in");
 
     // Dead from now on, which nobody finds out within the day: nothing is
@@ -509,6 +514,26 @@ fn a_session_is_asked_about_once_a_day_and_one_found_dead_is_asked_back() {
     assert_eq!(
         engine.load().blocking_recv().unwrap().found,
         Found::Expired(account.named)
+    );
+}
+
+/// Without a browser there is none to start, so a window's opening asks no
+/// more than the day's check does.
+#[test]
+fn a_windows_opening_asks_nothing_within_the_day_where_no_browser_sends() {
+    let Some((_root, _sandbox, engine)) = backend() else {
+        return;
+    };
+    let id = session_id(world::ME, "opens");
+    signed_in(&engine, &id);
+    world().refuse(&id);
+    assert_eq!(
+        engine
+            .expired_session(SessionCheck::Opening)
+            .blocking_recv()
+            .unwrap(),
+        None,
+        "nothing was sent to find it dead"
     );
 }
 
@@ -551,7 +576,13 @@ fn the_apps_daily_check_moves_validated_at() {
             .validated_at
     };
 
-    assert_eq!(engine.expired_session().blocking_recv().unwrap(), None);
+    assert_eq!(
+        engine
+            .expired_session(SessionCheck::Later)
+            .blocking_recv()
+            .unwrap(),
+        None
+    );
     let moved = validated().expect("still validated");
     assert!(moved > before, "{moved:?} after {before:?}");
     assert!(
@@ -564,7 +595,13 @@ fn the_apps_daily_check_moves_validated_at() {
 
     // The next start the same day reads the move and asks nothing.
     world().refuse(&session_id(world::ME, "daily"));
-    assert_eq!(engine.expired_session().blocking_recv().unwrap(), None);
+    assert_eq!(
+        engine
+            .expired_session(SessionCheck::Later)
+            .blocking_recv()
+            .unwrap(),
+        None
+    );
     assert_eq!(validated(), Some(moved));
 }
 

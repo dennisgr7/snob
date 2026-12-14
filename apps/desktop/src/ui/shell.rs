@@ -28,7 +28,7 @@ use tokio::sync::watch;
 use super::look::{Backdrop, Look};
 use super::parts;
 use super::{frame, screens};
-use crate::backend::{Account, Backend, Loaded, SignIn};
+use crate::backend::{Account, Backend, Loaded, SessionCheck, SignIn};
 use crate::state::automations::Introduced;
 use crate::state::commands::{self, Command};
 use crate::state::flow::{
@@ -372,6 +372,11 @@ pub struct Shell {
     /// Whether the newer version was asked for while signed in, to go in
     /// place the next time the app starts: once.
     fetching_for_the_next_start: bool,
+    /// The window was opened and the account's browser not started for it
+    /// yet: the next check of the session starts it
+    /// (`SessionCheck::Opening`), the one made as the window opens, or the
+    /// first once there is a network.
+    browser_to_start: bool,
     /// Whether the window is currently visible (`system::Event::Visible`).
     window_visible: bool,
     /// What hears the keys typed, for how a control was reached.
@@ -611,6 +616,7 @@ impl Shell {
             post_visit: 0,
             update_check_deferred,
             fetching_for_the_next_start: false,
+            browser_to_start: false,
             window_visible: true,
             _keys: super::input::keys(cx),
         }
@@ -1670,6 +1676,7 @@ impl Shell {
             cx,
         );
         if signed_in {
+            self.browser_to_start = true;
             self.check_the_session(window, cx);
             self.find_the_scan(window, cx);
         }
@@ -1746,20 +1753,34 @@ impl Shell {
     /// Asks whether the session of the account in use still works, behind
     /// what is shown: the backend asks Instagram once a day at most, and
     /// here nothing is asked while the system says there is no network.
+    /// **The first check of a window just opened starts the account's
+    /// browser**, so what the person does next does not wait for it.
     fn check_the_session(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.is_signed_in() || self.system.online() == Some(false) {
             return;
         }
-        let checking = self.backend.expired_session();
+        let check = if std::mem::take(&mut self.browser_to_start) {
+            SessionCheck::Opening
+        } else {
+            SessionCheck::Later
+        };
+        let checking = self.backend.expired_session(check);
         cx.spawn_in(window, async move |this, cx| {
             let Ok(expired) = checking.await else {
                 return;
             };
             this.update_in(cx, |this, window, cx| match expired {
                 Some(account) => this.session_expired(account, window, cx),
-                // A check that went out kept what the account's tab said
-                // of it, a new picture included: read from the files.
-                None => this.look_again(window, cx),
+                None => {
+                    if check == SessionCheck::Opening {
+                        // The browser is up: the band does not say it is
+                        // being prepared at the first read.
+                        this.engine_answered(cx);
+                    }
+                    // A check that went out kept what the account's tab said
+                    // of it, a new picture included: read from the files.
+                    this.look_again(window, cx);
+                }
             })
             .ok();
         })

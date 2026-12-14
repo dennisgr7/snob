@@ -1476,6 +1476,25 @@ async fn somebody_not_looking_is_told_by_the_system_that_the_session_expired(
 }
 
 #[gpui_kit::test]
+async fn a_window_opened_starts_the_accounts_browser_once(cx: &mut TestAppContext) {
+    let nobody = Scripted::with(Vec::new());
+    let app = open(cx, nobody.clone());
+    app.until_screen(cx, |screen| matches!(screen, Screen::Start { .. }))
+        .await;
+    assert_eq!(nobody.browser_starts(), 0, "nobody's browser to start");
+
+    let backend = Scripted::with(vec![account(42, "me", true)]);
+    let app = open(cx, backend.clone());
+    app.until_screen(cx, |screen| *screen == Screen::Home).await;
+    assert_eq!(backend.browser_starts(), 1, "started as the window opens");
+
+    app.system.say(woke());
+    cx.run_until_parked();
+    assert_eq!(backend.session_checks(), 2);
+    assert_eq!(backend.browser_starts(), 1, "a later check starts nothing");
+}
+
+#[gpui_kit::test]
 async fn the_session_is_not_asked_about_without_a_network_or_before_anybody_signed_in(
     cx: &mut TestAppContext,
 ) {
