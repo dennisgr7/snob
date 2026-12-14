@@ -1,6 +1,7 @@
 //! A profile: the viewer's own or another account's, as Instagram lays one
 //! out. The picture, with a ring while a story is up; the names; the bio;
-//! the two lists' counters, which open them; the highlights; and the posts
+//! the two lists' counters, which open them, with the scan's button beside
+//! them on a line that keeps its height; the highlights; and the posts
 //! of four tabs, seen from afar as a grid or a list. **Nothing is marked as
 //! seen**: the page draws what the profile and the pages of each tab said,
 //! a tab read on a page at a time as its end comes near
@@ -60,6 +61,19 @@ const RING_GAP: f32 = 3.0;
 /// How far inside its button the picture is drawn: where its viewer grows
 /// from and goes back to.
 pub(crate) const AROUND_THE_PICTURE: f32 = RING + RING_GAP;
+
+/// How far under its line's top the name's capitals start, at the default
+/// text size: what the name is raised by, so their top is level with the
+/// picture's. Measured on the page's pictures.
+const NAME_ABOVE: f32 = 6.0;
+
+/// How tall the lists' line is, its counts and its buttons alike, how far a
+/// count's words are from its button's edge, and how far down in it they
+/// start, so the numbers stand on the baseline of the buttons' words: that
+/// one measured on the page's pictures.
+const LISTS_LINE: f32 = 30.0;
+const COUNT_PAD: f32 = 10.0;
+const COUNT_DROP: f32 = 4.0;
 
 /// How wide the card at the left is, at the default text size, and the
 /// most of the page it takes, so the posts keep the larger part.
@@ -195,6 +209,7 @@ struct Shown {
     highlights: ScrollHandle,
     picture_button: gpui_kit::FocusHandle,
     options_button: gpui_kit::FocusHandle,
+    details_button: gpui_kit::FocusHandle,
     picture_drawn: Rc<Cell<Bounds<Pixels>>>,
     options_drawn: Rc<Cell<Bounds<Pixels>>>,
     picture_clip: Rc<Cell<Bounds<Pixels>>>,
@@ -240,6 +255,7 @@ pub fn render(
             highlights: page.highlights.clone(),
             picture_button: page.picture_button.clone(),
             options_button: page.options_button.clone(),
+            details_button: page.details_button.clone(),
             picture_drawn: page.picture_drawn.clone(),
             options_drawn: page.options_drawn.clone(),
             picture_clip: page.picture_clip.clone(),
@@ -759,7 +775,7 @@ fn card(
     ));
     let names = names(shell, shown, &named, look, cx);
     let about = about(shown, look);
-    let counters = counters(shell, shown, &named, came, look, window, cx);
+    let counters = counters(shell, shown, &named, split, came, look, window, cx);
     // The highlights come in when a read changes them, not when it says
     // again what the cache kept.
     let highlights_came = shown.highlights_since.map_or(1.0, |since| {
@@ -794,7 +810,7 @@ fn card(
             .child(div().flex().child(picture))
             .child(names)
             .children(failed)
-            .child(about)
+            .children(about)
             .child(counters)
             .children(highlights)
     } else {
@@ -803,15 +819,20 @@ fn card(
             .flex_col()
             .gap(sp(18.))
             .child(
+                // From the top down, the name's capitals level with the
+                // picture's top; the lists' line ends level with its foot
+                // while what is said between them fits beside it, and
+                // goes down with it past that.
                 div()
                     .flex()
-                    .items_center()
+                    .items_start()
                     .gap(sp(28.))
-                    .child(picture)
+                    .child(picture.mt(px(-AROUND_THE_PICTURE)))
                     .child(
                         div()
                             .flex_1()
                             .min_w_0()
+                            .min_h(px(PICTURE))
                             .flex()
                             .flex_col()
                             .gap(sp(10.))
@@ -823,12 +844,18 @@ fn card(
                                     .flex_wrap()
                                     .items_start()
                                     .gap(sp(10.))
-                                    .child(div().flex_grow_1().min_w_0().child(names))
+                                    .child(
+                                        div()
+                                            .flex_grow_1()
+                                            .min_w_0()
+                                            .mt(sp(-NAME_ABOVE))
+                                            .child(names),
+                                    )
                                     .children(bar.map(|bar| div().ml_auto().child(bar))),
                             )
                             .children(failed)
-                            .child(about)
-                            .child(counters),
+                            .children(about)
+                            .child(div().mt_auto().child(counters)),
                     ),
             )
             .children(highlights)
@@ -1154,8 +1181,9 @@ fn username_button(named: &Named, known: bool, size: f32, look: &Look) -> Button
 }
 
 /// The bio, the category and the link the profile names: words to read,
-/// none of them opened.
-fn about(shown: &Shown, look: &Look) -> Div {
+/// none of them opened. Nothing where the profile names none, so no gap is
+/// left for it.
+fn about(shown: &Shown, look: &Look) -> Option<Div> {
     let palette = look.palette;
     let profile = shown.profile.as_ref();
     let category = profile.and_then(|profile| profile.category.clone());
@@ -1163,7 +1191,10 @@ fn about(shown: &Shown, look: &Look) -> Div {
         .and_then(|profile| profile.biography.clone())
         .filter(|bio| !bio.trim().is_empty());
     let link = profile.and_then(|profile| profile.external_url.clone());
-    div()
+    if category.is_none() && bio.is_none() && link.is_none() {
+        return None;
+    }
+    let about = div()
         .flex()
         .flex_col()
         .gap(sp(4.))
@@ -1186,90 +1217,76 @@ fn about(shown: &Shown, look: &Look) -> Div {
                 .text_color(color(palette.emphasis))
                 .truncate()
                 .child(parts::said("profile-link", link))
-        }))
+        }));
+    Some(about)
 }
 
-/// How a count of the card is drawn: one of the two lists', its number
-/// large, or one of a scan's crossings, small under them.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Count {
-    List,
-    Crossing,
-}
-
-/// One count of the card: its number and its word beside it, a button
-/// named `label`, its tooltip while it is disabled.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "what the count says, how it is drawn, and the view"
-)]
+/// One of the two lists' counts: its number and its word beside it, a
+/// button named `label`, its tooltip while it is disabled.
 fn count_button(
     id: &'static str,
-    number: Option<String>,
+    number: String,
     word: String,
     label: String,
     enabled: bool,
-    count: Count,
     came: f32,
     look: &Look,
 ) -> Button {
     let palette = look.palette;
-    let (number_size, word_size, padding) = match count {
-        Count::List => (17., 14., (10., 6.)),
-        Count::Crossing => (14., 13., (8., 3.)),
-    };
     Button::new(id)
         .accessibility_label(label.clone())
         .when(!enabled, |button| button.tooltip(parts::tip(label)))
         .disabled(!enabled)
         .flex()
         .items_baseline()
-        .gap(sp(if count == Count::List { 6. } else { 5. }))
-        .min_h(px(shape::MIN_TARGET))
-        .px(sp(padding.0))
-        .py(sp(padding.1))
+        .gap(sp(6.))
+        .h(sp(LISTS_LINE))
+        .px(sp(COUNT_PAD))
+        .pt(sp(COUNT_DROP))
         .rounded(px(shape::CONTROL_RADIUS))
         .focus_visible(parts::focus_ring(&palette))
         .when(enabled, |button| {
             button.cursor_pointer().child(Lively::on_panel(&palette))
         })
-        .children(number.map(|number| {
-            div()
-                .font_weight(if count == Count::List {
-                    FontWeight::BOLD
-                } else {
-                    FontWeight::SEMIBOLD
-                })
-                .text_size(sp(number_size))
-                .text_color(color(palette.text))
-                .opacity(0.4 + 0.6 * came)
-                .child(number)
-        }))
         .child(
             div()
-                .text_size(sp(word_size))
+                .font_weight(FontWeight::BOLD)
+                .text_size(sp(17.))
+                .text_color(color(palette.text))
+                .opacity(0.4 + 0.6 * came)
+                .child(number),
+        )
+        .child(
+            div()
+                .text_size(sp(14.))
                 .text_color(color(palette.secondary))
                 .child(word),
         )
 }
 
-/// The card of the two lists: their counts, each a button that opens its
-/// list, and the card's action, the scan's button, or where the scan is
-/// and its Stop. While it reads, how far it is and a bar; after a scan of
-/// one moment its crossings, small under the lists, each opening its set
-/// from what is stored. **A list a scan's job reads is not opened here**
-/// while it does. Last, the line that says the scan stored.
+/// The two lists: their counts, each a button that opens its list, and
+/// beside them the scan's button, or in its place the Stop of the scan
+/// going, and what opens the scan's details. **One line that keeps its
+/// height whatever a scan says**: what a scan crossed, where it is and how
+/// it ended are in its details (`overlays::scan_details`), so nothing under
+/// the line moves as a scan starts, goes or ends. With the card at the
+/// left the buttons are a line of their own under the counts, always.
+/// **A list a scan's job reads is not opened here** while it does.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "whose lists, how they are laid, and the view"
+)]
 fn counters(
     shell: &Shell,
     shown: &Shown,
     named: &Named,
+    split: bool,
     came: f32,
     look: &Look,
     window: &mut Window,
     cx: &mut Context<Shell>,
 ) -> AnyElement {
-    use crate::backend::{Mutuals, ScanSet};
-    use crate::state::scan::{Button as ScanButton, Line, Told};
+    use crate::state::scan::Button as ScanButton;
 
     let palette = look.palette;
     let language = look.texts.language();
@@ -1283,7 +1300,6 @@ fn counters(
     let now = crate::ui::now::of(cx);
 
     let mut counts: Vec<AnyElement> = Vec::new();
-    let mut crossings: Vec<AnyElement> = Vec::new();
     for side in [Side::Followers, Side::Following] {
         let (id, count, word, label) = match side {
             Side::Followers => (
@@ -1310,159 +1326,61 @@ fn counters(
             look.tr_count(label, n, &[("count", &number)])
         };
         counts.push(
-            count_button(
-                id,
-                Some(number),
-                word,
-                label,
-                open && !claimed,
-                Count::List,
-                came,
-                look,
-            )
-            .on_click(cx.listener(move |shell, _, window, cx| {
-                shell.open_a_list(side, window, cx);
-            }))
-            .into_any_element(),
+            count_button(id, number, word, label, open && !claimed, came, look)
+                .on_click(cx.listener(move |shell, _, window, cx| {
+                    shell.open_a_list(side, window, cx);
+                }))
+                .into_any_element(),
         );
     }
 
-    // The crossings of a scan of one moment, its counts with no subfilter.
-    if open
-        && crate::state::scan::crossings_shown(kept)
-        && let Some(tally) = kept.and_then(|kept| kept.tally(None))
-    {
-        let (friends, unfollowers) = if own {
-            (
-                ("profile-friends", "profile-friends-open"),
-                ("profile-unfollowers", "profile-unfollowers-open"),
-            )
-        } else {
-            (
-                ("profile-mutual", "profile-mutual-open"),
-                (
-                    "profile-unfollowers-theirs",
-                    "profile-unfollowers-theirs-open",
-                ),
-            )
-        };
-        for (id, set, count, (word, label)) in [
-            ("profile-friends", ScanSet::Friends, tally.friends, friends),
-            (
-                "profile-fans",
-                ScanSet::Fans,
-                tally.fans,
-                ("profile-fans", "profile-fans-open"),
-            ),
-            (
-                "profile-unfollowers",
-                ScanSet::Unfollowers,
-                tally.unfollowers,
-                unfollowers,
-            ),
-        ] {
-            let number = grouped(count, language);
-            let account = handle(named);
-            let label = look.tr_count(label, count, &[("count", &number), ("account", &account)]);
-            crossings.push(
-                count_button(
-                    id,
-                    Some(number),
-                    look.tr_count(word, count, &[]),
-                    label,
-                    true,
-                    Count::Crossing,
-                    came,
-                    look,
-                )
-                .on_click(cx.listener(move |shell, _, window, cx| {
-                    shell.open_a_set(set, window, cx);
-                }))
-                .into_any_element(),
-            );
-        }
-        if !own
-            && kept.is_some_and(|kept| kept.followed_by == Mutuals::Shown)
-            && let Some(count) = tally.followed_by
-        {
-            let number = grouped(count, language);
-            let said = look.tr_count("profile-followed-by", count, &[("count", &number)]);
-            let label = look.tr_count("profile-followed-by-open", count, &[("count", &number)]);
-            crossings.push(
-                count_button(
-                    "profile-followed-by",
-                    None,
-                    said,
-                    label,
-                    true,
-                    Count::Crossing,
-                    came,
-                    look,
-                )
-                .on_click(cx.listener(|shell, _, window, cx| {
-                    shell.open_a_set(ScanSet::FollowedBy, window, cx);
-                }))
-                .into_any_element(),
-            );
-        }
-    }
-
-    // The card's action: the scan's button, or where the scan is.
+    // The scan's button, or where the scan is.
     let reason = super::scanning::button_reason(&row.button, now, look);
     let (button_focus, stop_focus) = {
         let focus = &shell.scans.read(cx).focus;
         (focus.button.clone(), focus.stop.clone())
     };
     let scans = shell.scans.clone();
-    let going = matches!(row.button, ScanButton::Going(_));
-    let share = row.progress.as_ref().and_then(crate::state::scan::share);
     let action: AnyElement = match &row.button {
-        ScanButton::Going(phase) => div()
-            .flex()
-            .items_center()
-            .gap(sp(8.))
-            .child(if phase.turns() {
-                parts::ring(16., look, window)
+        // In the scan's button's place and of its size, so the line is laid
+        // the same while a scan goes: how far it is is the band's and the
+        // details' to say.
+        ScanButton::Going(phase) => {
+            let mark = if phase.turns() {
+                parts::ring(14., look, window)
             } else {
-                div()
-                    .flex_none()
-                    .child(icon(assets::PAUSED, 16.).text_color(color(palette.secondary)))
-                    .into_any_element()
-            })
-            .child(
-                div()
-                    .text_size(sp(13.))
+                icon(assets::PAUSED, 14.)
                     .text_color(color(palette.secondary))
-                    .child(match share {
-                        Some(share) => format!(
-                            "{} {}",
-                            look.tr("profile-scanning"),
-                            look.tr_with("profile-scan-share", &[("percent", &share.to_string())])
-                        ),
-                        None => look.tr("profile-scanning"),
-                    }),
-            )
-            .when(row.stoppable, |going| {
+                    .into_any_element()
+            };
+            if row.stoppable {
                 let stop = look.tr("profile-scan-stop-open");
-                going.child(
-                    parts::small_button(
-                        "profile-scan-stop",
-                        look.tr("profile-scan-stop"),
-                        true,
-                        look,
-                    )
+                let words = look.tr("profile-scan-stop");
+                line_button("profile-scan-stop", words.clone(), true, look)
+                    .child(mark)
+                    .child(as_wide_as(words, look.tr("profile-scan")))
+                    .track_focus(&stop_focus)
                     .accessibility_label(stop.clone())
                     .tooltip(parts::tip(stop))
-                    .track_focus(&stop_focus)
-                    .min_h(px(shape::MIN_TARGET))
                     .on_click(move |_, window, cx| {
                         scans.update(cx, |scans, cx| scans.stop_the_scan(window, cx));
-                    }),
-                )
-            })
-            .into_any_element(),
+                    })
+                    .into_any_element()
+            } else {
+                div()
+                    .h(sp(LISTS_LINE))
+                    .flex()
+                    .items_center()
+                    .gap(sp(6.))
+                    .text_size(sp(13.))
+                    .text_color(color(palette.secondary))
+                    .child(mark)
+                    .child(look.tr("profile-scanning"))
+                    .into_any_element()
+            }
+        }
         button => {
-            let label = reason.clone().unwrap_or_else(|| {
+            let label = reason.unwrap_or_else(|| {
                 if own {
                     look.tr("profile-scan-own-open")
                 } else {
@@ -1475,157 +1393,99 @@ fn counters(
             } else {
                 palette.disabled_text
             };
-            parts::plain_button(
-                "profile-scan",
-                words.clone(),
-                parts::Kind::Secondary,
-                button.starts(),
-                look,
-            )
-            .h(sp(30.))
-            .px(sp(12.))
-            .gap(sp(6.))
-            .text_size(sp(13.))
-            .child(icon(assets::RESUMING, 14.).text_color(color(ink)))
-            .child(words)
-            .track_focus(&button_focus)
-            .accessibility_label(label.clone())
-            .tooltip(parts::tip(label))
-            .min_h(px(shape::MIN_TARGET))
-            .on_click(move |_, window, cx| {
-                scans.update(cx, |scans, cx| scans.press_scan(window, cx));
-            })
-            .into_any_element()
+            line_button("profile-scan", words.clone(), button.starts(), look)
+                .child(icon(assets::RESUMING, 14.).text_color(color(ink)))
+                .child(as_wide_as(words, look.tr("profile-scan-stop")))
+                .track_focus(&button_focus)
+                .accessibility_label(label.clone())
+                .tooltip(parts::tip(label))
+                .on_click(move |_, window, cx| {
+                    scans.update(cx, |scans, cx| scans.press_scan(window, cx));
+                })
+                .into_any_element()
         }
     };
 
-    // The line: where the scan going is, or why none starts, then what is
-    // stored of the last one.
-    let mut said = Vec::new();
-    let mut warned = false;
-    if going {
-        said.push(super::scanning::going_words(
-            row.progress.as_ref(),
-            row.ends_with_the_app,
-            now,
-            look,
-        ));
+    // What the details say first is the button's name and its tip, so the
+    // last scan is read without opening them.
+    let said = super::scanning::scan_said(&row, kept, now, look);
+    let words = look.tr("scan-details");
+    let name = if said.words.is_empty() {
+        look.tr("scan-details-open")
     } else {
-        if let Some(why) = &row.refused {
-            said.push(crate::ui::shell::not_started_words(why, now, look));
-            warned = true;
-        }
-        if matches!(
-            row.button,
-            ScanButton::Busy(_) | ScanButton::NoSnob | ScanButton::Unnamed
-        ) {
-            said.extend(reason);
-        }
-        warned = warned
-            || matches!(
-                crate::state::scan::line(kept),
-                Line::WholeBefore { .. } | Line::Apart
-            )
-            || matches!(
-                row.told,
-                Some(Told::Short(..) | Told::Failed(_) | Told::Apart)
-            );
-        let stored = super::scanning::stored_words(kept, row.told.as_ref(), now, look);
-        if !stored.is_empty() {
-            said.push(stored);
-        }
-    }
-    let said = said.join(" ");
-    let line = (!said.is_empty()).then(|| {
-        div()
-            .id("profile-scan-said")
-            .test_support()
-            .role(Role::Status)
-            .aria_label(said.clone())
-            .flex()
-            .items_start()
-            .gap(sp(8.))
-            .text_size(sp(12.5))
-            .line_height(sp(18.))
-            .text_color(color(palette.secondary))
-            .when(warned, |line| {
-                line.child(
-                    div()
-                        .flex_none()
-                        .pt(sp(1.))
-                        .child(icon(assets::ERROR, 14.).text_color(color(palette.error))),
-                )
-            })
-            .child(div().flex_1().min_w_0().child(said))
-    });
-    let bar = going.then(|| {
-        let share = share.map_or(0.0, |share| f32::from(share) / 100.0);
-        div()
-            .id("profile-scan-bar")
-            .test_support()
-            .role(Role::ProgressIndicator)
-            .aria_label(look.tr("profile-scanning"))
-            .w_full()
-            .h(px(3.))
-            .rounded_full()
-            .bg(color_at(palette.text, 0.08))
-            .overflow_hidden()
-            .child(
-                div()
-                    .h_full()
-                    .w(relative(share.max(0.02)))
-                    .rounded_full()
-                    .bg(color(palette.accent)),
-            )
-    });
-    let crossings = (!crossings.is_empty()).then(|| {
-        div()
-            .flex()
-            .flex_wrap()
-            .items_center()
-            .gap(sp(2.))
-            .ml(sp(-8.))
-            .children(crossings)
-    });
+        format!("{} {}", look.tr("scan-details-open"), said.words)
+    };
+    let details = line_button("profile-scan-details", words.clone(), true, look)
+        .when(said.warned, |button| {
+            button.child(icon(assets::ERROR, 14.).text_color(color(palette.error)))
+        })
+        .child(words)
+        .track_focus(&shown.details_button)
+        .accessibility_label(name.clone())
+        .tooltip(parts::tip(name))
+        .on_click(cx.listener(|shell, _, window, cx| {
+            shell.open_the_scan_details(window, cx);
+        }));
 
-    let card = look.tr("profile-lists-card");
+    // The counts' own padding reaches out past the card's edge, so their
+    // numbers line up with the words above them.
+    let counts = div()
+        .flex()
+        .flex_wrap()
+        .items_center()
+        .gap(sp(6.))
+        .ml(sp(-COUNT_PAD))
+        .children(counts);
+    let actions = div()
+        .flex()
+        .flex_wrap()
+        .items_center()
+        .gap(sp(8.))
+        .child(action)
+        .child(details);
     div()
         .id("profile-lists")
         .test_support()
         .role(Role::Group)
-        .aria_label(card)
+        .aria_label(look.tr("profile-lists-card"))
         .w_full()
-        .max_w(sp(560.))
+        .flex()
+        .map(|lists| {
+            if split {
+                lists.flex_col().items_start().gap(sp(8.))
+            } else {
+                lists
+                    .flex_wrap()
+                    .items_center()
+                    .gap_x(sp(18.))
+                    .gap_y(sp(6.))
+            }
+        })
+        .child(counts)
+        .child(actions)
+        .into_any_element()
+}
+
+/// `words`, in the room the wider of them and `other` takes: the scan's
+/// button and its Stop are as wide as each other, so what stands after them
+/// stays where it is when one takes the other's place.
+fn as_wide_as(words: String, other: String) -> Div {
+    div()
         .flex()
         .flex_col()
-        .gap(sp(8.))
-        .px(sp(14.))
-        .py(sp(10.))
-        .rounded(px(shape::CARD_RADIUS))
-        .border_1()
-        .border_color(color(palette.line))
-        .child(
-            div()
-                .flex()
-                .flex_wrap()
-                .items_center()
-                .justify_between()
-                .gap(sp(6.))
-                .child(
-                    div()
-                        .flex()
-                        .flex_wrap()
-                        .items_center()
-                        .gap(sp(6.))
-                        .ml(sp(-10.))
-                        .children(counts),
-                )
-                .child(action),
-        )
-        .children(crossings)
-        .children(line)
-        .children(bar)
-        .into_any_element()
+        .items_center()
+        .child(words)
+        .child(div().h(px(0.)).overflow_hidden().child(other))
+}
+
+/// A button of the lists' line: the scan's, or what opens its details.
+fn line_button(id: &'static str, label: String, enabled: bool, look: &Look) -> Button {
+    parts::plain_button(id, label, parts::Kind::Secondary, enabled, look)
+        .h(sp(LISTS_LINE))
+        .min_h(px(shape::MIN_TARGET))
+        .px(sp(12.))
+        .gap(sp(6.))
+        .text_size(sp(13.))
 }
 
 /// The highlights in a row that scrolls sideways: their covers, rounded

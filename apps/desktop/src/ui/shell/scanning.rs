@@ -439,6 +439,12 @@ impl ScanTracker {
                     .update(cx, |shell, cx| {
                         shell.announce(said, cx);
                         shell.release_the_claims(owner.pk, cx);
+                        // Why is said in the scan's details, which the
+                        // page's one line has no room for: opened for
+                        // somebody who just said yes and sees no scan.
+                        if matches!(&shell.shown, Screen::Profile(who) if who.pk == owner.pk) {
+                            shell.open_the_scan_details(window, cx);
+                        }
                         (
                             shell.active().map(|account| account.named.pk),
                             shell.shown == Screen::Home,

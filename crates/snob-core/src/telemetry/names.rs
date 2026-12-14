@@ -480,6 +480,7 @@ closed! {
         OpenProfile = "open_profile",
         OpenProfileInBrowser = "open_profile_in_browser",
         OpenProfilePicture = "open_profile_picture",
+        OpenScanDetails = "open_scan_details",
         OpenSet = "open_set",
         OpenSettings = "open_settings",
         OpenStory = "open_story",

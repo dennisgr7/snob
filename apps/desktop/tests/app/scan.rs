@@ -1,7 +1,8 @@
 //! A profile's scan, driven in process on the scripted backend: its button
 //! and why it does nothing, the question it asks once its cost is known,
 //! the job it starts on a yes and where the page and the band say it is,
-//! its Stop, a scan going found again, the crossings of a scan stored, and
+//! its Stop, a scan going found again, its details and the crossings of a
+//! scan stored in them, and
 //! **what was asked of the backend**: the cost before the question, which
 //! sends nothing, and a start only after a yes.
 
@@ -70,18 +71,40 @@ async fn their_profile(cx: &mut TestAppContext, app: &App) {
     cx.run_until_parked();
 }
 
-/// What the line under the counters says, or nothing.
+/// What the scan says of itself, or nothing: what the button of its
+/// details is named with, after what the button does.
 fn said(app: &App, cx: &mut TestAppContext) -> String {
     app.in_window(cx, |window, _| {
         window
-            .try_find("profile-scan-said")
-            .and_then(|line| line.label().map(str::to_string))
+            .try_find("profile-scan-details")
+            .and_then(|button| button.label().map(str::to_string))
+            .and_then(|name| {
+                name.strip_prefix("The scan's details: its counts and their lists.")
+                    .map(|said| said.trim_start().to_string())
+            })
             .unwrap_or_default()
     })
 }
 
-/// Waits until the line under the counters says something `wanted` takes,
-/// the scan's job read again as time goes.
+/// The scan's details, opened from the page.
+async fn open_details(app: &App, cx: &mut TestAppContext) {
+    app.click(cx, "profile-scan-details");
+    app.until(cx, |window, _| window.try_find("scan-details").is_some())
+        .await;
+}
+
+/// The scan's details closed, focus back on what opened them.
+fn close_details(app: &App, cx: &mut TestAppContext) {
+    app.press(cx, "escape");
+    cx.run_until_parked();
+    app.in_window(cx, |window, _| {
+        assert!(window.try_find("scan-details").is_none());
+    });
+    assert!(focused(app, cx, "profile-scan-details"));
+}
+
+/// Waits until the scan says something `wanted` takes, its job read again
+/// as time goes.
 async fn until_said(app: &App, cx: &mut TestAppContext, wanted: impl Fn(&str) -> bool) {
     for _ in 0..20 {
         cx.run_until_parked();
@@ -200,9 +223,26 @@ async fn a_yes_starts_the_job_and_the_page_and_the_band_say_how_far_until_it_end
     assert!(said(&app, cx).contains("About 3 min left"));
     app.in_window(cx, |window, _| {
         assert!(window.try_find("profile-scan-stop").is_some());
-        assert!(window.try_find("profile-scan-bar").is_some());
         assert!(window.try_find("profile-scan").is_none());
+        assert!(
+            window.try_find("profile-scan-bar").is_none(),
+            "the page's line keeps its height: the bar is in the details"
+        );
     });
+    open_details(&app, cx).await;
+    app.in_window(cx, |window, _| {
+        assert!(window.try_find("profile-scan-bar").is_some());
+        assert!(window.try_find("scan-details-stop").is_some());
+        assert!(window.try_find("scan-details-scan").is_none());
+        assert_eq!(window.find("profile-friends").disabled(), Some(true));
+    });
+    assert!(
+        app.label_of(cx, "profile-scan-said")
+            .starts_with("Reading the followers: 12 of 25"),
+        "{}",
+        app.label_of(cx, "profile-scan-said")
+    );
+    close_details(&app, cx);
     assert_eq!(app.label_of(cx, "status"), "Reading followers, 48 %");
     assert_eq!(lists_read(&backend, 42), 0, "the job reads, not the app");
 
@@ -216,13 +256,77 @@ async fn a_yes_starts_the_job_and_the_page_and_the_band_say_how_far_until_it_end
     assert_eq!(app.label_of(cx, "announcements"), "The scan of @me is done");
     app.in_window(cx, |window, _| {
         assert!(window.try_find("profile-scan-stop").is_none());
-        assert!(window.try_find("profile-friends").is_some());
         assert_eq!(
             window.find("profile-scan").label(),
             Some("Scan your followers and following")
         );
     });
     assert_eq!(app.label_of(cx, "status"), "");
+    open_details(&app, cx).await;
+    app.in_window(cx, |window, _| {
+        assert_ne!(window.find("profile-friends").disabled(), Some(true));
+        assert!(window.try_find("profile-scan-bar").is_none());
+        assert_eq!(window.find("scan-details-scan").label(), Some("Scan again"));
+        assert_eq!(
+            window.find("scan-details-followers").label(),
+            Some("Followers: 1,234, open the list")
+        );
+        assert!(window.try_find("scan-details-stop").is_none());
+    });
+}
+
+/// Where the lists' line and what is under it are drawn: the two counts,
+/// the scan's button or its Stop, what opens the details, and the first
+/// post's tile.
+fn places(app: &App, cx: &mut TestAppContext) -> Vec<gpui_kit::Bounds<gpui_kit::Pixels>> {
+    app.in_window(cx, |window, _| {
+        let action = window
+            .try_find("profile-scan")
+            .or_else(|| window.try_find("profile-scan-stop"))
+            .expect("the scan's button or its Stop");
+        vec![
+            window.find("profile-followers").bounds(),
+            window.find("profile-following").bounds(),
+            action.bounds(),
+            window.find("profile-scan-details").bounds(),
+            window.find(("profile-tile", 0usize)).bounds(),
+        ]
+    })
+}
+
+#[gpui_kit::test]
+async fn nothing_of_the_page_moves_as_a_scan_starts_goes_and_ends(cx: &mut TestAppContext) {
+    let backend = me();
+    backend.script(|script| {
+        script.scan_goes(42, vec![step(Side::Followers, 12, 25)]);
+        script.scan_ends(42, ScanEnd::Whole);
+    });
+    let app = open(cx, backend.clone());
+    own_profile(cx, &app).await;
+    // What a read brings comes in moving: the page is looked at once still.
+    settle(&app, cx);
+    let before = places(&app, cx);
+
+    app.click(cx, "profile-scan");
+    app.until(cx, |window, _| {
+        window.try_find("scan-question-confirm").is_some()
+    })
+    .await;
+    app.click(cx, "scan-question-confirm");
+    until_said(&app, cx, |said| said.starts_with("Reading the followers")).await;
+    app.in_window(cx, |window, _| {
+        assert!(window.try_find("profile-scan-stop").is_some());
+    });
+    settle(&app, cx);
+    assert_eq!(places(&app, cx), before, "while the scan goes");
+
+    backend.release();
+    until_said(&app, cx, |said| said.contains("followers and")).await;
+    app.in_window(cx, |window, _| {
+        assert!(window.try_find("profile-scan").is_some());
+    });
+    settle(&app, cx);
+    assert_eq!(places(&app, cx), before, "once the scan has ended");
 }
 
 #[gpui_kit::test]
@@ -409,24 +513,6 @@ async fn another_account_s_scan_asks_its_consent_and_its_counts_open_its_sets_se
     });
     let app = open(cx, backend.clone());
     their_profile(cx, &app).await;
-    app.until(cx, |window, _| {
-        window.try_find("profile-followed-by").is_some()
-    })
-    .await;
-    for (id, label) in [
-        ("profile-friends", "4 mutual, open the list"),
-        ("profile-fans", "20 fans, open the list"),
-        (
-            "profile-unfollowers",
-            "7 not following @user0 back, open the list",
-        ),
-        (
-            "profile-followed-by",
-            "Followed by 3 you follow, open the list",
-        ),
-    ] {
-        assert_eq!(app.label_of(cx, id), label);
-    }
     assert_eq!(
         app.label_of(cx, "profile-scan"),
         "Scan the followers and following of @user0"
@@ -447,6 +533,33 @@ async fn another_account_s_scan_asks_its_consent_and_its_counts_open_its_sets_se
     });
     app.press(cx, "escape");
     cx.run_until_parked();
+
+    app.in_window(cx, |window, _| {
+        assert!(
+            window.try_find("profile-followed-by").is_none(),
+            "what a scan crossed is in its details, not on the page"
+        );
+    });
+    open_details(&app, cx).await;
+    app.until(cx, |window, _| {
+        window.try_find("profile-followed-by").is_some()
+    })
+    .await;
+    assert_eq!(app.label_of(cx, "scan-details"), "Scan of @user0");
+    for (id, label) in [
+        ("profile-friends", "4 mutual, open the list"),
+        ("profile-fans", "20 fans, open the list"),
+        (
+            "profile-unfollowers",
+            "7 not following @user0 back, open the list",
+        ),
+        (
+            "profile-followed-by",
+            "Followed by 3 you follow, open the list",
+        ),
+    ] {
+        assert_eq!(app.label_of(cx, id), label);
+    }
 
     let before = lists_read(&backend, 1000);
     app.click(cx, "profile-followed-by");
@@ -481,8 +594,13 @@ async fn a_count_of_one_is_said_by_its_own_message_in_both_languages(cx: &mut Te
             },
         );
         own_profile(cx, &app).await;
-        app.until(cx, |window, _| window.try_find("profile-friends").is_some())
-            .await;
+        app.click(cx, "profile-scan-details");
+        app.until(cx, |window, _| {
+            window
+                .try_find("profile-friends")
+                .is_some_and(|row| row.disabled() != Some(true))
+        })
+        .await;
         assert_eq!(app.label_of(cx, "profile-friends"), friend);
     }
 }
@@ -829,6 +947,13 @@ async fn a_walk_of_the_app_s_that_does_not_end_when_told_starts_no_scan_and_says
     app.in_window(cx, |window, _| {
         assert!(window.try_find("profile-scan").is_some());
     });
+    // The page's line has no room for why: the details open and say it.
+    assert!(
+        app.label_of(cx, "profile-scan-said")
+            .contains("this app is still reading one of the lists"),
+        "{}",
+        app.label_of(cx, "profile-scan-said")
+    );
 }
 
 #[gpui_kit::test]

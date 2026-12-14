@@ -418,6 +418,7 @@ AppAction
   open_profile
   open_profile_in_browser
   open_profile_picture
+  open_scan_details
   open_set
   open_settings
   open_story

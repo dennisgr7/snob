@@ -87,6 +87,12 @@ the start what failed or was left waiting while the app was closed.
   so the yes would spend the day's accounts on a scan that shows nothing. `snob scan`, a
   job's `scan` and `snob_scan` walk it, their dry run says so, and what was read is
   served as cut short.
+- **A profile's lists are one line that keeps its height**: the two counts, the scan's
+  button or how far the scan is with its Stop, and "More details". What a scan crossed,
+  where it is and how it ended are in its details (`overlays::scan_details`), so nothing
+  under the line moves when a scan starts, goes or ends. The button of the details is
+  named with what the scan says of itself and marked when it ended short, and **a start
+  refused opens them**: the line has no room for why.
 
 ### Settings
 

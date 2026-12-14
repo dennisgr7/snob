@@ -180,6 +180,8 @@ pub(crate) struct ProfilePage {
     /// back when what they opened closes.
     pub picture_button: FocusHandle,
     pub options_button: FocusHandle,
+    /// What opens the scan's details, where focus goes back as they close.
+    pub details_button: FocusHandle,
     /// Where each was last drawn: what its menu opens under.
     pub picture_drawn: Rc<Cell<Bounds<Pixels>>>,
     pub options_drawn: Rc<Cell<Bounds<Pixels>>>,
@@ -226,6 +228,7 @@ impl ProfilePage {
             highlights: ScrollHandle::new(),
             picture_button: cx.focus_handle(),
             options_button: cx.focus_handle(),
+            details_button: cx.focus_handle(),
             picture_drawn: Rc::default(),
             options_drawn: Rc::default(),
             picture_clip: Rc::default(),
@@ -1596,6 +1599,18 @@ pub(crate) struct AboutAccount {
     pub scroll: ScrollHandle,
 }
 
+/// A profile's scan in full, open over it: where it is or how it ended,
+/// the two lists' counts and what the scan crossed of them, each a way to
+/// its list. **What it says is read as it is drawn** (`Shell::scan_row`),
+/// so a scan going moves in it, and nothing is sent for it.
+pub(crate) struct ScanDetails {
+    pub focus: FocusHandle,
+    /// Its button that closes it, where focus starts.
+    pub close: FocusHandle,
+    /// What scrolls when the window is too low for it whole.
+    pub scroll: ScrollHandle,
+}
+
 /// Everything the pages hold, apart from the rest of the shell.
 #[derive(Default)]
 pub(crate) struct Pages {
@@ -1607,6 +1622,7 @@ pub(crate) struct Pages {
     pub popup: Option<Popup>,
     pub asking: Option<ListQuestion>,
     pub about: Option<AboutAccount>,
+    pub scan_details: Option<ScanDetails>,
     /// How profiles are laid out and their posts shown, the same for every
     /// one this run.
     pub layout: Layout,
@@ -1753,6 +1769,7 @@ impl Shell {
         self.pages.viewer = None;
         self.pages.leaving = None;
         self.pages.about = None;
+        self.pages.scan_details = None;
         self.leave_stories(window, cx);
         self.leave_post(window, cx);
         match self.shown.clone() {
@@ -2085,6 +2102,35 @@ impl Shell {
         if self.pages.about.take().is_some() {
             if let Some(page) = self.profile_page() {
                 let focus = page.read(cx).options_button.clone();
+                window.focus(&focus, cx);
+            }
+            cx.notify();
+        }
+    }
+
+    /// The scan of the profile shown in full, over it, focus on its button
+    /// that closes it. **Nothing is read for it.**
+    pub(crate) fn open_the_scan_details(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.profile_page().is_none() || self.pages.scan_details.is_some() {
+            return;
+        }
+        act!(cx, self.backend, AppAction::OpenScanDetails);
+        self.pages.popup = None;
+        let (focus, close) = (cx.focus_handle(), cx.focus_handle());
+        window.focus(&close, cx);
+        self.pages.scan_details = Some(ScanDetails {
+            focus,
+            close,
+            scroll: ScrollHandle::new(),
+        });
+        cx.notify();
+    }
+
+    /// Closes the scan's details, focus back on what opens them.
+    pub(crate) fn close_the_scan_details(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.pages.scan_details.take().is_some() {
+            if let Some(page) = self.profile_page() {
+                let focus = page.read(cx).details_button.clone();
                 window.focus(&focus, cx);
             }
             cx.notify();
@@ -2815,6 +2861,8 @@ impl Shell {
         } else if self.scans.read(cx).asking.is_some() {
             self.scans
                 .update(cx, |scans, cx| scans.keep_from_scanning(window, cx));
+        } else if self.pages.scan_details.is_some() {
+            self.close_the_scan_details(window, cx);
         } else if self.pages.asking.is_some() {
             self.keep_the_list_closed(window, cx);
         } else if self.pages.popup.is_some() {
@@ -2837,6 +2885,7 @@ impl Shell {
             || self.scans.read(cx).asking.is_some()
             || self.pages.popup.is_some()
             || self.pages.about.is_some()
+            || self.pages.scan_details.is_some()
             || self.people_list().is_some_and(|list| {
                 let read = list.read(cx);
                 read.menu.is_some() || read.results.as_ref().is_some_and(Results::is_a_sheet)

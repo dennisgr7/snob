@@ -386,7 +386,7 @@ const STDERR_LINES: usize = 40;
 
 /// The screens a picture is taken of and an audit made of, and how each is
 /// reached from the screen before it.
-const SCREENS: [&str; 82] = [
+const SCREENS: [&str; 84] = [
     "start",
     "paste",
     "failed",
@@ -439,9 +439,11 @@ const SCREENS: [&str; 82] = [
     "people-filters-narrowed",
     "scan-question",
     "profile-scanning",
+    "scan-details-going",
     "profile-scan-resting",
     "profile-scan-day",
     "profile-scanned",
+    "scan-details",
     "scan-question-theirs",
     "people-incomplete",
     "home-scans",
@@ -986,8 +988,8 @@ async fn reach(stage: &mut Stage<'_>, screen: &str) -> anyhow::Result<()> {
         "people-filters" => {
             // The own profile, its following read: with its followers
             // read a few minutes before, a pair of one moment, so its
-            // counters open the scan's sets, read from what is stored. The
-            // filters open beside the rows, on the fans.
+            // scan's details open the scan's sets, read from what is
+            // stored. The filters open beside the rows, on the fans.
             let app = stage.app()?;
             app.click("account").await?;
             app.click("menu-profile").await?;
@@ -999,13 +1001,12 @@ async fn reach(stage: &mut Stage<'_>, screen: &str) -> anyhow::Result<()> {
             app.click("band-back").await?;
             app.until("the own profile read", scenarios::profile_read)
                 .await?;
-            // The scan stored is read after the page is: its counters open
+            // The scan stored is read after the page is: its details open
             // its sets once its crossings show.
-            app.until("the pair's crossings", |seen| {
-                node(seen, "profile-friends").is_ok()
-            })
-            .await?;
-            app.click("profile-followers").await?;
+            scenarios::open_scan_details(app).await?;
+            app.until("the pair's crossings", scenarios::crossings_offered)
+                .await?;
+            app.click("scan-details-followers").await?;
             app.until("the scan's followers", scenarios::results_shown)
                 .await?;
             app.click("people-filters").await?;
@@ -1032,10 +1033,8 @@ async fn reach(stage: &mut Stage<'_>, screen: &str) -> anyhow::Result<()> {
             // scan's question, its cost read and nothing sent.
             let app = stage.app()?;
             app.click("band-back").await?;
-            app.until("the own profile read", |seen| {
-                scenarios::profile_read(seen) && node(seen, "profile-friends").is_ok()
-            })
-            .await?;
+            app.until("the own profile read", scenarios::profile_read)
+                .await?;
             app.click("profile-scan").await?;
             app.until("the scan's question", |seen| {
                 node(seen, "scan-question-confirm").is_ok()
@@ -1060,13 +1059,29 @@ async fn reach(stage: &mut Stage<'_>, screen: &str) -> anyhow::Result<()> {
             app.until("the scan going", |seen| {
                 scenarios::profile_read(seen)
                     && node(seen, "profile-scan-stop").is_ok()
-                    && label(seen, "profile-scan-said")
-                        .is_ok_and(|said| said.starts_with("Reading the followers"))
+                    && scenarios::scan_says(seen, |said| said.starts_with("Reading the followers"))
+            })
+            .await?;
+        }
+        "scan-details-going" => {
+            // Its details while it goes: where it is, its bar, the counts
+            // of a scan not ended opening nothing, and its Stop.
+            let app = stage.app()?;
+            scenarios::open_scan_details(app).await?;
+            app.until("the scan's bar", |seen| {
+                node(seen, "profile-scan-bar").is_ok()
             })
             .await?;
         }
         "profile-scan-resting" => {
-            // The seeded scan rests between two sittings, ten minutes.
+            // Its details closed; the seeded scan rests between two
+            // sittings, ten minutes.
+            let app = stage.app()?;
+            app.press("escape").await?;
+            app.until("the details gone", |seen| {
+                node(seen, "scan-details").is_err()
+            })
+            .await?;
             let now = scan_clock(stage);
             say_in_the_seeded_scan(serde_json::json!({
                 "at": now * 1_000, "event": "page", "page": 1,
@@ -1075,7 +1090,7 @@ async fn reach(stage: &mut Stage<'_>, screen: &str) -> anyhow::Result<()> {
             }))?;
             let app = stage.app()?;
             app.until("the scan resting", |seen| {
-                label(seen, "profile-scan-said").is_ok_and(|said| said.starts_with("Resting"))
+                scenarios::scan_says(seen, |said| said.starts_with("Resting"))
             })
             .await?;
         }
@@ -1088,29 +1103,35 @@ async fn reach(stage: &mut Stage<'_>, screen: &str) -> anyhow::Result<()> {
             }))?;
             let app = stage.app()?;
             app.until("the scan waiting for the day", |seen| {
-                label(seen, "profile-scan-said")
-                    .is_ok_and(|said| said.starts_with("Waiting for the day"))
+                scenarios::scan_says(seen, |said| said.starts_with("Waiting for the day"))
             })
             .await?;
         }
         "profile-scanned" => {
-            // Its job ended whole: the line says when the lists were read,
-            // and every count opens the scan's sets.
+            // Its job ended whole: the page's line is as it was before the
+            // scan, and nothing under it has moved.
             end_the_seeded_scan()?;
             let app = stage.app()?;
             app.until("the scan ended", |seen| {
                 node(seen, "profile-scan-stop").is_err()
-                    && label(seen, "profile-scan-said")
-                        .is_ok_and(|said| said.starts_with("Last scan"))
+                    && scenarios::scan_says(seen, |said| said.starts_with("Last scan"))
             })
             .await?;
         }
+        "scan-details" => {
+            // Its details: when the lists were read, and every count a row
+            // that opens the scan's sets.
+            let app = stage.app()?;
+            scenarios::open_scan_details(app).await?;
+            app.until("the scan's crossings", scenarios::crossings_offered)
+                .await?;
+        }
         "scan-question-theirs" => {
             // Another account's profile, opened from the own scan's
-            // following: its scan's question, which asks its consent first,
-            // its cost read and nothing sent.
+            // following in its details: its scan's question, which asks its
+            // consent first, its cost read and nothing sent.
             let app = stage.app()?;
-            app.click("profile-following").await?;
+            app.click("scan-details-following").await?;
             // Its own title, not only a scan's rows: those of the set opened
             // before may still be shown for a moment.
             app.until("the scan's following", |seen| {
@@ -1163,10 +1184,12 @@ async fn reach(stage: &mut Stage<'_>, screen: &str) -> anyhow::Result<()> {
             app.click("scan-question-confirm").await?;
             app.until("the scan cut short", |seen| {
                 node(seen, "profile-scan-stop").is_err()
-                    && label(seen, "profile-scan-said")
-                        .is_ok_and(|said| said.contains("only part of the following"))
+                    && scenarios::scan_says(seen, |said| {
+                        said.contains("only part of the following")
+                    })
             })
             .await?;
+            scenarios::open_scan_details(app).await?;
             app.click("profile-fans").await?;
             app.until("the fans, a later read short", |seen| {
                 seen.screen == "scan"
@@ -2316,7 +2339,7 @@ fn acted_on(role: Option<&str>) -> bool {
 /// while it is open, and nothing under it. A list of suggestions or a
 /// select's options is no such thing: **the arrows walk them, not Tab**,
 /// and Tab leaves the field they hang from, which closes them.
-const OVER: [&str; 20] = [
+const OVER: [&str; 21] = [
     "account-menu",
     "sign-out",
     "palette",
@@ -2328,6 +2351,7 @@ const OVER: [&str; 20] = [
     "people-filters-panel",
     "list-question",
     "scan-question",
+    "scan-details",
     "step-dialog",
     "node-menu",
     "automation-menu",

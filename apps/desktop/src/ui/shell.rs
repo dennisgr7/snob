@@ -59,7 +59,7 @@ pub(crate) use pages::{
 pub use pages::{PeopleList, Results, moving};
 pub(crate) use post::{PostPage, column_of, paused_words, placed};
 pub(crate) use reels::ReelsPage;
-pub(crate) use scanning::not_started_words;
+pub(crate) use scanning::{ScanRow, not_started_words};
 pub(crate) use settings::{ClientsSaid, Done, KeyAsk, McpSaid, SettingsPage, TelemetrySaid};
 pub(crate) use stories::{StoriesPage, card_place, column_in, place_of, stage};
 
