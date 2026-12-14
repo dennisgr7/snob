@@ -22,6 +22,7 @@ use crate::backend::{AccountStorage, Answer, Cleared, Forgotten, Storage, Storag
 use crate::report;
 use crate::state::flow::Update;
 use crate::state::prefs::{Appearance, Placement, Prefs};
+use crate::state::updates::Looked;
 
 /// What the test build says is kept with `fixed_storage`: a disk of 512 GB
 /// with a fifth free, a size for each kind, the update and the scratch left
@@ -185,6 +186,31 @@ impl StorageBackend for EngineBackend {
                 }
             }
         })
+    }
+
+    fn look_for_update(&self) -> Answer<Looked> {
+        let paths = self.paths.clone();
+        self.runtime.run(move || async move {
+            let sandboxed = cfg!(feature = "testing");
+            if !snob_engine::platform::update::enabled(sandboxed) {
+                return Looked::Off;
+            }
+            match update::check(&paths, sandboxed).await {
+                Ok(update::Offer::Nothing) => Looked::Current,
+                Ok(update::Offer::Ready) => Looked::Ready,
+                Ok(update::Offer::Elsewhere) => Looked::ByItsManager,
+                Err(e) => {
+                    log::failed(&e.context("the update check failed"));
+                    Looked::Unreached
+                }
+            }
+        })
+    }
+
+    fn version(&self) -> String {
+        self.fixed_version()
+            .unwrap_or_else(snob_engine::platform::update::version::written)
+            .to_string()
     }
 
     fn fetch_update(&self, progress: watch::Sender<Option<u8>>) -> Answer<bool> {

@@ -1665,8 +1665,13 @@ impl Shell {
 
     /// One step back: out of the editor (which asks first about what is
     /// not finished), out of an automation's page, or to the screen before.
+    /// **Over the settings it is Escape**: the screen under them does not
+    /// move while they cover it.
     pub(crate) fn go_back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.has_a_menu() {
+            return;
+        }
+        if self.dismiss_in_the_settings(window, cx) {
             return;
         }
         if self.post.is_some() {

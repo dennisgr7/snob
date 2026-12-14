@@ -403,6 +403,8 @@ closed! {
         StoriesMenu = "stories_menu",
         McpAllow = "mcp_allow",
         Post = "post",
+        SettingsAbout = "settings_about",
+        SettingsThanks = "settings_thanks",
     }
 }
 
@@ -550,5 +552,10 @@ closed! {
         PostOpenInBrowser = "post_open_in_browser",
         PostRetry = "post_retry",
         PostClose = "post_close",
+        CheckForUpdate = "check_for_update",
+        FetchUpdate = "fetch_update",
+        RestartToUpdate = "restart_to_update",
+        OpenAboutLink = "open_about_link",
+        CloseSettings = "close_settings",
     }
 }

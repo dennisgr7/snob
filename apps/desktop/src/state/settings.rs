@@ -1,16 +1,20 @@
-//! What the settings hold, in sections, and which of it a search shows.
-//! **A row is found by everything it is called**: its name, what it says
-//! under it, its section's name and words a person might look for it by,
-//! all in the app's language and handed in, so a search in Spanish finds
-//! what the Spanish screen shows. Words are matched as the palette matches
-//! commands (`commands::matches`), with accents folded away.
+//! What the settings hold, in sections of groups of rows, and which of it
+//! a search shows. **One section is shown at a time** ([`Section`]), its
+//! rows in small groups ([`group`]); a search shows what it found in every
+//! section. **A row is found by everything it is called**: its name, what
+//! it says under it, its section's name and words a person might look for
+//! it by, all in the app's language and handed in, so a search in Spanish
+//! finds what the Spanish window shows. Words are matched as the palette
+//! matches commands (`commands::matches`), with accents folded away.
 //!
-//! Beside the list, its sections as categories ([`categories`]): named
-//! where the window has room for them and the list ([`named_categories`]),
-//! and the one read as the list scrolls marked ([`read`]).
+//! Beside the rows, the sections as categories ([`categories`]): a column
+//! of names where the window holds it and a pane wide enough for a row
+//! ([`two_panes`]), a row of drawings over the pane where it does not.
 
 use snob_core::Pk;
 use snob_engine::local::storage::Kind;
+
+use super::about::Credit;
 
 /// A section of the settings, with its heading.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -22,7 +26,21 @@ pub enum Section {
     /// The diagnostic data: what snob records of its own use
     /// (`snob_engine::telemetry`) and the app's log, kept on this computer.
     Diagnostics,
+    /// What snob is, its version and who makes it.
+    About,
+    /// Whose work snob carries, each with its license.
+    Thanks,
 }
+
+/// Every section, in the order the column lists them.
+pub const SECTIONS: [Section; 6] = [
+    Section::App,
+    Section::Mcp,
+    Section::Diagnostics,
+    Section::Storage,
+    Section::About,
+    Section::Thanks,
+];
 
 /// One setting, or one line of what is kept.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -33,6 +51,10 @@ pub enum Row {
     StartWithSystem,
     /// Whether closing the window leaves the app in the notification area.
     KeepInTray,
+    /// The version, whether a newer one is out, and the one button that
+    /// looks for it, fetches it or starts the app again into it
+    /// (`state::updates`).
+    Update,
     /// The disk snob is on: what everything else, snob and nothing take.
     StorageDisk,
     StorageKind(Kind),
@@ -65,6 +87,70 @@ pub enum Row {
     DiagnosticsFiles,
     /// The export into a folder chosen, and the report copied.
     DiagnosticsExport,
+    /// The app's name, its version, what it is and its license.
+    About,
+    /// Who develops snob, with the ways to its repository and to them.
+    Developer,
+    /// One project snob carries, with its license and the way to it.
+    Credit(Credit),
+    /// The way to the whole list of them.
+    Credits,
+}
+
+/// A group of rows inside a section: one card, under a small heading where
+/// the heading says what no row of it does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Group {
+    Appearance,
+    Background,
+    Updates,
+    Server,
+    Apps,
+    Limits,
+    Diagnostics,
+    Disk,
+    Kept,
+    Accounts,
+    Snob,
+    Developer,
+    Credits,
+    Whole,
+}
+
+/// The group `row` is in: rows that follow one another in a section and
+/// share a group share a card.
+pub fn group(row: Row) -> Group {
+    match row {
+        Row::Theme | Row::Language => Group::Appearance,
+        Row::StartWithSystem | Row::KeepInTray => Group::Background,
+        Row::Update => Group::Updates,
+        Row::McpServer => Group::Server,
+        Row::McpClients | Row::McpGrants => Group::Apps,
+        Row::McpPermissions | Row::McpAdvanced => Group::Limits,
+        Row::DiagnosticsLevel | Row::DiagnosticsFiles | Row::DiagnosticsExport => {
+            Group::Diagnostics
+        }
+        Row::StorageDisk => Group::Disk,
+        Row::StorageKind(_) => Group::Kept,
+        Row::Accounts | Row::Account(_) => Group::Accounts,
+        Row::About => Group::Snob,
+        Row::Developer => Group::Developer,
+        Row::Credit(_) => Group::Credits,
+        Row::Credits => Group::Whole,
+    }
+}
+
+/// `rows` as the cards they are drawn in: each run of rows of one group.
+pub fn grouped(rows: &[Row]) -> Vec<(Group, Vec<Row>)> {
+    let mut cards: Vec<(Group, Vec<Row>)> = Vec::new();
+    for row in rows {
+        let of = group(*row);
+        match cards.last_mut() {
+            Some((last, held)) if *last == of => held.push(*row),
+            _ => cards.push((of, vec![*row])),
+        }
+    }
+    cards
 }
 
 /// The rows of the MCP section, in their order.
@@ -84,12 +170,13 @@ pub const DIAGNOSTICS: [Row; 3] = [
     Row::DiagnosticsExport,
 ];
 
-/// The sections as they read before a search: `storage`, the rows of what is
-/// kept, once it was measured. What is kept comes last, so the controls that
-/// delete are at the end of the page.
+/// The sections as they read before a search, in the order of
+/// [`SECTIONS`]: `storage`, the rows of what is kept, once it was measured.
 pub fn every(storage: Vec<Row>) -> Vec<(Section, Vec<Row>)> {
     let mut kept = vec![Row::StorageDisk];
     kept.extend(storage);
+    let mut thanks: Vec<Row> = Credit::ALL.into_iter().map(Row::Credit).collect();
+    thanks.push(Row::Credits);
     vec![
         (
             Section::App,
@@ -98,11 +185,14 @@ pub fn every(storage: Vec<Row>) -> Vec<(Section, Vec<Row>)> {
                 Row::Language,
                 Row::StartWithSystem,
                 Row::KeepInTray,
+                Row::Update,
             ],
         ),
         (Section::Mcp, MCP.to_vec()),
         (Section::Diagnostics, DIAGNOSTICS.to_vec()),
         (Section::Storage, kept),
+        (Section::About, vec![Row::About, Row::Developer]),
+        (Section::Thanks, thanks),
     ]
 }
 
@@ -133,47 +223,48 @@ pub fn shown(
         .collect()
 }
 
-/// How wide the categories are when named, in points of the text.
-pub const CATEGORIES: f32 = 196.0;
+/// How wide and how tall the settings' window is where the app's window
+/// leaves it the room, in points of the text.
+pub const WIDE: f32 = 880.0;
+pub const TALL: f32 = 640.0;
 
-/// How wide the list stays at least beside named categories, in points of
-/// the text: narrower, a setting's control and what it says under it start
+/// How wide the column of categories is, in points of the text.
+pub const COLUMN: f32 = 216.0;
+
+/// How wide the pane of rows stays at least beside the column, in points
+/// of the text: narrower, a row's control and what it says under it start
 /// to wrap.
-pub const LIST_LEAST: f32 = 560.0;
+pub const PANE_LEAST: f32 = 500.0;
 
-/// The room on each side of the list, in points of the text.
-pub const GUTTER: f32 = 32.0;
-
-/// The categories listed beside the list: the sections `shown` holds, in
-/// its order, so a search narrows them with the list.
+/// The categories listed beside the rows: the sections `shown` holds, in
+/// its order, so a search narrows them with what it found.
 pub fn categories(shown: &[(Section, Vec<Row>)]) -> Vec<Section> {
     shown.iter().map(|(section, _)| *section).collect()
 }
 
-/// Whether the categories show their names, or their drawings alone: names
-/// when `room`, the panel's width in logical pixels, holds them and a list
-/// [`LIST_LEAST`] wide with its gutters, at the text's `scale`.
-pub fn named_categories(room: f32, scale: f32) -> bool {
-    room >= (CATEGORIES + LIST_LEAST + 2.0 * GUTTER) * scale
+/// Whether the categories are a column of names beside the pane, or a row
+/// of drawings over it: a column when `room`, the settings' width in
+/// logical pixels, holds it and a pane [`PANE_LEAST`] wide, at the text's
+/// `scale`.
+pub fn two_panes(room: f32, scale: f32) -> bool {
+    room >= (COLUMN + PANE_LEAST) * scale
 }
 
-/// Which section is read: the last whose top has scrolled to the list's
-/// top, or the last once the list is scrolled to its end, where a short
-/// last section never reaches the top. `tops` are each section's top in
-/// the list, `offset` how far it is scrolled and `end` how far it can be.
-/// None with no section.
-pub fn read(tops: &[f32], offset: f32, end: f32) -> Option<usize> {
-    if tops.is_empty() {
-        return None;
-    }
-    // Half a line of slack, so the heading just reached already counts.
-    let at_the_end = end > 0.0 && offset >= end - 1.0;
-    let read = if at_the_end {
-        Some(tops.len() - 1)
+/// The section shown: `chosen`, or none while something is typed, where
+/// what was found in every section is listed.
+pub fn section_shown(
+    shown: &[(Section, Vec<Row>)],
+    chosen: Section,
+    searching: bool,
+) -> Option<Section> {
+    if searching {
+        None
     } else {
-        tops.iter().rposition(|top| *top <= offset + 12.0)
-    };
-    read.or(Some(0))
+        shown
+            .iter()
+            .map(|(section, _)| *section)
+            .find(|section| *section == chosen)
+    }
 }
 
 /// `text` in lower case and without its accents, so "lenguaje" finds
@@ -218,16 +309,23 @@ mod tests {
             Row::DiagnosticsLevel => "Level Counts Failures Everything Stays on this computer",
             Row::DiagnosticsFiles => "Files Open folder See events Detailed logging",
             Row::DiagnosticsExport => "Export Copy the report",
+            Row::Update => "Version 1.4.2 Check for updates download install restart",
+            Row::About => "snob Version 1.4.2 MIT License",
+            Row::Developer => "Developed by Dennis GitHub repository profile",
+            Row::Credit(credit) => return format!("{} {}", credit.name(), credit.license()),
+            Row::Credits => "Everything else CREDITS.md",
         }
         .to_string()
     }
 
     fn named(section: Section) -> String {
         match section {
-            Section::App => "Application",
+            Section::App => "General",
             Section::Storage => "Storage",
             Section::Mcp => "Agents (MCP)",
             Section::Diagnostics => "Diagnostic data",
+            Section::About => "About",
+            Section::Thanks => "Thanks to",
         }
         .to_string()
     }
@@ -249,6 +347,54 @@ mod tests {
         assert_eq!(shown[1], (Section::Mcp, MCP.to_vec()));
         assert_eq!(shown[2], (Section::Diagnostics, DIAGNOSTICS.to_vec()));
         assert_eq!(shown[3].1[0], Row::StorageDisk);
+        let sections: Vec<Section> = shown.iter().map(|(section, _)| *section).collect();
+        assert_eq!(sections, SECTIONS);
+    }
+
+    #[test]
+    fn rows_that_follow_one_another_in_a_group_share_a_card() {
+        let general = &all()[0].1;
+        assert_eq!(
+            grouped(general),
+            [
+                (Group::Appearance, vec![Row::Theme, Row::Language]),
+                (
+                    Group::Background,
+                    vec![Row::StartWithSystem, Row::KeepInTray]
+                ),
+                (Group::Updates, vec![Row::Update]),
+            ]
+        );
+        let thanks = &all()[5].1;
+        let cards = grouped(thanks);
+        assert_eq!(cards.len(), 2);
+        assert_eq!(cards[0].1.len(), Credit::ALL.len());
+        assert_eq!(cards[1], (Group::Whole, vec![Row::Credits]));
+        // What a search leaves of a group is still one card.
+        assert_eq!(
+            grouped(&[Row::Theme, Row::KeepInTray, Row::Update]).len(),
+            3
+        );
+        assert!(grouped(&[]).is_empty());
+    }
+
+    #[test]
+    fn the_new_rows_are_found_by_what_they_are_called() {
+        assert_eq!(
+            shown(all(), "restart", words, named),
+            [(Section::App, vec![Row::Update])]
+        );
+        assert_eq!(
+            shown(all(), "dennis", words, named),
+            [(Section::About, vec![Row::Developer])]
+        );
+        assert_eq!(
+            shown(all(), "ffmpeg", words, named),
+            [(Section::Thanks, vec![Row::Credit(Credit::Ffmpeg)])]
+        );
+        let thanked = shown(all(), "thanks", words, named);
+        assert_eq!(thanked.len(), 1);
+        assert_eq!(thanked[0].1.len(), Credit::ALL.len() + 1);
     }
 
     #[test]
@@ -322,15 +468,7 @@ mod tests {
 
     #[test]
     fn the_categories_are_the_sections_shown_in_their_order() {
-        assert_eq!(
-            categories(&shown(all(), "", words, named)),
-            [
-                Section::App,
-                Section::Mcp,
-                Section::Diagnostics,
-                Section::Storage
-            ]
-        );
+        assert_eq!(categories(&shown(all(), "", words, named)), SECTIONS);
         assert_eq!(
             categories(&shown(all(), "cach", words, named)),
             [Section::Storage]
@@ -339,28 +477,25 @@ mod tests {
     }
 
     #[test]
-    fn names_show_where_the_categories_and_the_list_fit() {
-        // A window 1100 wide less the rail and the side: names.
-        assert!(named_categories(1022.0, 1.0));
-        // 800 wide: drawings alone.
-        assert!(!named_categories(722.0, 1.0));
-        // Twice the text in the wide window: drawings alone.
-        assert!(!named_categories(1022.0, 2.0));
+    fn the_categories_are_a_column_where_it_and_a_pane_fit() {
+        // The smallest window, 800 wide, leaves the settings 744.
+        assert!(two_panes(744.0, 1.0));
+        assert!(two_panes(WIDE, 1.0));
+        // Larger text in the smallest window: a row of drawings.
+        assert!(!two_panes(744.0, 1.25));
+        assert!(!two_panes(744.0, 2.0));
+        // Twice the text where the window is wide: the column again.
+        assert!(two_panes(2.0 * WIDE, 2.0));
     }
 
     #[test]
-    fn the_section_read_is_the_last_scrolled_to_or_the_last_at_the_end() {
-        let tops = [0.0, 600.0, 1400.0];
-        assert_eq!(read(&tops, 0.0, 2000.0), Some(0));
-        assert_eq!(read(&tops, 600.0, 2000.0), Some(1), "scrolled to it");
-        assert_eq!(read(&tops, 590.0, 2000.0), Some(1), "nearly there counts");
-        assert_eq!(read(&tops, 700.0, 2000.0), Some(1), "still in it");
-        assert_eq!(read(&tops, 1000.0, 1000.0), Some(2), "at the end, the last");
+    fn one_section_is_shown_unless_something_is_typed() {
+        let every = all();
         assert_eq!(
-            read(&tops, 0.0, 0.0),
-            Some(0),
-            "a list that does not scroll reads its first"
+            section_shown(&every, Section::Storage, false),
+            Some(Section::Storage)
         );
-        assert_eq!(read(&[], 0.0, 100.0), None);
+        assert_eq!(section_shown(&every, Section::Storage, true), None);
+        assert_eq!(section_shown(&[], Section::App, false), None);
     }
 }

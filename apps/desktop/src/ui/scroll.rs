@@ -116,6 +116,14 @@ pub fn stays(key: &'static str, window: &mut Window, cx: &mut App) -> Stays {
 }
 
 impl Stays {
+    /// What stays `tall` over an area whoever draws it: a strip of a height
+    /// of its own, which need not be drawn to be measured.
+    pub fn fixed(tall: Pixels) -> Self {
+        Self {
+            tall: Rc::new(Cell::new(tall)),
+        }
+    }
+
     /// How tall it was drawn, or `guess` before it ever was.
     pub fn tall(&self, guess: Pixels) -> Pixels {
         let tall = self.tall.get();

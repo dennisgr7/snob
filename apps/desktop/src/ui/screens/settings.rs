@@ -1,23 +1,28 @@
-//! The settings: a header that stays, with the title and a search, over a
-//! column of the sections and a list that scrolls on its own, in sections
-//! (`state::settings`). **The column marks the section read**, as the rail
-//! marks a place, follows the list as it scrolls and brings a section to
-//! the top when pressed; where the window has no room for its names, it
-//! shows their drawings alone, each named by its tip. The
-//! app's theme, language and log; the agents' section; the usage record,
-//! with the view of what it holds over the page; what snob keeps on this
-//! computer, the disk it is on, and what can be cleared or deleted here:
-//! each account's cache, and its history.
+//! The settings: a window over the screen shown, on the card every dialog
+//! is laid on (`parts::dialog::Card`). **Two panes**: at the left the
+//! search over the sections, the one shown marked as the rail marks a
+//! place; at the right one section at a time, its title and under it small
+//! groups, each a card of rows: what a row is, at most a line under it, and
+//! one control at its right. Once scrolled, the section's title stays,
+//! small and centered, over what scrolls. Where the window has no room for
+//! both panes (`state::settings::two_panes`) the search and the sections,
+//! as a row of drawings each named by its tip, are over the pane.
+//!
+//! **A search shows what it found in every section**, each under its name,
+//! and the column lists those sections alone; pressing one shows it whole.
 //!
 //! **What is kept is measured from the files' sizes**, no database opened
 //! (`snob_engine::storage::measure`). **Clearing removes the cache and
 //! nothing else**, and asks nothing. **Deleting history asks first**, says
 //! it cannot be undone, and never touches a session, a browser or what
 //! paces an account (`snob_engine::storage::forget_history`).
+//!
+//! **The app asks GitHub for nothing**: the developer's picture is built in,
+//! and the two marks hand an address to the person's browser.
 
 use gpui_kit::base::{
-    Align, Button, ElementExt as _, ObservedElement, POPUP_PRIORITY, Placement, Positioner,
-    Scrollbar, ScrollbarMode, TestSupportExt as _,
+    Align, Button, ElementExt as _, FocusTrapElement as _, ObservedElement, POPUP_PRIORITY,
+    Placement, Positioner, Scrollbar, ScrollbarMode, TestSupportExt as _,
 };
 use gpui_kit::component::input::Input;
 use gpui_kit::prelude::*;
@@ -31,18 +36,18 @@ use snob_engine::local::storage::Kind;
 use super::home;
 use crate::backend::Telemetry;
 use crate::backend::{AccountStorage, ChatYes, McpChange, McpClient, McpSettings, Storage};
+use crate::state::about::{self, Credit};
 use crate::state::prefs::ThemeChoice;
-use crate::state::settings::{self as listed, Row, Section};
+use crate::state::settings::{self as listed, Group, Row, Section};
 use crate::state::storage;
-use crate::theme::tokens::{frame, shape};
+use crate::state::updates::{Press, Stand};
+use crate::theme::tokens::{Scheme, frame, shape};
 use crate::ui::assets;
 use crate::ui::frame::clock;
-use crate::ui::lively::Lively;
 use crate::ui::look::{Look, color, color_at, sp};
-use crate::ui::parts::dialog::{Dialog, paragraph};
+use crate::ui::parts::dialog::{Card, Dialog, paragraph};
 use crate::ui::parts::{self, Kind as ButtonKind, icon};
-use crate::ui::scroll;
-use crate::ui::shell::{Done, KeyAsk, McpSaid, Phase, SettingsPage, Shell, TelemetrySaid};
+use crate::ui::shell::{Done, KeyAsk, McpSaid, SettingsPage, Shell, TelemetrySaid};
 use crate::ui::turns::{Shift, Thumb};
 use snob_core::doc::mcp::KeyHeld;
 use snob_core::doc::telemetry::OffBy;
@@ -51,13 +56,22 @@ use snob_core::telemetry::Depth;
 mod clients;
 pub(crate) use clients::{allow_question, clients_said_words};
 
-/// How wide the sections are at most.
-const WIDTH: f32 = 680.0;
+/// How tall the strip over the pane is, which holds the X and, once
+/// scrolled, the section's title: the search beside it is centered on the
+/// same line.
+const STRIP: f32 = 52.0;
 
-/// How wide the categories are when they show their drawings alone, in
-/// logical pixels: the rail's width less its gap, so twice the text does
-/// not widen it.
-const COMPACT: f32 = 56.0;
+/// The same strip where the X is beside the search instead: the room for
+/// it is left over the rows whether or not they are scrolled, so nothing
+/// moves when the title comes into it.
+const STRIP_STACKED: f32 = 36.0;
+
+/// How far over the card's bottom corner the pane's scrollbar stops.
+const BAR_SHORT: f32 = 8.0;
+
+/// How far the pane is scrolled before its title shows in the strip: once
+/// the title itself has gone under it.
+const TITLE_GONE: f32 = 30.0;
 
 /// The languages offered: the system's, then each the app speaks, named in
 /// itself.
@@ -99,6 +113,8 @@ fn heading(section: Section, look: &Look) -> String {
         Section::Storage => look.tr("settings-storage"),
         Section::Mcp => look.tr("settings-mcp"),
         Section::Diagnostics => look.tr("settings-diagnostics"),
+        Section::About => look.tr("settings-about"),
+        Section::Thanks => look.tr("settings-thanks"),
     }
 }
 
@@ -109,6 +125,8 @@ fn drawing(section: Section) -> &'static str {
         Section::Mcp => assets::AGENTS,
         Section::Diagnostics => assets::LIST,
         Section::Storage => assets::FOLDER,
+        Section::About => assets::INFO,
+        Section::Thanks => assets::HEART,
     }
 }
 
@@ -119,27 +137,59 @@ fn category_id(section: Section) -> &'static str {
         Section::Storage => "settings-category-storage",
         Section::Mcp => "settings-category-mcp",
         Section::Diagnostics => "settings-category-diagnostics",
+        Section::About => "settings-category-about",
+        Section::Thanks => "settings-category-thanks",
     }
 }
 
-/// The categories beside the list: the sections `shown`, the one `read`
-/// marked as the rail marks its place, each bringing its section to the
-/// top when pressed. Named, or drawings alone with their names in a tip.
-/// Starts `top` down, under the heading that stays over the page.
+/// A section's heading, as its id.
+fn heading_id(section: Section) -> &'static str {
+    match section {
+        Section::App => "settings-app",
+        Section::Storage => "settings-storage",
+        Section::Mcp => "settings-mcp",
+        Section::Diagnostics => "settings-diagnostics",
+        Section::About => "settings-about",
+        Section::Thanks => "settings-thanks",
+    }
+}
+
+/// A group's heading, as its id and its message: none where a row of the
+/// group already says what the group is.
+fn group_heading(group: Group) -> Option<&'static str> {
+    match group {
+        Group::Appearance => Some("settings-group-appearance"),
+        Group::Background => Some("settings-group-background"),
+        Group::Updates => Some("settings-group-updates"),
+        Group::Server
+        | Group::Apps
+        | Group::Limits
+        | Group::Diagnostics
+        | Group::Disk
+        | Group::Kept
+        | Group::Accounts
+        | Group::Snob
+        | Group::Developer
+        | Group::Credits
+        | Group::Whole => None,
+    }
+}
+
+/// The categories: the sections `shown`, the one `marked` marked as the
+/// rail marks its place, each showing its section when pressed. `named`, a
+/// column of their names; else a row of their drawings, each named by its
+/// tip.
 fn categories(
     page: &Entity<SettingsPage>,
     shown: &[Section],
-    read: Option<Section>,
+    marked: Option<Section>,
     named: bool,
-    top: gpui_kit::Pixels,
     look: &Look,
 ) -> impl IntoElement {
     let palette = look.palette;
-    // The rail's own measures when only the drawings show.
-    let inset = (COMPACT - frame::RAIL_BUTTON) / 2.0;
     let buttons = shown.iter().map(|section| {
         let section = *section;
-        let here = read == Some(section);
+        let here = marked == Some(section);
         let name = heading(section, look);
         let ink = color(if here {
             palette.text
@@ -154,13 +204,13 @@ fn categories(
             .flex_none()
             .flex()
             .items_center()
+            .h(sp(32.))
             .rounded(px(shape::CONTROL_RADIUS))
             .map(|button| {
                 if named {
                     button
                         .w_full()
-                        .h(sp(36.))
-                        .px(sp(12.))
+                        .px(sp(10.))
                         .gap(sp(10.))
                         .justify_start()
                         .child(icon(drawing(section), 16.).text_color(ink))
@@ -169,49 +219,49 @@ fn categories(
                                 .flex_1()
                                 .min_w_0()
                                 .truncate()
-                                .text_size(sp(14.))
+                                .text_size(sp(13.5))
                                 .text_color(ink)
-                                .when(here, |name| name.font_weight(FontWeight::BOLD))
+                                .when(here, |name| name.font_weight(FontWeight::MEDIUM))
                                 .child(name.clone()),
                         )
                 } else {
                     button
-                        .size(px(frame::RAIL_BUTTON))
+                        .w(sp(40.))
+                        .min_w(px(shape::MIN_TARGET))
                         .justify_center()
                         .tooltip(parts::tip(name.clone()))
-                        .child(
-                            gpui_kit::svg()
-                                .path(drawing(section))
-                                .size(px(20.))
-                                .text_color(ink),
-                        )
+                        .child(icon(drawing(section), 16.).text_color(ink))
                 }
             })
             .map(|button| {
                 if here {
+                    let bar = div().absolute().bg(color(palette.accent));
                     button
-                        .bg(color_at(palette.text, 0.08))
+                        .bg(parts::glass::wash(look))
                         .when(look.settings.more_contrast, |button| {
                             button.border_1().border_color(color(palette.line))
                         })
-                        .child(
-                            div()
-                                .absolute()
-                                .left(px(if named { 0. } else { -inset }))
-                                .top(px(10.))
-                                .bottom(px(10.))
+                        .child(if named {
+                            bar.left_0()
+                                .top(sp(8.))
+                                .bottom(sp(8.))
                                 .w(px(3.))
                                 .rounded_r(px(2.))
-                                .bg(color(palette.accent)),
-                        )
+                        } else {
+                            bar.bottom_0()
+                                .left(sp(10.))
+                                .right(sp(10.))
+                                .h(px(3.))
+                                .rounded_t(px(2.))
+                        })
                 } else {
-                    button.child(Lively::tint(&palette, 0.05))
+                    button.child(parts::glass::lively(look))
                 }
             })
             .focus_visible(parts::focus_ring(&palette))
             .cursor_pointer()
-            .on_click(move |_, _, cx| {
-                page.update(cx, |page, cx| page.go_to_section(section, cx));
+            .on_click(move |_, window, cx| {
+                page.update(cx, |page, cx| page.go_to_section(section, window, cx));
             })
     });
     div()
@@ -222,34 +272,15 @@ fn categories(
                 .role(Role::Navigation)
                 .aria_label(look.tr("settings-categories"))
         })
-        .flex_none()
-        .h_full()
         .flex()
-        .flex_col()
-        .pt(top)
         .map(|column| {
             if named {
-                // The names start under the title's first letter.
-                column
-                    .w(sp(listed::CATEGORIES))
-                    .pl(sp(20.))
-                    .pr(sp(4.))
-                    .gap(sp(2.))
+                column.flex_col().gap(sp(2.))
             } else {
-                column.w(px(COMPACT)).px(px(inset)).gap(px(frame::RAIL_GAP))
+                column.flex_row().flex_wrap().gap(sp(4.))
             }
         })
         .children(buttons)
-}
-
-/// A section's heading, as its id.
-fn heading_id(section: Section) -> &'static str {
-    match section {
-        Section::App => "settings-app",
-        Section::Storage => "settings-storage",
-        Section::Mcp => "settings-mcp",
-        Section::Diagnostics => "settings-diagnostics",
-    }
 }
 
 /// `bytes` in words, in the language spoken.
@@ -350,7 +381,6 @@ fn words(row: Row, storage: Option<&Storage>, look: &Look) -> String {
     match row {
         Row::Theme => all(&[
             "settings-theme",
-            "settings-theme-note",
             "theme-system",
             "theme-light",
             "theme-dark",
@@ -358,7 +388,6 @@ fn words(row: Row, storage: Option<&Storage>, look: &Look) -> String {
         ]),
         Row::Language => all(&[
             "settings-language",
-            "settings-language-note",
             "language-system",
             "language-en",
             "language-es",
@@ -481,6 +510,38 @@ fn words(row: Row, storage: Option<&Storage>, look: &Look) -> String {
             "settings-copy-report",
             "settings-diagnostics-keywords",
         ]),
+        Row::Update => all(&[
+            "settings-group-updates",
+            "settings-update-check",
+            "settings-update-fetch",
+            "settings-update-restart",
+            "about-version",
+            "settings-update-keywords",
+        ]),
+        Row::About => format!(
+            "snob {} {}",
+            about::LICENSE,
+            all(&[
+                "about-description",
+                "about-version",
+                "about-license",
+                "about-repo",
+                "about-keywords",
+            ])
+        ),
+        Row::Developer => format!(
+            "{} {}",
+            look.tr_with("about-developed-by", &[("name", about::DEVELOPER)]),
+            all(&["about-keywords"])
+        ),
+        Row::Credit(credit) => format!(
+            "{} {} {} {}",
+            credit.name(),
+            credit.by(),
+            credit_license(credit, look),
+            all(&[credit_what(credit), "thanks-keywords"])
+        ),
+        Row::Credits => all(&["credits-all", "credits-all-note", "thanks-keywords"]),
         Row::McpClients => {
             let names: Vec<&str> = TILES.iter().map(|tile| tile.id).collect();
             format!(
@@ -1416,7 +1477,18 @@ fn left_behind(name: &str, look: &Look) -> Div {
         .child(letter)
 }
 
-/// One line of a section.
+/// Draws in a stack frame of its own. **A debug build keeps every local of
+/// a function on the stack at once**, the arms of a `match` it does not
+/// take included: the rows drawn in one function took over half of the
+/// megabyte a Windows main thread has (535 KB, measured 2026-12-14), under
+/// which the app's test build died of the settings. Apart, a row takes its
+/// own arm's.
+#[inline(never)]
+fn apart<R>(draw: impl FnOnce() -> R) -> R {
+    draw()
+}
+
+/// One line of a section. Each arm is drawn [`apart`].
 fn row(
     shell: &Shell,
     page_entity: &Entity<SettingsPage>,
@@ -1452,19 +1524,12 @@ fn row(
     let storage = storage.as_ref();
     let busy = shell.storage_work.is_some();
     match row {
-        Row::Theme => {
+        Row::Theme => apart(|| {
             let chosen = look.chosen.theme;
             let label = look.tr("settings-theme");
-            line(
-                "settings-theme-label",
-                label.clone(),
-                Some(look.tr("settings-theme-note")),
-                first,
-                look,
-            )
-            .child(
-                parts::segmented("settings-theme", label, look).children(ThemeChoice::ALL.map(
-                    |theme| {
+            line("settings-theme-label", label.clone(), None, first, look)
+                .child(parts::segmented("settings-theme", label, look).children(
+                    ThemeChoice::ALL.map(|theme| {
                         let id = theme_id(theme);
                         let page = page_entity.clone();
                         parts::segment(id, look.tr(id), theme == chosen, look).on_click(
@@ -1472,12 +1537,11 @@ fn row(
                                 page.update(cx, |page, cx| page.choose_theme(theme, cx));
                             },
                         )
-                    },
-                )),
-            )
-            .into_any_element()
-        }
-        Row::StartWithSystem => {
+                    }),
+                ))
+                .into_any_element()
+        }),
+        Row::StartWithSystem => apart(|| {
             let (on, said) = {
                 let page = page_entity.read(cx);
                 (page.starts_with_system, page.start_said)
@@ -1510,8 +1574,8 @@ fn row(
                 }),
             )
             .into_any_element()
-        }
-        Row::KeepInTray => {
+        }),
+        Row::KeepInTray => apart(|| {
             let on = page_entity.read(cx).keeps_in_tray.unwrap_or(true);
             let page = page_entity.clone();
             line(
@@ -1533,22 +1597,24 @@ fn row(
                 }),
             )
             .into_any_element()
-        }
-        Row::Language => line(
-            "settings-language-label",
-            look.tr("settings-language"),
-            Some(look.tr("settings-language-note")),
-            first,
-            look,
-        )
-        .child(languages(
-            page_entity,
-            look.chosen.language.as_deref(),
-            look,
-            cx,
-        ))
-        .into_any_element(),
-        Row::StorageDisk => {
+        }),
+        Row::Language => apart(|| {
+            line(
+                "settings-language-label",
+                look.tr("settings-language"),
+                None,
+                first,
+                look,
+            )
+            .child(languages(
+                page_entity,
+                look.chosen.language.as_deref(),
+                look,
+                cx,
+            ))
+            .into_any_element()
+        }),
+        Row::StorageDisk => apart(|| {
             let Some(storage) = storage else {
                 return line(
                     "settings-storage-total",
@@ -1591,8 +1657,8 @@ fn row(
                     .text_color(color(palette.secondary)),
                 )
                 .into_any_element()
-        }
-        Row::StorageKind(kind) => {
+        }),
+        Row::StorageKind(kind) => apart(|| {
             let (name, note) = kind_words(kind);
             let bytes = storage
                 .and_then(|storage| storage.kinds.iter().find(|(k, _)| *k == kind))
@@ -1626,8 +1692,8 @@ fn row(
                     }),
                 )
                 .into_any_element()
-        }
-        Row::Accounts => {
+        }),
+        Row::Accounts => apart(|| {
             let note = match shell.storage_done {
                 Some((None, done)) => done_words(done, look),
                 _ => look.tr("settings-accounts-note"),
@@ -1685,8 +1751,8 @@ fn row(
                 ),
             )
             .into_any_element()
-        }
-        Row::McpServer => {
+        }),
+        Row::McpServer => apart(|| {
             let Some(mcp) = mcp else {
                 return mcp_unread(mcp_reading, first, look);
             };
@@ -1732,8 +1798,8 @@ fn row(
                     ),
                 )
                 .into_any_element()
-        }
-        Row::McpClients => {
+        }),
+        Row::McpClients => apart(|| {
             let note = match &mcp_said {
                 Some(said @ (McpSaid::Copied(..) | McpSaid::Refused)) => mcp_said_words(said, look),
                 _ => look.tr("settings-mcp-clients-note"),
@@ -1765,94 +1831,94 @@ fn row(
                         ),
                 )
                 .into_any_element()
-        }
+        }),
         Row::McpGrants => clients::row(page_entity, first, look, cx),
         Row::McpPermissions => {
-            let Some(mcp) = mcp else {
-                return mcp_unread(mcp_reading, first, look);
-            };
-            let open = page_entity.read(cx).mcp_permissions_open;
-            let page_fold = page_entity.clone();
-            let (fewer, more) = (page_entity.clone(), page_entity.clone());
-            let writes = mcp.writes_a_day;
-            let most = mcp.writes_a_day_most;
-            let (follows, likes) = (mcp.allow_follows, mcp.allow_likes);
-            let allowed = follows || likes;
-            let note = look.tr(match (follows, likes) {
-                (true, true) => "settings-mcp-permissions-writes",
-                (true, false) => "settings-mcp-permissions-follows",
-                (false, true) => "settings-mcp-permissions-likes",
-                (false, false) => "settings-mcp-permissions-note",
-            });
-            div()
-                .flex()
-                .flex_col()
-                .child(
-                    fold(
-                        "settings-mcp-permissions",
-                        look.tr("settings-mcp-permissions"),
-                        note,
-                        open,
-                        first,
-                        look,
+            apart(|| {
+                let Some(mcp) = mcp else {
+                    return mcp_unread(mcp_reading, first, look);
+                };
+                let open = page_entity.read(cx).mcp_permissions_open;
+                let page_fold = page_entity.clone();
+                let (fewer, more) = (page_entity.clone(), page_entity.clone());
+                let writes = mcp.writes_a_day;
+                let most = mcp.writes_a_day_most;
+                let (follows, likes) = (mcp.allow_follows, mcp.allow_likes);
+                let allowed = follows || likes;
+                let note = look.tr(match (follows, likes) {
+                    (true, true) => "settings-mcp-permissions-writes",
+                    (true, false) => "settings-mcp-permissions-follows",
+                    (false, true) => "settings-mcp-permissions-likes",
+                    (false, false) => "settings-mcp-permissions-note",
+                });
+                div()
+                    .flex()
+                    .flex_col()
+                    .child(
+                        fold(
+                            "settings-mcp-permissions",
+                            look.tr("settings-mcp-permissions"),
+                            note,
+                            open,
+                            first,
+                            look,
+                        )
+                        .on_click(move |_, _, cx| {
+                            page_fold.update(cx, |page, cx| {
+                                page.mcp_permissions_open = !page.mcp_permissions_open;
+                                cx.notify();
+                            });
+                        }),
                     )
-                    .on_click(move |_, _, cx| {
-                        page_fold.update(cx, |page, cx| {
-                            page.mcp_permissions_open = !page.mcp_permissions_open;
-                            cx.notify();
-                        });
-                    }),
-                )
-                .when(open, |group| {
-                    group
-                        .child(write_switch(
-                            "settings-mcp-follows",
-                            follows,
-                            McpChange {
-                                allow_follows: Some(!follows),
-                                ..McpChange::default()
-                            },
-                            page_entity.clone(),
-                            look,
-                        ))
-                        .child(write_switch(
-                            "settings-mcp-likes",
-                            likes,
-                            McpChange {
-                                allow_likes: Some(!likes),
-                                ..McpChange::default()
-                            },
-                            page_entity.clone(),
-                            look,
-                        ))
-                        // How many a day matters only while there are any.
-                        .when(allowed, |group| {
-                            group.child(
-                                sub_line(
-                                    "settings-mcp-writes-a-day-label",
-                                    look.tr("settings-mcp-writes-a-day"),
-                                    Some(look.tr_with(
-                                        "settings-mcp-writes-a-day-note",
-                                        &[
-                                            ("count", &writes.to_string()),
-                                            ("most", &most.to_string()),
-                                        ],
-                                    )),
-                                    look,
-                                )
-                                .child(
-                                    div()
-                                        .flex()
-                                        .gap(sp(8.))
-                                        .child(
-                                            parts::small_button(
-                                                "settings-mcp-fewer",
-                                                look.tr("settings-mcp-fewer"),
-                                                writes > 1,
-                                                look,
-                                            )
-                                            .on_click(
-                                                move |_, _, cx| {
+                    .when(open, |group| {
+                        group
+                            .child(write_switch(
+                                "settings-mcp-follows",
+                                follows,
+                                McpChange {
+                                    allow_follows: Some(!follows),
+                                    ..McpChange::default()
+                                },
+                                page_entity.clone(),
+                                look,
+                            ))
+                            .child(write_switch(
+                                "settings-mcp-likes",
+                                likes,
+                                McpChange {
+                                    allow_likes: Some(!likes),
+                                    ..McpChange::default()
+                                },
+                                page_entity.clone(),
+                                look,
+                            ))
+                            // How many a day matters only while there are any.
+                            .when(allowed, |group| {
+                                group.child(
+                                    sub_line(
+                                        "settings-mcp-writes-a-day-label",
+                                        look.tr("settings-mcp-writes-a-day"),
+                                        Some(look.tr_with(
+                                            "settings-mcp-writes-a-day-note",
+                                            &[
+                                                ("count", &writes.to_string()),
+                                                ("most", &most.to_string()),
+                                            ],
+                                        )),
+                                        look,
+                                    )
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .gap(sp(8.))
+                                            .child(
+                                                parts::small_button(
+                                                    "settings-mcp-fewer",
+                                                    look.tr("settings-mcp-fewer"),
+                                                    writes > 1,
+                                                    look,
+                                                )
+                                                .on_click(move |_, _, cx| {
                                                     fewer.update(cx, |page, cx| {
                                                         page.change_mcp(
                                                             McpChange {
@@ -1864,18 +1930,16 @@ fn row(
                                                             cx,
                                                         );
                                                     });
-                                                },
-                                            ),
-                                        )
-                                        .child(
-                                            parts::small_button(
-                                                "settings-mcp-more",
-                                                look.tr("settings-mcp-more"),
-                                                writes < most,
-                                                look,
+                                                }),
                                             )
-                                            .on_click(
-                                                move |_, _, cx| {
+                                            .child(
+                                                parts::small_button(
+                                                    "settings-mcp-more",
+                                                    look.tr("settings-mcp-more"),
+                                                    writes < most,
+                                                    look,
+                                                )
+                                                .on_click(move |_, _, cx| {
                                                     more.update(cx, |page, cx| {
                                                         page.change_mcp(
                                                             McpChange {
@@ -1887,57 +1951,57 @@ fn row(
                                                             cx,
                                                         );
                                                     });
-                                                },
+                                                }),
                                             ),
-                                        ),
-                                ),
-                            )
-                        })
-                        .child(
-                            sub_line(
-                                "settings-mcp-chat-label",
-                                look.tr("settings-mcp-chat"),
-                                Some(look.tr("settings-mcp-chat-note")),
-                                look,
-                            )
+                                    ),
+                                )
+                            })
                             .child(
-                                parts::segmented(
-                                    "settings-mcp-chat",
+                                sub_line(
+                                    "settings-mcp-chat-label",
                                     look.tr("settings-mcp-chat"),
+                                    Some(look.tr("settings-mcp-chat-note")),
                                     look,
                                 )
-                                .children(CHAT_YES.iter().map(
-                                    |(id, yes)| {
-                                        let (id, yes) = (*id, *yes);
-                                        let page = page_entity.clone();
-                                        parts::segment(
-                                            id,
-                                            look.tr(id),
-                                            mcp.confirm_in_chat == yes,
-                                            look,
-                                        )
-                                        .on_click(
-                                            move |_, _, cx| {
-                                                page.update(cx, |page, cx| {
-                                                    page.change_mcp(
-                                                        McpChange {
-                                                            confirm_in_chat: Some(yes),
-                                                            ..McpChange::default()
-                                                        },
-                                                        cx,
-                                                    );
-                                                });
-                                            },
-                                        )
-                                    },
-                                )),
-                            ),
-                        )
-                        .child(exposed_accounts(mcp, shell, page_entity.clone(), look, cx))
-                })
-                .into_any_element()
+                                .child(
+                                    parts::segmented(
+                                        "settings-mcp-chat",
+                                        look.tr("settings-mcp-chat"),
+                                        look,
+                                    )
+                                    .children(
+                                        CHAT_YES.iter().map(|(id, yes)| {
+                                            let (id, yes) = (*id, *yes);
+                                            let page = page_entity.clone();
+                                            parts::segment(
+                                                id,
+                                                look.tr(id),
+                                                mcp.confirm_in_chat == yes,
+                                                look,
+                                            )
+                                            .on_click(
+                                                move |_, _, cx| {
+                                                    page.update(cx, |page, cx| {
+                                                        page.change_mcp(
+                                                            McpChange {
+                                                                confirm_in_chat: Some(yes),
+                                                                ..McpChange::default()
+                                                            },
+                                                            cx,
+                                                        );
+                                                    });
+                                                },
+                                            )
+                                        }),
+                                    ),
+                                ),
+                            )
+                            .child(exposed_accounts(mcp, shell, page_entity.clone(), look, cx))
+                    })
+                    .into_any_element()
+            })
         }
-        Row::McpAdvanced => {
+        Row::McpAdvanced => apart(|| {
             let Some(mcp) = mcp else {
                 return mcp_unread(mcp_reading, first, look);
             };
@@ -2153,8 +2217,8 @@ fn row(
                         )
                 })
                 .into_any_element()
-        }
-        Row::DiagnosticsLevel => {
+        }),
+        Row::DiagnosticsLevel => apart(|| {
             let label = look.tr("diagnostics-level");
             let off_by = telemetry.as_ref().and_then(|told| told.off_by);
             let note = match (&telemetry_said, off_by) {
@@ -2214,8 +2278,8 @@ fn row(
                 )
                 .child(on_device(look))
                 .into_any_element()
-        }
-        Row::DiagnosticsFiles => {
+        }),
+        Row::DiagnosticsFiles => apart(|| {
             let note = match &telemetry {
                 Some(told) => kept_words(told, look, cx),
                 None => look.tr(if telemetry_reading {
@@ -2284,8 +2348,8 @@ fn row(
                     .child(switch(until.is_some(), page_entity.clone(), look)),
                 )
                 .into_any_element()
-        }
-        Row::DiagnosticsExport => {
+        }),
+        Row::DiagnosticsExport => apart(|| {
             // Said for as long as the screen is shown, not for two seconds.
             let note = match (&telemetry_said, report_copied) {
                 (Some(said @ (TelemetrySaid::Exported(_) | TelemetrySaid::NotExported)), _) => {
@@ -2333,8 +2397,8 @@ fn row(
                     ),
             )
             .into_any_element()
-        }
-        Row::Account(pk) => {
+        }),
+        Row::Account(pk) => apart(|| {
             let Some(held) = held(storage, pk) else {
                 return div().into_any_element();
             };
@@ -2418,8 +2482,289 @@ fn row(
                         ),
                 )
                 .into_any_element()
-        }
+        }),
+        Row::Update => apart(|| {
+            let stand = shell.update_stand();
+            let version = shell.backend().version();
+            let label = look.tr_with("settings-update-version", &[("version", &version)]);
+            let offers = look.tr(match stand.offers() {
+                Press::Check => "settings-update-check",
+                Press::Fetch => "settings-update-fetch",
+                Press::Restart => "settings-update-restart",
+            });
+            let kind = match stand.offers() {
+                Press::Check => ButtonKind::Secondary,
+                Press::Fetch | Press::Restart => ButtonKind::Primary,
+            };
+            let working = matches!(stand, Stand::Asking | Stand::Fetching(_));
+            let page = page_entity.clone();
+            line(
+                "settings-update-label",
+                label,
+                update_note(stand, look),
+                first,
+                look,
+            )
+            .child(
+                actions("settings-update", working, look, window).child(
+                    parts::small_button_of(
+                        "settings-update",
+                        offers,
+                        kind,
+                        stand.press().is_some(),
+                        look,
+                    )
+                    .on_click(move |_, window, cx| {
+                        page.update(cx, |page, cx| page.press_the_update(window, cx));
+                    }),
+                ),
+            )
+            .into_any_element()
+        }),
+        Row::About => apart(|| {
+            let page = page_entity.clone();
+            div()
+                .flex()
+                .flex_col()
+                .child(
+                    line(
+                        "settings-about-name",
+                        "snob".to_string(),
+                        Some(look.tr("about-description")),
+                        first,
+                        look,
+                    )
+                    .child(
+                        github("settings-about-repo", look.tr("about-repo"), look).on_click(
+                            move |_, _, cx| {
+                                page.update(cx, |page, cx| page.open_about(about::REPO, cx));
+                            },
+                        ),
+                    ),
+                )
+                .child(
+                    sub_line(
+                        "settings-about-version",
+                        look.tr("about-version"),
+                        None,
+                        look,
+                    )
+                    .child(value(
+                        "settings-about-version-value",
+                        shell.backend().version(),
+                        look,
+                    )),
+                )
+                .child(
+                    sub_line(
+                        "settings-about-license",
+                        look.tr("about-license"),
+                        None,
+                        look,
+                    )
+                    .child(value(
+                        "settings-about-license-value",
+                        about::LICENSE.to_string(),
+                        look,
+                    )),
+                )
+                .into_any_element()
+        }),
+        Row::Developer => apart(|| {
+            let page = page_entity.clone();
+            let name = [("name", about::DEVELOPER)];
+            div()
+                .flex()
+                .items_center()
+                .gap(sp(14.))
+                .px(sp(18.))
+                .py(sp(12.))
+                .when(!first, |line| {
+                    line.border_t_1().border_color(color(palette.line))
+                })
+                .child(
+                    div()
+                        .id("settings-developer-picture")
+                        .test_support()
+                        .role(Role::Image)
+                        .aria_label(look.tr_with("about-picture", &name))
+                        .flex_none()
+                        .child(
+                            gpui_kit::img(assets::DEVELOPER)
+                                .size(sp(48.))
+                                .rounded_full(),
+                        ),
+                )
+                .child(words_of(
+                    "settings-developer",
+                    look.tr_with("about-developed-by", &name),
+                    None,
+                    look,
+                ))
+                .child(
+                    github(
+                        "settings-developer-profile",
+                        look.tr_with("about-profile", &name),
+                        look,
+                    )
+                    .on_click(move |_, _, cx| {
+                        page.update(cx, |page, cx| page.open_about(about::PROFILE, cx));
+                    }),
+                )
+                .into_any_element()
+        }),
+        Row::Credit(credit) => apart(|| {
+            let id = format!("settings-credit-{}", credit.word());
+            let note = format!("{}. {}", credit.by(), look.tr(credit_what(credit)));
+            let open = look.tr_with("credit-open", &[("name", credit.name())]);
+            let page = page_entity.clone();
+            line(&id, credit.name().to_string(), Some(note), first, look)
+                .child(
+                    div()
+                        .flex_none()
+                        .flex()
+                        .items_center()
+                        .gap(sp(8.))
+                        .child(value(
+                            &format!("{id}-license"),
+                            credit_license(credit, look),
+                            look,
+                        ))
+                        .child(
+                            Button::new(SharedString::from(format!("{id}-open")))
+                                .accessibility_label(open.clone())
+                                .tooltip(parts::tip(open))
+                                .flex_none()
+                                .size(sp(28.))
+                                .min_w(px(shape::MIN_TARGET))
+                                .min_h(px(shape::MIN_TARGET))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .rounded(px(shape::CONTROL_RADIUS))
+                                .focus_visible(parts::focus_ring(&palette))
+                                .cursor_pointer()
+                                .child(parts::glass::lively(look))
+                                .child(
+                                    icon(assets::NEW_WINDOW, 14.)
+                                        .text_color(color(palette.secondary)),
+                                )
+                                .on_click(move |_, _, cx| {
+                                    page.update(cx, |page, cx| {
+                                        page.open_about(credit.address(), cx);
+                                    });
+                                }),
+                        ),
+                )
+                .into_any_element()
+        }),
+        Row::Credits => apart(|| {
+            let page = page_entity.clone();
+            line(
+                "settings-credits",
+                look.tr("credits-all"),
+                Some(look.tr("credits-all-note")),
+                first,
+                look,
+            )
+            .child(
+                parts::small_icon_button(
+                    "settings-credits-open",
+                    look.tr("credits-open"),
+                    assets::NEW_WINDOW,
+                    look,
+                )
+                .on_click(move |_, _, cx| {
+                    page.update(cx, |page, cx| page.open_about(about::CREDITS, cx));
+                }),
+            )
+            .into_any_element()
+        }),
     }
+}
+
+/// What a row says at its end in place of a control: a version, a license.
+fn value(id: &str, text: String, look: &Look) -> ObservedElement<Stateful<Div>> {
+    said(SharedString::from(id.to_string()), text)
+        .flex_none()
+        .text_size(sp(13.5))
+        .text_color(color(look.palette.secondary))
+}
+
+/// GitHub's mark as the button to a place on GitHub, named by where it
+/// leads. **Drawn whole, in the clear space its file carries, black or
+/// white and no other color** (`assets/icons/README.md`): what GitHub asks
+/// of whoever shows it.
+fn github(id: &'static str, name: String, look: &Look) -> Button {
+    let ink = if look.scheme == Scheme::Dark {
+        gpui_kit::white()
+    } else {
+        gpui_kit::black()
+    };
+    Button::new(id)
+        .accessibility_label(name.clone())
+        .tooltip(parts::tip(name))
+        .flex_none()
+        .size(sp(36.))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(shape::CONTROL_RADIUS))
+        .focus_visible(parts::focus_ring(&look.palette))
+        .cursor_pointer()
+        .child(parts::glass::lively(look))
+        .child(icon(assets::GITHUB, 36.).text_color(ink))
+}
+
+/// The license a project is under, as it names itself, or that it is under
+/// none, in the person's language.
+fn credit_license(credit: Credit, look: &Look) -> String {
+    if credit.in_the_public_domain() {
+        look.tr("credit-public-domain")
+    } else {
+        credit.license().to_string()
+    }
+}
+
+/// What snob uses a project it carries for, as its message.
+fn credit_what(credit: Credit) -> &'static str {
+    match credit {
+        Credit::Gpui => "credit-gpui",
+        Credit::GpuiKit => "credit-gpui-kit",
+        Credit::Ffmpeg => "credit-ffmpeg",
+        Credit::Dav1d => "credit-dav1d",
+        Credit::Sqlite => "credit-sqlite",
+        Credit::Inter => "credit-inter",
+        Credit::Plex => "credit-plex",
+        Credit::LobeIcons => "credit-lobe-icons",
+        Credit::Chromium => "credit-chromium",
+    }
+}
+
+/// What the row of updates says under the version, where it has something
+/// to say.
+fn update_note(stand: Stand, look: &Look) -> Option<String> {
+    Some(match stand {
+        Stand::Unasked => return None,
+        Stand::Asking => look.tr("settings-update-asking"),
+        Stand::Current => look.tr("settings-update-current"),
+        Stand::Unreached => look.tr("settings-update-unreached"),
+        Stand::Off => look.tr("settings-update-off"),
+        Stand::Out => look.tr("settings-update-out"),
+        Stand::Fetching(None) => look.tr("settings-update-fetching"),
+        Stand::Fetching(Some(percent)) => look.tr_with(
+            "settings-update-fetching-percent",
+            &[("percent", &percent.to_string())],
+        ),
+        Stand::Staged => look.tr("settings-update-staged"),
+        Stand::NotFetched => look.tr("settings-update-not-fetched"),
+        Stand::Elsewhere => look.tr("settings-update-elsewhere"),
+    })
+}
+
+/// What the row of updates says now, for whoever does not see it change.
+pub(crate) fn update_words(stand: Stand, look: &Look) -> String {
+    update_note(stand, look).unwrap_or_default()
 }
 
 /// The question deleting history asks first, while it is asked: over the
@@ -2741,62 +3086,88 @@ pub fn key_question(shell: &Shell, look: &Look, window: &Window, cx: &App) -> Op
     )
 }
 
-/// The section read now: the last the list has scrolled to the top of
-/// (`state::settings::read`), from where each was last laid out.
-fn read_now(
-    shown: &[(Section, Vec<Row>)],
-    first: usize,
-    list: &gpui_kit::ScrollHandle,
-) -> Option<Section> {
-    let viewport = list.bounds();
-    // The toolkit keeps a child's bounds as laid out before the scroll, so
-    // its distance from the viewport's top is already its top in the list.
-    // One not laid out yet is not reached.
-    let tops: Vec<f32> = (0..shown.len())
-        .map(|at| {
-            list.bounds_for_item(first + at)
-                .map_or(f32::INFINITY, |item| {
-                    f32::from(item.origin.y - viewport.origin.y)
-                })
-        })
-        .collect();
-    let offset = -f32::from(list.offset().y);
-    let end = f32::from(list.max_offset().y);
-    listed::read(&tops, offset, end).and_then(|at| shown.get(at).map(|(section, _)| *section))
+/// A group of rows: a card, each row under a line from the one before.
+fn card(
+    shell: &Shell,
+    page_entity: &Entity<SettingsPage>,
+    rows: &[Row],
+    look: &Look,
+    window: &mut Window,
+    cx: &App,
+) -> Div {
+    div()
+        .flex()
+        .flex_col()
+        .rounded(px(shape::CARD_RADIUS))
+        .border_1()
+        .border_color(color(look.palette.line))
+        .children(
+            rows.iter()
+                .enumerate()
+                .map(|(at, each)| row(shell, page_entity, *each, at == 0, look, window, cx))
+                .collect::<Vec<_>>(),
+        )
 }
 
-pub fn render(
+/// `held` under a small heading called `name`.
+fn headed(id: &'static str, name: String, held: Div, look: &Look) -> Div {
+    div()
+        .flex()
+        .flex_col()
+        .gap(sp(8.))
+        .child(
+            div()
+                .id(id)
+                .test_support()
+                .role(Role::Heading)
+                .aria_level(3)
+                .aria_label(name.clone())
+                .px(sp(4.))
+                .font_weight(FontWeight::MEDIUM)
+                .text_size(sp(13.))
+                .line_height(sp(19.))
+                .text_color(color(look.palette.secondary))
+                .child(name),
+        )
+        .child(held)
+}
+
+/// The settings, while they are open: over the window, focus kept inside
+/// them and starting on the title of the section shown. The X, Escape and
+/// a press outside them close them.
+pub fn modal(
     shell: &mut Shell,
-    phase: Phase,
+    look: &Look,
     window: &mut Window,
     cx: &mut Context<Shell>,
-) -> AnyElement {
-    let look = Look::now(cx).clone();
+) -> Option<AnyElement> {
     let palette = look.palette;
-    let Some(page_entity) = shell.settings.clone() else {
-        return div().into_any_element();
-    };
-    let (search, scroll, storage) = {
+    let page_entity = shell.settings.clone()?;
+    let (search, scroll, storage, chosen, trap, title) = {
         let page = page_entity.read(cx);
         (
             page.search.clone(),
             page.scroll.clone(),
             page.storage.clone(),
+            page.section,
+            page.focus.clone(),
+            page.title.clone(),
         )
     };
     let typed = search.read(cx).value().to_string();
+    let searching = !typed.trim().is_empty();
     let kept = storage.as_ref().map_or_else(Vec::new, |storage| {
         storage::rows(&storage.kinds, storage.accounts.iter().map(|held| held.pk))
     });
     let shown = listed::shown(
         listed::every(kept),
         &typed,
-        |row| words(row, storage.as_ref(), &look),
-        |section| heading(section, &look),
+        |row| words(row, storage.as_ref(), look),
+        |section| heading(section, look),
     );
     // A search that leaves one section is going to it.
     let alone = match shown.as_slice() {
-        [(section, _)] if !typed.trim().is_empty() => Some(*section),
+        [(section, _)] if searching => Some(*section),
         _ => None,
     };
     let backend = shell.backend().clone();
@@ -2811,219 +3182,287 @@ pub fn render(
         }
     });
 
-    // The search in the middle while the title leaves room for it; under
-    // the title when it does not.
-    let stays = scroll::stays("settings-heading", window, cx);
-    let covered = stays.tall(sp(84.).to_pixels(window.rem_size()));
-    let header = div()
-        .flex()
-        .flex_wrap()
-        .items_center()
-        .gap(sp(16.))
-        .px(sp(32.))
-        .pt(sp(26.))
-        .pb(sp(16.))
-        .child(div().flex_1().flex().child(parts::title(
-            &shell.title,
-            look.tr("settings-title"),
-            &look,
-        )))
-        .child(
-            div().w(sp(300.)).flex_shrink_1().min_w(sp(140.)).child(
-                Input::new(&search)
-                    .id("settings-search")
-                    .aria_label(look.tr("settings-search"))
-                    .prefix(icon(assets::SEARCH, 15.).text_color(color(palette.secondary))),
-            ),
-        )
-        .child(div().flex_1());
-
-    let sections: Vec<AnyElement> = shown
-        .iter()
-        .map(|(section, rows)| {
-            let id = heading_id(*section);
-            let name = heading(*section, &look);
-            div()
-                .id(("settings-section", *section as usize))
-                .w_full()
-                .max_w(sp(WIDTH))
-                .flex()
-                .flex_col()
-                .gap(sp(10.))
-                // Its top is the heading's height above what it shows, so
-                // a section brought to the list's top stops under the
-                // heading that stays over it, not behind it.
-                .mt(-covered)
-                .pt(covered)
-                .pb(sp(28.))
-                .child(
-                    div()
-                        .id(id)
-                        .test_support()
-                        .role(Role::Heading)
-                        .aria_level(2)
-                        .aria_label(name.clone())
-                        .px(sp(4.))
-                        .font_weight(FontWeight::BOLD)
-                        .text_size(sp(16.))
-                        .text_color(color(palette.text))
-                        .child(name),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .rounded(px(shape::CARD_RADIUS))
-                        .border_1()
-                        .border_color(color(palette.line))
-                        .children(rows.iter().enumerate().map(|(at, each)| {
-                            row(shell, &page_entity, *each, at == 0, &look, window, cx)
-                        })),
-                )
-                .into_any_element()
-        })
-        .collect();
-
-    let first = usize::from(shell.crash.is_some());
-    // A section pressed or asked for from elsewhere is brought to the top
-    // once, and marked from the next frame by where that left the list.
-    let bring = page_entity.update(cx, |page, _| page.bring.take());
-    let brought = bring.and_then(|section| {
-        let at = shown.iter().position(|(each, _)| *each == section)?;
-        scroll.scroll_to_top_of_item(first + at);
-        crate::ui::frames::ask(window);
-        Some(section)
-    });
-    let read = read_now(&shown, first, &scroll);
-    let read = page_entity.update(cx, |page, _| {
-        if let Some(section) = brought {
-            page.brought = Some((section, None));
-        }
-        let offset = -f32::from(scroll.offset().y);
-        match page.brought {
-            Some((section, None)) => {
-                if brought.is_none() {
-                    page.brought = Some((section, Some(offset)));
-                }
-                Some(section)
-            }
-            Some((section, Some(left))) if (left - offset).abs() < 0.5 => Some(section),
-            _ => {
-                page.brought = None;
-                read
-            }
-        }
-    });
-    let room = f32::from(window.viewport_size().width) - frame::RAIL - frame::SIDE;
-    let named = listed::named_categories(room, look.settings.text_scale());
-    let beside = if named {
-        sp(listed::CATEGORIES).to_pixels(window.rem_size())
-    } else {
-        px(COMPACT)
+    let scale = look.settings.text_scale();
+    let room =
+        (f32::from(window.viewport_size().width) - frame::SIDE * 4.).min(listed::WIDE * scale);
+    let two = listed::two_panes(room, scale);
+    let at = listed::section_shown(&shown, chosen, searching);
+    let named = match at {
+        Some(section) => heading(section, look),
+        None => look.tr("settings-results"),
     };
-    let sections_listed = listed::categories(&shown);
-    let column = categories(
-        &page_entity,
-        &sections_listed,
-        read,
-        named,
-        covered + sp(8.).to_pixels(window.rem_size()),
-        &look,
-    );
-    let bar = Scrollbar::vertical(&stays.under(&scroll))
-        .id("settings-scrollbar")
-        // Shown while there is more than is in sight, never only while
-        // scrolled: what is out of sight is never cut off without a sign.
-        .mode(ScrollbarMode::Always)
-        .viewport_from_layout()
-        .styles(|styles| {
-            styles
-                .thumb(|thumb| thumb.bg(color(palette.control_line)))
-                .thumb_hover(|thumb| thumb.bg(color(palette.secondary)))
-                .thumb_active(|thumb| thumb.bg(color(palette.secondary)))
-        });
 
-    let none = shown.is_empty().then(|| {
-        let said = look.tr_with("settings-none", &[("typed", typed.trim())]);
-        div()
-            .id("settings-none")
+    // Each part is drawn apart: together their locals were 190 KB under the
+    // rows, the deepest thing the app draws.
+    let body: Vec<AnyElement> = apart(|| {
+        let big = div()
+            .id(at.map_or("settings-results", heading_id))
             .test_support()
-            .role(Role::Status)
-            .aria_label(said.clone())
-            .w_full()
-            .max_w(sp(WIDTH))
-            .py(sp(24.))
-            .text_center()
-            .text_size(sp(14.))
-            .text_color(color(palette.secondary))
-            .child(said)
+            .role(Role::Heading)
+            .aria_level(2)
+            .aria_label(named.clone())
+            .track_focus(&title)
+            .px(sp(4.))
+            .font_weight(FontWeight::BOLD)
+            .text_size(sp(22.))
+            .line_height(sp(32.))
+            .text_color(color(palette.text))
+            .child(named.clone());
+        let mut body: Vec<AnyElement> = vec![big.into_any_element()];
+        match at {
+            Some(section) => {
+                if section == Section::Diagnostics {
+                    body.extend(home::crash(shell, look, cx).map(IntoElement::into_any_element));
+                }
+                let rows = shown
+                    .iter()
+                    .find(|(each, _)| *each == section)
+                    .map(|(_, rows)| rows.as_slice())
+                    .unwrap_or_default();
+                for (group, rows) in listed::grouped(rows) {
+                    let held = card(shell, &page_entity, &rows, look, window, cx);
+                    body.push(
+                        match group_heading(group) {
+                            Some(name) => headed(name, look.tr(name), held, look),
+                            None => held,
+                        }
+                        .into_any_element(),
+                    );
+                }
+            }
+            None => {
+                for (section, rows) in &shown {
+                    let held = card(shell, &page_entity, rows, look, window, cx);
+                    body.push(
+                        headed(heading_id(*section), heading(*section, look), held, look)
+                            .into_any_element(),
+                    );
+                }
+                if shown.is_empty() {
+                    let said = look.tr_with("settings-none", &[("typed", typed.trim())]);
+                    body.push(
+                        div()
+                            .id("settings-none")
+                            .test_support()
+                            .role(Role::Status)
+                            .aria_label(said.clone())
+                            .px(sp(4.))
+                            .py(sp(12.))
+                            .text_size(sp(14.))
+                            .text_color(color(palette.secondary))
+                            .child(said)
+                            .into_any_element(),
+                    );
+                }
+            }
+        }
+        body
     });
 
-    div()
-        .id("settings")
-        .size_full()
-        .min_h_0()
-        .flex()
-        .flex_col()
-        .relative()
-        .top(px(phase.rise))
-        .opacity(phase.presence)
-        .child(
+    let gone = sp(TITLE_GONE).to_pixels(window.rem_size());
+    let scrolled = -scroll.offset().y > gone;
+    let strip_tall = if two { STRIP } else { STRIP_STACKED };
+    // The bar measures what shows under the strip, as under a heading that
+    // stays (`scroll::Stays::under`), and it is drawn that much shorter
+    // again at its other end: counted too, or it would find more than its
+    // own height in a list that fits and stay on with nothing hidden.
+    let under_the_strip = crate::ui::scroll::Stays::fixed(
+        sp(strip_tall).to_pixels(window.rem_size()) + px(BAR_SHORT),
+    )
+    .under(&scroll);
+    let close = |cx: &mut Context<Shell>| {
+        parts::close_button("settings-close", look.tr("settings-close"), look).on_click(
+            cx.listener(|shell, _, window, cx| {
+                shell.close_settings(window, cx);
+            }),
+        )
+    };
+    let strip = apart(|| {
+        let glass = parts::glass::of(look);
+        (two || scrolled).then(|| {
             div()
-                .flex_1()
-                .min_h_0()
-                .relative()
-                .tab_group()
+                .absolute()
+                .top_0()
+                .left_0()
+                .right_0()
+                .h(sp(strip_tall))
                 .flex()
-                .flex_row()
-                .child(column)
+                .items_center()
+                .gap(sp(8.))
+                .px(sp(12.))
+                .when(scrolled, |strip| {
+                    strip
+                        .block_mouse_except_scroll()
+                        .bg(color_at(
+                            glass.fill,
+                            if look.translucent() { frame::VEIL } else { 1.0 },
+                        ))
+                        .border_b_1()
+                        .border_color(parts::glass::edge(look))
+                        .when(two, |strip| {
+                            strip.rounded_tr(px(crate::theme::tokens::glass::RADIUS - 1.))
+                        })
+                })
+                // As wide as the X, so the title between them is centered.
+                .when(two, |strip| strip.child(div().flex_none().w(sp(28.))))
                 .child(
                     div()
                         .flex_1()
                         .min_w_0()
-                        .h_full()
-                        .relative()
-                        .child(
-                            div()
-                                .id("settings-list")
-                                .test_support()
-                                .size_full()
-                                .overflow_y_scroll()
-                                .track_scroll(&scroll)
-                                // The languages are put under their field where it
-                                // was: a scroll that moves it closes them.
-                                .on_scroll({
-                                    let page = page_entity.clone();
-                                    move |_, _, cx| {
-                                        page.update(cx, |page, cx| page.close_the_languages(cx));
-                                    }
-                                })
-                                .flex()
-                                .flex_col()
-                                .items_center()
-                                .pl(sp(16.))
-                                .pr(sp(listed::GUTTER))
-                                .pt(covered + sp(8.).to_pixels(window.rem_size()))
-                                .children(
-                                    home::crash(shell, &look, cx).map(|card| card.mb(sp(24.))),
-                                )
-                                .children(sections)
-                                .children(none),
-                        )
-                        .children(stays.edges_beside(&scroll, beside, &look))
-                        // Over the list, its track kept off the window's edge, where
-                        // a resize strip may lie.
-                        .child(
-                            div()
-                                .absolute()
-                                .top(covered)
-                                .bottom_0()
-                                .left_0()
-                                .right(px(6.))
-                                .child(bar),
-                        ),
-                ),
-        )
-        .child(stays.over(header, &look))
-        .into_any_element()
+                        .truncate()
+                        .text_center()
+                        .text_size(sp(13.5))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(color(palette.text))
+                        .when(scrolled, |small| {
+                            small.child(
+                                div()
+                                    .id("settings-title-small")
+                                    .test_support()
+                                    .child(named.clone()),
+                            )
+                        }),
+                )
+                .children(two.then(|| close(cx)))
+        })
+    });
+    let pane = apart(|| {
+        let list = div()
+            .id("settings-list")
+            .test_support()
+            .size_full()
+            .overflow_y_scroll()
+            .track_scroll(&scroll)
+            // The languages are put under their field where it was: a
+            // scroll that moves it closes them.
+            .on_scroll({
+                let page = page_entity.clone();
+                let scroll = scroll.clone();
+                move |_, _, cx| {
+                    page.update(cx, |page, cx| {
+                        page.close_the_languages(cx);
+                        let now = -scroll.offset().y > gone;
+                        if page.scrolled != now {
+                            page.scrolled = now;
+                            cx.notify();
+                        }
+                    });
+                }
+            })
+            .flex()
+            .flex_col()
+            .gap(sp(20.))
+            .px(sp(28.))
+            .pt(sp(strip_tall))
+            .pb(sp(28.))
+            .children(body);
+        let bar = div()
+            .absolute()
+            .top(sp(strip_tall))
+            .bottom(px(BAR_SHORT))
+            .left_0()
+            .right(px(4.))
+            .child(
+                Scrollbar::vertical(&under_the_strip)
+                    .id("settings-scrollbar")
+                    // Shown while there is more than is in sight, never
+                    // only while scrolled: what is out of sight is never
+                    // cut off without a sign.
+                    .mode(ScrollbarMode::Always)
+                    .viewport_from_layout()
+                    .styles(move |styles| {
+                        styles
+                            .thumb(move |thumb| thumb.bg(color(palette.control_line)))
+                            .thumb_hover(move |thumb| thumb.bg(color(palette.secondary)))
+                            .thumb_active(move |thumb| thumb.bg(color(palette.secondary)))
+                    }),
+            );
+        div()
+            .flex_1()
+            .min_w_0()
+            .min_h_0()
+            .relative()
+            .child(list)
+            .child(bar)
+            .children(strip)
+    });
+
+    let beside = apart(|| {
+        let field = Input::new(&search)
+            .id("settings-search")
+            .aria_label(look.tr("settings-search"))
+            .prefix(icon(assets::SEARCH, 15.).text_color(color(palette.secondary)));
+        let listed_now = listed::categories(&shown);
+        // The one section a search found is where it is going.
+        let column = categories(&page_entity, &listed_now, at.or(alone), two, look);
+        let edge = parts::glass::edge(look);
+        if two {
+            div()
+                .id("settings-column")
+                .flex_none()
+                .w(sp(listed::COLUMN))
+                .h_full()
+                .flex()
+                .flex_col()
+                .gap(sp(10.))
+                .p(sp(10.))
+                .border_r_1()
+                .border_color(edge)
+                .child(field)
+                .child(column)
+        } else {
+            div()
+                .id("settings-column")
+                .flex_none()
+                .flex()
+                .flex_col()
+                .gap(sp(8.))
+                .px(sp(12.))
+                .pt(sp(10.))
+                .pb(sp(8.))
+                .border_b_1()
+                .border_color(edge)
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(sp(8.))
+                        .child(div().flex_1().min_w_0().child(field))
+                        .child(close(cx)),
+                )
+                .child(column)
+        }
+    });
+    // The glass's outline is a pixel inside the card; the content keeps
+    // clear of it.
+    let content = apart(|| {
+        div()
+            .relative()
+            .flex_1()
+            .min_h_0()
+            .p(px(1.))
+            .flex()
+            .map(|content| {
+                if two {
+                    content.flex_row()
+                } else {
+                    content.flex_col()
+                }
+            })
+            .child(beside)
+            .child(pane)
+            .focus_trap("settings-trap", &trap)
+    });
+    let shell_entity = cx.entity().downgrade();
+    Some(apart(|| {
+        Card::new("settings", look.tr("settings-title"))
+            .width(listed::WIDE)
+            .height(listed::TALL)
+            .outside(move |_, window, cx| {
+                shell_entity
+                    .update(cx, |shell, cx| shell.close_settings(window, cx))
+                    .ok();
+            })
+            .render(content, look, window)
+    }))
 }
