@@ -118,8 +118,9 @@ window or the text leaves no room beside it. Closed, focus goes back to the tile
   viewer, signing out or switching accounts removes; at most six items' files are kept
   (`backend::posts::KEPT_FILES`). Nothing is read ahead.
 - **Nothing it sends marks anything as seen, and a reel played here reports no play**,
-  which the Reels section does. "Open on Instagram" is the person's browser, where
-  Instagram counts the visit, and says so.
+  which the Reels section does. "Open on Instagram", a round button in the panel's
+  header beside "Copy link" and the way out, is the person's browser, where Instagram
+  counts the visit, and its tooltip says so. The panel has no foot.
 - **The card takes its media's shape**, so beside the panel the media fills its dark
   stage: the first item's, held between 9:16 and 1.91:1, for every item, so a step
   never moves the card (`state::post::layout`); a reel unsaid is 9:16 and a post

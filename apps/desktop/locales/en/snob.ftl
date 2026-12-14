@@ -1242,7 +1242,7 @@ post-comments-refused = Instagram did not hand out the comments of this post.
 post-comments-failed = More comments could not be loaded.
 post-replies-failed = Those replies could not be loaded.
 post-open-browser = Open on Instagram
-post-open-browser-note = In your browser, where Instagram counts the visit.
+post-open-browser-tip = Open on Instagram, in your browser, where Instagram counts the visit
 post-copy-link = Copy link
 
 ## The agents' section of the settings: the MCP server snob runs for an

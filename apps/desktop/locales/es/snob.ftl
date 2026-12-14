@@ -1240,7 +1240,7 @@ post-comments-refused = Instagram no ha dado los comentarios de esta publicació
 post-comments-failed = No se pudieron cargar más comentarios.
 post-replies-failed = No se pudieron cargar esas respuestas.
 post-open-browser = Abrir en Instagram
-post-open-browser-note = En tu navegador, donde Instagram cuenta la visita.
+post-open-browser-tip = Abrir en Instagram, en tu navegador, donde Instagram cuenta la visita
 post-copy-link = Copiar enlace
 
 ## La sección de agentes de los ajustes: el servidor MCP que snob ejecuta para

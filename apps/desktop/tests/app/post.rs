@@ -138,10 +138,10 @@ async fn a_post_opens_in_one_read_over_its_page_and_fetches_only_the_item_shown(
             Some("An invented caption of C00invented\nand a second line of it")
         );
         assert_eq!(window.find("post-likes").label(), Some("1,234 likes"));
-        assert_eq!(
-            window.find("post-comments-count").label(),
-            Some("30 comments")
-        );
+        // The comments' count is their heading.
+        let heading = window.find("post-comments");
+        assert_eq!(heading.role(), Some(gpui_kit::Role::Heading));
+        assert_eq!(heading.label(), Some("30 comments"));
         assert_eq!(
             window.find("post-liked-by").label(),
             Some("Liked by @a_friend")
