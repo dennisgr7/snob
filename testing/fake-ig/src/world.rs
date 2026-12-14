@@ -211,6 +211,10 @@ pub struct PostShows {
     /// Its comments are refused as a post's that is not shown, while its
     /// info is answered.
     pub comments_refused: bool,
+    /// A carousel names people besides its owner: `user4` as its co-author,
+    /// `user1` and `user5` tagged at places on its first item and `user6`
+    /// with none, and `user7` on its second, each with their picture.
+    pub people: bool,
 }
 
 /// One highlight under a bio, with its items.
@@ -2801,6 +2805,30 @@ impl State {
         if let Some(count) = shows.comments {
             post["comment_count"] = json!(count);
         }
+        if shows.people && post["media_type"] == json!(8) {
+            let account = |n: u64| {
+                let pk = FIRST_USER + n;
+                json!({
+                    "pk": pk.to_string(),
+                    "username": self.account(pk).username,
+                    "profile_pic_url": self.picture(pk, "small"),
+                })
+            };
+            post["coauthor_producers"] = json!([account(4)]);
+            if let Some(Value::Array(carousel)) = post.get_mut("carousel_media") {
+                for (at, item) in carousel.iter_mut().enumerate() {
+                    item["usertags"] = if at == 0 {
+                        json!({ "in": [
+                            { "user": account(1), "position": [0.5, 0.5] },
+                            { "user": account(5), "position": [0.86, 0.93] },
+                            { "user": account(6) },
+                        ]})
+                    } else {
+                        json!({ "in": [{ "user": account(7), "position": [0.3, 0.6] }] })
+                    };
+                }
+            }
+        }
         if let Some(Value::Array(carousel)) = post.get_mut("carousel_media") {
             for item in carousel {
                 Self::item_shown(shows, item);
@@ -3740,11 +3768,20 @@ impl Respond for Posts {
                         "pk": format!("1810000000000{n:02}{r:02}"),
                         "text": format!("reply {r} to comment {n}"),
                         "created_at": 1_790_000_200 + r as i64,
-                        // As text and as a number in one answer, as captured.
+                        // As text and as a number in one answer, as captured,
+                        // with the author's small picture.
                         "user": if r % 2 == 0 {
-                            json!({ "pk": FIRST_USER + r % USERS, "username": format!("user{}", r % USERS) })
+                            json!({
+                                "pk": FIRST_USER + r % USERS,
+                                "username": format!("user{}", r % USERS),
+                                "profile_pic_url": state.picture(FIRST_USER + r % USERS, "small"),
+                            })
                         } else {
-                            json!({ "pk": (FIRST_USER + r % USERS).to_string(), "username": format!("user{}", r % USERS) })
+                            json!({
+                                "pk": (FIRST_USER + r % USERS).to_string(),
+                                "username": format!("user{}", r % USERS),
+                                "profile_pic_url": state.picture(FIRST_USER + r % USERS, "small"),
+                            })
                         },
                         "comment_like_count": 0,
                         "child_comment_index": r,
@@ -3835,7 +3872,11 @@ impl Respond for Posts {
                     "pk": format!("1800000000000{n:04}"),
                     "text": format!("comment {n}"),
                     "created_at": 1_790_000_100 + n as i64,
-                    "user": { "pk": (FIRST_USER + n % USERS).to_string(), "username": format!("user{}", n % USERS) },
+                    "user": {
+                        "pk": (FIRST_USER + n % USERS).to_string(),
+                        "username": format!("user{}", n % USERS),
+                        "profile_pic_url": state.picture(FIRST_USER + n % USERS, "small"),
+                    },
                     "comment_like_count": n,
                     "child_comment_count": replies_of(n),
                     "preview_child_comments": [],

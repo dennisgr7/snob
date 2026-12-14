@@ -8,7 +8,9 @@
 //! The list starts with the reel's own words, whole, since the video shows
 //! two lines of them; each comment is then drawn as every list of them
 //! draws one (`screens::comments`), as are the keys that scroll it and when
-//! the next page is read (`state::comments`).
+//! the next page is read (`state::comments`). Its authors are labels drawn
+//! by their initials: the panel offers no way to a profile and fetches no
+//! picture.
 //!
 //! **No text field**: snob never comments.
 
@@ -254,6 +256,8 @@ const IDS: comments::Ids = comments::Ids {
     comment: "reels-comment",
     reply: "reels-reply",
     replies: "reels-comment-replies",
+    author: "reels-comment-author",
+    reply_author: "reels-reply-author",
 };
 
 fn body_content(
@@ -308,6 +312,9 @@ fn body_content(
         );
     }
 
+    // An author is a label here, drawn by their initial: leaving the feed
+    // for a profile is not offered from its panel.
+    let authors = comments::Authors::default();
     let mut list = div().flex_none().flex().flex_col().gap(sp(16.));
     for (idx, comment) in panel.comments.iter().enumerate() {
         let thread = panel.threads.get(&comment.id);
@@ -321,6 +328,7 @@ fn body_content(
             thread.is_some_and(|thread| thread.expanded),
             panel.loading_replies == Some(comment.id),
             move |window, cx| page.update(cx, |page, cx| page.toggle_replies(cid, window, cx)),
+            &authors,
             current_now,
             look,
         ));

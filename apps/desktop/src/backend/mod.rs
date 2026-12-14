@@ -6,9 +6,10 @@
 //! them reads a file, the keyring or the network on the window's thread.
 //! **No call takes a path or a credential a view made up**: an account is
 //! named by its pk, and the one secret that crosses is the session ID a
-//! person pasted, on its way to the engine. The one address a view hands
-//! back is a row's small picture as its list answered it
-//! ([`Person::picture_from`]), which the engine fetches from the CDN alone.
+//! person pasted, on its way to the engine. The one kind of address a view
+//! hands back is a small picture as a list or a comment named it
+//! ([`Person::picture_from`], [`reels::CommentItem::picture_from`]), which
+//! the engine fetches from the CDN alone.
 //!
 //! **A scan is a job of the command line's beside the app**
 //! (`snob_engine::jobs::scan`): asked about from what is stored before its

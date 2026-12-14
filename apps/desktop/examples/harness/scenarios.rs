@@ -2556,9 +2556,10 @@ async fn stories_and_highlights(stage: &mut Stage<'_>) -> anyhow::Result<()> {
 const REELS_OF_SOMEONE: u64 = 6;
 
 /// What the posts the viewer opens say of themselves beyond what every post
-/// of the fake says: where the carousel of `someone` was taken, what its
-/// pictures show and its video's length and sound; and its reels tab, its
-/// second reel's length, sound and comments.
+/// of the fake says: where the carousel of `someone` was taken, too long a
+/// place to share a line with its date, what its pictures show, its
+/// video's length and sound, and the people it names and tags; and its
+/// reels tab, its second reel's length, sound and comments.
 pub fn posts_shown(world: &World) {
     world.person(world::SOMEONE, |someone| {
         someone.tab_posts = REELS_OF_SOMEONE;
@@ -2566,10 +2567,11 @@ pub fn posts_shown(world: &World) {
     world.post_shows(
         world::post_pk(world::SOMEONE, 0),
         world::PostShows {
-            location: Some("Alfama, Lisbon".into()),
+            location: Some("Miradouro de Santa Luzia, Alfama, Lisbon, Portugal".into()),
             alt: Some("A narrow street of tiled houses in the evening light".into()),
             seconds: Some(14.0),
             sound: Some(true),
+            people: true,
             ..world::PostShows::default()
         },
     );

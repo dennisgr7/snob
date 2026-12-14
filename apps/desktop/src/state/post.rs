@@ -2,8 +2,11 @@
 //! what is shown of that item, pause and sound, the comments read so far
 //! and when the next page is due, the threads opened, the keyboard map,
 //! where the media and the panel are drawn for a stage and a text size, the
-//! card's shape as it eases from one to another, and where a carousel's
-//! step draws the picture left and the one come.
+//! shape of each item and the card's as it eases from one to another, and
+//! where a carousel's step draws the picture left and the one come. And the
+//! people of the post: who its header stacks behind its owner, the list
+//! that opens under it and how each stacked picture flies to its row, whose
+//! pictures are wanted when, and where a photo's tags are drawn on it.
 //!
 //! Zero I/O, zero GPUI types: every rule is tested directly here.
 //! **Nothing here likes, comments, marks anything as seen or reports a
@@ -15,17 +18,22 @@
 use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
-use snob_core::Epoch;
+use snob_core::{Epoch, Pk};
 
-use crate::backend::posts::{ItemId, Opened, PostComments, PostItem, PostShown, PostsError, Shown};
+use crate::backend::posts::{
+    ItemId, ItemTag, Opened, Person, PostComments, PostItem, PostShown, PostsError, Role, Shown,
+    Spot,
+};
 use crate::backend::reels::{CommentId, CommentItem, RepliesPage};
 use crate::state::comments::{ThreadState, reads_on};
 use crate::state::profile::Rect;
 use crate::state::reels::Step;
 
-/// What a key does inside the viewer (`"SnobPost"`). Escape closes it, as
-/// it closes everything open over a page (`Shell::dismiss`); the keys that
-/// scroll the panel are a list's (`state::comments::scrolled_by`).
+/// What a key does inside the viewer (`"SnobPost"`). Escape closes the
+/// list of the post's people when it is open ([`PostState::escape`]), and
+/// the viewer otherwise, as it closes everything open over a page
+/// (`Shell::dismiss`); the keys that scroll the panel are a list's
+/// (`state::comments::scrolled_by`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum KeyAction {
     Next,
@@ -214,6 +222,11 @@ pub struct PostState {
     pub comments: Comments,
     /// Where the video shown is.
     pub video_at: Duration,
+    /// The list of the post's people, under its header.
+    pub people: Opening,
+    /// The tags of the photo shown, on it: the person's choice holds from
+    /// one item to the next.
+    pub tags: Opening,
 }
 
 impl PostState {
@@ -232,6 +245,8 @@ impl PostState {
             visible: true,
             comments: Comments::default(),
             video_at: Duration::ZERO,
+            people: Opening::default(),
+            tags: Opening::default(),
         }
     }
 
@@ -263,6 +278,7 @@ impl PostState {
                 self.comments.count = self.comments.count.or(post.comments);
                 self.post = Some(post);
                 self.at = 0;
+                self.people = Opening::default();
                 self.turn();
             }
             Err(error) => self.phase = Phase::Unshown(error.into()),
@@ -303,10 +319,12 @@ impl PostState {
         true
     }
 
-    /// The item shown changed: nothing of it is shown yet.
+    /// The item shown changed: nothing of it is shown yet, and its tags come
+    /// in afresh once it is.
     fn turn(&mut self) {
         self.media = Media::Loading;
         self.video_at = Duration::ZERO;
+        self.tags.again();
     }
 
     /// What the backend answered for the item `id`: nothing of an item no
@@ -446,6 +464,55 @@ impl PostState {
         self.wants_more_comments(last)
     }
 
+    /// Whether the post names anyone besides its owner: its header is then
+    /// the way to the list of them.
+    pub fn has_people(&self) -> bool {
+        self.post
+            .as_ref()
+            .is_some_and(|post| !post.people.is_empty())
+    }
+
+    /// Opens or closes the list of the post's people, from where it is at
+    /// `through` of its ease: whether it is open now, and none where there
+    /// is no list.
+    pub fn toggle_people(&mut self, through: f32) -> Option<bool> {
+        (self.phase == Phase::Showing && self.has_people()).then(|| self.people.turn(through))
+    }
+
+    /// Escape: the list of the post's people closes first, from where it is
+    /// at `through`; whether it did. Otherwise the viewer closes.
+    pub fn escape(&mut self, through: f32) -> bool {
+        if !self.people.open {
+            return false;
+        }
+        self.people.turn(through);
+        true
+    }
+
+    /// The tags placed on the item shown: a photo's alone, and none until
+    /// it is drawn.
+    pub fn placed_tags(&self) -> Vec<(&ItemTag, Spot)> {
+        if self.phase != Phase::Showing || self.media != Media::Photo {
+            return Vec::new();
+        }
+        self.item()
+            .filter(|item| !item.video)
+            .map(|item| {
+                item.tags
+                    .iter()
+                    .filter_map(|tag| Some((tag, tag.at?)))
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    /// Shows or hides the tags on the photo, from where they are at
+    /// `through`: whether they are shown now, and none on an item with no
+    /// tag placed on it.
+    pub fn toggle_tags(&mut self, through: f32) -> Option<bool> {
+        (!self.placed_tags().is_empty()).then(|| self.tags.turn(through))
+    }
+
     /// Opens or closes the replies under `comment`: whether its thread is to
     /// be read now. One read at a time.
     pub fn toggle_replies(&mut self, comment: CommentId) -> bool {
@@ -490,6 +557,238 @@ impl PostState {
     }
 }
 
+/// Something a press opens and closes, eased: the list of a post's people,
+/// and a photo's tags. Turned on its way, it goes back from where it is, so
+/// a close plays its open backward.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Opening {
+    pub open: bool,
+    from: f32,
+}
+
+impl Opening {
+    /// How far open it is at `through` of its ease: 0 closed, 1 open.
+    pub fn at(&self, through: f32) -> f32 {
+        let to = if self.open { 1.0 } else { 0.0 };
+        self.from + (to - self.from) * through.clamp(0.0, 1.0)
+    }
+
+    /// Opens or closes it from where it is at `through`: whether it is open
+    /// now.
+    pub fn turn(&mut self, through: f32) -> bool {
+        self.from = self.at(through);
+        self.open = !self.open;
+        self.open
+    }
+
+    /// Open, it comes in again from nothing: a photo's tags on the next
+    /// photo.
+    fn again(&mut self) {
+        if self.open {
+            self.from = 0.0;
+        }
+    }
+}
+
+/// How many of a post's people its header stacks behind its owner; the rest
+/// are in its list alone.
+pub const STACKED: usize = 2;
+
+/// What someone is to a post, as the list of its people says.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Standing {
+    Author,
+    CoAuthor,
+    Tagged,
+}
+
+/// One row of the list of a post's people.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Row {
+    pub pk: Option<Pk>,
+    pub username: String,
+    pub standing: Standing,
+}
+
+/// A post's people besides its owner, its co-authors first: as its header
+/// stacks them and its list shows them.
+pub fn others(post: &PostShown) -> Vec<&Person> {
+    let mut others: Vec<&Person> = post.people.iter().collect();
+    others.sort_by_key(|person| person.role != Role::CoAuthor);
+    others
+}
+
+/// Everyone the list of a post's people shows: its owner, its co-authors,
+/// then the accounts it tags.
+pub fn rows(post: &PostShown) -> Vec<Row> {
+    let owner = Row {
+        pk: post.owner_pk,
+        username: post.owner.clone(),
+        standing: Standing::Author,
+    };
+    std::iter::once(owner)
+        .chain(others(post).into_iter().map(|person| Row {
+            pk: person.pk,
+            username: person.username.clone(),
+            standing: match person.role {
+                Role::CoAuthor => Standing::CoAuthor,
+                Role::Tagged => Standing::Tagged,
+            },
+        }))
+        .collect()
+}
+
+/// The small pictures wanted of a post's people: those its header stacks,
+/// or every one once its list is `listed`. **Each person once a visit**,
+/// as a comment's author (`state::comments::pictures_wanted`), and with
+/// the same `asked`, so one who also wrote a comment is asked for once.
+pub fn people_pictures_wanted(
+    post: &PostShown,
+    listed: bool,
+    asked: &mut HashSet<Pk>,
+) -> Vec<(Pk, String)> {
+    let shown = if listed { usize::MAX } else { STACKED };
+    others(post)
+        .into_iter()
+        .take(shown)
+        .filter_map(|person| Some((person.pk?, person.picture_from.clone()?)))
+        .filter(|(pk, _)| asked.insert(*pk))
+        .collect()
+}
+
+/// The owner's circle in the header, a stacked person's, and how much of each
+/// stacked one shows past the one before it, in the text's own pixels.
+pub const OWNER_CIRCLE: f32 = 32.0;
+pub const STACKED_CIRCLE: f32 = 26.0;
+pub const PEEKS: f32 = 12.0;
+/// Where the header's owner's circle starts.
+pub const HEADER_LEFT: f32 = 16.0;
+/// A row of the list of people, its picture, where the picture starts, and
+/// the room above the first row and under the last.
+pub const ROW: f32 = 44.0;
+pub const ROW_CIRCLE: f32 = 30.0;
+pub const LIST_LEFT: f32 = 16.0;
+pub const LIST_PAD: f32 = 6.0;
+/// The most of the panel's height the list takes before it scrolls inside
+/// itself.
+pub const LIST_SHARE: f32 = 0.4;
+/// How far the list opens before the names come in, as the pictures land.
+const NAMES_FROM: f32 = 0.6;
+
+/// A circle of the panel: its left, its top and how wide it is.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Circle {
+    pub x: f32,
+    pub y: f32,
+    pub size: f32,
+}
+
+impl Circle {
+    /// On its way to `to`, at `through` of it.
+    pub fn toward(self, to: Circle, through: f32) -> Circle {
+        let t = through.clamp(0.0, 1.0);
+        let at = |from: f32, to: f32| from + (to - from) * t;
+        Circle {
+            x: at(self.x, to.x),
+            y: at(self.y, to.y),
+            size: at(self.size, to.size),
+        }
+    }
+}
+
+/// How wide the header's stack is with `others` behind its owner.
+pub fn stack_wide(others: usize) -> f32 {
+    OWNER_CIRCLE + PEEKS * others.min(STACKED) as f32
+}
+
+/// Where the header draws the `k`th person stacked behind its owner, in a
+/// panel whose header is `header` tall: each further right and behind the
+/// one before, in its middle.
+pub fn stacked_at(k: usize, header: f32) -> Circle {
+    let right = HEADER_LEFT + OWNER_CIRCLE + PEEKS * (k + 1) as f32;
+    Circle {
+        x: right - STACKED_CIRCLE,
+        y: (header - STACKED_CIRCLE) / 2.0,
+        size: STACKED_CIRCLE,
+    }
+}
+
+/// Where the list under a header `header` tall draws the picture of its row
+/// `at`, the owner's first.
+pub fn row_at(at: usize, header: f32) -> Circle {
+    Circle {
+        x: LIST_LEFT,
+        y: header + LIST_PAD + at as f32 * ROW + (ROW - ROW_CIRCLE) / 2.0,
+        size: ROW_CIRCLE,
+    }
+}
+
+/// How tall the list of `rows` is, open, in a panel `panel` tall: every row,
+/// or [`LIST_SHARE`] of the panel past which it scrolls.
+pub fn list_tall(rows: usize, panel: f32) -> f32 {
+    (rows as f32 * ROW + 2.0 * LIST_PAD).min(panel * LIST_SHARE)
+}
+
+/// How the list of people is drawn open as far as `open`, `tall` once open.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Unfolded {
+    /// Its height.
+    pub tall: f32,
+    /// How far all of it has come in.
+    pub list: f32,
+    /// How far the rows the stack does not hold have come in, and every
+    /// name.
+    pub rest: f32,
+    pub names: f32,
+    /// The stacked pictures are on their way between the stack and their
+    /// rows.
+    pub flying: bool,
+}
+
+/// The list of people open as far as `open`: it grows to `tall` as the
+/// stacked pictures fly to their rows, the other rows coming in with it and
+/// the names as the pictures land. Under "reduce motion" nothing travels:
+/// it is its height at once and fades in.
+pub fn unfolded(open: f32, reduce: bool, tall: f32) -> Unfolded {
+    let open = open.clamp(0.0, 1.0);
+    if reduce {
+        return Unfolded {
+            tall: if open > 0.0 { tall } else { 0.0 },
+            list: open,
+            rest: 1.0,
+            names: 1.0,
+            flying: false,
+        };
+    }
+    Unfolded {
+        tall: tall * open,
+        list: 1.0,
+        rest: open,
+        names: ((open - NAMES_FROM) / (1.0 - NAMES_FROM)).clamp(0.0, 1.0),
+        flying: open > 0.0 && open < 1.0,
+    }
+}
+
+/// How far in from the media's edge a tag's pill stays, and how far under
+/// its point it starts, in logical pixels.
+pub const PILL_INSET: f32 = 8.0;
+pub const PILL_BELOW: f32 = 6.0;
+
+/// Where a tag placed at `at` of a photo drawn `media` wide and tall draws
+/// its pill, `pill` wide and tall: its left and top, its middle just under
+/// the point and all of it [`PILL_INSET`] inside the photo. One wider than
+/// the photo's inside starts at the inset.
+pub fn pill_at(at: Spot, media: (f32, f32), pill: (f32, f32)) -> (f32, f32) {
+    let ((w, h), (pw, ph)) = (media, pill);
+    let x = (at.x * w - pw / 2.0)
+        .min(w - PILL_INSET - pw)
+        .max(PILL_INSET);
+    let y = (at.y * h + PILL_BELOW)
+        .min(h - PILL_INSET - ph)
+        .max(PILL_INSET);
+    (x, y)
+}
+
 /// The room around the card, in logical pixels: less in a small window.
 const MARGIN: f32 = 24.0;
 const MARGIN_SMALL: f32 = 16.0;
@@ -529,15 +828,16 @@ pub fn shape_of(reel: bool, size: Option<(u32, u32)>) -> f32 {
     }
 }
 
-/// The shape of `post`'s media: its first item's, for every item, so a
-/// step never moves the card.
-pub fn shape_of_post(post: &PostShown) -> f32 {
-    shape_of(post.reel, post.items.first().and_then(|item| item.size))
+/// The shape of `post`'s item `at`, as its answer says: each item its own,
+/// so the card takes the shape of the item shown and no item shows bands.
+pub fn shape_of_item(post: &PostShown, at: usize) -> f32 {
+    shape_of(post.reel, post.items.get(at).and_then(|item| item.size))
 }
 
-/// The shape the card takes once the first item's picture is drawn,
-/// `picture` pixels: the picture's own, when `shape` is off from it by more
-/// than [`OFF_BY`] (a size missing or wrong in the answer).
+/// The shape the card takes once an item's picture is drawn, `picture`
+/// pixels: the picture's own, when `shape`, the item's as its answer says,
+/// is off from it by more than [`OFF_BY`] (a size missing or wrong in the
+/// answer).
 pub fn picture_shape(shape: f32, picture: (u32, u32)) -> Option<f32> {
     let own = shape_of(false, Some(picture));
     let (w, h) = picture;
@@ -545,8 +845,8 @@ pub fn picture_shape(shape: f32, picture: (u32, u32)) -> Option<f32> {
 }
 
 /// The card's shape as it eases from the one it had to the one it takes,
-/// so it never jumps: the tile's guess to the post's, the post's to its
-/// picture's.
+/// so it never jumps: the tile's guess to the post's, an item's to its
+/// picture's, one item's to the next's.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Shaping {
     pub from: f32,
@@ -724,6 +1024,7 @@ mod tests {
             lasts: video.then_some(Duration::from_secs(10)),
             sound: video,
             alt: None,
+            tags: Vec::new(),
         }
     }
 
@@ -733,6 +1034,7 @@ mod tests {
             kind: TileKind::Carousel(items.len()),
             reel: false,
             owner: "someone".into(),
+            owner_pk: None,
             taken_at: None,
             caption: Vec::new(),
             caption_edited: false,
@@ -744,6 +1046,7 @@ mod tests {
             liked_by: Vec::new(),
             tagged: Vec::new(),
             with: Vec::new(),
+            people: Vec::new(),
             mentions: Vec::new(),
             music: None,
             paid_partnership: false,
@@ -758,6 +1061,8 @@ mod tests {
             id: CommentId(n),
             text: format!("comment {n}"),
             username: Some("someone".into()),
+            author: None,
+            picture_from: None,
             is_verified: false,
             created_at: None,
             likes: None,
@@ -993,6 +1298,19 @@ mod tests {
     }
 
     #[test]
+    fn each_item_of_a_carousel_has_its_own_shape() {
+        let mut tall = item(2, true);
+        tall.size = Some((1080, 1920));
+        let mut unsaid = item(3, false);
+        unsaid.size = None;
+        let carousel = post(vec![item(1, false), tall, unsaid]);
+        assert_eq!(shape_of_item(&carousel, 0), 0.8);
+        assert_eq!(shape_of_item(&carousel, 1), NARROWEST, "a 9:16 video");
+        assert_eq!(shape_of_item(&carousel, 2), 1.0, "unsaid");
+        assert_eq!(shape_of_item(&carousel, 3), 1.0, "past its end");
+    }
+
+    #[test]
     fn the_card_takes_the_pictures_shape_only_when_the_answers_is_off() {
         assert_eq!(picture_shape(0.8, (1080, 1350)), None, "the same");
         assert_eq!(picture_shape(0.75, (1078, 1440)), None, "a rounding");
@@ -1054,6 +1372,250 @@ mod tests {
         assert!(!slide_over(Duration::from_millis(259), lasts));
         assert!(slide_over(lasts, lasts));
         assert!(slide_over(Duration::ZERO, Duration::ZERO));
+    }
+
+    fn person(pk: Option<u64>, username: &str, role: Role, picture: bool) -> Person {
+        Person {
+            pk: pk.map(Pk::new),
+            username: username.into(),
+            picture_from: picture.then(|| format!("https://cdn.test/{username}.jpg")),
+            role,
+        }
+    }
+
+    /// A carousel of a photo with two tags placed on it, one not, and a
+    /// video tagging one more; its people tagged before its co-author.
+    fn with_people() -> PostState {
+        let tag = |pk: u64, username: &str, at: Option<(f32, f32)>| ItemTag {
+            pk: Some(Pk::new(pk)),
+            username: username.into(),
+            at: at.map(|(x, y)| Spot { x, y }),
+        };
+        let mut photo = item(1, false);
+        photo.tags = vec![
+            tag(11, "one", Some((0.2, 0.3))),
+            tag(12, "two", None),
+            tag(13, "three", Some((0.9, 0.9))),
+        ];
+        let mut video = item(2, true);
+        video.tags = vec![tag(14, "four", None)];
+        let mut shown = post(vec![photo, video, item(3, false)]);
+        shown.owner_pk = Some(Pk::new(1));
+        shown.people = vec![
+            person(Some(11), "one", Role::Tagged, true),
+            person(Some(12), "two", Role::Tagged, false),
+            person(Some(10), "partner", Role::CoAuthor, true),
+            person(None, "nameless", Role::Tagged, true),
+            person(Some(13), "three", Role::Tagged, true),
+            person(Some(14), "four", Role::Tagged, true),
+        ];
+        let mut state = PostState::new(true, false);
+        state.on_opened(
+            Ok(Opened {
+                post: shown,
+                comments: None,
+            }),
+            FromTile::default(),
+        );
+        state
+    }
+
+    #[test]
+    fn the_list_shows_the_owner_then_the_coauthors_then_the_tagged() {
+        let state = with_people();
+        let rows = rows(state.post.as_ref().unwrap());
+        let said: Vec<(&str, Standing)> = rows
+            .iter()
+            .map(|row| (row.username.as_str(), row.standing))
+            .collect();
+        assert_eq!(
+            said,
+            [
+                ("someone", Standing::Author),
+                ("partner", Standing::CoAuthor),
+                ("one", Standing::Tagged),
+                ("two", Standing::Tagged),
+                ("nameless", Standing::Tagged),
+                ("three", Standing::Tagged),
+                ("four", Standing::Tagged),
+            ]
+        );
+        assert_eq!(rows[0].pk, Some(Pk::new(1)));
+        assert!(state.has_people());
+        assert!(!opened(vec![item(1, false)]).has_people());
+    }
+
+    #[test]
+    fn the_stacks_pictures_are_wanted_at_open_the_rest_once_listed_each_once() {
+        let state = with_people();
+        let post = state.post.as_ref().unwrap();
+        let mut asked: HashSet<Pk> = HashSet::new();
+        let pks = |wanted: Vec<(Pk, String)>| -> Vec<u64> {
+            wanted.into_iter().map(|(pk, _)| pk.get()).collect()
+        };
+        assert_eq!(
+            pks(people_pictures_wanted(post, false, &mut asked)),
+            [10, 11],
+            "the two the header stacks"
+        );
+        assert!(people_pictures_wanted(post, false, &mut asked).is_empty());
+        // One a comment's author was asked for already.
+        asked.insert(Pk::new(13));
+        assert_eq!(
+            pks(people_pictures_wanted(post, true, &mut asked)),
+            [14],
+            "no picture, no id, or asked for before: none"
+        );
+        assert!(people_pictures_wanted(post, true, &mut asked).is_empty());
+    }
+
+    #[test]
+    fn an_opening_turned_on_its_way_goes_back_from_where_it_is() {
+        let mut opening = Opening::default();
+        assert_eq!(opening.at(0.7), 0.0);
+        assert!(opening.turn(0.0));
+        assert_eq!(opening.at(0.0), 0.0);
+        assert!((opening.at(0.25) - 0.25).abs() < 1e-6);
+        assert!(!opening.turn(0.25), "closed halfway in");
+        assert!((opening.at(0.0) - 0.25).abs() < 1e-6, "no jump");
+        assert_eq!(opening.at(1.0), 0.0);
+        assert!(opening.turn(1.0));
+        assert_eq!(opening.at(1.0), 1.0);
+        assert_eq!(opening.at(9.0), 1.0);
+    }
+
+    #[test]
+    fn escape_closes_the_list_of_people_first_and_then_the_viewer() {
+        let mut state = with_people();
+        assert!(!state.escape(1.0), "nothing open: the viewer closes");
+        assert_eq!(state.toggle_people(1.0), Some(true));
+        assert!(state.escape(1.0), "the list closes");
+        assert!(!state.people.open);
+        assert!(!state.escape(1.0), "then the viewer");
+        assert_eq!(
+            opened(vec![item(1, false)]).toggle_people(1.0),
+            None,
+            "no one but the owner: no list"
+        );
+    }
+
+    #[test]
+    fn tags_are_shown_on_a_photo_alone_and_the_choice_holds_across_steps() {
+        let mut state = with_people();
+        assert!(state.placed_tags().is_empty(), "the photo is not drawn yet");
+        assert_eq!(state.toggle_tags(1.0), None);
+        state.on_prepared(ItemId(1), Ok(Shown::Photo(PathBuf::from("a"))));
+        let placed: Vec<&str> = state
+            .placed_tags()
+            .iter()
+            .map(|(tag, _)| tag.username.as_str())
+            .collect();
+        assert_eq!(placed, ["one", "three"], "the one with no place is not");
+        assert_eq!(state.toggle_tags(1.0), Some(true));
+        assert_eq!(state.tags.at(1.0), 1.0);
+
+        state.step(Step::Next);
+        state.on_prepared(ItemId(2), Ok(Shown::Video { has_audio: true }));
+        assert!(state.placed_tags().is_empty(), "a video's have no place");
+        assert_eq!(state.toggle_tags(1.0), None);
+        state.step(Step::Next);
+        state.on_prepared(ItemId(3), Ok(Shown::Photo(PathBuf::from("c"))));
+        assert!(state.placed_tags().is_empty(), "none on it");
+
+        state.step(Step::Previous);
+        state.step(Step::Previous);
+        state.on_prepared(ItemId(1), Ok(Shown::Photo(PathBuf::from("a"))));
+        assert!(state.tags.open, "still chosen");
+        assert_eq!(state.tags.at(0.0), 0.0, "and in again from nothing");
+        assert_eq!(state.toggle_tags(1.0), Some(false));
+    }
+
+    #[test]
+    fn a_stacked_picture_flies_from_behind_the_owner_to_its_row() {
+        let header = 60.0;
+        let first = stacked_at(0, header);
+        let second = stacked_at(1, header);
+        assert_eq!(first.size, STACKED_CIRCLE);
+        assert!(
+            (first.y + first.size / 2.0 - header / 2.0).abs() < 1e-4,
+            "in the middle"
+        );
+        assert!(second.x > first.x, "each further right");
+        assert!(
+            (first.x + first.size - (HEADER_LEFT + OWNER_CIRCLE + PEEKS)).abs() < 1e-4,
+            "peeking out past the owner"
+        );
+        assert_eq!(stack_wide(1), OWNER_CIRCLE + PEEKS);
+        assert_eq!(stack_wide(5), OWNER_CIRCLE + 2.0 * PEEKS);
+
+        let row = row_at(1, header);
+        assert_eq!(row.y, header + LIST_PAD + ROW + (ROW - ROW_CIRCLE) / 2.0);
+        assert_eq!(row.size, ROW_CIRCLE);
+        assert_eq!(first.toward(row, 0.0), first);
+        assert_eq!(first.toward(row, 1.0), row);
+        assert_eq!(first.toward(row, 3.0), row, "held at its end");
+        let half = first.toward(row, 0.5);
+        assert!((half.size - (STACKED_CIRCLE + ROW_CIRCLE) / 2.0).abs() < 1e-4);
+        assert!((half.y - (first.y + row.y) / 2.0).abs() < 1e-4);
+
+        assert_eq!(list_tall(3, 1000.0), 3.0 * ROW + 2.0 * LIST_PAD);
+        assert_eq!(
+            list_tall(30, 500.0),
+            500.0 * LIST_SHARE,
+            "past it, it scrolls"
+        );
+    }
+
+    #[test]
+    fn the_list_grows_as_the_pictures_fly_and_only_fades_under_reduce_motion() {
+        assert_eq!(
+            unfolded(0.0, false, 200.0),
+            Unfolded {
+                tall: 0.0,
+                list: 1.0,
+                rest: 0.0,
+                names: 0.0,
+                flying: false
+            }
+        );
+        let half = unfolded(0.5, false, 200.0);
+        assert_eq!(half.tall, 100.0);
+        assert!(half.flying);
+        assert_eq!(half.rest, 0.5);
+        assert_eq!(half.names, 0.0, "names wait for the pictures to land");
+        let landing = unfolded(0.8, false, 200.0);
+        assert!(landing.names > 0.0 && landing.names < 1.0);
+        let open = unfolded(1.0, false, 200.0);
+        assert_eq!((open.tall, open.names, open.flying), (200.0, 1.0, false));
+
+        let calm = unfolded(0.5, true, 200.0);
+        assert_eq!(calm.tall, 200.0, "no travel");
+        assert_eq!(calm.list, 0.5, "a fade");
+        assert!(!calm.flying);
+        assert_eq!(unfolded(0.0, true, 200.0).tall, 0.0);
+    }
+
+    #[test]
+    fn a_pill_sits_under_its_point_and_inside_the_photo() {
+        let media = (400.0, 500.0);
+        let pill = (80.0, 24.0);
+        assert_eq!(
+            pill_at(Spot { x: 0.5, y: 0.5 }, media, pill),
+            (160.0, 250.0 + PILL_BELOW)
+        );
+        assert_eq!(
+            pill_at(Spot { x: 0.0, y: 0.0 }, media, pill),
+            (PILL_INSET, PILL_BELOW.max(PILL_INSET))
+        );
+        assert_eq!(
+            pill_at(Spot { x: 1.0, y: 1.0 }, media, pill),
+            (400.0 - PILL_INSET - 80.0, 500.0 - PILL_INSET - 24.0)
+        );
+        assert_eq!(
+            pill_at(Spot { x: 0.5, y: 0.5 }, media, (600.0, 24.0)).0,
+            PILL_INSET,
+            "wider than the photo: from its inset"
+        );
     }
 
     /// The stage of a window `wide` by `tall`: everything under the band.

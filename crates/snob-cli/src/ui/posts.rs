@@ -1471,6 +1471,7 @@ mod tests {
             replies: Vec::new(),
             pk: None,
             author_pk: None,
+            author_picture: None,
             more_replies: None,
             edited: None,
         }

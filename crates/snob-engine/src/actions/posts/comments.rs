@@ -25,6 +25,10 @@ pub struct CommentLine {
     pub replies: Vec<CommentLine>,
     pub pk: Option<String>,
     pub author_pk: Option<String>,
+    /// Where its author's small picture is on the CDN, as the answer named
+    /// it: the app's viewer draws the author with it, and no document
+    /// prints it.
+    pub author_picture: Option<String>,
     /// `None` until its thread is read ([`read_threads`]): `replies` are the
     /// page's previews.
     pub more_replies: Option<bool>,
@@ -69,6 +73,11 @@ impl CommentLine {
                 .as_ref()
                 .and_then(|u| u.pk.as_deref())
                 .and_then(digits),
+            author_picture: comment
+                .user
+                .as_ref()
+                .and_then(|u| u.profile_pic_url.clone())
+                .filter(|url| !url.is_empty()),
             more_replies: None,
             edited: comment.is_edited,
         }
@@ -310,5 +319,32 @@ mod tests {
     fn the_comment_caps_are_the_documented_ones() {
         assert_eq!(MOST_COMMENT_PAGES, 20, "at most 20 comment pages per read");
         assert_eq!(MOST_THREADS, 10, "at most 10 reply threads per read");
+    }
+
+    #[test]
+    fn a_comment_keeps_its_authors_id_and_picture_and_a_reply_its_own() {
+        let comment: Comment = serde_json::from_value(serde_json::json!({
+            "pk": "18000000000000001",
+            "text": "words",
+            "user": {
+                "pk": "7",
+                "username": "someone",
+                "profile_pic_url": "https://cdn.test/7.jpg",
+            },
+            "preview_child_comments": [{
+                "pk": "18000000000000002",
+                "user": { "pk": 8, "username": "another", "profile_pic_url": "" },
+            }],
+        }))
+        .unwrap();
+        let line = CommentLine::from(&comment);
+        assert_eq!(line.author_pk.as_deref(), Some("7"));
+        assert_eq!(
+            line.author_picture.as_deref(),
+            Some("https://cdn.test/7.jpg")
+        );
+        let reply = &line.replies[0];
+        assert_eq!(reply.author_pk.as_deref(), Some("8"), "a number as well");
+        assert_eq!(reply.author_picture, None, "an empty address is none");
     }
 }

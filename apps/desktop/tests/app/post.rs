@@ -3,7 +3,10 @@
 //! the item it is at, and nothing ahead), a carousel's steps and their
 //! ends, a reel's shape, the next page of comments as the end of those
 //! read nears, a thread on a press, the counts as a tile says them, the
-//! way out and where focus goes back, and what lets go of it. **Nothing it
+//! way out and where focus goes back, an author's profile and the way back
+//! from it, the authors' small pictures, the people a post names (its list,
+//! the way to each, their pictures) and those placed on its photos, and
+//! what lets go of it. **Nothing it
 //! asks likes, comments or reports a play**: the backend it asks has no
 //! such call, and the one Reels reports plays to hears nothing.
 
@@ -18,7 +21,9 @@ use snob_core::Pk;
 use snob_core::telemetry::{AppAction, Event as Recorded};
 use snob_desktop::backend::posts::{ItemId, PostsError};
 use snob_desktop::backend::reels::CommentId;
-use snob_desktop::backend::scripted::posts::{A_PAGE, PostsAsked, Said};
+use snob_desktop::backend::scripted::posts::{
+    A_PAGE, NO_ID, NO_PICTURE, OWNER, PEOPLE, PostsAsked, Said, WRITERS, commenter, replier,
+};
 use snob_desktop::backend::scripted::reels::ReelsAsked;
 use snob_desktop::backend::scripted::{Asked, Scripted, account};
 use snob_desktop::state::flow::Screen;
@@ -127,7 +132,14 @@ async fn a_post_opens_in_one_read_over_its_page_and_fetches_only_the_item_shown(
             PostsAsked::Prepare(ItemId(1)),
         ]
     );
-    assert_eq!(backend.asked(), before, "nothing through the app's others");
+    let others = backend.asked();
+    assert_eq!(others[..before.len()], before[..]);
+    assert!(
+        others[before.len()..]
+            .iter()
+            .all(|asked| matches!(asked, Asked::Pictures(_))),
+        "nothing through the app's others but the authors' pictures: {others:?}"
+    );
     app.in_window(cx, |window, _| {
         let viewer = window.find("post-viewer");
         assert_eq!(viewer.role(), Some(gpui_kit::Role::Dialog));
@@ -146,9 +158,13 @@ async fn a_post_opens_in_one_read_over_its_page_and_fetches_only_the_item_shown(
             window.find("post-liked-by").label(),
             Some("Liked by @a_friend")
         );
-        assert_eq!(
-            window.find("post-tagged").label(),
-            Some("Tagged: @tagged_one")
+        assert!(
+            window.try_find("post-people-toggle").is_none(),
+            "nobody but its owner"
+        );
+        assert!(
+            window.try_find("post-tags").is_none(),
+            "nobody placed on it"
         );
         // The tile knew it is pinned; the read did not say.
         assert_eq!(window.find("post-pinned").label(), Some("Pinned"));
@@ -552,4 +568,419 @@ async fn an_account_switched_under_an_open_viewer_closes_it_and_asks_nothing(
         [PostsAsked::Close],
         "let go of, and nothing asked"
     );
+}
+
+/// Waits until the screen shown is the profile of `pk`.
+async fn on_the_profile_of(app: &App, cx: &mut TestAppContext, pk: Pk) {
+    app.until_screen(
+        cx,
+        move |screen| matches!(screen, Screen::Profile(who) if who.pk == pk),
+    )
+    .await;
+}
+
+/// Every author whose small picture was asked for, in the order asked.
+fn pictures_asked(backend: &Scripted) -> Vec<Pk> {
+    backend
+        .asked()
+        .into_iter()
+        .filter_map(|asked| match asked {
+            Asked::Pictures(rows) => Some(rows),
+            _ => None,
+        })
+        .flatten()
+        .collect()
+}
+
+#[gpui_kit::test]
+async fn a_comments_author_opens_their_profile_closing_the_viewer_and_back_returns(
+    cx: &mut TestAppContext,
+) {
+    cx.executor().allow_parking();
+    let backend = me();
+    let app = own_profile(cx, backend.clone()).await;
+    opened(&app, cx, 0).await;
+    assert_eq!(
+        label_at(&app, cx, "post-comment-author", 0),
+        "Open the profile of @commenter_0, who wrote comment 1"
+    );
+
+    app.in_window(cx, |window, cx| {
+        window.click(("post-comment-author", 0usize), cx);
+    });
+    on_the_profile_of(&app, cx, commenter(0)).await;
+    assert!(!there(&app, cx, "post-viewer"));
+    assert_eq!(asked(&backend).last(), Some(&PostsAsked::Close));
+
+    app.click(cx, "band-back");
+    on_the_profile_of(&app, cx, Pk::new(42)).await;
+}
+
+#[gpui_kit::test]
+async fn a_replys_author_opens_their_profile_and_one_with_no_id_is_a_label(
+    cx: &mut TestAppContext,
+) {
+    cx.executor().allow_parking();
+    let backend = me();
+    let app = own_profile(cx, backend.clone()).await;
+    opened(&app, cx, 0).await;
+    assert!(there(&app, cx, ("post-comment", NO_ID)));
+    assert!(
+        !there(&app, cx, ("post-comment-author", NO_ID)),
+        "no id, no way to the profile"
+    );
+    assert_eq!(
+        label_at(&app, cx, "post-reply-author", 0),
+        "Open the profile of @replier_0, who wrote reply 1 to comment 1"
+    );
+
+    app.in_window(cx, |window, cx| {
+        window.click(("post-reply-author", 0usize), cx);
+    });
+    on_the_profile_of(&app, cx, replier(0)).await;
+    assert!(!there(&app, cx, "post-viewer"));
+    app.click(cx, "band-back");
+    on_the_profile_of(&app, cx, Pk::new(42)).await;
+}
+
+#[gpui_kit::test]
+async fn the_owner_is_a_way_to_their_profile_only_over_another_profile(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    let backend = me();
+    let app = own_profile(cx, backend.clone()).await;
+    // Every invented post is `someone`'s, opened here over `me`.
+    opened(&app, cx, 0).await;
+    assert_eq!(
+        app.label_of(cx, "post-owner-open"),
+        "Open the profile of @someone"
+    );
+    app.click(cx, "post-owner-open");
+    on_the_profile_of(&app, cx, OWNER).await;
+    assert!(!there(&app, cx, "post-viewer"));
+
+    app.until(cx, |window, _| {
+        window.try_find(("profile-tile", 0usize)).is_some()
+    })
+    .await;
+    opened(&app, cx, 0).await;
+    assert!(
+        !there(&app, cx, "post-owner-open"),
+        "over its owner's own profile"
+    );
+}
+
+#[gpui_kit::test]
+async fn each_authors_picture_is_asked_for_once_and_one_that_never_came_leaves_the_initial(
+    cx: &mut TestAppContext,
+) {
+    cx.executor().allow_parking();
+    let backend = me();
+    let picture = std::env::temp_dir().join("snob-test-commenter.png");
+    backend.script(|script| {
+        script.picture(commenter(0).get(), picture.clone());
+    });
+    let app = own_profile(cx, backend.clone()).await;
+    let before = pictures_asked(&backend).len();
+
+    opened(&app, cx, 0).await;
+    let shell = app.shell.clone();
+    app.until(cx, move |_, cx| {
+        !shell.read(cx).post_pictured(cx).is_empty()
+    })
+    .await;
+    let first = pictures_asked(&backend)[before..].to_vec();
+    let mut once = first.clone();
+    once.sort_unstable();
+    once.dedup();
+    assert_eq!(once.len(), first.len(), "each author once: {first:?}");
+    // The first page's writers but the one with no id and the one with
+    // Instagram's default picture, and the replies that came with it.
+    let mut wanted: Vec<Pk> = (0..WRITERS)
+        .filter(|n| ![NO_ID as u64, NO_PICTURE as u64].contains(n))
+        .map(commenter)
+        .chain([replier(0), replier(1)])
+        .collect();
+    wanted.sort_unstable();
+    assert_eq!(once, wanted);
+    assert_eq!(
+        app.shell.read_with(cx, |shell, cx| shell.post_pictured(cx)),
+        [commenter(0)],
+        "the others never came: their initials stay"
+    );
+
+    // The next page asks for its new writers alone.
+    let known = before + first.len();
+    app.press(cx, "end");
+    until_shown(&app, cx, ("post-comment", 2 * A_PAGE - 1)).await;
+    let watched = backend.clone();
+    app.until(cx, move |_, _| pictures_asked(&watched).len() > known)
+        .await;
+    let mut next = pictures_asked(&backend)[known..].to_vec();
+    next.sort_unstable();
+    assert_eq!(next, [commenter(5), commenter(6)]);
+
+    // A thread's own repliers when it is read whole: only the new one.
+    let known = pictures_asked(&backend).len();
+    app.press(cx, "home");
+    app.in_window(cx, |window, cx| window.click(("post-replies", 0usize), cx));
+    until_shown(&app, cx, ("post-reply", 2usize)).await;
+    let watched = backend.clone();
+    app.until(cx, move |_, _| pictures_asked(&watched).len() > known)
+        .await;
+    assert_eq!(pictures_asked(&backend)[known..], [replier(2)]);
+
+    app.press(cx, "escape");
+    until_gone(&app, cx, "post-viewer").await;
+    assert!(
+        app.shell
+            .read_with(cx, |shell, cx| shell.post_pictured(cx))
+            .is_empty()
+    );
+}
+
+/// Waits until the list of the post's people is open far enough to show
+/// row `row` whole.
+async fn until_listed(app: &App, cx: &mut TestAppContext, row: usize) {
+    app.until(cx, move |window, _| {
+        let (Some(list), Some(person)) = (
+            window.try_find("post-people"),
+            window.try_find(("post-person", row)),
+        ) else {
+            return false;
+        };
+        let (list, person) = (list.bounds(), person.bounds());
+        person.origin.y + person.size.height <= list.origin.y + list.size.height
+    })
+    .await;
+}
+
+fn role_at(
+    app: &App,
+    cx: &mut TestAppContext,
+    id: &'static str,
+    at: usize,
+) -> Option<gpui_kit::Role> {
+    app.in_window(cx, |window, _| window.find((id, at)).role())
+}
+
+#[gpui_kit::test]
+async fn a_post_with_others_says_how_many_and_its_toggle_or_escape_folds_their_list(
+    cx: &mut TestAppContext,
+) {
+    cx.executor().allow_parking();
+    let backend = me();
+    let app = own_profile(cx, backend.clone()).await;
+    opened(&app, cx, 1).await;
+    let expanded = |app: &App, cx: &mut TestAppContext| {
+        app.in_window(cx, |window, _| window.find("post-people-toggle").expanded())
+    };
+    app.in_window(cx, |window, _| {
+        assert_eq!(
+            window.find("post-owner-name").label(),
+            Some("@someone and 5 others")
+        );
+        assert_eq!(window.find("post-owner").label(), Some("@someone"));
+        assert_eq!(
+            window.find("post-people-toggle").label(),
+            Some("Show the 6 people of this post")
+        );
+        assert!(
+            window.try_find("post-owner-open").is_none(),
+            "the list is the way"
+        );
+        assert!(window.try_find("post-people").is_none());
+    });
+    assert_eq!(expanded(&app, cx), Some(false));
+
+    app.click(cx, "post-people-toggle");
+    until_listed(&app, cx, 2).await;
+    assert_eq!(expanded(&app, cx), Some(true));
+    assert_eq!(app.label_of(cx, "post-people"), "People of this post");
+    for (at, said) in [
+        (0, "Open the profile of @someone, Author"),
+        (1, "Open the profile of @partner_one, Collaborator"),
+        (2, "Open the profile of @tagged_one, Tagged"),
+        (3, "Open the profile of @tagged_two, Tagged"),
+        (4, "@tagged_three, Tagged"),
+        (5, "Open the profile of @commenter_1, Tagged"),
+    ] {
+        assert_eq!(label_at(&app, cx, "post-person", at), said);
+    }
+    assert_eq!(
+        role_at(&app, cx, "post-person", 4),
+        Some(gpui_kit::Role::Label),
+        "no id, no way to the profile"
+    );
+
+    app.click(cx, "post-people-toggle");
+    until_gone(&app, cx, "post-people").await;
+    assert_eq!(expanded(&app, cx), Some(false));
+
+    // Escape folds the list first, and only then closes the viewer.
+    app.click(cx, "post-people-toggle");
+    until_listed(&app, cx, 2).await;
+    app.press(cx, "escape");
+    until_gone(&app, cx, "post-people").await;
+    assert!(there(&app, cx, "post-viewer"));
+    assert_eq!(expanded(&app, cx), Some(false));
+    app.press(cx, "escape");
+    until_gone(&app, cx, "post-viewer").await;
+}
+
+#[gpui_kit::test]
+async fn a_person_of_the_list_opens_their_profile_and_one_whose_profile_is_under_it_is_a_label(
+    cx: &mut TestAppContext,
+) {
+    cx.executor().allow_parking();
+    let backend = me();
+    let app = own_profile(cx, backend.clone()).await;
+    let partner = PEOPLE[0].0.unwrap();
+    opened(&app, cx, 1).await;
+    app.click(cx, "post-people-toggle");
+    until_listed(&app, cx, 1).await;
+    app.in_window(cx, |window, cx| window.click(("post-person", 1usize), cx));
+    on_the_profile_of(&app, cx, partner).await;
+    assert!(!there(&app, cx, "post-viewer"));
+    assert_eq!(asked(&backend).last(), Some(&PostsAsked::Close));
+
+    // Over the co-author's own profile, they are not a way to it.
+    app.until(cx, |window, _| {
+        window.try_find(("profile-tile", 1usize)).is_some()
+    })
+    .await;
+    opened(&app, cx, 1).await;
+    app.click(cx, "post-people-toggle");
+    until_listed(&app, cx, 1).await;
+    assert_eq!(
+        label_at(&app, cx, "post-person", 1),
+        "@partner_one, Collaborator"
+    );
+    assert_eq!(
+        role_at(&app, cx, "post-person", 1),
+        Some(gpui_kit::Role::Label)
+    );
+    app.press(cx, "escape");
+    app.press(cx, "escape");
+    until_gone(&app, cx, "post-viewer").await;
+
+    app.click(cx, "band-back");
+    on_the_profile_of(&app, cx, Pk::new(42)).await;
+}
+
+#[gpui_kit::test]
+async fn the_people_on_a_photo_show_on_its_button_or_a_press_stay_shown_across_steps_and_open_a_profile(
+    cx: &mut TestAppContext,
+) {
+    cx.executor().allow_parking();
+    let backend = me();
+    let app = own_profile(cx, backend.clone()).await;
+    opened(&app, cx, 1).await;
+    media_says(&app, cx, "Photo, 1 of 3: The first invented photo").await;
+    let pressed = |app: &App, cx: &mut TestAppContext| {
+        app.in_window(cx, |window, _| window.find("post-tags").checked())
+    };
+    assert_eq!(app.label_of(cx, "post-tags"), "People in this photo");
+    assert_eq!(pressed(&app, cx), Some(false));
+    assert!(!there(&app, cx, ("post-tag", 0usize)), "hidden until asked");
+
+    app.click(cx, "post-tags");
+    until_shown(&app, cx, ("post-tag", 1usize)).await;
+    assert_eq!(pressed(&app, cx), Some(true));
+    assert_eq!(
+        label_at(&app, cx, "post-tag", 0),
+        "Open the profile of @tagged_one, tagged in this photo"
+    );
+    assert_eq!(
+        label_at(&app, cx, "post-tag", 1),
+        "Open the profile of @tagged_two, tagged in this photo"
+    );
+    // Each stays inside the photo, the one placed in its corner too.
+    app.in_window(cx, |window, _| {
+        let media = window.find("post-media").bounds();
+        for at in 0..2usize {
+            let pill = window.find(("post-tag", at)).bounds();
+            assert!(pill.origin.x >= media.origin.x, "{at}");
+            assert!(pill.origin.y >= media.origin.y, "{at}");
+            assert!(
+                pill.origin.x + pill.size.width <= media.origin.x + media.size.width,
+                "{at}"
+            );
+            assert!(
+                pill.origin.y + pill.size.height <= media.origin.y + media.size.height,
+                "{at}"
+            );
+        }
+    });
+
+    app.click(cx, "post-tags");
+    until_gone(&app, cx, ("post-tag", 0usize)).await;
+    app.click(cx, "post-media");
+    until_shown(&app, cx, ("post-tag", 0usize)).await;
+    assert_eq!(pressed(&app, cx), Some(true));
+
+    // A video's people have no place on it: no way to show them.
+    app.click(cx, "post-next");
+    media_says(&app, cx, "Video, 2 of 3").await;
+    assert!(!there(&app, cx, "post-tags"));
+    assert!(!there(&app, cx, ("post-tag", 0usize)));
+
+    // The choice stays with the next photo.
+    app.click(cx, "post-next");
+    media_says(&app, cx, "Photo, 3 of 3: The last invented photo").await;
+    until_shown(&app, cx, ("post-tag", 0usize)).await;
+    assert_eq!(
+        label_at(&app, cx, "post-tag", 0),
+        "Open the profile of @commenter_1, tagged in this photo"
+    );
+    app.in_window(cx, |window, cx| window.click(("post-tag", 0usize), cx));
+    on_the_profile_of(&app, cx, commenter(1)).await;
+    assert!(!there(&app, cx, "post-viewer"));
+    app.click(cx, "band-back");
+    on_the_profile_of(&app, cx, Pk::new(42)).await;
+}
+
+#[gpui_kit::test]
+async fn each_persons_picture_is_asked_for_once_the_stacks_at_once_and_the_rest_as_the_list_opens(
+    cx: &mut TestAppContext,
+) {
+    cx.executor().allow_parking();
+    let backend = me();
+    let app = own_profile(cx, backend.clone()).await;
+    let before = pictures_asked(&backend).len();
+    let [partner, one, two, _, _] = PEOPLE.map(|(pk, ..)| pk);
+    let (partner, one, two) = (partner.unwrap(), one.unwrap(), two.unwrap());
+
+    opened(&app, cx, 1).await;
+    let watched = backend.clone();
+    app.until(cx, move |_, _| {
+        let asked = pictures_asked(&watched);
+        [one, commenter(0), replier(1)]
+            .iter()
+            .all(|pk| asked[before..].contains(pk))
+    })
+    .await;
+    let at_open = pictures_asked(&backend)[before..].to_vec();
+    assert!(at_open.contains(&partner), "{at_open:?}");
+    assert!(!at_open.contains(&two), "the rest wait for the list");
+    let mut once = at_open.clone();
+    once.sort_unstable();
+    once.dedup();
+    assert_eq!(once.len(), at_open.len(), "each once: {at_open:?}");
+
+    let known = before + at_open.len();
+    app.click(cx, "post-people-toggle");
+    let watched = backend.clone();
+    app.until(cx, move |_, _| pictures_asked(&watched).len() > known)
+        .await;
+    until_listed(&app, cx, 2).await;
+    // The commenter tagged on it was asked for with the comments, and the
+    // one named by name alone has no picture to ask for.
+    assert_eq!(pictures_asked(&backend)[known..], [two]);
+
+    let known = pictures_asked(&backend).len();
+    app.click(cx, "post-people-toggle");
+    until_gone(&app, cx, "post-people").await;
+    app.click(cx, "post-people-toggle");
+    until_listed(&app, cx, 2).await;
+    assert_eq!(pictures_asked(&backend).len(), known, "nothing again");
 }

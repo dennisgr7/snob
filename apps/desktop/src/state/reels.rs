@@ -1465,6 +1465,8 @@ mod tests {
                 id: CommentId(100 + i),
                 text: format!("c{i}"),
                 username: Some(format!("u{i}")),
+                author: None,
+                picture_from: None,
                 is_verified: false,
                 created_at: None,
                 likes: Some(i),

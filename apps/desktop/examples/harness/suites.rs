@@ -386,7 +386,7 @@ const STDERR_LINES: usize = 40;
 
 /// The screens a picture is taken of and an audit made of, and how each is
 /// reached from the screen before it.
-const SCREENS: [&str; 80] = [
+const SCREENS: [&str; 82] = [
     "start",
     "paste",
     "failed",
@@ -455,6 +455,8 @@ const SCREENS: [&str; 80] = [
     "post",
     "post-carousel",
     "post-comments",
+    "post-people",
+    "post-tags",
     "profile-reels",
     "post-reel",
     "reels-paused",
@@ -1384,7 +1386,8 @@ async fn reach(stage: &mut Stage<'_>, screen: &str) -> anyhow::Result<()> {
         }
         "post-comments" => {
             // Every comment read on to the last, then the panel turned to
-            // them, the first one's replies open.
+            // them, the first one's replies open and every author's picture
+            // in.
             let app = stage.app()?;
             let seen = app.look().await?;
             let (left, top, width, height) = scenarios::bounds(&seen, "post-panel-scroll")?;
@@ -1409,7 +1412,43 @@ async fn reach(stage: &mut Stage<'_>, screen: &str) -> anyhow::Result<()> {
                 node(seen, "post-reply#2").is_ok()
             })
             .await?;
+            pictures_settled(stage).await;
+            let app = stage.app()?;
             panel_turned_to(app, "post-comments", 1.0).await?;
+            pointer_away(app).await?;
+        }
+        "post-people" => {
+            // Back on its photo, the panel at its top, and the list of the
+            // post's people open under the header, every picture in.
+            let app = stage.app()?;
+            app.click("post-previous").await?;
+            app.until("the photo back", |seen| {
+                label(seen, "post-media").is_ok_and(|said| said.starts_with("Photo, 1 of 2"))
+            })
+            .await?;
+            turned(app, "post-panel-scroll", 0.0).await?;
+            app.click("post-people-toggle").await?;
+            app.until("the people listed", |seen| {
+                node(seen, "post-people").is_ok() && node(seen, "post-person#5").is_ok()
+            })
+            .await?;
+            pictures_settled(stage).await;
+            pointer_away(stage.app()?).await?;
+        }
+        "post-tags" => {
+            // The list folded, and the people placed on the photo shown.
+            let app = stage.app()?;
+            app.press("escape").await?;
+            app.until("the people folded", |seen| {
+                node(seen, "post-people").is_err()
+            })
+            .await?;
+            app.click("post-tags").await?;
+            app.until("the people placed", |seen| {
+                node(seen, "post-tag#0").is_ok() && node(seen, "post-tag#1").is_ok()
+            })
+            .await?;
+            tokio::time::sleep(Duration::from_millis(600)).await;
             pointer_away(app).await?;
         }
         "profile-reels" => {
@@ -2031,7 +2070,7 @@ async fn turned_for(app: &mut Driven, screen: &str, looks: Looks) -> anyhow::Res
             panel_turned_to(app, "post-comments", 1.0).await?;
             return pointer_away(app).await;
         }
-        "post" | "post-carousel" | "profile-reels" | "post-reel" => {
+        "post" | "post-carousel" | "post-people" | "post-tags" | "profile-reels" | "post-reel" => {
             return pointer_away(app).await;
         }
         _ => return Ok(()),
