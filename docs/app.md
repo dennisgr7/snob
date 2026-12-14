@@ -163,10 +163,19 @@ window or the text leaves no room beside it. Closed, focus goes back to the tile
   viewer, signing out or switching accounts removes; at most six items' files are kept
   (`backend::posts::KEPT_FILES`). Nothing is read ahead.
 - **Nothing it sends marks anything as seen, and a reel played here reports no play**,
-  which the Reels section does. "Open on Instagram" is the person's browser, where
-  Instagram counts the visit, and says so.
-- **A reel's media is 9:16**; a post's keeps its first item's shape between 4:5 and
-  1.91:1 for every item, so a step never moves the card (`state::post::layout`).
+  which the Reels section does. "Open on Instagram", a round button in the panel's
+  header beside "Copy link" and the way out, is the person's browser, where Instagram
+  counts the visit, and its tooltip says so. The panel has no foot.
+- **The card takes its media's shape**, so beside the panel the media fills its dark
+  stage: the first item's, held between 9:16 and 1.91:1, for every item, so a step
+  never moves the card (`state::post::layout`); a reel unsaid is 9:16 and a post
+  square. Where the first picture's own shape is off from the answer's by more than
+  2%, the card takes the picture's. It eases from one shape to the next, the tile's
+  guess to the post's, and under reduced motion changes at once.
+- **A step slides**: the picture left stays until the next item's first picture is
+  ready, the waiting ring over it past a moment, and then slides out as the next comes
+  in from the side stepped to; an item that cannot be shown takes its place at once.
+  Under reduced motion the next fades in over it.
 - **Its sound is the Reels section's**, and a video waits on its first frame where a
   story's waits: under reduced motion, and with the window hidden, minimized, locked or
   asleep. **A video needs `ffmpeg`**; without it the viewer shows its cover and the

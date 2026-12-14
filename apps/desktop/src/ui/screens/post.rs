@@ -1,20 +1,25 @@
 //! The post viewer, drawn over a profile and its frame's rail, under the
 //! band: a veil, and in its middle a card with the media on a dark stage
 //! at its left and a panel at its right, under the media where the window
-//! or the text leaves no room beside it (`state::post::layout`). The media
-//! is the item the post is at (a photo, a video's frames, or its cover
-//! where nothing plays it), with the ways to the items beside it, which of
-//! how many it is, and a video's controls and progress. The panel holds
-//! whose post it is and when, its words, what it says of itself, its
-//! counts, its comments as every list of them is drawn
-//! (`screens::comments`), and the post on Instagram.
+//! or the text leaves no room beside it (`state::post::layout`). The card
+//! takes the media's shape, so beside the panel the media fills its stage.
+//! The media is the item the post is at (a photo, a video's frames, or its
+//! cover where nothing plays it), with the ways to the items beside it,
+//! which of how many it is, and a video's controls and progress. The
+//! panel's header says whose post it is and when, and holds the post on
+//! Instagram and the way out; under it its words, what it says of itself,
+//! its counts and its comments as every list of them is drawn
+//! (`screens::comments`).
 //!
 //! **Nothing here likes, comments or follows**, and a name is a label, not
 //! a way to a profile. No glass: the veil and the card are flat, as a
 //! photo is looked at.
 //!
-//! What moves: the veil and the card come in; each control under the
-//! pointer. Under "reduce motion" the card fades.
+//! What moves: the veil and the card come in; the card eases to another
+//! shape; a carousel's step slides the picture left out as the next comes
+//! in; each control under the pointer. Under "reduce motion" the card
+//! fades in and changes shape at once, and a step's picture fades in over
+//! the one left.
 
 use std::sync::Arc;
 
@@ -56,6 +61,11 @@ const CORNER: f32 = 12.0;
 /// A round control over the media, and how far in from its edge.
 const ROUND: f32 = 32.0;
 const INSET: f32 = 10.0;
+/// A carousel's dots, the one shown larger, and the pill around them.
+const DOT: f32 = 6.0;
+const DOT_SHOWN: f32 = 7.0;
+const DOTS_PAD_X: f32 = 6.0;
+const DOTS_PAD_Y: f32 = 4.0;
 
 /// What the panel registers its comments under.
 const IDS: comments::Ids = comments::Ids {
@@ -72,6 +82,7 @@ pub fn render(
     cx: &mut Context<Shell>,
 ) -> Option<AnyElement> {
     let entity = shell.post.clone()?;
+    entity.update(cx, |page, _| page.settle(window));
     let (_, layout) = placed(entity.read(cx), window, look);
     let column = column_of(&layout, window);
     entity.update(cx, |page, _| page.column_measured(column));
@@ -212,11 +223,38 @@ fn stage_of(
     // own where it meets the card's.
     let fills_tall = inside.y <= 0.5 && inside.h >= stage.h - 0.5;
     let fills_wide = inside.x <= 0.5 && inside.w >= stage.w - 0.5;
+    let rounds = Rounds {
+        stacked: layout.stacked,
+        fills_tall,
+        fills_wide,
+    };
+    // A step's two pictures, across the whole stage so neither shows past
+    // it as it goes.
+    let slide = page.slide(stage.w);
+    let (gone, come) = match page
+        .leaving
+        .as_ref()
+        .and_then(|leaving| leaving.since.map(|since| (leaving.dir, since)))
+    {
+        Some((dir, since)) => {
+            // The frame after its end lets go of the picture left.
+            crate::ui::frames::ask(window);
+            post::slid(dir, eased(since, slide.lasts, window), slide.travels)
+        }
+        None => (0.0, 0.0),
+    };
+    let leaving = page
+        .leaving
+        .as_ref()
+        .map(|leaving| picture(leaving.image.clone(), 1.0, gone, rounds));
+    let waited = page.leaving.as_ref().is_some_and(|leaving| {
+        leaving.since.is_none() && leaving.stepped.elapsed() >= post::WAIT_UNSAID
+    });
     let picture = page.image.as_ref().map(|(_, image)| {
         let shown = page
             .image_since
             .map_or(1.0, |since| eased(since, motion::FADE, window));
-        picture(image.clone(), shown, layout.stacked, fills_tall, fills_wide)
+        picture(image.clone(), shown, come, rounds)
     });
 
     let again = |id: &'static str| {
@@ -283,7 +321,7 @@ fn stage_of(
             ),
         }),
         (Phase::Showing, Media::Loading | Media::Video { frame_shown: false }) => {
-            picture.is_none().then(|| waiting(window))
+            (picture.is_none() && (leaving.is_none() || waited)).then(|| waiting(window))
         }
         (Phase::Showing, Media::Failed) => Some(said(
             "post-item-failed",
@@ -323,6 +361,7 @@ fn stage_of(
         .top(px(inside.y))
         .w(px(inside.w))
         .h(px(inside.h))
+        .children(leaving)
         .children(picture)
         .when(video, |media_box| {
             let page = entity.clone();
@@ -360,27 +399,39 @@ fn stage_of(
     let position = (showing && count > 1).then(|| {
         let label = page.item_words(app).unwrap_or_default();
         if count <= DOTS_AT_MOST {
+            // On a pill of shade, so they read on a light picture too.
+            let pill = DOT_SHOWN + 2.0 * DOTS_PAD_Y;
             div()
-                .id("post-position")
-                .test_support()
-                .role(Role::Group)
-                .aria_label(label)
                 .absolute()
                 .left(px(inside.x))
                 .w(px(inside.w))
                 .top(px(inside.y + inside.h
                     - INSET
-                    - 6.0
+                    - pill
                     - if video { 4.0 } else { 0.0 }))
                 .flex()
                 .justify_center()
-                .gap(px(5.))
-                .children((0..count).map(|at| {
+                .child(
                     div()
-                        .size(px(6.))
+                        .id("post-position")
+                        .test_support()
+                        .role(Role::Group)
+                        .aria_label(label)
+                        .flex()
+                        .items_center()
+                        .gap(px(5.))
+                        .px(px(DOTS_PAD_X))
+                        .py(px(DOTS_PAD_Y))
                         .rounded_full()
-                        .bg(color_at(INK, if at == state.at { 0.95 } else { 0.45 }))
-                }))
+                        .bg(color_at(SHADE, 0.45))
+                        .children((0..count).map(|at| {
+                            let shown = at == state.at;
+                            div()
+                                .size(px(if shown { DOT_SHOWN } else { DOT }))
+                                .rounded_full()
+                                .bg(color_at(INK, if shown { 0.95 } else { 0.5 }))
+                        })),
+                )
                 .into_any_element()
         } else {
             div()
@@ -519,27 +570,29 @@ fn stage_of(
         .into_any_element()
 }
 
-/// The picture of the item shown, whole in its box, rounding the corners
-/// it shares with the card.
-fn picture(
-    image: Arc<RenderImage>,
-    shown: f32,
+/// Which corners of the card the media meets.
+#[derive(Clone, Copy)]
+struct Rounds {
     stacked: bool,
     fills_tall: bool,
     fills_wide: bool,
-) -> AnyElement {
+}
+
+/// A picture of the media, whole in its box and `across` from it, rounding
+/// the corners it shares with the card.
+fn picture(image: Arc<RenderImage>, shown: f32, across: f32, rounds: Rounds) -> AnyElement {
     let corner = px(CORNER);
     img(image)
         .absolute()
         .top_0()
-        .left_0()
+        .left(px(across))
         .size_full()
         .object_fit(ObjectFit::Contain)
         .opacity(shown)
-        .when(!stacked && fills_tall, |picture| {
+        .when(!rounds.stacked && rounds.fills_tall, |picture| {
             picture.rounded_tl(corner).rounded_bl(corner)
         })
-        .when(stacked && fills_wide, |picture| {
+        .when(rounds.stacked && rounds.fills_wide, |picture| {
             picture.rounded_tl(corner).rounded_tr(corner)
         })
         .into_any_element()
@@ -655,13 +708,8 @@ fn panel_of(
         .flex()
         .flex_col()
         .gap(sp(14.))
-        .children(shown.map(|post| about(page, post, look)))
-        .children(shown.map(|_| comments_of(page, entity, now, look, window)))
-        // Stacked, the panel is short: the foot scrolls with the words, so
-        // they keep the room.
-        .when(layout.stacked, |body| {
-            body.child(foot(page, entity, true, look))
-        });
+        .children(shown.map(|post| about(post, look)))
+        .children(shown.map(|_| comments_of(page, entity, now, look, window)));
 
     div()
         .id("post-panel")
@@ -691,7 +739,7 @@ fn panel_of(
                 cx.stop_propagation();
             }
         })
-        .child(header(page, now, look, cx))
+        .child(header(page, entity, now, look, cx))
         .child(div().flex_1().min_h_0().relative().child(body).child(
             div().absolute().inset_0().child(parts::scrollbar(
                 "post-panel-scrollbar",
@@ -700,14 +748,57 @@ fn panel_of(
                 look,
             )),
         ))
-        .when(!layout.stacked, |panel| {
-            panel.child(foot(page, entity, false, look))
-        })
         .into_any_element()
 }
 
-/// Whose post it is, when and where, and the way out.
-fn header(page: &PostPage, now: snob_core::Epoch, look: &Look, cx: &Context<Shell>) -> Div {
+/// A round control of the header, as quiet as the way out.
+fn round_button(
+    id: &'static str,
+    label: String,
+    tip: String,
+    drawing: &'static str,
+    enabled: bool,
+    look: &Look,
+) -> Button {
+    let palette = look.palette;
+    Button::new(id)
+        .accessibility_label(label)
+        .tooltip(parts::tip(tip))
+        .disabled(!enabled)
+        .size(px(ROUND))
+        .flex_none()
+        .rounded_full()
+        .relative()
+        .focus_visible(parts::focus_ring(&palette))
+        .map(|button| {
+            if enabled {
+                button
+                    .cursor_pointer()
+                    .child(Lively::tint(&palette, 0.08).round().glyph(
+                        drawing,
+                        14.,
+                        color(palette.text),
+                    ))
+            } else {
+                button
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(icon(drawing, 14.).text_color(color(palette.disabled_text)))
+            }
+        })
+}
+
+/// Whose post it is, when and where; the post on Instagram, in the
+/// person's browser, **where Instagram counts the visit**, which its
+/// tooltip says, or its address copied; and the way out.
+fn header(
+    page: &PostPage,
+    entity: &Entity<PostPage>,
+    now: snob_core::Epoch,
+    look: &Look,
+    cx: &Context<Shell>,
+) -> Div {
     let palette = look.palette;
     let shown = page.state.post.as_ref();
     let avatar = match page.picture() {
@@ -723,6 +814,33 @@ fn header(page: &PostPage, now: snob_core::Epoch, look: &Look, cx: &Context<Shel
         (one, other) => one.or(other),
     };
     let close_label = look.tr("post-close");
+    let there = page.address().is_some();
+    let open = {
+        let page = entity.clone();
+        let label = look.tr("post-open-browser");
+        round_button(
+            "post-open-on-instagram",
+            label,
+            look.tr("post-open-browser-tip"),
+            assets::NEW_WINDOW,
+            there,
+            look,
+        )
+        .on_click(move |_, window, cx| page.update(cx, |page, cx| page.open_in_browser(window, cx)))
+    };
+    let copy = {
+        let page = entity.clone();
+        let label = look.tr("post-copy-link");
+        round_button(
+            "post-copy-link",
+            label.clone(),
+            label,
+            assets::COPY,
+            there,
+            look,
+        )
+        .on_click(move |_, window, cx| page.update(cx, |page, cx| page.copy_link(window, cx)))
+    };
     div()
         .flex_none()
         .flex()
@@ -759,6 +877,15 @@ fn header(page: &PostPage, now: snob_core::Epoch, look: &Look, cx: &Context<Shel
                 })),
         )
         .child(
+            div()
+                .flex_none()
+                .flex()
+                .items_center()
+                .gap(px(2.))
+                .child(open)
+                .child(copy),
+        )
+        .child(
             Button::new("post-close")
                 .track_focus(&page.close_button)
                 .accessibility_label(close_label.clone())
@@ -781,8 +908,9 @@ fn header(page: &PostPage, now: snob_core::Epoch, look: &Look, cx: &Context<Shel
         )
 }
 
-/// What the post says: its words, what it says of itself, and its counts.
-fn about(page: &PostPage, post: &PostShown, look: &Look) -> Div {
+/// What the post says: its words, under the header that says whose they
+/// are, what it says of itself, and its counts.
+fn about(post: &PostShown, look: &Look) -> Div {
     let palette = look.palette;
     let mut about = div().flex_none().flex().flex_col().gap(sp(12.)).pt(sp(8.));
 
@@ -804,34 +932,21 @@ fn about(page: &PostPage, post: &PostShown, look: &Look) -> Div {
                 .role(Role::Group)
                 .aria_label(whole)
                 .flex()
-                .items_start()
-                .gap(sp(10.))
-                .child(comments::author(Some(page.owner()), comments::AUTHOR, look))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .flex()
-                        .flex_col()
-                        .gap(sp(2.))
-                        .text_size(sp(13.))
-                        .line_height(sp(19.))
-                        .text_color(color(palette.text))
-                        .child(
-                            div()
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .child(format!("@{}", post.owner)),
-                        )
-                        .children(words.iter().map(|line| div().child((*line).clone())))
-                        .when(post.caption_edited, |said| {
-                            said.child(
-                                div()
-                                    .text_size(sp(12.))
-                                    .text_color(color(palette.secondary))
-                                    .child(look.tr("post-edited")),
-                            )
-                        }),
-                ),
+                .flex_col()
+                .gap(sp(2.))
+                .text_size(sp(14.))
+                .line_height(sp(20.))
+                .text_color(color(palette.text))
+                .children(words.iter().map(|line| div().child((*line).clone())))
+                .when(post.caption_edited, |said| {
+                    said.child(
+                        div()
+                            .text_size(sp(12.))
+                            .line_height(sp(16.))
+                            .text_color(color(palette.secondary))
+                            .child(look.tr("post-edited")),
+                    )
+                }),
         );
     }
 
@@ -938,12 +1053,17 @@ fn about(page: &PostPage, post: &PostShown, look: &Look) -> Div {
         );
     }
 
-    // Its counts, in the words a tile's say them with.
+    // Its counts, in the words a tile's say them with; the comments' heads
+    // the comments.
     let likes = if post.likes_hidden {
         Some(look.tr("post-likes-hidden"))
     } else {
         post.likes.map(|n| counted("profile-likes", n, look))
     };
+    let liked_by = !post.liked_by.is_empty() && !post.likes_hidden;
+    if likes.is_none() && post.plays.is_none() && !liked_by {
+        return about;
+    }
     let mut counts = div()
         .id("post-counts")
         .test_support()
@@ -963,17 +1083,11 @@ fn about(page: &PostPage, post: &PostShown, look: &Look) -> Div {
     if let Some(likes) = likes {
         line = line.child(label_node("post-likes", likes));
     }
-    if let Some(n) = post.comments {
-        line = line.child(label_node(
-            "post-comments-count",
-            counted("profile-comments", n, look),
-        ));
-    }
     if let Some(n) = post.plays {
         line = line.child(label_node("post-plays", counted("profile-plays", n, look)));
     }
     counts = counts.child(line);
-    if !post.liked_by.is_empty() && !post.likes_hidden {
+    if liked_by {
         counts = counts.child(
             div()
                 .text_size(sp(12.))
@@ -1001,20 +1115,23 @@ fn comments_of(
 ) -> Div {
     let palette = look.palette;
     let c = &page.state.comments;
+    let named = c.count.map_or_else(
+        || look.tr("post-comments"),
+        |n| counted("profile-comments", n, look),
+    );
     let heading = div()
         .id("post-comments")
         .test_support()
         .role(Role::Heading)
         .aria_level(2)
-        .aria_label(look.tr("post-comments"))
-        .pt(sp(4.))
+        .aria_label(named.clone())
         .border_t_1()
         .border_color(color(palette.line))
         .pt(sp(12.))
         .font_weight(FontWeight::BOLD)
         .text_size(sp(14.))
         .text_color(color(palette.text))
-        .child(look.tr("post-comments"));
+        .child(named);
     let mut list = div()
         .flex_none()
         .flex()
@@ -1104,53 +1221,4 @@ fn comments_of(
         );
     }
     list
-}
-
-/// The post on Instagram: in the person's browser, **where Instagram counts
-/// the visit**, which the foot says, or its address copied. `within` the
-/// panel's words, at their end, rather than under them.
-fn foot(page: &PostPage, entity: &Entity<PostPage>, within: bool, look: &Look) -> Div {
-    let palette = look.palette;
-    let there = page.address().is_some();
-    let note = look.tr("post-open-browser-note");
-    let open = {
-        let page = entity.clone();
-        parts::button(
-            "post-open-on-instagram",
-            look.tr("post-open-browser"),
-            Kind::Secondary,
-            there,
-            look,
-        )
-        .tooltip(parts::tip(note.clone()))
-        .on_click(move |_, window, cx| page.update(cx, |page, cx| page.open_in_browser(window, cx)))
-    };
-    let copy = {
-        let page = entity.clone();
-        parts::button(
-            "post-copy-link",
-            look.tr("post-copy-link"),
-            Kind::Secondary,
-            there,
-            look,
-        )
-        .on_click(move |_, window, cx| page.update(cx, |page, cx| page.copy_link(window, cx)))
-    };
-    div()
-        .flex_none()
-        .flex()
-        .flex_col()
-        .gap(sp(6.))
-        .when(!within, |foot| foot.px(sp(16.)).py(sp(10.)))
-        .when(within, |foot| foot.pt(sp(14.)))
-        .border_t_1()
-        .border_color(color(palette.line))
-        .child(div().flex().flex_wrap().gap(sp(8.)).child(open).child(copy))
-        .child(
-            div()
-                .text_size(sp(12.))
-                .line_height(sp(16.))
-                .text_color(color(palette.secondary))
-                .child(note),
-        )
 }
