@@ -8,8 +8,9 @@
 //! ([`frames`]); the moment a screen's words are said against ([`now`]);
 //! how the person last acted, which a control's press is recorded with
 //! ([`input`]); what a control shows of the pointer on it ([`lively`]); the
-//! light the band takes from the pictures that go under it ([`glow`]); and
-//! the keys of its shortcuts ([`keys`]).
+//! light the band takes from the pictures that go under it ([`glow`]); the
+//! keys of its shortcuts ([`keys`]); and what the system's notifications
+//! tell of the automations' runs ([`notices`]).
 //!
 //! **A view draws what the state says and says what the person did.** What
 //! follows from it is decided in `state` and done by the shell, so a screen
@@ -31,6 +32,7 @@ pub mod keys;
 pub mod lively;
 pub mod look;
 pub mod menu;
+pub mod notices;
 pub mod now;
 pub mod offer;
 pub mod overlays;

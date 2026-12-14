@@ -196,6 +196,25 @@ pub enum AutomationInspected {
         token: bool,
         signing_key: bool,
     },
+    /// What the run `run` reads now; `going` is `null` when it says
+    /// nothing, which is every run that reads no list and every run ended.
+    Going {
+        run: i64,
+        going: Option<Going>,
+    },
+}
+
+/// What a run reads now: the list it walks, and how far it is.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, serde::Deserialize)]
+pub struct Going {
+    /// Whose list, as a person names the account ("@someone").
+    pub subject: Option<String>,
+    /// `followers` or `following`.
+    pub list: Option<String>,
+    /// How many accounts the walk has read.
+    pub read: u64,
+    /// How many the list is said to hold, when Instagram said.
+    pub of: Option<u64>,
 }
 
 impl Document for AutomationInspected {
@@ -538,6 +557,19 @@ pub fn inspected_webhook_secrets() -> AutomationInspected {
 }
 
 #[cfg(any(test, feature = "samples"))]
+pub fn inspected_going() -> AutomationInspected {
+    AutomationInspected::Going {
+        run: 7,
+        going: Some(Going {
+            subject: Some("@someone".into()),
+            list: Some("followers".into()),
+            read: 1200,
+            of: Some(5400),
+        }),
+    }
+}
+
+#[cfg(any(test, feature = "samples"))]
 pub fn samples() -> Vec<super::Sample> {
     vec![
         (Automations::NAME, json(&listed())),
@@ -558,6 +590,7 @@ pub fn samples() -> Vec<super::Sample> {
             "automation_inspected_webhook_secrets",
             json(&inspected_webhook_secrets()),
         ),
+        ("automation_inspected_going", json(&inspected_going())),
     ]
 }
 
@@ -623,6 +656,7 @@ mod tests {
                 "automation_inspected_webhook_secrets",
                 inspected_webhook_secrets(),
             ),
+            ("automation_inspected_going", inspected_going()),
         ] {
             insta::assert_snapshot!(
                 name,

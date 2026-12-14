@@ -45,6 +45,40 @@ whether or not it is enabled.
 The automations run in the command line's scheduler, never in the app's process: the app
 only starts `snob watch once --when-due` (`background::Asks`).
 
+### Notifications
+
+The app tells of the automations' runs through the system's notifications, its window
+open or not (`ui::notices`, decided in `state::notices`): a run going, its end, and at
+the start what failed or was left waiting while the app was closed.
+
+- **Each system's own center, not GPUI's notifications** (`system::notices`), which hold
+  words and buttons alone:
+
+  | | Windows 10 and 11 | macOS | Linux and the BSDs |
+  |---|---|---|---|
+  | A bar that fills | yes, changed in place | no | dunst, mako, xfce4-notifyd, swaync, notify-osd |
+  | A picture | yes, round for an account's | yes | servers that say `icon-static` |
+  | Buttons | yes | yes, under "Options" | servers that say `actions` |
+  | Pressed with the app closed | nothing | starts the app | nothing |
+
+  What a system cannot show is left out, and where no bar is drawn the words say how far
+  the run is. GNOME Shell and Plasma show a run going once and its end in its place.
+- **A run is another process's**, so the app looks at the runs every 10 s, every 2 s
+  while one goes, and a run says how far its list is in `shared.db` (docs/engine.md,
+  "Automations"). Only a run that reads a list fills a bar; `watch.toml`'s says nothing
+  of how far it is.
+- **Nothing is told of what the person is looking at**: the automations' screen in the
+  window in front.
+- **"Open" goes to the automation's page**, where its history is, opening the window
+  again when the app is next to the clock; **"Show in folder"** shows the one file a run
+  saved selected in its folder (Explorer, Finder; the folder on Linux), and the folder
+  when it saved several.
+- **"Notifications" in a card's menu** turns them off for one automation
+  (`Prefs::quiet_automations`): neither its runs nor what the start says name it, and
+  "Notify me" stays quiet too while the app is open.
+- **On Windows a toast is pressed only while the app runs**: no COM activator is
+  registered, so what says a run goes is taken away when the app leaves.
+
 ### A scan and its results
 
 - **The app offers no yes for a list past one walk's cap** (the engine's
@@ -236,8 +270,10 @@ with what the app shows instead:
   sending the window its message, not by changing the machine.
 - **Windows 11 Snap Layouts** over the caption buttons work when the drag area is a
   sibling of the buttons.
-- **System notifications** are shown through GPUI; on macOS only from inside a bundle,
-  which Snob.app is, never tried. Snob.app is built, signed ad hoc and checked by
+- **System notifications** (`system::notices`): the toasts were seen on Windows 11, with
+  their bar, picture and buttons; the D-Bus and the Notification Center ones are
+  compiled and their words tested, never seen. On macOS only from inside a bundle, which
+  Snob.app is, never tried. Snob.app is built, signed ad hoc and checked by
   `codesign` in `release.yml`, and never opened on a Mac, so neither Gatekeeper's first
   open nor the app inside it has been seen. The Windows installer is built, installed,
   upgraded over a running copy and uninstalled by `release.yml` on both Windows runners,

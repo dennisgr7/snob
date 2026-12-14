@@ -19,6 +19,7 @@
 
 pub mod claim;
 pub mod found;
+pub mod going;
 pub mod inspect;
 pub mod library;
 pub mod notify;

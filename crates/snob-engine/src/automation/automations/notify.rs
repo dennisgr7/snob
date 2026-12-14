@@ -9,9 +9,47 @@
 //! show as a toast, on a hidden message-only window of this process, the
 //! icon taken away again after [`windows::SHOWN_FOR`]. A run with no desktop
 //! to show it on (a task run with nobody signed in) says why in its log.
+//!
+//! **Not while the desktop app is open**: the app tells of every run
+//! itself, what it found included, so it says here that it does
+//! ([`app_tells`]) and a run leaves it to it ([`left_to_the_app`]). One
+//! thing found is told once.
 
 use anyhow::Result;
+use snob_core::Epoch;
 use snob_core::model::printable;
+
+use crate::store::db::shared::Shared;
+use crate::store::paths::AppPaths;
+
+/// How long after the app last said it tells of the runs it is taken to:
+/// it says so every minute (`background::LOOKED_EVERY` in the app), so two
+/// missed and some are an app that was killed.
+const APP_TELLS_FOR_SECS: i64 = 150;
+
+/// The desktop app says it is open at `at` and tells of the runs, or, not
+/// `open`, that it leaves and no longer does. Answers with the moment it
+/// was last open before this: none for the first time ever, or when
+/// nothing could be read.
+pub fn app_tells(paths: &AppPaths, at: Epoch, open: bool) -> Option<Epoch> {
+    Shared::open(paths)
+        .and_then(|shared| shared.app_tells_of_runs(at, open))
+        .inspect_err(|e| {
+            tracing::debug!(error = %e, "could not write down that the app tells of the runs");
+        })
+        .ok()
+        .flatten()
+}
+
+/// Whether what a run found at `now` is left to the desktop app to tell.
+/// Reads, never writes.
+pub fn left_to_the_app(paths: &AppPaths, now: Epoch) -> bool {
+    Shared::read_existing(paths)
+        .ok()
+        .flatten()
+        .and_then(|shared| shared.app_told_of_runs_at().ok().flatten())
+        .is_some_and(|told| (0..=APP_TELLS_FOR_SECS).contains(&(now - told)))
+}
 
 /// The most characters of a summary a notification shows: what the
 /// notification centers of macOS and GNOME show before they cut a body.
@@ -214,6 +252,33 @@ mod tests {
         let mut field = [0xFFFFu16; 8];
         wide_into("snob", &mut field);
         assert_eq!(&field[..5], &[115, 110, 111, 98, 0]);
+    }
+
+    #[test]
+    fn what_a_run_found_is_left_to_the_app_only_while_it_says_it_is_open() {
+        let tmp = tempfile::tempdir().unwrap();
+        let paths = AppPaths::rooted_at(tmp.path());
+        let at = Epoch::new(1_790_000_000);
+        assert!(!left_to_the_app(&paths, at), "no app ever said so");
+        assert_eq!(app_tells(&paths, at, true), None, "never open before");
+        assert!(left_to_the_app(&paths, at));
+        assert!(left_to_the_app(&paths, Epoch::new(at.get() + 120)));
+        assert!(
+            !left_to_the_app(&paths, Epoch::new(at.get() + 600)),
+            "an app killed says nothing more"
+        );
+        assert!(
+            !left_to_the_app(&paths, Epoch::new(at.get() - 60)),
+            "a clock set back"
+        );
+        let left = Epoch::new(at.get() + 30);
+        assert_eq!(app_tells(&paths, left, false), Some(at));
+        assert!(!left_to_the_app(&paths, left), "the app left");
+        assert_eq!(
+            app_tells(&paths, Epoch::new(at.get() + 900), true),
+            Some(left),
+            "what ended since it left is what it missed"
+        );
     }
 
     #[test]

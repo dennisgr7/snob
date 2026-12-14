@@ -30,6 +30,10 @@ pub enum Inspected {
         token: bool,
         signing_key: bool,
     },
+    Going {
+        run: i64,
+        going: Option<super::going::Going>,
+    },
 }
 
 impl Inspected {
@@ -62,6 +66,13 @@ impl Inspected {
                 node: *node,
                 token: *token,
                 signing_key: *signing_key,
+            },
+            Self::Going { run, going } => doc::AutomationInspected::Going {
+                run: *run,
+                going: going.as_ref().map(|going| doc::Going {
+                    subject: going.subject.as_deref().map(printable),
+                    ..going.clone()
+                }),
             },
         }
     }

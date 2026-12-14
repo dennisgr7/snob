@@ -1,7 +1,7 @@
 //! Automations, schedules, problems, history and on-demand runs on the engine.
 
-use snob_core::Pk;
 use snob_core::doc::error::Reason;
+use snob_core::{Epoch, Pk};
 use snob_engine::api::automations::inspect::Request as Inspect;
 use snob_engine::api::{self, Call, Who};
 use snob_engine::automation::automations::inspect::Inspected;
@@ -9,8 +9,8 @@ use snob_engine::platform::log;
 
 use super::EngineBackend;
 use crate::backend::{
-    Answer, Automation, AutomationsBackend, Library, Next, NotKept, Problem, Run, RunRefused,
-    TypedWebhookSecrets, WebhookSecrets,
+    Answer, Automation, AutomationsBackend, Library, Next, NotKept, Problem, Run, RunGoing,
+    RunRefused, TypedWebhookSecrets, WebhookSecrets,
 };
 use crate::state::prefs::Prefs;
 
@@ -84,6 +84,12 @@ impl AutomationsBackend for EngineBackend {
 
     fn remove_automation(&self, id: String) -> Answer<bool> {
         let engine = self.engine.clone();
+        let gone = id.clone();
+        // An id is never used twice, but what is remembered of one is not
+        // kept past it.
+        self.remember(move |prefs| {
+            crate::state::notices::quieted(&mut prefs.quiet_automations, &gone, false)
+        });
         self.runtime.run(move || async move {
             match engine
                 .run::<api::automations::AutomationEdit>(
@@ -339,6 +345,47 @@ impl AutomationsBackend for EngineBackend {
             matches!(
                 inspected(&engine, Inspect::SchedulerAlive).await,
                 Some(Inspected::SchedulerAlive(true))
+            )
+        })
+    }
+
+    fn run_going(&self, run: i64) -> Answer<Option<RunGoing>> {
+        let engine = self.engine.clone();
+        self.runtime.run(move || async move {
+            match inspected(&engine, Inspect::Going { run }).await {
+                Some(Inspected::Going { going, .. }) => going,
+                _ => None,
+            }
+        })
+    }
+
+    fn quiet_automations(&self) -> Answer<Vec<String>> {
+        let paths = self.paths.clone();
+        self.runtime
+            .run(move || async move { Prefs::load(&paths).quiet_automations })
+    }
+
+    fn remember_quiet_automation(&self, id: String, quiet: bool) {
+        tracing::info!(quiet, "whether an automation's runs are told changed");
+        self.remember(move |prefs| {
+            crate::state::notices::quieted(&mut prefs.quiet_automations, &id, quiet);
+        });
+    }
+
+    /// Not a use case: nothing a person or an agent asks for, but this
+    /// process saying it is here, as it says whether somebody waits
+    /// (`Engine::set_attended`). A test build says nothing, so no run
+    /// started beside it is kept from its own notification.
+    fn tell_of_runs(&self, open: bool) -> Answer<Option<Epoch>> {
+        let paths = self.paths.clone();
+        self.runtime.run(move || async move {
+            if cfg!(feature = "testing") {
+                return None;
+            }
+            snob_engine::automation::automations::notify::app_tells(
+                &paths,
+                snob_core::clock::now(),
+                open,
             )
         })
     }

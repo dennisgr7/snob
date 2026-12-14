@@ -1,11 +1,11 @@
 //! Running automations kept as files: lists and posts through the monitor's
 //! runner (`monitor::run`), other actions through `automations::read`, reports
 //! to their own webhooks, and a row in their history ([`Recorded`]) with a
-//! heartbeat while they go.
+//! heartbeat while they go, and what they read as they read it (`going`).
 
-use std::sync::mpsc;
+use std::sync::{Arc, mpsc};
 use std::thread::JoinHandle;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use crate::store::db::deliveries;
 use crate::store::db::shared::{RUN_BEAT, Shared};
@@ -17,6 +17,7 @@ use snob_core::model::printable;
 use snob_core::{Epoch, Pk};
 
 use super::found::{self, Said};
+use super::going::{Live, SAID_EVERY};
 use super::payload::{found_event, found_payload};
 use super::read::{self, Found};
 use super::{Next, all, find, next_run, problems, watched};
@@ -109,6 +110,8 @@ pub struct Recorded {
     row: i64,
     /// What stops the beat: the sender dropped, the thread joined.
     beat: Option<(mpsc::Sender<()>, JoinHandle<()>)>,
+    /// What the run reads now, which the beat writes down.
+    live: Arc<Live>,
 }
 
 impl Recorded {
@@ -126,11 +129,12 @@ impl Recorded {
                 shared,
                 row,
                 beat: None,
+                live: Arc::default(),
             })
         });
         match started {
             Ok(mut recorded) => {
-                recorded.beat = beat(paths, recorded.row, every);
+                recorded.beat = beat(paths, recorded.row, every, Arc::clone(&recorded.live));
                 Some(recorded)
             }
             Err(e) => {
@@ -138,6 +142,12 @@ impl Recorded {
                 None
             }
         }
+    }
+
+    /// `front` with its walks heard, so what the run reads is written down
+    /// as it goes (`going`).
+    pub fn hears(&self, front: Front) -> Front {
+        self.live.through(front)
     }
 
     /// What a `watch.toml` run came to, recorded in `shared.db`.
@@ -224,9 +234,15 @@ pub(crate) fn offline(failed: Option<&anyhow::Error>, found: &[Said]) -> bool {
         && found.iter().all(|said| matches!(said, Said::Failed { .. }))
 }
 
-/// A thread writing down every `every` that the run `row` still goes, on a
+/// A thread writing down every `every` that the run `row` still goes, and
+/// what it reads when that changed, every [`SAID_EVERY`] at most, on a
 /// `shared.db` connection of its own, until its sender is dropped.
-fn beat(paths: &AppPaths, row: i64, every: Duration) -> Option<(mpsc::Sender<()>, JoinHandle<()>)> {
+fn beat(
+    paths: &AppPaths,
+    row: i64,
+    every: Duration,
+    live: Arc<Live>,
+) -> Option<(mpsc::Sender<()>, JoinHandle<()>)> {
     let paths = paths.clone();
     let (stop, stopped) = mpsc::channel::<()>();
     let beating = std::thread::Builder::new()
@@ -239,8 +255,18 @@ fn beat(paths: &AppPaths, row: i64, every: Duration) -> Option<(mpsc::Sender<()>
                     return;
                 }
             };
-            while let Err(mpsc::RecvTimeoutError::Timeout) = stopped.recv_timeout(every) {
-                if let Err(e) = shared.beat_automation_run(row, snob_core::clock::now()) {
+            let mut beaten = Instant::now();
+            while let Err(mpsc::RecvTimeoutError::Timeout) =
+                stopped.recv_timeout(every.min(SAID_EVERY))
+            {
+                let now = snob_core::clock::now();
+                let written = match live.news() {
+                    Some(going) => shared.automation_run_goes(row, &going, now),
+                    None if beaten.elapsed() >= every => shared.beat_automation_run(row, now),
+                    None => continue,
+                };
+                beaten = Instant::now();
+                if let Err(e) = written {
                     tracing::debug!(error = %e, "could not write down that the run still goes");
                 }
             }
@@ -271,6 +297,13 @@ pub async fn run_automation(
     observer: &mut dyn AutomationObserver,
 ) -> RunSummary {
     let recorded = Recorded::start(paths, &automation.id, timing.began_at);
+    let mut heard = || {
+        let front = make_front();
+        match &recorded {
+            Some(recorded) => recorded.hears(front),
+            None => front,
+        }
+    };
     let summary = run_program(
         paths,
         secrets,
@@ -279,7 +312,7 @@ pub async fn run_automation(
         timing,
         in_use,
         open_config,
-        make_front,
+        &mut heard,
         observer,
     )
     .await;
@@ -451,7 +484,7 @@ async fn run_program(
         }
     }
     if !notes.is_empty() {
-        notify_of(automation, &notes);
+        notify_of(paths, automation, &notes);
     }
     summary
 }
@@ -507,7 +540,13 @@ fn keep_saved_media(
 
 /// Shows what a run found on this computer, or says in the log why not:
 /// a notification that cannot be shown is no reason for a run to fail.
-fn notify_of(automation: &Automation, notes: &[String]) {
+/// **Left to the desktop app while it is open**: it tells of every run
+/// itself, with what this one found (`notify::left_to_the_app`).
+fn notify_of(paths: &AppPaths, automation: &Automation, notes: &[String]) {
+    if super::notify::left_to_the_app(paths, snob_core::clock::now()) {
+        tracing::info!("the desktop app is open: it tells of what the run found");
+        return;
+    }
     if !super::notify::available() {
         tracing::warn!("this system shows no notification snob can send");
         return;
