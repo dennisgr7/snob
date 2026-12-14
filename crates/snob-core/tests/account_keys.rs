@@ -33,7 +33,7 @@ const NAMES: [&str; 4] = ["username", "user_name", "handle", "screen_name"];
 /// count of today and its reason: **no row keys an account in the store**.
 /// Rows marked "under review" key accounts by a name on purpose today, and are
 /// the places to move to `Pk`.
-const HOLDS: [(&str, usize, &str); 29] = [
+const HOLDS: [(&str, usize, &str); 30] = [
     (
         "apps/desktop/src/backend/engine/stories.rs",
         1,
@@ -44,6 +44,11 @@ const HOLDS: [(&str, usize, &str); 29] = [
         "apps/desktop/src/backend/scripted/mod.rs",
         1,
         "what each automation kept of its runs, by the automation's id, in the scripted backend",
+    ),
+    (
+        "apps/desktop/src/backend/scripted/posts.rs",
+        2,
+        "what the scripted post viewer's invented posts hold, by the post's code",
     ),
     (
         "apps/desktop/src/backend/scripted/stories.rs",

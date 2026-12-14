@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use anyhow::{Result, anyhow};
-use snob_core::Epoch;
+use snob_core::{Epoch, Pk};
 use snob_engine::foundations::shortcode::{MediaPk, code_of};
 use snob_engine::platform::ffmpeg::play::When;
 use snob_engine::platform::system::sync;
@@ -129,6 +129,8 @@ fn invented_comments(reel: ReelId) -> Vec<CommentItem> {
             id: CommentId(base + i + 1),
             text: format!("Invented comment number {}", i + 1),
             username: Some(format!("commenter_{i}")),
+            author: Some(Pk::new(500 + i)),
+            picture_from: None,
             is_verified: i == 0,
             created_at: Some(Epoch::new(base_time - (i as i64) * 3600)),
             likes: Some(i * 3 + 1),
@@ -145,6 +147,8 @@ fn invented_replies(comment: CommentId) -> RepliesPage {
             id: CommentId(comment.get() * 10 + i + 1),
             text: format!("Reply number {}", i + 1),
             username: Some(format!("replier_{i}")),
+            author: Some(Pk::new(900 + i)),
+            picture_from: None,
             is_verified: false,
             created_at: Some(Epoch::new(1_760_000_000 - (i as i64 + 1) * 600)),
             likes: Some(i + 1),

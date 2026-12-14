@@ -238,8 +238,20 @@ fn files_of(scratch: &Path, id: u64) -> [PathBuf; 6] {
 /// serves bytes that are no picture: a calm tone of its own per item, so
 /// two photos are told apart in a run's pictures.
 #[cfg(feature = "testing")]
-fn still_photo(id: u64, to: &Path) -> std::io::Result<()> {
-    let (wide, tall) = (540u32, 960u32);
+pub(super) fn still_photo(id: u64, to: &Path) -> std::io::Result<()> {
+    still_photo_shaped(id, (540, 960), to)
+}
+
+/// [`still_photo`] in the shape of `size`, its longer side 960 pixels: a
+/// post's photo is drawn as wide as its answer says it is.
+#[cfg(feature = "testing")]
+pub(super) fn still_photo_shaped(id: u64, size: (u32, u32), to: &Path) -> std::io::Result<()> {
+    let (w, h) = (size.0.max(1) as f32, size.1.max(1) as f32);
+    let fit = 960.0 / w.max(h);
+    let (wide, tall) = (
+        ((w * fit).round() as u32).max(1),
+        ((h * fit).round() as u32).max(1),
+    );
     let seed = (id.wrapping_mul(2_654_435_761) >> 8) as u32;
     let base = [
         70.0 + (seed % 60) as f32,

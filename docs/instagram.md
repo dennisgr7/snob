@@ -260,6 +260,10 @@ and one comparison of the REST and Relay tokens' hashes.
   otherwise, so snob reads `ai_label_info` wherever it comes and keeps a
   grid's or a tab's where the info read after it carries none
   (`Media::ai_label`, `posts/mod.rs`);
+- the shape of a tag's `position` on a photo: no capture holds a tag with
+  one. snob reads `[x, y]` as fractions of the photo from its top left and
+  takes anything else as no position (`model::Usertag`), and the desktop
+  app draws a tag only where one was read;
 - when the profile query's `profile_context_links_with_user_ids` carries a
   link with neither name nor id: seen with 4 to 6 and with 21 mutual
   followers and two names, not with 9 and two nor when every mutual is

@@ -216,6 +216,22 @@ pub struct Usertags {
 pub struct Usertag {
     #[serde(default)]
     pub user: Option<Account>,
+    /// Where on the photo, `[x, y]` as fractions of its width and height from
+    /// the top left. Its shape is unconfirmed by a capture ("Open questions"),
+    /// so anything but two numbers in `0..=1` reads as no position.
+    #[serde(default, deserialize_with = "lenient_position")]
+    pub position: Option<(f64, f64)>,
+}
+
+fn lenient_position<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<(f64, f64)>, D::Error> {
+    let value = <serde_json::Value as Deserialize>::deserialize(deserializer)?;
+    let fraction = |v: &serde_json::Value| v.as_f64().filter(|f| (0.0..=1.0).contains(f));
+    Ok(match value.as_array().map(Vec::as_slice) {
+        Some([x, y]) => fraction(x).zip(fraction(y)),
+        _ => None,
+    })
 }
 
 /// An account named on a post: owner, tagged, co-author, liker or commenter.
@@ -233,6 +249,9 @@ pub struct Account {
     pub is_private: Option<bool>,
     #[serde(default)]
     pub is_verified: Option<bool>,
+    /// Its small picture on the CDN, which a comment's author is drawn with.
+    #[serde(default)]
+    pub profile_pic_url: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -1650,6 +1669,33 @@ mod tests {
         );
     }
 
+    /// A tag's position is two fractions from the top left; any other shape
+    /// is no position, never an error.
+    #[test]
+    fn a_tags_position_reads_two_fractions_or_none() {
+        let position = |position: serde_json::Value| {
+            let tag = serde_json::json!({"user": {"username": "a"}, "position": position});
+            serde_json::from_value::<Usertag>(tag).unwrap().position
+        };
+        assert_eq!(position(serde_json::json!([0.25, 1])), Some((0.25, 1.0)));
+        assert_eq!(position(serde_json::json!([0, 0.0])), Some((0.0, 0.0)));
+        for none in [
+            serde_json::json!(null),
+            serde_json::json!([]),
+            serde_json::json!([0.5]),
+            serde_json::json!([0.5, 0.5, 0.5]),
+            serde_json::json!([1.5, 0.5]),
+            serde_json::json!([0.5, -0.1]),
+            serde_json::json!(["0.5", "0.5"]),
+            serde_json::json!({"x": 0.5, "y": 0.5}),
+            serde_json::json!("0.5,0.5"),
+        ] {
+            assert_eq!(position(none.clone()), None, "{none}");
+        }
+        let absent: Usertag = serde_json::from_str(r#"{"user":{"username":"a"}}"#).unwrap();
+        assert_eq!(absent.position, None);
+    }
+
     use proptest::prelude::*;
 
     /// Any JSON value, objects and arrays a few levels deep.
@@ -1710,6 +1756,27 @@ mod tests {
                 if let Some(label) = read.ok().as_ref().and_then(Media::ai_label) {
                     prop_assert!(label != "NONE" && label.len() <= MOST_AI_METHOD_BYTES);
                     prop_assert!(label.bytes().all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_'));
+                }
+            }
+        }
+
+        /// Whatever a tag's position is, the post still reads, and a
+        /// position passed on is two fractions in `0..=1`.
+        #[test]
+        fn a_tags_position_never_costs_the_read(
+            position in any_json(),
+            pair in (any::<f64>(), any::<f64>()),
+        ) {
+            for position in [position, serde_json::json!([pair.0, pair.1])] {
+                let read = serde_json::from_value::<Media>(serde_json::json!(
+                    {"pk": "1", "usertags": {"in": [{"user": {"username": "a"}, "position": position}]}}
+                ));
+                prop_assert!(read.is_ok(), "{:?}", read.err());
+                let media = read.unwrap();
+                let tags = media.usertags.unwrap();
+                prop_assert_eq!(tags.tagged.len(), 1);
+                if let Some((x, y)) = tags.tagged[0].position {
+                    prop_assert!((0.0..=1.0).contains(&x) && (0.0..=1.0).contains(&y));
                 }
             }
         }

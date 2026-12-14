@@ -323,6 +323,8 @@ fn to_comment_item(comment: &ReelComment) -> CommentItem {
         id: CommentId(comment.pk.get()),
         text: comment.text.clone(),
         username: comment.username.clone(),
+        author: comment.user_pk,
+        picture_from: comment.picture.clone(),
         is_verified: comment.is_verified,
         created_at: comment.created_at.filter(|&s| s > 0).map(Epoch::new),
         likes: comment.likes,

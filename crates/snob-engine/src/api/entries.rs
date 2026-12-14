@@ -52,6 +52,7 @@ pub fn entries() -> Vec<Entry> {
         Entry::of::<automations::WatchStatus>(),
         Entry::of::<content::Likers>(),
         Entry::of::<content::Post>(),
+        Entry::of::<content::PostViewer>(),
         Entry::of::<content::Posts>(),
         Entry::of::<content::Profile>(),
         Entry::of::<content::ProfilePage>(),

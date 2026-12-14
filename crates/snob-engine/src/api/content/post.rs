@@ -48,8 +48,8 @@ impl UseCase for Post {
             cli: Offer::Yes,
             mcp: Offer::Yes,
             app: Offer::No(
-                "the app opens a post from its grid with the comments it scrolls through, \
-                 read on as they are reached",
+                "the app opens a post from a profile's tab by the code the tile holds, and \
+                 reads its comments on a page at a time as they are reached: PostViewer",
             ),
         },
     };

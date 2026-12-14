@@ -6,7 +6,8 @@
 //! A post and the read of one are here; its parts each have a file: a
 //! profile's grid and tabs (`grid`), a post's comments and their threads
 //! (`comments`), the accounts that liked it (`likers`), how its files
-//! are kept (`save`) and what the JSON contract has of it (`document`).
+//! are kept (`save`), what the JSON contract has of it (`document`) and
+//! what the app's post viewer reads (`viewer`).
 //! Every front names them as `posts::<name>`.
 //!
 //! What is read: a grid is its profile and one read per page of twelve, a
@@ -40,6 +41,7 @@ mod document;
 mod grid;
 pub mod likers;
 pub mod save;
+pub mod viewer;
 
 pub use comments::{
     CommentLine, Comments, MOST_COMMENT_PAGES, MOST_THREADS, Thread, first_comments, more_comments,
@@ -198,6 +200,40 @@ pub struct Item {
     /// A small picture of it for a view to draw: a photo's own, a video's
     /// cover ([`thumb_of`]). Not in the JSON contract.
     pub thumb: Option<String>,
+    /// Whether a video has sound, where its answer says (`has_audio`). Not
+    /// in the JSON contract.
+    pub sound: Option<bool>,
+    /// The accounts tagged on this item, each once. Not in the JSON
+    /// contract.
+    pub tags: Vec<Tag>,
+}
+
+/// An account tagged on one item.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Tag {
+    pub pk: Option<String>,
+    pub username: String,
+    /// Where on the photo, `(x, y)` as fractions of it from its top left;
+    /// never on a video.
+    pub at: Option<(f64, f64)>,
+}
+
+/// What someone other than its owner is to a post.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Role {
+    CoAuthor,
+    Tagged,
+}
+
+/// Someone a post names besides its owner: a co-author, or an account
+/// tagged on it or on one of its items.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Person {
+    pub pk: Option<String>,
+    pub username: String,
+    /// Where their small picture is on the CDN.
+    pub picture: Option<String>,
+    pub role: Role,
 }
 
 /// One post or reel, reduced to what a listing, a view and a download need.
@@ -238,6 +274,9 @@ pub struct Post {
     pub owner_pk: Option<String>,
     pub tagged_accounts: Vec<AccountRef>,
     pub with_accounts: Vec<AccountRef>,
+    /// Its co-authors, then the accounts tagged on it, each once and never
+    /// its owner ([`people_of`]). Not in the JSON contract.
+    pub people: Vec<Person>,
     /// The likers the viewer knows that the app names under it, at most
     /// three ([`snob_ig::model::post::FACEPILE_SHOWN`]).
     pub likers_known: Vec<AccountRef>,
@@ -321,6 +360,8 @@ impl Post {
                     // A carousel the grid handed over without its items is
                     // one item, the post itself, and so its own pictures.
                     thumb: thumb_of(item),
+                    sound: if video { item.has_audio } else { None },
+                    tags: tags_of(item, video),
                 }
             })
             .collect();
@@ -333,12 +374,19 @@ impl Post {
         } else {
             PostKind::Photo
         };
+        let owner = printable(media.owner().unwrap_or(owner));
+        let owner_pk = media
+            .user
+            .as_ref()
+            .and_then(|u| u.pk.as_deref())
+            .and_then(digits);
         Self {
             pk: media.pk,
             opens: if reel { Opens::Reel } else { Opens::Post },
             asked_from: Opens::Post,
             code,
-            owner: printable(media.owner().unwrap_or(owner)),
+            people: people_of(media, &owner, owner_pk.as_deref()),
+            owner,
             kind,
             taken_at: media.taken_at,
             caption: media
@@ -366,11 +414,7 @@ impl Post {
                 others: l.others,
             }),
             items,
-            owner_pk: media
-                .user
-                .as_ref()
-                .and_then(|u| u.pk.as_deref())
-                .and_then(digits),
+            owner_pk,
             tagged_accounts: media.tagged_accounts().iter().map(account).collect(),
             with_accounts: media.with_accounts().iter().map(account).collect(),
             likers_known: media.known_likers().iter().map(account).collect(),
@@ -597,6 +641,88 @@ fn account(named: &NamedAccount) -> AccountRef {
     }
 }
 
+/// Whether two accounts a post names are one: by their pks when both have
+/// one, otherwise by their names, which Instagram does not tell apart by case.
+fn same_account(a: (Option<&str>, &str), b: (Option<&str>, &str)) -> bool {
+    match (a.0, b.0) {
+        (Some(one), Some(other)) => one == other,
+        _ => a.1.eq_ignore_ascii_case(b.1),
+    }
+}
+
+/// The accounts tagged on `item` alone, each once; a video's with no place.
+fn tags_of(item: &Media, video: bool) -> Vec<Tag> {
+    let mut tags: Vec<Tag> = Vec::new();
+    for tag in item.usertags.iter().flat_map(|t| t.tagged.iter()) {
+        let Some(user) = tag.user.as_ref() else {
+            continue;
+        };
+        let Some(username) = user.username.as_deref().map(printable) else {
+            continue;
+        };
+        let pk = user.pk.as_deref().and_then(digits);
+        if username.trim().is_empty()
+            || tags
+                .iter()
+                .any(|t| same_account((t.pk.as_deref(), &t.username), (pk.as_deref(), &username)))
+        {
+            continue;
+        }
+        tags.push(Tag {
+            pk,
+            username,
+            at: tag.position.filter(|_| !video),
+        });
+    }
+    tags
+}
+
+/// Everyone `media` names besides its owner: its co-authors, then the
+/// accounts tagged on it or on its items, each once. One who is both is a
+/// co-author.
+fn people_of(media: &Media, owner: &str, owner_pk: Option<&str>) -> Vec<Person> {
+    let coauthors = media
+        .coauthor_producers
+        .iter()
+        .map(|account| (account, Role::CoAuthor));
+    let tagged = std::iter::once(media)
+        .chain(media.carousel_media.iter())
+        .flat_map(|m| m.usertags.iter().flat_map(|t| t.tagged.iter()))
+        .filter_map(|tag| tag.user.as_ref())
+        .map(|account| (account, Role::Tagged));
+    let mut people: Vec<Person> = Vec::new();
+    for (account, role) in coauthors.chain(tagged) {
+        let Some(username) = account.username.as_deref().map(printable) else {
+            continue;
+        };
+        let pk = account.pk.as_deref().and_then(digits);
+        let picture = account
+            .profile_pic_url
+            .clone()
+            .filter(|url| !url.is_empty());
+        if username.trim().is_empty() || same_account((owner_pk, owner), (pk.as_deref(), &username))
+        {
+            continue;
+        }
+        match people
+            .iter_mut()
+            .find(|p| same_account((p.pk.as_deref(), &p.username), (pk.as_deref(), &username)))
+        {
+            Some(known) => {
+                known.pk = known.pk.take().or(pk);
+                known.picture = known.picture.take().or(picture);
+            }
+            None => people.push(Person {
+                pk,
+                username,
+                picture,
+                role,
+            }),
+        }
+    }
+    people
+}
+
 /// `posts`, each read again by its info, a step apart: what a tab's posts take
 /// before they are looked into or saved, since a tab hands out no video's
 /// address and a carousel's items as covers alone.
@@ -808,6 +934,113 @@ mod tests {
         }
     }
 
+    /// A collaboration whose co-author is also tagged, whose owner tagged
+    /// themself, and whose items tag the same account by pk and by name.
+    fn collaboration() -> Post {
+        Post::from_media(
+            &media(
+                r#"{"pk":"7","media_type":8,"user":{"pk":"1","username":"Owner"},
+                "coauthor_producers":[{"pk":"2","username":"partner","profile_pic_url":"https://cdn.test/2.jpg"},
+                  {"username":"OWNER"},{"pk":"2","username":"partner"}],
+                "usertags":{"in":[{"user":{"username":"early"}}]},
+                "carousel_media":[
+                  {"pk":"71","media_type":1,"usertags":{"in":[
+                    {"user":{"pk":"3","username":"friend"},"position":[0.2,0.8]},
+                    {"user":{"pk":"2","username":"partner"},"position":[0.5,0.5]},
+                    {"user":{"username":"owner"},"position":[0.1,0.1]},
+                    {"user":{"pk":"3","username":"Friend"},"position":[0.9,0.9]},
+                    {"user":{"pk":"4"}},
+                    {"user":null}]}},
+                  {"pk":"72","media_type":2,"video_versions":[{"url":"https://x.cdninstagram.com/v.mp4"}],
+                   "usertags":{"in":[{"user":{"username":"FRIEND","profile_pic_url":"https://cdn.test/3.jpg"},"position":[0.4,0.4]},
+                     {"user":{"pk":"5","username":"filmed"},"position":[0.3,0.3]}]}}
+                ]}"#,
+            ),
+            "x",
+        )
+    }
+
+    #[test]
+    fn a_posts_people_are_its_coauthors_then_its_tags_each_once_and_never_its_owner() {
+        let post = collaboration();
+        let people: Vec<(Option<&str>, &str, Option<&str>, Role)> = post
+            .people
+            .iter()
+            .map(|p| {
+                (
+                    p.pk.as_deref(),
+                    p.username.as_str(),
+                    p.picture.as_deref(),
+                    p.role,
+                )
+            })
+            .collect();
+        assert_eq!(
+            people,
+            [
+                (
+                    Some("2"),
+                    "partner",
+                    Some("https://cdn.test/2.jpg"),
+                    Role::CoAuthor
+                ),
+                (None, "early", None, Role::Tagged),
+                (
+                    Some("3"),
+                    "friend",
+                    Some("https://cdn.test/3.jpg"),
+                    Role::Tagged
+                ),
+                (Some("5"), "filmed", None, Role::Tagged),
+            ]
+        );
+        assert_eq!(post.with, ["partner", "OWNER", "partner"], "unchanged");
+        assert_eq!(
+            post.tagged,
+            ["early", "friend", "partner", "owner", "filmed"]
+        );
+        let alone = Post::from_media(&media(r#"{"pk":"8","user":{"username":"a"}}"#), "a");
+        assert!(alone.people.is_empty());
+    }
+
+    #[test]
+    fn each_item_keeps_its_own_tags_and_a_video_tag_has_no_place() {
+        let post = collaboration();
+        type Tag<'a> = (Option<&'a str>, &'a str, Option<(f64, f64)>);
+        let tags = |index: usize| -> Vec<Tag<'_>> {
+            post.items[index]
+                .tags
+                .iter()
+                .map(|t| (t.pk.as_deref(), t.username.as_str(), t.at))
+                .collect()
+        };
+        assert_eq!(
+            tags(0),
+            [
+                (Some("3"), "friend", Some((0.2, 0.8))),
+                (Some("2"), "partner", Some((0.5, 0.5))),
+                (None, "owner", Some((0.1, 0.1))),
+            ]
+        );
+        assert_eq!(
+            tags(1),
+            [(None, "FRIEND", None), (Some("5"), "filmed", None)]
+        );
+    }
+
+    #[test]
+    fn a_posts_people_and_tags_stay_out_of_the_json() {
+        let post = collaboration();
+        let json = serde_json::to_string(&post_json(&post, None)).unwrap();
+        for absent in ["people", "position", "cdn.test", "\"tags\"", "role"] {
+            assert!(!json.contains(absent), "{absent} in {json}");
+        }
+        for (post, number) in golden_posts() {
+            let json = serde_json::to_string(&post_json(&post, number)).unwrap();
+            assert!(!json.contains("people") && !json.contains("\"tags\""));
+        }
+    }
+
     #[test]
     fn a_carousel_is_its_items_and_names_each_file() {
         let post = Post::from_media(
@@ -985,6 +1218,8 @@ mod tests {
             replies: Vec::new(),
             pk: Some("18000000000000002".into()),
             author_pk: Some("2".into()),
+            // The viewer's alone: the document never prints it.
+            author_picture: Some("https://cdn.test/replier.jpg".into()),
             more_replies: None,
             edited: None,
         };
@@ -997,6 +1232,7 @@ mod tests {
             replies: vec![reply],
             pk: Some("18000000000000001".into()),
             author_pk: None,
+            author_picture: None,
             more_replies: None,
             edited: Some(true),
         };
@@ -1017,6 +1253,10 @@ mod tests {
         assert_eq!(printed["shown_replies"][0]["author_pk"], "2");
         assert_eq!(printed["edited"], true);
         assert_eq!(printed["shown_replies"][0]["edited"], Value::Null);
+        assert!(
+            !printed.to_string().contains("cdn.test"),
+            "an author's picture is the viewer's alone: {printed}"
+        );
     }
 
     /// The line under a post names the likers the viewer knows, up to three,

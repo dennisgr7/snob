@@ -59,6 +59,7 @@ Case
   job_start
   story_viewer
   keep_story
+  post_viewer
 Op
   profile_page
   hover_card
@@ -331,6 +332,7 @@ Screen
   mcp_connect
   stories
   stories_menu
+  post
 FlowEvent
   loaded
   chose
@@ -453,6 +455,15 @@ AppAction
   stories_stop_saving
   stories_retry
   stories_close
+  open_post
+  post_step
+  post_toggle_pause
+  post_toggle_mute
+  post_replies
+  post_copy_link
+  post_open_in_browser
+  post_retry
+  post_close
 EventKind
   started
   ended

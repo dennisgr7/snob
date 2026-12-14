@@ -66,13 +66,20 @@ impl CommentId {
     }
 }
 
-/// One comment or reply shown in the comments panel. Every text field is
-/// already sanitized (`snob_core::model::printable`), and no CDN URL crosses.
+/// One comment or reply shown in a list of them. Every text field is
+/// already sanitized (`snob_core::model::printable`); the one address on
+/// the CDN is its author's small picture, which a view hands back to be
+/// fetched ([`crate::backend::ProfileBackend::pictures`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CommentItem {
     pub id: CommentId,
     pub text: String,
     pub username: Option<String>,
+    /// Its author's pk, when the answer named it: the way to their profile.
+    pub author: Option<Pk>,
+    /// Where its author's small picture is on the CDN, as the answer named
+    /// it; none for one with Instagram's default picture or none named.
+    pub picture_from: Option<String>,
     pub is_verified: bool,
     pub created_at: Option<Epoch>,
     pub likes: Option<u64>,

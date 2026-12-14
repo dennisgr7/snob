@@ -43,7 +43,10 @@ impl UseCase for DownloadPost {
         fronts: Fronts {
             cli: Offer::Yes,
             mcp: Offer::Yes,
-            app: Offer::No("the app keeps a post's items from the view that shows them"),
+            app: Offer::No(
+                "the app's post viewer shows a post's items and keeps none of them: `snob post \
+                 -d` saves them",
+            ),
         },
     };
     type Request = Request;

@@ -190,6 +190,8 @@ pub(crate) struct ProfilePage {
     /// drawn: where focus goes back, and where its viewer comes from.
     highlight_buttons: RefCell<HashMap<String, FocusHandle>>,
     highlights_drawn: RefCell<HashMap<String, Rc<Cell<Bounds<Pixels>>>>>,
+    /// Its tiles under the pointer or focus, and what opens each.
+    pub(super) over: super::tiles::TilesOver,
     /// Its scan stored, read again each time the page is shown: **nothing
     /// is sent for it** (`Backend::scan_kept`).
     pub scan: Option<Scan>,
@@ -229,6 +231,7 @@ impl ProfilePage {
             picture_clip: Rc::default(),
             highlight_buttons: RefCell::default(),
             highlights_drawn: RefCell::default(),
+            over: super::tiles::TilesOver::default(),
             scan: None,
             backend,
             shell,
@@ -1666,6 +1669,10 @@ impl Shell {
         if !self.has_a_menu() {
             return;
         }
+        if self.post.is_some() {
+            self.close_the_post(window, cx);
+            return;
+        }
         if self.stories.is_some() {
             self.close_the_stories(window, cx);
             return;
@@ -1702,8 +1709,12 @@ impl Shell {
                     .iter()
                     .any(|screen| matches!(screen, Screen::Profile(who) if who.pk == *pk));
             // A page held but not shown reads no further: its cursor stays.
+            // Its blurred pictures go, made again when it is shown.
             if !kept || !matches!(&self.shown, Screen::Profile(who) if who.pk == *pk) {
-                page.update(cx, |page, _| page.stop_reading_on());
+                page.update(cx, |page, _| {
+                    page.stop_reading_on();
+                    page.let_go_of_the_blurs(window);
+                });
             }
             kept
         });
@@ -1743,6 +1754,7 @@ impl Shell {
         self.pages.leaving = None;
         self.pages.about = None;
         self.leave_stories(window, cx);
+        self.leave_post(window, cx);
         match self.shown.clone() {
             Screen::Profile(who) if !self.pages.profiles.contains_key(&who.pk) => {
                 self.read_the_profile(who, window, cx);
@@ -2786,7 +2798,7 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        if self.dismiss_the_stories(window, cx) {
+        if self.dismiss_the_post(window, cx) || self.dismiss_the_stories(window, cx) {
             return true;
         }
         if self
@@ -2820,6 +2832,7 @@ impl Shell {
     pub(super) fn a_page_overlay_is_open(&self, cx: &App) -> bool {
         self.pages.viewer.is_some()
             || self.stories.is_some()
+            || self.post.is_some()
             || self.pages.asking.is_some()
             || self.scans.read(cx).asking.is_some()
             || self.pages.popup.is_some()

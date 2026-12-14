@@ -40,8 +40,9 @@ The use cases there are (`api::entries()`; a test holds this list to it):
   <!-- api::entries() -->
   `accounts::{Accounts, Purge, SignOut, Status, Storage, UseAccount, Whoami}`,
   `automations::{AutomationEdit, AutomationInspect, AutomationLibrary, AutomationStart, AutomationsDue, AutomationsList, WatchDiff, WatchStatus}`,
-  `content::{Likers, Post, Posts, Profile, ProfilePage}`, `flags::{FlagChange, Flags}`,
-  `history::{Changes, Scans, Snapshots}`, `jobs::{JobCancel, JobList, JobShow, JobStart}`,
+  `content::{Likers, Post, PostViewer, Posts, Profile, ProfilePage}`,
+  `flags::{FlagChange, Flags}`, `history::{Changes, Scans, Snapshots}`,
+  `jobs::{JobCancel, JobList, JobShow, JobStart}`,
   `lists::{DryRun, ImportDyi, List, Scan, StoredList, StoredScan}`,
   `mcp::{ClientConfig, Key, KeyChange, Settings}`,
   `media::{DownloadHighlightTray, DownloadHighlights, DownloadPost, DownloadPosts, DownloadStories, Fetch, Highlights, KeepStory, Pfp, Stories, StoryViewer}`,

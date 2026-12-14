@@ -76,7 +76,8 @@ pub const WELCOME_ENTER: Duration = Duration::from_millis(600);
 pub const WELCOME_STAYS: Duration = Duration::from_millis(2800);
 
 /// How long a picture takes to come in once it is read, when it was not
-/// there at once: a fade and a small growth into its circle.
+/// there at once: a fade and a small growth into its circle, or a
+/// carousel's next picture sliding in.
 pub const PICTURE_ARRIVES: Duration = Duration::from_millis(260);
 
 /// One turn of the loading ring.

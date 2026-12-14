@@ -9,12 +9,13 @@ use std::time::{Duration, Instant};
 
 use snob_core::Epoch;
 use snob_engine::actions::writes::like::HeartState;
-use snob_engine::reels::comments::LEFT_WHEN_ASKED;
 
 use crate::backend::reels::{
     CommentId, CommentItem, CommentsPage, FeedUpdate, Liked, PlayStart, ReelId, ReelItem,
     ReelsError, RepliesPage,
 };
+pub use crate::state::comments::ThreadState;
+use crate::state::comments::reads_on;
 
 /// How many logical pixels equal one wheel notch.
 pub const PIXELS_PER_NOTCH: f32 = 50.0;
@@ -258,14 +259,6 @@ pub enum LikeOutcome {
     Paused(Option<Epoch>),
     /// Refused/failed: like reverted, nothing more sent.
     Failed,
-}
-
-/// Loaded reply thread for one top-level comment.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct ThreadState {
-    pub replies: Vec<CommentItem>,
-    pub more: bool,
-    pub expanded: bool,
 }
 
 /// State of the comments side panel.
@@ -600,8 +593,7 @@ impl ReelsState {
             return None;
         }
         let reel = self.comments.reel?;
-        let left = self.comments.comments.len().saturating_sub(at + 1);
-        if left > LEFT_WHEN_ASKED {
+        if !reads_on(self.comments.comments.len(), at) {
             return None;
         }
         self.comments.loading_more = true;
@@ -1473,6 +1465,8 @@ mod tests {
                 id: CommentId(100 + i),
                 text: format!("c{i}"),
                 username: Some(format!("u{i}")),
+                author: None,
+                picture_from: None,
                 is_verified: false,
                 created_at: None,
                 likes: Some(i),

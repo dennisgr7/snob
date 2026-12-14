@@ -4,7 +4,8 @@
 //! "About this account", the picture large over a dark backdrop, which
 //! grows from where the page draws it and goes back there once closed, and
 //! the story viewer (`screens::stories`), which does the same from the
-//! picture or the highlight that opened it.
+//! picture or the highlight that opened it, and the post viewer
+//! (`screens::post`), which fades in over a post's tile.
 //! **Each keeps focus inside it while it is open, closes on Escape or a
 //! press outside, and hands focus back to what opened it**
 //! (`Shell::dismiss`).
@@ -86,6 +87,7 @@ pub fn render(
     over.extend(leaving(shell, look, window));
     over.extend(super::screens::stories::leaving(shell, look, window));
     over.extend(super::screens::stories::render(shell, look, window, cx));
+    over.extend(super::screens::post::render(shell, look, window, cx));
     over.extend(super::screens::automation_dialogs(shell, look, window, cx));
     over
 }

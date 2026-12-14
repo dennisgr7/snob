@@ -1,12 +1,15 @@
 //! A profile: the viewer's own or another account's, as Instagram lays one
 //! out. The picture, with a ring while a story is up; the names; the bio;
 //! the two lists' counters, which open them; the highlights; and the posts
-//! of three tabs, seen from afar as a grid or a list. **Nothing here opens
-//! a post, and nothing is marked as seen**: the page draws what the profile
-//! and the pages of each tab said, a tab read on a page at a time as its
-//! end comes near (`state::profile::reads_on`). A highlight's cover and the
-//! picture's small menu open the story viewer (`screens::stories`), which
-//! reads what it shows then and not before.
+//! of four tabs, seen from afar as a grid or a list. **Nothing is marked as
+//! seen**: the page draws what the profile and the pages of each tab said,
+//! a tab read on a page at a time as its end comes near
+//! (`state::profile::reads_on`). A highlight's cover and the picture's
+//! small menu open the story viewer (`screens::stories`), which reads what
+//! it shows then and not before, and a post's tile opens it
+//! (`Shell::open_the_post`). The pointer over a tile of the grid, or
+//! keyboard focus on it, shows its counts over its picture blurred, **which
+//! asks nothing** (`state::profile::over`, `ui::shell::tiles`).
 //!
 //! Two layouts (`state::profile::Layout`): the card above the posts, the
 //! whole page scrolling, or the card standing at the left and the posts at
@@ -15,6 +18,7 @@
 
 use std::cell::Cell;
 use std::rc::Rc;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use gpui_kit::base::{
@@ -23,16 +27,16 @@ use gpui_kit::base::{
 };
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Bounds, Context, Div, Entity, FontWeight, ObjectFit, Pixels, Role,
-    ScrollDelta, ScrollHandle, Window, div, img, px, relative,
+    AnyElement, App, Bounds, Context, Div, Entity, FocusHandle, FontWeight, ObjectFit, Pixels,
+    RenderImage, Role, ScrollDelta, ScrollHandle, Window, div, img, px, relative,
 };
 
 use super::handle;
 use crate::backend::{Account, Profile, Scan, Tile, TileKind, Tiles, Unread};
 use crate::state::flow::Named;
-use crate::state::profile::{self, Ending, Layout, Mark, Showing, Side, Tab};
+use crate::state::profile::{self, Ending, Layout, Mark, Over, Showing, Side, Tab, TabLook};
 use crate::theme::motion;
-use crate::theme::tokens::{frame, shape};
+use crate::theme::tokens::{Rgb, frame, shape};
 use crate::ui::assets;
 use crate::ui::frame::clock;
 use crate::ui::glow::{Fit, Glow, Key, Picture};
@@ -62,9 +66,14 @@ pub(crate) const AROUND_THE_PICTURE: f32 = RING + RING_GAP;
 const CARD_WIDTH: f32 = 320.0;
 const CARD_SHARE: f32 = 0.4;
 
-/// How much room the posts need, at the default text size, for their tabs
-/// to show their drawings beside their names.
-const TAB_DRAWINGS_FROM: f32 = 480.0;
+/// The veil over a post under the pointer, white counts over it: black
+/// under the numbers, so they read over the whitest picture (4.7 to 1 at
+/// 0.55), and more where the system asks for more contrast or less
+/// transparency.
+const VEIL: f32 = 0.55;
+const VEIL_OPAQUE: f32 = 0.8;
+const INK: Rgb = Rgb(0xff, 0xff, 0xff);
+const SHADE: Rgb = Rgb(0x00, 0x00, 0x00);
 
 /// The widest the page is with the card above the posts, at the default
 /// text size: past it, the page stays in the middle.
@@ -208,6 +217,7 @@ pub fn render(
     let Some(page_entity) = shell.profile_page() else {
         return div().into_any_element();
     };
+    page_entity.update(cx, |page, cx| page.follow_the_focus(window, cx));
     let shown = {
         let page = page_entity.read(cx);
         Shown {
@@ -278,7 +288,7 @@ pub fn render(
         Layout::Split => page_room - card_width,
     };
     let columns = profile::columns(room, WIDEST_TILE);
-    let tab_drawings = room >= TAB_DRAWINGS_FROM * scale;
+    let tab_look = profile::tab_look(room, scale);
 
     let options = options(shell, &shown, popup, &look, window, cx);
     let tools = bar(
@@ -298,7 +308,7 @@ pub fn render(
         &shown,
         showing,
         showing_from,
-        (columns, tab_drawings),
+        (columns, tab_look),
         &look,
         window,
         cx,
@@ -1801,15 +1811,17 @@ fn tab_name(tab: Tab, profile: Option<&Profile>, look: &Look) -> String {
             ),
             None => look.tr("profile-tab-posts"),
         },
+        Tab::Reels => look.tr("profile-tab-reels"),
         Tab::Reposts => look.tr("profile-tab-reposts"),
         Tab::Tagged => look.tr("profile-tab-tagged"),
     }
 }
 
-/// The drawing of each tab.
+/// The drawing of each tab: the reels tab's is the Reels section's.
 fn tab_icon(tab: Tab) -> &'static str {
     match tab {
         Tab::Posts => assets::GRID,
+        Tab::Reels => assets::REELS,
         Tab::Reposts => assets::REPOST,
         Tab::Tagged => assets::MENTION,
     }
@@ -1822,7 +1834,7 @@ fn posts(
     shown: &Shown,
     showing: Showing,
     showing_from: Option<(Showing, Instant)>,
-    (columns, drawings): (usize, bool),
+    (columns, tab_look): (usize, TabLook),
     look: &Look,
     window: &mut Window,
     cx: &mut Context<Shell>,
@@ -1851,9 +1863,15 @@ fn posts(
             let tab = *tab;
             let on = tab == shown.tab;
             let name = tab_name(tab, shown.profile.as_ref(), look);
+            // The rail's section is "Reels" already: a screen reader is told
+            // whose these are.
+            let said = match tab {
+                Tab::Reels => look.tr("profile-tab-reels-said"),
+                _ => name.clone(),
+            };
             Button::new(("profile-tab", index))
                 .role(Role::Tab)
-                .accessibility_label(name.clone())
+                .accessibility_label(said)
                 .aria_selected(on)
                 .flex_1()
                 .min_w_0()
@@ -1874,16 +1892,27 @@ fn posts(
                 .focus_visible(parts::focus_ring(&palette))
                 .cursor_pointer()
                 .hover(move |style| style.text_color(color(palette.text)))
-                // Short of room, the drawings go first, then the names
-                // wrap rather than lose their ends.
-                .when(drawings, |tab_button| {
-                    tab_button.child(icon(tab_icon(tab), 15.).text_color(color(if on {
-                        palette.text
-                    } else {
-                        palette.secondary
-                    })))
+                // Short of room the drawings go first, then the names, which
+                // wrap between their words and never inside one
+                // (`profile::tab_look`).
+                .map(|tab_button| {
+                    let drawn = |size| {
+                        icon(tab_icon(tab), size).text_color(color(if on {
+                            palette.text
+                        } else {
+                            palette.secondary
+                        }))
+                    };
+                    match tab_look {
+                        TabLook::DrawingsAndNames => tab_button
+                            .child(drawn(15.))
+                            .child(div().min_w_0().text_center().child(name)),
+                        TabLook::Names => {
+                            tab_button.child(div().min_w_0().text_center().child(name))
+                        }
+                        TabLook::Drawings => tab_button.tooltip(parts::tip(name)).child(drawn(20.)),
+                    }
                 })
-                .child(div().min_w_0().text_center().child(name))
                 .on_click({
                     let page = shown.page.clone();
                     let shell = cx.entity().downgrade();
@@ -1958,9 +1987,19 @@ fn tab_content(
             came: if kept { &[] } else { &further.came },
         };
         let ending = ending(shown, end, tiles, look, window, cx);
+        let spots = spots(shown, tiles, cx);
         match showing {
-            Showing::Grid => grid(tiles, &since, columns, ending, &shown.glow, look, window),
-            Showing::List => list(tiles, &since, ending, &shown.glow, look, window),
+            Showing::Grid => grid(
+                shown,
+                tiles,
+                &spots,
+                (&since, columns),
+                ending,
+                look,
+                window,
+                cx,
+            ),
+            Showing::List => list(shown, tiles, &spots, &since, ending, look, window, cx),
         }
     };
     // What could not be read is said above what the cache kept of it.
@@ -2014,6 +2053,7 @@ fn tab_content(
             "profile-empty",
             look.tr(match shown.tab {
                 Tab::Posts => "profile-no-posts",
+                Tab::Reels => "profile-no-reels",
                 Tab::Reposts => "profile-no-reposts",
                 Tab::Tagged => "profile-no-tagged",
             }),
@@ -2093,17 +2133,45 @@ fn tile_in(at: usize, since: Instant, look: &Look, window: &mut Window) -> f32 {
     eased(starts, look.moved(motion::ENTER, 0.0, 1.0).lasts, window)
 }
 
-/// What a post is called, for whoever does not see its picture.
-fn tile_label(tile: &Tile, look: &Look) -> String {
-    let kind = match tile.kind {
+/// What a post is, in words.
+fn kind_words(kind: TileKind, look: &Look) -> String {
+    match kind {
         TileKind::Photo => look.tr("profile-photo"),
         TileKind::Video => look.tr("profile-video"),
         TileKind::Reel => look.tr("profile-reel"),
         TileKind::Carousel(count) => {
             look.tr_with("profile-carousel", &[("count", &count.to_string())])
         }
-    };
-    let mut label = kind;
+    }
+}
+
+/// Each count a post shows, in words, in the order they are drawn.
+fn counts(over: Over, look: &Look) -> Vec<String> {
+    [
+        ("profile-likes", over.likes),
+        ("profile-comments", over.comments),
+        ("profile-plays", over.plays),
+    ]
+    .into_iter()
+    .filter_map(|(id, count)| count.map(|count| counted(id, count, look)))
+    .collect()
+}
+
+/// `count` in the words of `id`, its digits grouped as the language groups
+/// them: a tile's counts and the post viewer's say each the same way.
+pub(crate) fn counted(id: &'static str, count: u64, look: &Look) -> String {
+    look.tr_count(
+        id,
+        count,
+        &[("count", &grouped(count, look.texts.language()))],
+    )
+}
+
+/// What a post is called, for whoever does not see its picture: what it
+/// is, whose, the counts it shows over it on `tab`, which nobody has to
+/// hover to hear, and its caption.
+fn tile_label(tile: &Tile, tab: Tab, look: &Look) -> String {
+    let mut label = kind_words(tile.kind, look);
     if tile.pinned {
         label = format!("{label}, {}", look.tr("profile-pinned"));
     }
@@ -2112,6 +2180,9 @@ fn tile_label(tile: &Tile, look: &Look) -> String {
     }
     if let Some(owner) = &tile.owner {
         label = format!("{label}, @{owner}");
+    }
+    for count in counts(profile::over(tile, tab), look) {
+        label = format!("{label}, {count}");
     }
     match &tile.caption {
         Some(caption) if !caption.trim().is_empty() => format!("{label}: {caption}"),
@@ -2128,10 +2199,17 @@ fn kind_icon(kind: TileKind) -> Option<&'static str> {
     }
 }
 
-/// A post's small picture filling its place, or its kind's drawing while
-/// there is none. The picture lights the band as it goes under it, as much
-/// as the post is `here`.
-fn thumb(tile: &Tile, at: usize, here: f32, glow: &Glow, look: &Look) -> impl IntoElement {
+/// A post's small picture filling its place, `shape` wide for its height,
+/// or its kind's drawing while there is none. The picture lights the band
+/// as it goes under it, as much as the post is `here`.
+fn thumb(
+    tile: &Tile,
+    at: usize,
+    shape: f32,
+    here: f32,
+    glow: &Glow,
+    look: &Look,
+) -> impl IntoElement {
     let palette = look.palette;
     let drawing = kind_icon(tile.kind).unwrap_or(assets::PHOTO);
     let empty = move || {
@@ -2150,11 +2228,11 @@ fn thumb(tile: &Tile, at: usize, here: f32, glow: &Glow, look: &Look) -> impl In
         .rounded(px(4.))
         .bg(color_at(palette.text, 0.06))
         .child(match &tile.thumb {
-            // Square as its place is: an image given no proportions takes
-            // its own, and a reel's would run out of the square.
+            // As its place is: an image given no proportions takes its own,
+            // and a reel's would run out of a square.
             Some(path) => img(path.clone())
                 .size_full()
-                .aspect_ratio(1.0)
+                .aspect_ratio(shape)
                 .object_fit(ObjectFit::Cover)
                 .with_fallback(move || empty().into_any_element())
                 .id(("profile-thumb-picture", at))
@@ -2174,26 +2252,171 @@ fn thumb(tile: &Tile, at: usize, here: f32, glow: &Glow, look: &Look) -> impl In
     }
 }
 
-/// The posts of a tab as a grid of squares, and what is said under them.
+/// What the page keeps of a post of the tab shown: what opens it, where
+/// it was drawn, since when it shows its counts, and its picture blurred.
+struct Spot {
+    focus: FocusHandle,
+    drawn: Rc<Cell<Bounds<Pixels>>>,
+    over_since: Option<Instant>,
+    blur: Option<Arc<RenderImage>>,
+}
+
+/// Each post of `tiles`' spot, in their order.
+fn spots(shown: &Shown, tiles: &Tiles, cx: &App) -> Vec<Spot> {
+    let page = shown.page.read(cx);
+    tiles
+        .tiles
+        .iter()
+        .map(|tile| Spot {
+            focus: page.tile_button(shown.tab, &tile.code, cx),
+            drawn: page.tile_drawn(shown.tab, &tile.code),
+            over_since: page.over_since(shown.tab, &tile.code),
+            blur: tile.thumb.as_deref().and_then(|thumb| page.blur_of(thumb)),
+        })
+        .collect()
+}
+
+/// What opens the post at `at` of `tab`: a press, Enter or Space, and
+/// nothing under it. It holds the focus the page keeps for the post, where
+/// focus goes back as what it opened closes.
+fn tile_button(
+    tile: &Tile,
+    tab: Tab,
+    at: usize,
+    spot: &Spot,
+    look: &Look,
+    cx: &mut Context<Shell>,
+) -> Button {
+    Button::new(("profile-tile", at))
+        .accessibility_label(tile_label(tile, tab, look))
+        .track_focus(&spot.focus)
+        .p(px(0.))
+        .relative()
+        .focus_visible(parts::focus_ring(&look.palette))
+        .cursor_pointer()
+        .on_click(cx.listener(move |shell, _, window, cx| {
+            cx.stop_propagation();
+            shell.open_the_post(tab, at, window, cx);
+        }))
+}
+
+/// What a post of the grid shows over it, `shown` of the way in: its
+/// picture blurred once it is, under a veil, and in its middle the counts
+/// its tile holds (`state::profile::over`). Its words are the tile's name
+/// already, so a screen reader is told nothing more.
+fn tile_over(
+    over: Over,
+    at: usize,
+    shown: f32,
+    blur: Option<Arc<RenderImage>>,
+    look: &Look,
+) -> impl IntoElement {
+    let language = look.texts.language();
+    let veil = if look.translucent() {
+        VEIL
+    } else {
+        VEIL_OPAQUE
+    };
+    let count = |id: &'static str, drawing: &'static str, count: u64| {
+        div()
+            .id((id, at))
+            .test_support()
+            .flex()
+            .items_center()
+            .gap(sp(6.))
+            .child(icon(drawing, 18.).text_color(color(INK)))
+            .child(grouped(count, language))
+    };
+    div()
+        .id(("profile-tile-over", at))
+        .test_support()
+        .absolute()
+        .inset_0()
+        .rounded(px(4.))
+        .overflow_hidden()
+        .opacity(shown)
+        .children(blur.map(|blur| {
+            img(blur)
+                .absolute()
+                .top_0()
+                .left_0()
+                .size_full()
+                .object_fit(ObjectFit::Cover)
+                .id(("profile-tile-blur", at))
+                .test_support()
+        }))
+        .child(div().absolute().inset_0().bg(color_at(SHADE, veil)))
+        .child(
+            div()
+                .absolute()
+                .inset_0()
+                .p(sp(8.))
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .content_center()
+                .justify_center()
+                .gap_x(sp(18.))
+                .gap_y(sp(6.))
+                .text_size(sp(15.))
+                .font_weight(FontWeight::BOLD)
+                .text_color(color(INK))
+                .children(
+                    over.likes
+                        .map(|likes| count("profile-tile-likes", assets::HEART_FILLED, likes)),
+                )
+                .children(
+                    over.comments
+                        .map(|comments| count("profile-tile-comments", assets::COMMENT, comments)),
+                )
+                .children(
+                    over.plays
+                        .map(|plays| count("profile-tile-plays", assets::PLAY, plays)),
+                ),
+        )
+}
+
+/// The tiles of the tab shown and what is said under them, kept apart from
+/// another tab's: what the pointer was over there is not over here.
+fn tab_tiles(tab: Tab) -> gpui_kit::Stateful<Div> {
+    let index = Tab::ALL.iter().position(|each| *each == tab).unwrap_or(0);
+    div().id(("profile-tab-tiles", index)).w_full()
+}
+
+/// The posts of a tab as a grid, square or upright as the tab has them
+/// (`Tab::tile_shape`), and what is said under them. Each opens its post;
+/// the pointer over one, or keyboard focus on it, shows its counts over its
+/// picture blurred, and asks nothing.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the page, the posts, how they come in, and the view"
+)]
 fn grid(
+    shown: &Shown,
     tiles: &Tiles,
-    since: &Since<'_>,
-    columns: usize,
+    spots: &[Spot],
+    (since, columns): (&Since<'_>, usize),
     ending: Option<AnyElement>,
-    glow: &Glow,
     look: &Look,
     window: &mut Window,
+    cx: &mut Context<Shell>,
 ) -> AnyElement {
     let palette = look.palette;
     let moved = look.moved(motion::ENTER, 10.0, 0.96);
     let share = 1.0 / columns.max(1) as f32;
-    div()
-        .id("profile-grid-posts")
-        .test_support()
-        .w_full()
-        .flex()
-        .flex_wrap()
-        .children(tiles.tiles.iter().enumerate().map(|(at, tile)| {
+    let tab = shown.tab;
+    let shape = tab.tile_shape();
+    let fades = if look.settings.reduce_motion {
+        Duration::ZERO
+    } else {
+        motion::INTERACTION
+    };
+    let items: Vec<AnyElement> = tiles
+        .tiles
+        .iter()
+        .zip(spots)
+        .enumerate()
+        .map(|(at, (tile, spot))| {
             let (after, since) = since.of(at);
             let here = tile_in(after, since, look, window);
             let badge = kind_icon(tile.kind).map(|drawing| {
@@ -2206,49 +2429,85 @@ fn grid(
                     .bg(color_at(palette.text, 0.55))
                     .child(icon(drawing, 12.).text_color(color(palette.panel)))
             });
+            let over = spot.over_since.map(|since| {
+                tile_over(
+                    profile::over(tile, tab),
+                    at,
+                    eased(since, fades, window),
+                    spot.blur.clone(),
+                    look,
+                )
+            });
+            let hover = {
+                let page = shown.page.clone();
+                let (code, thumb) = (tile.code.clone(), tile.thumb.clone());
+                move |hovered: &bool, window: &mut Window, cx: &mut App| {
+                    page.update(cx, |page, cx| {
+                        page.hover_a_tile(tab, &code, thumb.clone(), *hovered, window, cx);
+                    });
+                }
+            };
+            let drawn = spot.drawn.clone();
             div()
-                .id(("profile-tile", at))
-                .test_support()
-                .role(Role::Image)
-                .aria_label(tile_label(tile, look))
                 .w(relative(share))
                 .p(px(2.))
                 .relative()
                 .top(px(moved.travels * (1.0 - here)))
                 .opacity(here)
                 .child(
-                    div()
+                    tile_button(tile, tab, at, spot, look, cx)
                         .w_full()
-                        .aspect_square()
-                        .relative()
-                        .child(thumb(tile, at, here, glow, look))
+                        .aspect_ratio(shape)
+                        .rounded(px(4.))
+                        .on_hover(hover)
+                        .on_prepaint(move |bounds, _, _| drawn.set(bounds))
+                        .child(thumb(tile, at, shape, here, &shown.glow, look))
+                        .children(over)
                         .children(badge),
                 )
-        }))
-        .children(ending)
+                .into_any_element()
+        })
+        .collect();
+    div()
+        .id("profile-grid-posts")
+        .test_support()
+        .w_full()
+        .child(
+            tab_tiles(tab)
+                .flex()
+                .flex_wrap()
+                .children(items)
+                .children(ending),
+        )
         .into_any_element()
 }
 
 /// The posts of a tab as a list: the small picture, the caption, and when
-/// and how it was liked; and what is said under them.
+/// it was posted and the counts it shows; and what is said under them.
+/// Each opens its post.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the page, the posts, how they come in, and the view"
+)]
 fn list(
+    shown: &Shown,
     tiles: &Tiles,
+    spots: &[Spot],
     since: &Since<'_>,
     ending: Option<AnyElement>,
-    glow: &Glow,
     look: &Look,
     window: &mut Window,
+    cx: &mut Context<Shell>,
 ) -> AnyElement {
     let palette = look.palette;
-    let language = look.texts.language();
     let moved = look.moved(motion::ENTER, 8.0, 1.0);
-    div()
-        .id("profile-list-posts")
-        .test_support()
-        .w_full()
-        .flex()
-        .flex_col()
-        .children(tiles.tiles.iter().enumerate().map(|(at, tile)| {
+    let tab = shown.tab;
+    let items: Vec<AnyElement> = tiles
+        .tiles
+        .iter()
+        .zip(spots)
+        .enumerate()
+        .map(|(at, (tile, spot))| {
             let (after, since) = since.of(at);
             let here = tile_in(after, since, look, window);
             let mut meta = Vec::new();
@@ -2258,48 +2517,29 @@ fn list(
             if let Some(taken) = tile.taken_at {
                 meta.push(day(taken));
             }
-            if let Some(likes) = tile.likes {
-                meta.push(look.tr_with("profile-likes", &[("count", &grouped(likes, language))]));
-            }
-            if let Some(comments) = tile.comments {
-                meta.push(look.tr_with(
-                    "profile-comments",
-                    &[("count", &grouped(comments, language))],
-                ));
-            }
+            meta.extend(counts(profile::over(tile, tab), look));
             let caption = tile
                 .caption
                 .clone()
                 .filter(|caption| !caption.trim().is_empty())
                 .unwrap_or_else(|| look.tr("profile-no-caption"));
-            let kind = match tile.kind {
-                TileKind::Photo => look.tr("profile-photo"),
-                TileKind::Video => look.tr("profile-video"),
-                TileKind::Reel => look.tr("profile-reel"),
-                TileKind::Carousel(count) => {
-                    look.tr_with("profile-carousel", &[("count", &count.to_string())])
-                }
-            };
-            div()
-                .id(("profile-tile", at))
-                .test_support()
-                .role(Role::Image)
-                .aria_label(tile_label(tile, look))
+            let drawn = spot.drawn.clone();
+            tile_button(tile, tab, at, spot, look, cx)
                 .w_full()
-                .flex()
-                .items_center()
+                .justify_start()
                 .gap(sp(14.))
                 .py(sp(10.))
                 .border_b_1()
                 .border_color(color(palette.line))
-                .relative()
                 .left(px(moved.travels * (1.0 - here)))
                 .opacity(here)
                 .child(
                     div()
                         .flex_none()
                         .size(sp(64.))
-                        .child(thumb(tile, at, here, glow, look)),
+                        .relative()
+                        .on_prepaint(move |bounds, _, _| drawn.set(bounds))
+                        .child(thumb(tile, at, 1.0, here, &shown.glow, look)),
                 )
                 .child(
                     div()
@@ -2308,6 +2548,9 @@ fn list(
                         .flex()
                         .flex_col()
                         .gap(sp(4.))
+                        // A button's line is as tall as its text: the
+                        // words keep the page's.
+                        .line_height(gpui_kit::phi())
                         .child(
                             div()
                                 .flex()
@@ -2318,7 +2561,7 @@ fn list(
                                 .children(kind_icon(tile.kind).map(|drawing| {
                                     icon(drawing, 12.).text_color(color(palette.secondary))
                                 }))
-                                .child(kind)
+                                .child(kind_words(tile.kind, look))
                                 .when(tile.pinned, |row| {
                                     row.child("\u{b7}").child(look.tr("profile-pinned"))
                                 })
@@ -2342,8 +2585,20 @@ fn list(
                                 .child(meta.join(" \u{b7} ")),
                         ),
                 )
-        }))
-        .children(ending)
+                .into_any_element()
+        })
+        .collect();
+    div()
+        .id("profile-list-posts")
+        .test_support()
+        .w_full()
+        .child(
+            tab_tiles(tab)
+                .flex()
+                .flex_col()
+                .children(items)
+                .children(ending),
+        )
         .into_any_element()
 }
 
@@ -2542,11 +2797,12 @@ mod tests {
             taken_at: None,
             likes: None,
             comments: None,
+            plays: None,
             pinned: true,
             ai_label: None,
         };
         assert_eq!(
-            tile_label(&tile, &look),
+            tile_label(&tile, Tab::Posts, &look),
             "Carousel of 3, pinned, @user1: at the sea"
         );
         let labeled = Tile {
@@ -2555,8 +2811,44 @@ mod tests {
             ..tile
         };
         assert_eq!(
-            tile_label(&labeled, &look),
+            tile_label(&labeled, Tab::Posts, &look),
             "Carousel of 3, AI info, @user1: at the sea"
+        );
+    }
+
+    #[test]
+    fn a_post_s_name_says_the_counts_it_shows_over_it_without_hovering() {
+        let look = Look::of(Settings::default(), false);
+        let reel = Tile {
+            code: "C".into(),
+            kind: TileKind::Reel,
+            thumb: None,
+            caption: None,
+            owner: None,
+            taken_at: None,
+            likes: Some(1_234),
+            comments: Some(1),
+            plays: Some(56_789),
+            pinned: false,
+            ai_label: None,
+        };
+        assert_eq!(
+            tile_label(&reel, Tab::Reels, &look),
+            "Reel, 1,234 likes, 1 comment, 56,789 plays"
+        );
+        assert_eq!(
+            tile_label(&reel, Tab::Posts, &look),
+            "Reel, 1,234 likes, 1 comment",
+            "plays on the reels tab alone"
+        );
+        let hidden = Tile {
+            likes: None,
+            ..reel
+        };
+        assert_eq!(
+            tile_label(&hidden, Tab::Reels, &look),
+            "Reel, 1 comment, 56,789 plays",
+            "hidden likes are left out"
         );
     }
 }

@@ -170,8 +170,7 @@ pub fn render(
     let band = band(shell, &look, window, cx);
     // Built before the veils that lift are asked for, which are those no
     // dialog of this frame drew, and drawn over them.
-    let mut over = super::menu::render(shell, &look, window, cx);
-    over.extend(super::menu::sign_out_question(shell, &look, window, cx));
+    let mut over: Vec<AnyElement> = Vec::new();
     over.extend(super::offer::render(shell, &look, window, cx));
     over.extend(super::start_offer::render(shell, &look, window, cx));
     over.extend(super::screens::settings::forget_question(
@@ -187,6 +186,10 @@ pub fn render(
         shell, &look, window, cx,
     ));
     over.extend(super::overlays::render(shell, &look, window, cx));
+    // The band's menu, and what it asks, over what a page opened under the
+    // band: a story or a post is open while the band's button is pressed.
+    over.extend(super::menu::render(shell, &look, window, cx));
+    over.extend(super::menu::sign_out_question(shell, &look, window, cx));
     over.extend(super::palette::render(shell, &look, window, cx));
     let lifting = super::arrive::lifting(&look, window);
 

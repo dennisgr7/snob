@@ -128,6 +128,77 @@ it, or to the cover of the highlight it shows by then, which takes focus.
 - **A video needs `ffmpeg`**, as a reel does; without it the viewer shows the video's
   cover and the command that installs it, and photos as ever.
 
+### Posts and reels
+
+A profile's tabs are Instagram's: its posts, its reels, its reposts and the posts it is
+mentioned in. A tile opens its post or reel over the page under the band, by a press,
+Enter or Space (`ui/screens/post.rs`, `ui/shell/post.rs`): the media at the left, and at
+the right whose it is, its words, its counts and its comments, under the media where the
+window or the text leaves no room beside it. Closed, focus goes back to the tile. Its
+header says whose it is, then when and where, the date first and the place under it, on
+up to two lines of its own, when both do not fit; what is still cut is whole in its
+tooltip and in what a screen reader hears.
+
+- **A tile under the pointer or focus sends nothing.** Its counts are those the tab's
+  page already holds: likes unless they are hidden, comments, and on the Reels tab
+  plays. They lie over a blurred copy of its small picture, made on the CPU off the
+  window's thread from the file the tile shows, since GPUI blurs nothing
+  (`ui/shell/tiles.rs`).
+- **Two requests open a post, the pair the web app sends** (`api::content::PostViewer`):
+  its first page of comments, then its info, asked about from `/p/<code>/`, or from
+  `/reel/<code>/` when it was opened from the Reels tab. Comments Instagram refuses
+  leave the post open, and the panel says so.
+- **Comments are read on as the panel nears the end of those read**, one page at a time,
+  and a thread of replies on a press. A page that could not be read is said once, and
+  nothing is read again until "Try again" is pressed.
+- **Only the item shown is fetched**, into files of the visit's own that closing the
+  viewer, signing out or switching accounts removes; at most six items' files are kept
+  (`backend::posts::KEPT_FILES`). Nothing is read ahead.
+- **Nothing it sends marks anything as seen, and a reel played here reports no play**,
+  which the Reels section does. "Open on Instagram", a round button in the panel's
+  header beside "Copy link" and the way out, is the person's browser, where Instagram
+  counts the visit, and its tooltip says so. The panel has no foot.
+- **The card takes the shape of the item shown**, so beside the panel the media fills
+  its dark stage: the item's own, held between 9:16 and 1.91:1
+  (`state::post::layout`); a reel unsaid is 9:16 and a post square. Where an item's
+  picture is off from the answer's shape by more than 2%, the card takes the
+  picture's, kept for that item. It eases from one shape to the next, the tile's guess
+  to the post's and one item's to the next, and under reduced motion changes at once.
+- **A step slides**: the picture left stays until the next item's first picture is
+  ready, the waiting ring over it past a moment, and then slides out as the next comes
+  in from the side stepped to, while the card takes the new item's shape, both whole
+  throughout; an item that cannot be shown takes its place at once. Under reduced
+  motion the next fades in over it.
+- **Its sound is the Reels section's**, and a video waits on its first frame where a
+  story's waits: under reduced motion, and with the window hidden, minimized, locked or
+  asleep. **A video needs `ffmpeg`**; without it the viewer shows its cover and the
+  command that installs it.
+- **A comment's or a reply's author is a way to their profile**, their picture and name
+  one control: pressed, the viewer closes and the profile opens, and the band's back
+  arrow returns to the profile it was opened over. So is the post's owner when the
+  viewer is open over someone else's profile. An author the answer names without an id
+  is a label, and nothing about a profile is read before the press.
+- **A post made with others or tagging them says "@owner and N others"**, its owner's
+  picture in front of up to two of theirs: the stack and the words are one button,
+  which opens the list of them under the header and pushes the rest down. Its rows
+  are the owner, then those it was made with, then those it tags, each once, and each
+  is a way to their profile like an author's unless their profile is the one under the
+  viewer or the answer names them without an id. The list eases open, the stacked pictures flying to their
+  rows and the rest fading in; under reduced motion it fades. Escape folds it before it
+  closes the viewer. A post naming nobody keeps its owner's own control.
+- **A photo with people placed on it has a round button at its lower left**: it, or a
+  press on the photo, shows each of them under their point, a pill kept inside the
+  photo and a way to their profile where there is one. Shown, they stay shown from one
+  photo to the next; a video's tags have no place, and no button.
+- **An author's small picture comes from the CDN once per visit**, as the comments,
+  the next page or a thread read whole name them, at most 48 a request
+  (`MOST_PICTURES`) and never asked again; until it comes, or when it does not, the
+  initial stays. The people's pictures share them: the stack's as the post opens, the
+  rest when the list first opens. Closing the viewer lets them go. The Reels panel's
+  authors are labels drawn by their initials: it neither opens profiles nor fetches
+  pictures.
+- **Whom it mentions, its song and its labels are words**: none opens a profile.
+
 ### What it does not offer
 
 Each is a use case's `Offer::No` (docs/engine.md, "One engine, every front"), said here
@@ -135,12 +206,11 @@ with what the app shows instead:
 
 - **No follow or unfollow**: rows chosen are only copied. The app's one write is a reel's
   like in the Reels section.
-- **No reels tab on a profile**, so no reel's plays and no video's views: `snob posts
-  --tab reels` and `snob_posts` with `tab` read them.
-- **No post opened**, so no post's comments, no comment's `edited` and no post's likers
-  (a reel's comments in the Reels section are read as `/reels/` reads them, with
-  `edited` shown): `snob post` and `snob_post` read a post's comments, `snob likers` and
-  `snob_post_likers` the likers. A post's `ai_label` shows on its tile ("AI info").
+- **No post's likers, and no like or comment on a post**: the viewer says who liked it as
+  far as the post's own line does ("Liked by"); `snob likers` and `snob_post_likers` read
+  the likers.
+- **No post's files kept**: `snob post -d` saves a post's, `snob posts -d` a tab's, and
+  `snob_post_download` one post's.
 - **No reply or reaction to a story, and none of the home tray's stories**: the viewer
   opens the stories and highlights of the profile shown. `snob stories` reads the tray.
 - **No capture listed and nobody named who came or went**: Home says how many moved of
@@ -161,8 +231,9 @@ with what the app shows instead:
 
 ## What it never does
 
-- **Looking at a stored list can still start the account's browser**: a row's small
-  picture comes from the CDN through the account's tab (`IgClient::download_capped`), and
+- **Looking at a stored list or a post's comments can still start the account's
+  browser**: a row's or an author's small picture comes from the CDN through the
+  account's tab (`IgClient::download_capped`), and
   only without a browser does a largest picture's address cost the by-id request
   (`actions::profile::picture`).
 
