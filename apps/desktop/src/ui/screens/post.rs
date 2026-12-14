@@ -1350,6 +1350,7 @@ fn header(
     let said = || {
         parts::username(look)
             .min_w_0()
+            .max_w_full()
             .truncate()
             .child(label_node("post-owner", owner.clone()))
     };
@@ -1398,9 +1399,14 @@ fn header(
             others.len() as u64,
             &[("username", page.owner())],
         );
+        // The count goes under a name that leaves it no room, rather than
+        // the name being cut for it.
         let (before, after) = whole.split_once(&owner).unwrap_or_default();
+        let (before, after) = (before.trim(), after.trim());
         let line = div()
             .flex()
+            .flex_wrap()
+            .gap_x(sp(4.))
             .min_w_0()
             .when(!before.is_empty(), |line| {
                 line.child(
