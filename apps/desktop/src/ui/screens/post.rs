@@ -6,21 +6,25 @@
 //! The media is the item the post is at (a photo, a video's frames, or its
 //! cover where nothing plays it), with the ways to the items beside it,
 //! which of how many it is, and a video's controls and progress. The
-//! panel's header says whose post it is and when, and holds the post on
-//! Instagram and the way out; under it its words, what it says of itself,
-//! its counts and its comments as every list of them is drawn
-//! (`screens::comments`).
+//! panel's header says whose post it is, and when and where on as many as
+//! two lines, the place under the date where both do not fit on one, and
+//! holds the post on Instagram and the way out; under it its words, what it
+//! says of itself, its counts and its comments as every list of them is
+//! drawn (`screens::comments`), each author with their small picture.
 //!
-//! **Nothing here likes, comments or follows**, and a name is a label, not
-//! a way to a profile. No glass: the veil and the card are flat, as a
-//! photo is looked at.
+//! **Nothing here likes, comments or follows.** A comment's author, and a
+//! reply's, is a way to their profile, and so is the post's owner where
+//! the post is not the profile's own; every other name (who it tags,
+//! mentions or is made with, who liked it) is a label. No glass: the veil
+//! and the card are flat, as a photo is looked at.
 //!
-//! What moves: the veil and the card come in; the card eases to another
-//! shape; a carousel's step slides the picture left out as the next comes
-//! in; each control under the pointer. Under "reduce motion" the card
-//! fades in and changes shape at once, and a step's picture fades in over
-//! the one left.
+//! What moves: the veil and the card come in; the card eases to the shape
+//! of the item shown as a carousel's step slides the picture left out and
+//! the next in; an author's picture comes in over their initial; each
+//! control under the pointer. Under "reduce motion" the card fades in and
+//! changes shape at once, and a step's picture fades in over the one left.
 
+use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui_kit::base::{Button, FocusTrapElement as _, TestSupportExt as _};
@@ -35,6 +39,7 @@ use super::profile::{as_account, counted};
 use super::words::moment_words;
 use crate::backend::posts::PostShown;
 use crate::state::comments::{scrolled_by, scrolled_to};
+use crate::state::flow::Named;
 use crate::state::post::{self, DOTS_AT_MOST, KeyAction, Layout, Media, Phase, Unshown};
 use crate::state::profile::Rect;
 use crate::state::reels::Step;
@@ -72,6 +77,8 @@ const IDS: comments::Ids = comments::Ids {
     comment: "post-comment",
     reply: "post-reply",
     replies: "post-replies",
+    author: "post-comment-author",
+    reply_author: "post-reply-author",
 };
 
 /// The viewer, when one is open.
@@ -709,7 +716,7 @@ fn panel_of(
         .flex_col()
         .gap(sp(14.))
         .children(shown.map(|post| about(post, look)))
-        .children(shown.map(|_| comments_of(page, entity, now, look, window)));
+        .children(shown.map(|_| comments_of(page, entity, now, look, window, cx)));
 
     div()
         .id("post-panel")
@@ -791,7 +798,8 @@ fn round_button(
 
 /// Whose post it is, when and where; the post on Instagram, in the
 /// person's browser, **where Instagram counts the visit**, which its
-/// tooltip says, or its address copied; and the way out.
+/// tooltip says, or its address copied; and the way out. Whose it is is a
+/// way to their profile where it is not the profile's own.
 fn header(
     page: &PostPage,
     entity: &Entity<PostPage>,
@@ -801,6 +809,16 @@ fn header(
 ) -> Div {
     let palette = look.palette;
     let shown = page.state.post.as_ref();
+    let owner = format!("@{}", page.owner());
+    let elsewhere = page.owner_elsewhere().map(|who| comments::Way {
+        id: "post-owner-open".into(),
+        label: look.tr_with(
+            "post-owner-open",
+            &[("username", who.username.as_deref().unwrap_or_default())],
+        ),
+        who,
+        open: to_a_profile(cx),
+    });
     let avatar = match page.picture() {
         Some(picture) => parts::avatar(&as_account(&page.who, None, Some(picture)), 32., look, 1.0),
         None => comments::author(Some(page.owner()), 32., look),
@@ -809,10 +827,6 @@ fn header(
         .and_then(|post| post.taken_at)
         .map(|at| moment_words(at, now, look));
     let place = shown.and_then(|post| post.location.clone());
-    let under = match (when, place) {
-        (Some(when), Some(place)) => Some(format!("{when} · {place}")),
-        (one, other) => one.or(other),
-    };
     let close_label = look.tr("post-close");
     let there = page.address().is_some();
     let open = {
@@ -841,6 +855,28 @@ fn header(
         )
         .on_click(move |_, window, cx| page.update(cx, |page, cx| page.copy_link(window, cx)))
     };
+    // Cut where it is longer than the panel is wide, and whole under the
+    // pointer.
+    let name = div()
+        .id("post-owner-name")
+        .tooltip(parts::tip(owner.clone()))
+        .truncate()
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_size(sp(14.))
+        .line_height(sp(19.))
+        .text_color(color(palette.text))
+        .child(label_node("post-owner", owner));
+    let name = match &elsewhere {
+        Some(way) => name
+            .cursor_pointer()
+            .hover(|style| style.underline())
+            .on_click({
+                let (who, open) = (way.who.clone(), Rc::clone(&way.open));
+                move |_, window, cx| open(who.clone(), window, cx)
+            })
+            .into_any_element(),
+        None => name.into_any_element(),
+    };
     div()
         .flex_none()
         .flex()
@@ -851,30 +887,20 @@ fn header(
         .py(sp(10.))
         .border_b_1()
         .border_color(color(palette.line))
-        .child(avatar)
+        .child(comments::way_or_label(
+            avatar,
+            32.,
+            elsewhere.as_ref(),
+            look,
+        ))
         .child(
             div()
                 .flex_1()
                 .min_w_0()
                 .flex()
                 .flex_col()
-                .child(
-                    div()
-                        .truncate()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_size(sp(14.))
-                        .line_height(sp(19.))
-                        .text_color(color(palette.text))
-                        .child(label_node("post-owner", format!("@{}", page.owner()))),
-                )
-                .children(under.map(|under| {
-                    div()
-                        .truncate()
-                        .text_size(sp(12.))
-                        .line_height(sp(16.))
-                        .text_color(color(palette.secondary))
-                        .child(label_node("post-when", under))
-                })),
+                .child(name)
+                .children(when_and_where(when, place, look)),
         )
         .child(
             div()
@@ -906,6 +932,71 @@ fn header(
                     shell.close_the_post(window, cx);
                 })),
         )
+}
+
+/// The width of what parts the date from the place.
+const PARTS: f32 = 14.0;
+
+/// When the post was published and where, under whose it is: on one line
+/// where both fit, else the date on one and the place on the next. **Each
+/// part is drawn behind a dot of its own**, and the line one starts is
+/// drawn a dot's width left of the box, which cuts it: so no line starts
+/// or ends with a dot. A part longer than the line alone is cut, and shown
+/// whole under the pointer; a screen reader hears both whole.
+fn when_and_where(when: Option<String>, place: Option<String>, look: &Look) -> Option<AnyElement> {
+    let palette = look.palette;
+    let whole = match (&when, &place) {
+        (Some(when), Some(place)) => format!("{when} · {place}"),
+        (Some(one), None) | (None, Some(one)) => one.clone(),
+        (None, None) => return None,
+    };
+    let part = |id: &'static str, text: String| {
+        div()
+            .id(id)
+            .tooltip(parts::tip(text.clone()))
+            .min_w_0()
+            .max_w_full()
+            .flex()
+            .child(
+                div()
+                    .flex_none()
+                    .w(sp(PARTS))
+                    .flex()
+                    .justify_center()
+                    .child("·"),
+            )
+            .child(div().min_w_0().truncate().child(text))
+    };
+    Some(
+        div()
+            .id("post-when")
+            .test_support()
+            .role(Role::Label)
+            .aria_label(whole)
+            .overflow_hidden()
+            .text_size(sp(12.))
+            .line_height(sp(16.))
+            .text_color(color(palette.secondary))
+            .child(
+                div()
+                    .ml(-sp(PARTS))
+                    .flex()
+                    .flex_wrap()
+                    .children(when.map(|when| part("post-when-date", when)))
+                    .children(place.map(|place| part("post-when-place", place))),
+            )
+            .into_any_element(),
+    )
+}
+
+/// What opens a profile from the viewer: the viewer closes first.
+fn to_a_profile(cx: &Context<Shell>) -> Rc<dyn Fn(Named, &mut Window, &mut App)> {
+    let shell = cx.weak_entity();
+    Rc::new(move |who, window, cx| {
+        shell
+            .update(cx, |shell, cx| shell.open_from_the_post(who, window, cx))
+            .ok();
+    })
 }
 
 /// What the post says: its words, under the header that says whose they
@@ -1112,6 +1203,7 @@ fn comments_of(
     now: snob_core::Epoch,
     look: &Look,
     window: &mut Window,
+    cx: &Context<Shell>,
 ) -> Div {
     let palette = look.palette;
     let c = &page.state.comments;
@@ -1162,6 +1254,18 @@ fn comments_of(
             look,
         ));
     }
+    let arrives = look.moved(motion::PICTURE_ARRIVES, 0.0, 1.0).lasts;
+    let authors = comments::Authors {
+        pictures: page
+            .authors
+            .iter()
+            .map(|(pk, (picture, since))| {
+                let shown = since.map_or(1.0, |since| eased(since, arrives, window));
+                (*pk, (picture.clone(), shown))
+            })
+            .collect(),
+        open: Some(to_a_profile(cx)),
+    };
     for (idx, comment) in c.list.iter().enumerate() {
         let (thread, hides) = c.shown(comment.id);
         let id = comment.id;
@@ -1174,6 +1278,7 @@ fn comments_of(
             hides,
             c.loading_replies == Some(comment.id),
             move |window, cx| page.update(cx, |page, cx| page.toggle_replies(id, window, cx)),
+            &authors,
             now,
             look,
         ));

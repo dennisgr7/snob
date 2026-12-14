@@ -1,20 +1,26 @@
 //! The post viewer's life on [`PostPage`]: a post or a reel of a profile's
 //! tab opened over the page from its tile, by a press, Enter or Space.
 //! Reading the post (**two requests**, the pair the web app sends: its
-//! first page of comments, then its info), fetching what it shows of the item it is at, playing a video
-//! through the [`Player`] Reels plays with, the card easing to its media's
-//! shape, the picture a step leaves kept until the next has its own and
-//! slid out as it comes, the next page of comments as
-//! the person nears the end of those read, a comment's thread on a press,
-//! pausing on every cause Reels pauses on, and letting go of everything as
-//! it closes.
+//! first page of comments, then its info), fetching what it shows of the
+//! item it is at, playing a video through the [`Player`] Reels plays with,
+//! the card easing to the shape of the item shown as its picture slides in,
+//! the picture a step leaves kept until the next has its own and slid out
+//! as it comes, the next page of comments as the person nears the end of
+//! those read, a comment's thread on a press, the small pictures of the
+//! authors of the comments read, an author's profile on a press, pausing
+//! on every cause Reels pauses on, and letting go of everything as it
+//! closes.
 //!
 //! **Nothing here likes, comments, marks anything as seen or reports a
 //! play** (the backend it asks has no such call), and nothing is read
-//! ahead: an item is fetched when it is the one shown. The recorder is
+//! ahead: an item is fetched when it is the one shown, and an author's
+//! picture once their comment or reply is read, **once a visit**, never
+//! again when it did not come. A profile opened from an author is read
+//! as any way into a profile reads it, once it is shown. The recorder is
 //! told what the person did (`AppAction::Post*`), **never which account
 //! or post**.
 
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -24,13 +30,15 @@ use gpui_kit::prelude::*;
 use gpui_kit::{App, Context, FocusHandle, RenderImage, ScrollHandle, WeakEntity, Window};
 use snob_core::Pk;
 use snob_core::telemetry::{AppAction, Event as Recorded};
+use snob_engine::api::CancelToken;
+use tokio::sync::mpsc;
 
 use super::Shell;
 use super::pages::{ProfilePage, TabRead, eased};
 use super::stories::stage;
 use crate::backend::posts::{ItemId, Opened, PostComments, PostsError, Shown};
-use crate::backend::reels::{CommentId, RepliesPage};
-use crate::backend::{Backend, Tile, TileKind};
+use crate::backend::reels::{CommentId, CommentItem, RepliesPage};
+use crate::backend::{Backend, MOST_PICTURES, Tile, TileKind};
 use crate::player::{Config, Ended, Player, PlayerEvent, render_image};
 use crate::state::flow::Named;
 use crate::state::post::{self, FromTile, KeyAction, Layout, Media, Phase, PostState, Unshown};
@@ -88,10 +96,14 @@ impl PostPage {
         self.shaping.at(through)
     }
 
-    /// The card's shape becomes the one the post, and its first picture,
+    /// The card's shape becomes the one the item shown, and its picture,
     /// say: eased from where it is.
     fn reshape(&mut self) {
-        let to = self.pictured.unwrap_or_else(|| self.shape());
+        let pictured = self
+            .state
+            .item_id()
+            .and_then(|id| self.pictured.get(&id).copied());
+        let to = pictured.unwrap_or_else(|| self.shape());
         let through =
             motion::STANDARD.at(motion::progress(self.shaped_since.elapsed(), motion::ENTER));
         if self.shaping.toward(to, through, self.state.reduce_motion) {
@@ -99,10 +111,10 @@ impl PostPage {
         }
     }
 
-    /// A picture of item `id` is drawn: the first item's gives the card its
-    /// shape where the answer's was off.
+    /// A picture of item `id` is drawn: it gives the card its shape where
+    /// the answer's was off, kept for when the item is shown again.
     fn pictured(&mut self, id: ItemId, image: &RenderImage) {
-        if self.state.at != 0 || self.state.item_id() != Some(id) || self.pictured.is_some() {
+        if self.state.item_id() != Some(id) || self.pictured.contains_key(&id) {
             return;
         }
         let size = image.size(0);
@@ -110,9 +122,8 @@ impl PostPage {
             u32::try_from(size.width.0).unwrap_or(0),
             u32::try_from(size.height.0).unwrap_or(0),
         );
-        if let Some(own) = post::picture_shape(self.shaping.to, size) {
-            self.pictured = Some(own);
-            self.reshape();
+        if let Some(own) = post::picture_shape(self.shape(), size) {
+            self.pictured.insert(id, own);
         }
     }
 
@@ -125,8 +136,11 @@ impl PostPage {
     }
 
     /// The item stepped to has its picture: the one left slides out as it
-    /// comes in, or under "reduce motion" it fades in over it.
+    /// comes in, or under "reduce motion" it fades in over it, and the card
+    /// takes the item's shape as it does, **not before**: the picture left
+    /// is never squeezed while the next is fetched.
     fn slide_in(&mut self) {
+        self.reshape();
         let now = Instant::now();
         match &mut self.leaving {
             Some(leaving) if leaving.since.is_none() => {
@@ -179,8 +193,17 @@ pub(crate) struct PostPage {
     /// The card's shape, and since when it eases to the one it takes.
     shaping: post::Shaping,
     shaped_since: Instant,
-    /// The first item's picture's own shape, where the answer's was off.
-    pictured: Option<f32>,
+    /// Each item's picture's own shape, where the answer's was off.
+    pictured: HashMap<ItemId, f32>,
+    /// The small pictures of the comments' authors on disk, each with
+    /// since when it comes in, when it was downloaded now.
+    pub authors: HashMap<Pk, (PathBuf, Option<Instant>)>,
+    /// The authors whose picture was asked for this visit, come or not.
+    asked_authors: HashSet<Pk>,
+    /// Those not asked for yet, while a batch is on its way.
+    authors_waiting: Vec<(Pk, String)>,
+    authors_asking: bool,
+    authors_stop: CancelToken,
     /// Since when it is open: it fades in.
     pub since: Instant,
     pub notice: Option<Notice>,
@@ -258,7 +281,12 @@ impl PostPage {
             leaving: None,
             shaping: post::Shaping::new(guess),
             shaped_since: Instant::now(),
-            pictured: None,
+            pictured: HashMap::new(),
+            authors: HashMap::new(),
+            asked_authors: HashSet::new(),
+            authors_waiting: Vec::new(),
+            authors_asking: false,
+            authors_stop: CancelToken::default(),
             since: Instant::now(),
             notice: None,
             back_to: Some(opening.back_to),
@@ -295,6 +323,18 @@ impl PostPage {
         self.picture.clone().filter(|_| theirs)
     }
 
+    /// Whose post it is, as a way to their profile: **only when it is not
+    /// the profile it was opened over** (a post of the tab of those it is
+    /// mentioned in), and the answer named their id.
+    pub(crate) fn owner_elsewhere(&self) -> Option<Named> {
+        let post = self.state.post.as_ref()?;
+        let pk = post.owner_pk.filter(|pk| *pk != self.who.pk)?;
+        Some(Named {
+            pk,
+            username: Some(post.owner.clone()),
+        })
+    }
+
     /// Whether it shows a reel: the tab or the post says so.
     pub(crate) fn is_reel(&self) -> bool {
         match &self.state.post {
@@ -303,11 +343,12 @@ impl PostPage {
         }
     }
 
-    /// How wide the media is for its height: the post's own once read, its
-    /// tile's guess until then. The card eases to it ([`Self::shape_now`]).
+    /// How wide the media is for its height: the item shown's own once the
+    /// post is read, its tile's guess until then. The card eases to it
+    /// ([`Self::shape_now`]).
     fn shape(&self) -> f32 {
         match &self.state.post {
-            Some(shown) => post::shape_of_post(shown),
+            Some(shown) => post::shape_of_item(shown, self.state.at),
             None if self.is_reel() => post::REEL,
             None => 1.0,
         }
@@ -399,6 +440,14 @@ impl PostPage {
         }
         self.state.on_opened(result, self.from_tile.clone());
         self.reshape();
+        let c = &self.state.comments;
+        let came: Vec<CommentItem> = c
+            .list
+            .iter()
+            .chain(c.threads.values().flat_map(|thread| &thread.replies))
+            .cloned()
+            .collect();
+        self.want_pictures(&came, cx);
         let look = Look::now(cx).clone();
         match self.state.phase.clone() {
             Phase::Showing => self.show_the_item(window, cx),
@@ -494,6 +543,9 @@ impl PostPage {
         let photo = self.state.media == Media::Photo && image.is_some();
         if !video && !photo {
             self.let_go(window);
+            if image.is_none() {
+                self.reshape();
+            }
         }
         if let Some(image) = image {
             self.pictured(id, &image);
@@ -613,6 +665,7 @@ impl PostPage {
                 self.state.on_player_failed(ItemId(reel));
                 if self.state.media == Media::Failed {
                     self.let_go(window);
+                    self.reshape();
                 }
                 let said = Look::now(cx).tr("post-item-failed");
                 self.announce(said, cx);
@@ -821,6 +874,15 @@ impl PostPage {
             Err(PostsError::Paused(until)) => Some(*until),
             _ => None,
         };
+        if let Ok(page) = &result {
+            let came: Vec<CommentItem> = page
+                .comments
+                .iter()
+                .chain(page.previews.iter().flat_map(|(_, replies)| replies))
+                .cloned()
+                .collect();
+            self.want_pictures(&came, cx);
+        }
         if self.state.on_more_comments(result) {
             match paused {
                 Some(until) => self.say_paused(until, window, cx),
@@ -879,6 +941,9 @@ impl PostPage {
             Err(PostsError::Paused(until)) => Some(*until),
             _ => None,
         };
+        if let Ok(thread) = &result {
+            self.want_pictures(&thread.replies, cx);
+        }
         if self.state.on_replies(comment, result) {
             match paused {
                 Some(until) => self.say_paused(until, window, cx),
@@ -888,6 +953,70 @@ impl PostPage {
                 }
             }
         }
+        cx.notify();
+    }
+
+    /// The small pictures of the authors of `came`, just read: each author's
+    /// once a visit (`state::comments::pictures_wanted`), from the CDN
+    /// alone (`ProfileBackend::pictures`), **one batch at a time** so no
+    /// more than the engine's own few downloads run at once.
+    fn want_pictures(&mut self, came: &[CommentItem], cx: &mut Context<Self>) {
+        if !self.alive {
+            return;
+        }
+        let wanted = crate::state::comments::pictures_wanted(came, &mut self.asked_authors);
+        self.authors_waiting.extend(wanted);
+        self.ask_for_pictures(cx);
+    }
+
+    fn ask_for_pictures(&mut self, cx: &mut Context<Self>) {
+        if !self.alive || self.authors_asking || self.authors_waiting.is_empty() {
+            return;
+        }
+        let take = self.authors_waiting.len().min(MOST_PICTURES);
+        let wanted: Vec<(Pk, String)> = self.authors_waiting.drain(..take).collect();
+        self.authors_asking = true;
+        let (came, mut heard) = mpsc::unbounded_channel();
+        let answer = self
+            .backend
+            .pictures(wanted, self.viewer, came, self.authors_stop.clone());
+        let visit = self.visit;
+        cx.spawn(async move |this, cx| {
+            while let Some((pk, picture, fetched)) = heard.recv().await {
+                let told = this.update(cx, |page, cx| {
+                    page.picture_came(visit, pk, picture, fetched, cx);
+                });
+                if told.is_err() {
+                    return;
+                }
+            }
+            let _ = answer.await;
+            this.update(cx, |page, cx| {
+                if page.visit == visit {
+                    page.authors_asking = false;
+                    page.ask_for_pictures(cx);
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// An author's picture is on disk: it comes in when it was downloaded
+    /// now, and is there at once when it was kept.
+    fn picture_came(
+        &mut self,
+        visit: u64,
+        pk: Pk,
+        picture: PathBuf,
+        fetched: bool,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.alive || self.visit != visit {
+            return;
+        }
+        let since = fetched.then(Instant::now);
+        self.authors.insert(pk, (picture, since));
         cx.notify();
     }
 
@@ -996,6 +1125,9 @@ impl PostPage {
             window.drop_image(image).ok();
         }
         self.let_go(window);
+        self.authors_stop.cancel();
+        self.authors.clear();
+        self.authors_waiting.clear();
         self.backend.posts().close();
     }
 }
@@ -1144,6 +1276,22 @@ impl Shell {
         cx.notify();
     }
 
+    /// Opens the profile of `who`, an author of the post or of one of its
+    /// comments, the viewer closed first as its way out closes it: the
+    /// band's way back returns to the profile it was opened over.
+    pub(crate) fn open_from_the_post(
+        &mut self,
+        who: Named,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.post.is_none() {
+            return;
+        }
+        self.close_the_post(window, cx);
+        self.open_profile(who, window, cx);
+    }
+
     /// Lets go of the viewer with nothing said and no focus moved: the
     /// account changed, the session ended, or the screen under it did.
     pub(crate) fn leave_post(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1187,6 +1335,18 @@ impl Shell {
         }
         self.close_the_post(window, cx);
         true
+    }
+
+    /// The authors of the open post's comments whose small picture came.
+    #[cfg(feature = "testing")]
+    pub fn post_pictured(&self, cx: &App) -> Vec<Pk> {
+        let mut pictured: Vec<Pk> = self
+            .post
+            .as_ref()
+            .map(|page| page.read(cx).authors.keys().copied().collect())
+            .unwrap_or_default();
+        pictured.sort_unstable();
+        pictured
     }
 
     /// The post open, by its tab and its code.

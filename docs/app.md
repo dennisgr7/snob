@@ -100,7 +100,10 @@ A profile's tabs are Instagram's: its posts, its reels, its reposts and the post
 mentioned in. A tile opens its post or reel over the page under the band, by a press,
 Enter or Space (`ui/screens/post.rs`, `ui/shell/post.rs`): the media at the left, and at
 the right whose it is, its words, its counts and its comments, under the media where the
-window or the text leaves no room beside it. Closed, focus goes back to the tile.
+window or the text leaves no room beside it. Closed, focus goes back to the tile. Its
+header says whose it is, then when and where on up to two lines, the date first and the
+place under it when both do not fit; what is still cut is whole in its tooltip and in
+what a screen reader hears.
 
 - **A tile under the pointer or focus sends nothing.** Its counts are those the tab's
   page already holds: likes unless they are hidden, comments, and on the Reels tab
@@ -121,20 +124,31 @@ window or the text leaves no room beside it. Closed, focus goes back to the tile
   which the Reels section does. "Open on Instagram", a round button in the panel's
   header beside "Copy link" and the way out, is the person's browser, where Instagram
   counts the visit, and its tooltip says so. The panel has no foot.
-- **The card takes its media's shape**, so beside the panel the media fills its dark
-  stage: the first item's, held between 9:16 and 1.91:1, for every item, so a step
-  never moves the card (`state::post::layout`); a reel unsaid is 9:16 and a post
-  square. Where the first picture's own shape is off from the answer's by more than
-  2%, the card takes the picture's. It eases from one shape to the next, the tile's
-  guess to the post's, and under reduced motion changes at once.
+- **The card takes the shape of the item shown**, so beside the panel the media fills
+  its dark stage: the item's own, held between 9:16 and 1.91:1
+  (`state::post::layout`); a reel unsaid is 9:16 and a post square. Where an item's
+  picture is off from the answer's shape by more than 2%, the card takes the
+  picture's, kept for that item. It eases from one shape to the next, the tile's guess
+  to the post's and one item's to the next, and under reduced motion changes at once.
 - **A step slides**: the picture left stays until the next item's first picture is
   ready, the waiting ring over it past a moment, and then slides out as the next comes
-  in from the side stepped to; an item that cannot be shown takes its place at once.
-  Under reduced motion the next fades in over it.
+  in from the side stepped to, while the card takes the new item's shape, both whole
+  throughout; an item that cannot be shown takes its place at once. Under reduced
+  motion the next fades in over it.
 - **Its sound is the Reels section's**, and a video waits on its first frame where a
   story's waits: under reduced motion, and with the window hidden, minimized, locked or
   asleep. **A video needs `ffmpeg`**; without it the viewer shows its cover and the
   command that installs it.
+- **A comment's or a reply's author is a way to their profile**, their picture and name
+  one control: pressed, the viewer closes and the profile opens, and the band's back
+  arrow returns to the profile it was opened over. So is the post's owner when the
+  viewer is open over someone else's profile. An author the answer names without an id
+  is a label, and nothing about a profile is read before the press.
+- **An author's small picture comes from the CDN once per visit**, as the comments,
+  the next page or a thread read whole name them, at most 48 a request
+  (`MOST_PICTURES`) and never asked again; until it comes, or when it does not, the
+  initial stays. Closing the viewer lets them go. The Reels panel's authors are labels
+  drawn by their initials: it neither opens profiles nor fetches pictures.
 - **Who it tags, mentions or is made with, its song and its labels are words**: none
   opens a profile.
 
@@ -170,8 +184,9 @@ with what the app shows instead:
 
 ## What it never does
 
-- **Looking at a stored list can still start the account's browser**: a row's small
-  picture comes from the CDN through the account's tab (`IgClient::download_capped`), and
+- **Looking at a stored list or a post's comments can still start the account's
+  browser**: a row's or an author's small picture comes from the CDN through the
+  account's tab (`IgClient::download_capped`), and
   only without a browser does a largest picture's address cost the by-id request
   (`actions::profile::picture`).
 

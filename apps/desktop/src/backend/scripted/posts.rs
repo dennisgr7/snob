@@ -38,6 +38,9 @@ pub const A_PAGE: usize = 15;
 pub const THREAD: usize = 0;
 pub const ANSWERED: usize = 1;
 
+/// Whose every invented post is: the scripted account `someone`.
+pub const OWNER: Pk = Pk::new(9001);
+
 /// How long an invented video lasts.
 pub const LASTS: Duration = Duration::from_secs(6);
 
@@ -106,13 +109,40 @@ fn kind_of(code: &str, from: Tab) -> TileKind {
     ][number % 4]
 }
 
+/// How many people write an invented post's comments: comment `i` is
+/// written by commenter `i % WRITERS`, so some write more than one.
+pub const WRITERS: u64 = 12;
+
+/// The comment of every invented post whose author the answer names by
+/// name alone, with no id; and the one whose author keeps Instagram's
+/// default picture.
+pub const NO_ID: usize = 5;
+pub const NO_PICTURE: usize = 6;
+
+/// The pk of invented commenter `n`, and of the author of a reply `i`.
+pub fn commenter(n: u64) -> Pk {
+    Pk::new(500 + n)
+}
+
+pub fn replier(i: u64) -> Pk {
+    Pk::new(900 + i)
+}
+
+/// Where the picture of the account `pk` is on the invented CDN.
+pub fn picture_of(pk: Pk) -> String {
+    format!("https://cdn.test/{pk}.jpg")
+}
+
 /// The invented comments of a post, all of them, numbered from 1.
 fn comments() -> Vec<CommentItem> {
     (0..COMMENTS)
         .map(|i| CommentItem {
             id: CommentId(17_000_000_000_000_000 + i + 1),
             text: format!("Invented comment on a post, number {}", i + 1),
-            username: Some(format!("commenter_{i}")),
+            username: Some(format!("commenter_{}", i % WRITERS)),
+            author: (i as usize != NO_ID).then(|| commenter(i % WRITERS)),
+            picture_from: (i as usize != NO_ID && i as usize != NO_PICTURE)
+                .then(|| picture_of(commenter(i % WRITERS))),
             is_verified: i == 2,
             created_at: Some(Epoch::new(1_789_000_000 - i as i64 * 3_600)),
             likes: Some(i * 2),
@@ -131,6 +161,8 @@ fn reply(comment: CommentId, i: u64) -> CommentItem {
         id: CommentId(comment.get() * 10 + i + 1),
         text: format!("Invented reply number {}", i + 1),
         username: Some(format!("replier_{i}")),
+        author: Some(replier(i)),
+        picture_from: Some(picture_of(replier(i))),
         is_verified: false,
         created_at: Some(Epoch::new(1_789_000_000 - (i as i64 + 1) * 600)),
         likes: Some(i),
@@ -210,6 +242,7 @@ impl State {
             kind,
             reel: kind == TileKind::Reel,
             owner: "someone".into(),
+            owner_pk: Some(OWNER),
             taken_at: Some(Epoch::new(1_789_000_000)),
             caption: vec![
                 format!("An invented caption of {code}"),

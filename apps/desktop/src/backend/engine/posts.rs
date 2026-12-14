@@ -220,6 +220,7 @@ fn shown_of(post: &Post, from_reels_tab: bool, items: Vec<PostItem>) -> PostShow
         kind,
         reel: kind == TileKind::Reel || from_reels_tab,
         owner: post.owner.clone(),
+        owner_pk: post.owner_pk.as_deref().and_then(|pk| pk.parse().ok()),
         taken_at: (post.taken_at != Epoch::default()).then_some(post.taken_at),
         caption: post.caption.clone(),
         caption_edited: post.caption_edited,
@@ -245,13 +246,16 @@ fn shown_of(post: &Post, from_reels_tab: bool, items: Vec<PostItem>) -> PostShow
 }
 
 /// What a view shows of a comment or a reply. One with no id it can be
-/// asked under has no thread to open.
+/// asked under has no thread to open, and one whose author's id the answer
+/// did not name no way to their profile.
 fn comment_of(line: &CommentLine) -> CommentItem {
     let pk = line.comment_pk();
     CommentItem {
         id: CommentId(pk.map_or(0, CommentPk::get)),
         text: line.text.clone(),
         username: Some(line.author.clone()).filter(|name| !name.is_empty()),
+        author: line.author_pk.as_deref().and_then(|pk| pk.parse().ok()),
+        picture_from: line.author_picture.clone(),
         is_verified: false,
         created_at: (line.at != Epoch::default()).then_some(line.at),
         likes: Some(line.likes),

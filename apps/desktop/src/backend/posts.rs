@@ -71,6 +71,8 @@ pub struct PostShown {
     /// media is 9:16 and its address `/reel/<code>/`.
     pub reel: bool,
     pub owner: String,
+    /// The owner's pk, when the answer named it: the way to their profile.
+    pub owner_pk: Option<Pk>,
     pub taken_at: Option<Epoch>,
     /// One entry per line.
     pub caption: Vec<String>,

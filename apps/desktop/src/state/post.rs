@@ -2,8 +2,8 @@
 //! what is shown of that item, pause and sound, the comments read so far
 //! and when the next page is due, the threads opened, the keyboard map,
 //! where the media and the panel are drawn for a stage and a text size, the
-//! card's shape as it eases from one to another, and where a carousel's
-//! step draws the picture left and the one come.
+//! shape of each item and the card's as it eases from one to another, and
+//! where a carousel's step draws the picture left and the one come.
 //!
 //! Zero I/O, zero GPUI types: every rule is tested directly here.
 //! **Nothing here likes, comments, marks anything as seen or reports a
@@ -529,15 +529,16 @@ pub fn shape_of(reel: bool, size: Option<(u32, u32)>) -> f32 {
     }
 }
 
-/// The shape of `post`'s media: its first item's, for every item, so a
-/// step never moves the card.
-pub fn shape_of_post(post: &PostShown) -> f32 {
-    shape_of(post.reel, post.items.first().and_then(|item| item.size))
+/// The shape of `post`'s item `at`, as its answer says: each item its own,
+/// so the card takes the shape of the item shown and no item shows bands.
+pub fn shape_of_item(post: &PostShown, at: usize) -> f32 {
+    shape_of(post.reel, post.items.get(at).and_then(|item| item.size))
 }
 
-/// The shape the card takes once the first item's picture is drawn,
-/// `picture` pixels: the picture's own, when `shape` is off from it by more
-/// than [`OFF_BY`] (a size missing or wrong in the answer).
+/// The shape the card takes once an item's picture is drawn, `picture`
+/// pixels: the picture's own, when `shape`, the item's as its answer says,
+/// is off from it by more than [`OFF_BY`] (a size missing or wrong in the
+/// answer).
 pub fn picture_shape(shape: f32, picture: (u32, u32)) -> Option<f32> {
     let own = shape_of(false, Some(picture));
     let (w, h) = picture;
@@ -545,8 +546,8 @@ pub fn picture_shape(shape: f32, picture: (u32, u32)) -> Option<f32> {
 }
 
 /// The card's shape as it eases from the one it had to the one it takes,
-/// so it never jumps: the tile's guess to the post's, the post's to its
-/// picture's.
+/// so it never jumps: the tile's guess to the post's, an item's to its
+/// picture's, one item's to the next's.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Shaping {
     pub from: f32,
@@ -733,6 +734,7 @@ mod tests {
             kind: TileKind::Carousel(items.len()),
             reel: false,
             owner: "someone".into(),
+            owner_pk: None,
             taken_at: None,
             caption: Vec::new(),
             caption_edited: false,
@@ -758,6 +760,8 @@ mod tests {
             id: CommentId(n),
             text: format!("comment {n}"),
             username: Some("someone".into()),
+            author: None,
+            picture_from: None,
             is_verified: false,
             created_at: None,
             likes: None,
@@ -990,6 +994,19 @@ mod tests {
         assert_eq!(shape_of(false, None), 1.0, "a post unsaid");
         assert_eq!(shape_of(false, Some((0, 10))), 1.0);
         assert_eq!(shape_of(true, Some((10, 0))), REEL);
+    }
+
+    #[test]
+    fn each_item_of_a_carousel_has_its_own_shape() {
+        let mut tall = item(2, true);
+        tall.size = Some((1080, 1920));
+        let mut unsaid = item(3, false);
+        unsaid.size = None;
+        let carousel = post(vec![item(1, false), tall, unsaid]);
+        assert_eq!(shape_of_item(&carousel, 0), 0.8);
+        assert_eq!(shape_of_item(&carousel, 1), NARROWEST, "a 9:16 video");
+        assert_eq!(shape_of_item(&carousel, 2), 1.0, "unsaid");
+        assert_eq!(shape_of_item(&carousel, 3), 1.0, "past its end");
     }
 
     #[test]

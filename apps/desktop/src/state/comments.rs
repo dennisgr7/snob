@@ -1,9 +1,13 @@
 //! What a list of comments does wherever it is shown, the Reels section's
 //! panel and the post viewer's alike: when its next page is read, how far
-//! a key scrolls it, and a thread of replies as it is shown.
+//! a key scrolls it, a thread of replies as it is shown, and whose small
+//! pictures are wanted of the comments come.
 //!
 //! Zero I/O, zero GPUI types.
 
+use std::collections::HashSet;
+
+use snob_core::Pk;
 use snob_engine::reels::comments::LEFT_WHEN_ASKED;
 
 use crate::backend::reels::CommentItem;
@@ -59,9 +63,61 @@ pub fn scrolled_to(offset: f32, by: f32, most: f32) -> f32 {
     (offset + by).clamp(-most.max(0.0), 0.0)
 }
 
+/// The small pictures wanted of the authors of `came`, comments or replies
+/// just read: **each author once**, whoever was `asked` for before left
+/// out, and none of one with no id or no picture. What is wanted is added
+/// to `asked`, so a picture that never comes is not asked for again.
+pub fn pictures_wanted<'a>(
+    came: impl IntoIterator<Item = &'a CommentItem>,
+    asked: &mut HashSet<Pk>,
+) -> Vec<(Pk, String)> {
+    came.into_iter()
+        .filter_map(|comment| Some((comment.author?, comment.picture_from.clone()?)))
+        .filter(|(pk, _)| asked.insert(*pk))
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::backend::reels::CommentId;
+
+    fn by(author: Option<u64>, picture: Option<&str>) -> CommentItem {
+        CommentItem {
+            id: CommentId(1),
+            text: String::new(),
+            username: Some("someone".into()),
+            author: author.map(Pk::new),
+            picture_from: picture.map(str::to_string),
+            is_verified: false,
+            created_at: None,
+            likes: None,
+            replies: 0,
+            edited: false,
+        }
+    }
+
+    #[test]
+    fn each_authors_picture_is_wanted_once_and_none_without_an_id_or_a_picture() {
+        let mut asked = HashSet::new();
+        let page = [
+            by(Some(1), Some("a")),
+            by(Some(2), Some("b")),
+            by(Some(1), Some("a")),
+            by(None, Some("c")),
+            by(Some(3), None),
+        ];
+        assert_eq!(
+            pictures_wanted(&page, &mut asked),
+            [(Pk::new(1), "a".to_string()), (Pk::new(2), "b".to_string())]
+        );
+        let next = [by(Some(2), Some("b")), by(Some(4), Some("d"))];
+        assert_eq!(
+            pictures_wanted(&next, &mut asked),
+            [(Pk::new(4), "d".to_string())],
+            "never asked again, come or not"
+        );
+    }
 
     #[test]
     fn the_end_is_near_within_its_reach_and_a_list_too_short_to_scroll_is_at_it() {
