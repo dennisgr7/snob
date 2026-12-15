@@ -323,6 +323,8 @@ with what the app shows instead:
   picture wanted goes through all its looks, pictured or not, and `LIGHT_FROM_PICTURES` in
   `suites.rs` names the skipped screens that do too: what their looks leave drawn shows in
   pictures taken later. What differs from a whole run's is a caret's blink and a spinner.
+  `--approve` leaves an approved picture alone when the new one is of its size and within
+  the tolerance of it, so a run writes only the pictures that changed.
 - **`--through-the-browser`** sends the requests to `--instagram` through the headless
   browser's tab, which `/reels/` needs against `testing/fake-ig`.
 

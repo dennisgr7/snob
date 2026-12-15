@@ -77,9 +77,30 @@ fn marked(now: &image::RgbaImage, before: &image::RgbaImage) -> image::RgbaImage
     marked
 }
 
+/// Whether `different` pixels of `all` are no more than a picture may differ
+/// from the approved one by.
+fn within_the_tolerance(different: usize, all: usize) -> bool {
+    different * 10_000 <= all * DIFFERENT_AT_MOST
+}
+
+/// Takes the picture `taken` as the approved one at `approved`.
+fn approved_now(mut outcome: Outcome, taken: &Path, approved: &Path) -> Outcome {
+    let copied = approved
+        .parent()
+        .map_or(Ok(()), std::fs::create_dir_all)
+        .and_then(|()| std::fs::copy(taken, approved));
+    outcome.passed = copied.is_ok();
+    outcome.detail = match copied {
+        Ok(_) => "approved".to_string(),
+        Err(e) => format!("could not be approved: {e}"),
+    };
+    outcome
+}
+
 /// Compares the picture `taken` with the approved one of `name`, and when
 /// they differ marks where on a copy beside it. With `approve`, takes it as
-/// approved.
+/// approved unless the approved one is of the same size and the picture is
+/// within the tolerance of it: that one, a caret's blink away, stays.
 pub fn compared(
     mut outcome: Outcome,
     taken: &Path,
@@ -91,24 +112,20 @@ pub fn compared(
         .pictures
         .push(("now".to_string(), taken.to_path_buf()));
     let approved = approved_dir.join(format!("{name}.png"));
-    if approve {
-        let kept =
-            std::fs::create_dir_all(approved_dir).and_then(|()| std::fs::copy(taken, &approved));
-        outcome.passed = kept.is_ok();
-        outcome.detail = match kept {
-            Ok(_) => "approved".to_string(),
-            Err(e) => format!("could not be approved: {e}"),
-        };
-        return outcome;
-    }
     let (Ok(now), Ok(before)) = (image::open(taken), image::open(&approved)) else {
+        if approve {
+            return approved_now(outcome, taken, &approved);
+        }
         outcome.detail =
             "new: no approved picture to compare with (--approve takes this one)".to_string();
         return outcome;
     };
     let (now, before) = (now.to_rgba8(), before.to_rgba8());
-    outcome.pictures.push(("approved".to_string(), approved));
     if now.dimensions() != before.dimensions() {
+        if approve {
+            return approved_now(outcome, taken, &approved);
+        }
+        outcome.pictures.push(("approved".to_string(), approved));
         outcome.passed = false;
         outcome.detail = format!(
             "{:?} now, {:?} approved",
@@ -119,7 +136,16 @@ pub fn compared(
     }
     let different = different(&now, &before);
     let all = (now.width() * now.height()) as usize;
-    if different * 10_000 > all * DIFFERENT_AT_MOST {
+    let within = within_the_tolerance(different, all);
+    if approve && !within {
+        return approved_now(outcome, taken, &approved);
+    }
+    outcome.pictures.push(("approved".to_string(), approved));
+    if approve {
+        outcome.detail = "kept: within the tolerance of the approved picture".to_string();
+        return outcome.ended();
+    }
+    if !within {
         let diff = taken.with_extension("diff.png");
         if marked(&now, &before).save(&diff).is_ok() {
             outcome.pictures.push(("what differs".to_string(), diff));
@@ -439,7 +465,106 @@ pub fn write(out: &Path, outcomes: &[Outcome], window: &str) -> anyhow::Result<P
 mod tests {
     use image::{Rgba, RgbaImage};
 
-    use super::{SAME_WITHIN, different, marked};
+    use std::path::Path;
+    use std::time::Instant;
+
+    use super::{
+        DIFFERENT_AT_MOST, SAME_WITHIN, compared, different, marked, within_the_tolerance,
+    };
+    use crate::suites::Outcome;
+
+    /// A 100 by 100 picture, gray but for `blots` pixels it paints white.
+    fn gray_with(blots: u32, at: &Path) {
+        let mut picture = RgbaImage::from_pixel(100, 100, Rgba([100, 100, 100, 255]));
+        for blot in 0..blots {
+            picture.put_pixel(blot, 0, Rgba([255, 255, 255, 255]));
+        }
+        picture.save(at).unwrap();
+    }
+
+    fn approving(taken: &Path, approved_dir: &Path) -> Outcome {
+        let outcome = Outcome::of("visual", "home.light", Instant::now());
+        compared(outcome, taken, approved_dir, "home.light", true)
+    }
+
+    #[test]
+    fn a_picture_is_within_the_tolerance_up_to_the_parts_of_ten_thousand_it_allows() {
+        assert!(within_the_tolerance(0, 10_000));
+        assert!(within_the_tolerance(DIFFERENT_AT_MOST, 10_000));
+        assert!(!within_the_tolerance(DIFFERENT_AT_MOST + 1, 10_000));
+        assert!(within_the_tolerance(2 * DIFFERENT_AT_MOST, 20_000));
+        assert!(!within_the_tolerance(2 * DIFFERENT_AT_MOST + 1, 20_000));
+    }
+
+    #[test]
+    fn approving_keeps_the_approved_file_when_the_picture_is_within_the_tolerance() {
+        let dir = tempfile::tempdir().unwrap();
+        let (taken, approved) = (
+            dir.path().join("taken.png"),
+            dir.path().join("home.light.png"),
+        );
+        gray_with(0, &approved);
+        gray_with(DIFFERENT_AT_MOST as u32, &taken);
+        let before = std::fs::read(&approved).unwrap();
+        let outcome = approving(&taken, dir.path());
+        assert!(outcome.passed);
+        assert!(outcome.detail.starts_with("kept"), "{}", outcome.detail);
+        assert_eq!(std::fs::read(&approved).unwrap(), before);
+    }
+
+    #[test]
+    fn approving_writes_the_picture_over_the_approved_one_past_the_tolerance() {
+        let dir = tempfile::tempdir().unwrap();
+        let (taken, approved) = (
+            dir.path().join("taken.png"),
+            dir.path().join("home.light.png"),
+        );
+        gray_with(0, &approved);
+        gray_with(DIFFERENT_AT_MOST as u32 + 1, &taken);
+        let outcome = approving(&taken, dir.path());
+        assert!(outcome.passed);
+        assert_eq!(outcome.detail, "approved");
+        assert_eq!(
+            std::fs::read(&approved).unwrap(),
+            std::fs::read(&taken).unwrap()
+        );
+    }
+
+    #[test]
+    fn approving_writes_a_picture_that_has_no_approved_one_or_is_of_another_size() {
+        let dir = tempfile::tempdir().unwrap();
+        let (taken, approved) = (
+            dir.path().join("taken.png"),
+            dir.path().join("home.light.png"),
+        );
+        gray_with(0, &taken);
+        let outcome = approving(&taken, dir.path());
+        assert_eq!(outcome.detail, "approved");
+        assert!(approved.is_file());
+        RgbaImage::from_pixel(50, 50, Rgba([100, 100, 100, 255]))
+            .save(&approved)
+            .unwrap();
+        let outcome = approving(&taken, dir.path());
+        assert_eq!(outcome.detail, "approved");
+        assert_eq!(image::open(&approved).unwrap().width(), 100);
+    }
+
+    #[test]
+    fn without_approving_a_picture_within_the_tolerance_passes_and_past_it_fails() {
+        let dir = tempfile::tempdir().unwrap();
+        let (taken, approved) = (
+            dir.path().join("taken.png"),
+            dir.path().join("home.light.png"),
+        );
+        gray_with(0, &approved);
+        let compare = |blots: u32| {
+            gray_with(blots, &taken);
+            let outcome = Outcome::of("visual", "home.light", Instant::now());
+            compared(outcome, &taken, dir.path(), "home.light", false)
+        };
+        assert!(compare(DIFFERENT_AT_MOST as u32).passed);
+        assert!(!compare(DIFFERENT_AT_MOST as u32 + 1).passed);
+    }
 
     #[test]
     fn a_pixel_counts_as_different_only_past_what_rendering_differs_by() {
