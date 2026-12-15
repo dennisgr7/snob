@@ -189,6 +189,10 @@ pub struct Answer {
     /// loading ring.
     #[serde(default)]
     pub moving: bool,
+    /// How many video frames the window has been given to show so far: a
+    /// reel's, a post's or a story's.
+    #[serde(default)]
+    pub presented: u64,
 }
 
 /// A request on its way to the window's thread, and where its answer goes.
@@ -361,12 +365,18 @@ impl Driven {
                     })
                 })
                 .collect();
-            ([viewport.width.into(), viewport.height.into()], nodes)
+            let presented = crate::ui::frames::presented(window);
+            (
+                [viewport.width.into(), viewport.height.into()],
+                nodes,
+                presented,
+            )
         });
         match read {
-            Ok((window, nodes)) => {
+            Ok((window, nodes, presented)) => {
                 answer.window = window;
                 answer.nodes = nodes;
+                answer.presented = presented;
             }
             Err(e) => answer.error = Some(format!("the window is gone: {e}")),
         }

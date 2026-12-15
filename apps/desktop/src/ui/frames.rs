@@ -27,6 +27,8 @@ thread_local! {
     /// How many of each window's frames came for what never rests: a turn
     /// of [`spin`], or a refresh looked at for [`pace`]. By id.
     static UNRESTING: RefCell<Vec<(u64, u64)>> = const { RefCell::new(Vec::new()) };
+    /// The video frames each window was given to show ([`present`]), by id.
+    static PRESENTED: RefCell<Vec<(u64, u64)>> = const { RefCell::new(Vec::new()) };
 }
 
 /// Asks for `window`'s next frame, for something that moves.
@@ -139,8 +141,17 @@ pub fn present<T: 'static>(
     if let Some(old) = previous {
         let _ = window.drop_image(old);
     }
-    note(window.window_handle().window_id().as_u64());
+    let id = window.window_handle().window_id().as_u64();
+    note(id);
+    #[cfg(feature = "testing")]
+    counted(&PRESENTED, id);
     cx.notify();
+}
+
+/// How many video frames `window` has been given to show so far.
+#[cfg(feature = "testing")]
+pub fn presented(window: &Window) -> u64 {
+    count_of(&PRESENTED, window.window_handle().window_id().as_u64())
 }
 
 /// Whether `window`'s frame before this one asked for it, forgotten once

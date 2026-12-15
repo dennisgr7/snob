@@ -1610,12 +1610,15 @@ async fn reach(stage: &mut Stage<'_>, screen: &str) -> anyhow::Result<()> {
         "reels" => {
             // Playing state: clicking play/pause removes the play glyph regardless
             // of where Tab left focus; --fixed-now keeps the progress bar at 0 for
-            // pixel-stable pictures.
+            // pixel-stable pictures. A frame played follows the one held while
+            // paused, which is decoded apart and drawn a shade off it.
             let app = stage.app()?;
+            let held = app.look().await?.presented;
             app.click("reels-play-pause").await?;
             app.until("first reel playing", |seen| {
                 node(seen, "reels-paused-glyph").is_err()
                     && label(seen, "reels-play-pause").is_ok_and(|l| l == "Pause")
+                    && seen.presented > held
             })
             .await?;
         }
