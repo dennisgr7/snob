@@ -150,6 +150,11 @@ pub struct Answer {
     pub settings: bool,
     /// What the band says, in the app's words.
     pub status: Option<String>,
+    /// Whether the engine's browser answered lately, so the next read through
+    /// it starts nothing: what a test waits for when the band's line about
+    /// the engine being prepared would be in its picture by chance.
+    #[serde(default)]
+    pub engine_up: bool,
     /// What a screen reader was last told.
     pub announced: String,
     /// The window's width and height, in logical pixels.
@@ -292,6 +297,7 @@ impl Driven {
                 .1
             }),
             announced: shell.announced.to_string(),
+            engine_up: shell.engine_is_up(),
             dark: crate::ui::look::Look::now(cx).scheme == crate::theme::tokens::Scheme::Dark,
             language: crate::ui::look::Look::now(cx).texts.language().to_string(),
             ..Answer::default()

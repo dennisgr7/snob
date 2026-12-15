@@ -2502,12 +2502,15 @@ impl Shell {
     /// the engine is being prepared** when nothing was answered for as long
     /// as the browser stays open idle, so it is likely starting again.
     pub(crate) fn engine_asked(&mut self, cx: &mut Context<Self>) {
-        if self
-            .engine_answered
-            .is_none_or(|at| at.elapsed() >= snob_engine::browser::IDLE)
-        {
+        if !self.engine_is_up() {
             self.say(Status::Starting, cx);
         }
+    }
+
+    /// Whether the engine's browser answered lately enough to be up still.
+    pub(crate) fn engine_is_up(&self) -> bool {
+        self.engine_answered
+            .is_some_and(|at| at.elapsed() < snob_engine::browser::IDLE)
     }
 
     /// A read that went through the engine's browser was answered: the
