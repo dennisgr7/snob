@@ -89,6 +89,13 @@ fn test_build() -> anyhow::Result<PathBuf> {
     if !built.success() {
         bail!("the test build of the app does not build");
     }
+    let exe = test_build_built()?;
+    snob_beside(&exe)?;
+    Ok(exe)
+}
+
+/// The app's test build where [`test_build`] puts it, built already.
+fn test_build_built() -> anyhow::Result<PathBuf> {
     let here = std::env::current_exe()?;
     let profile = here
         .parent()
@@ -98,7 +105,6 @@ fn test_build() -> anyhow::Result<PathBuf> {
     if !exe.is_file() {
         bail!("no app at {}", exe.display());
     }
-    snob_beside(&exe)?;
     Ok(exe)
 }
 
@@ -2973,16 +2979,24 @@ fn window_mode(hidden: bool) -> &'static str {
 }
 
 /// Runs what was asked, prints what was found, writes the report, and
-/// answers whether everything passed.
+/// answers whether everything passed. A worker (`--worker`) runs what the
+/// run that started it asked of it, on the test build that run built, and
+/// writes what it found for that run instead of a report.
 pub async fn run(asked: Asked) -> anyhow::Result<bool> {
     let since = Instant::now();
+    let worker = asked.worker.is_some();
     if !asked.demo
+        && !worker
         && let Some(why) = names_nothing(&asked.suites, &asked.filters)
     {
         bail!(why);
     }
     std::fs::create_dir_all(&asked.out)?;
-    let exe = test_build()?;
+    let exe = match &asked.app {
+        Some(app) if worker => app.clone(),
+        _ if worker => test_build_built()?,
+        _ => test_build()?,
+    };
     let world = if asked.demo {
         World::for_the_website()
     } else {
@@ -3001,15 +3015,52 @@ pub async fn run(asked: Asked) -> anyhow::Result<bool> {
     if asked.demo {
         return demo(&lab, &asked).await.map(|()| true);
     }
-    let watch = crate::watch::Watch::start(lab.hidden);
+    // The run that started a worker watches it, in its job.
+    let watch = crate::watch::Watch::start(lab.hidden && !worker);
     let window = window_mode(lab.hidden);
-    println!("The app's windows are {window}.");
+    if worker {
+        report::lead_by_the_suite();
+    } else {
+        println!("The app's windows are {window}.");
+    }
+
+    let groups = if asked.side_by_side && !worker {
+        crate::beside::groups(&asked.suites)
+    } else {
+        Vec::new()
+    };
+    let mut found_beside = Vec::new();
+    if groups.len() > 1 {
+        report::lead_by_the_suite();
+        let named: Vec<String> = groups.iter().map(|group| group.join(" then ")).collect();
+        println!("\n== side by side: {} ==", named.join(", "));
+        found_beside = crate::beside::run(&groups, &asked, &lab.exe);
+    }
 
     let wanted = Wanted(&asked.filters);
     let matches = |scenario: &Scenario| wanted.has(scenario.name);
     let mut outcomes = Vec::new();
     for suite in &asked.suites {
-        println!("\n== {suite} ==");
+        if groups.len() > 1 && crate::beside::SUITES.contains(suite) {
+            let (mut found, others): (Vec<Outcome>, Vec<Outcome>) =
+                std::mem::take(&mut found_beside)
+                    .into_iter()
+                    .partition(|outcome| outcome.suite == *suite);
+            found_beside = others;
+            if *suite == "privacy" {
+                // No app runs while the release build takes the test
+                // build's place.
+                println!("\n== privacy, alone ==");
+                let outcome = no_test_mode_in_a_release();
+                report::line(&outcome);
+                found.push(outcome);
+            }
+            outcomes.extend(found);
+            continue;
+        }
+        if !worker {
+            println!("\n== {suite} ==");
+        }
         let found = match *suite {
             "logic" => logic(),
             "behavior" => {
@@ -3031,7 +3082,11 @@ pub async fn run(asked: Asked) -> anyhow::Result<bool> {
                 {
                     found.push(run_scenario("privacy", &lab, &asked.out, scenario).await);
                 }
-                found.push(no_test_mode_in_a_release());
+                // A worker's run looks into the release build once no app
+                // of any worker runs.
+                if !worker {
+                    found.push(no_test_mode_in_a_release());
+                }
                 found
             }
             "performance" => {
@@ -3063,6 +3118,10 @@ pub async fn run(asked: Asked) -> anyhow::Result<bool> {
         outcomes.push(outcome);
     }
 
+    if let Some(said_to) = &asked.worker {
+        crate::beside::write(said_to, &outcomes)?;
+        return Ok(outcomes.iter().all(|outcome| outcome.passed));
+    }
     let page = report::write(&asked.out, &outcomes, window)?;
     let failed = outcomes.iter().filter(|outcome| !outcome.passed).count();
     println!(

@@ -4,6 +4,7 @@
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System};
@@ -13,17 +14,31 @@ use crate::scenarios::Lab;
 use crate::suites::Outcome;
 use crate::{Asked, app_dir};
 
+/// Whether each line on the terminal starts with its suite's name: where
+/// suites run side by side, and their lines come in between each other's.
+static LED_BY_THE_SUITE: AtomicBool = AtomicBool::new(false);
+
+/// Every line from now on starts with its suite's name.
+pub fn lead_by_the_suite() {
+    LED_BY_THE_SUITE.store(true, Ordering::Relaxed);
+}
+
 /// One check, on the terminal.
 pub fn line(outcome: &Outcome) {
+    let led = if LED_BY_THE_SUITE.load(Ordering::Relaxed) {
+        format!("{:<13} ", outcome.suite)
+    } else {
+        String::new()
+    };
     let mark = if outcome.passed { "ok  " } else { "FAIL" };
     println!(
-        "{mark} {:<58} {:>6.1}s",
+        "{led}{mark} {:<58} {:>6.1}s",
         outcome.name,
         outcome.took.as_secs_f32()
     );
     if !outcome.passed {
         for line in outcome.detail.lines() {
-            println!("       {line}");
+            println!("{led}       {line}");
         }
     }
 }

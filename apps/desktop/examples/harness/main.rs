@@ -20,7 +20,12 @@
 //! **Nothing here reaches Instagram or the real keyring**: the app under
 //! test is the `testing` build, in a directory of the run's own, pointed at
 //! the fake Instagram this process serves.
+//!
+//! **The suites that measure nothing run side by side** where the windows
+//! are hidden on a machine of enough threads (`beside.rs`), and in order
+//! elsewhere or when `--in-order` says so.
 
+mod beside;
 mod drive;
 mod report;
 mod scenarios;
@@ -80,6 +85,14 @@ pub struct Asked {
     /// Whether the app's windows stay off the screen: on Windows, unless
     /// `--window shown` or `SNOB_HARNESS_WINDOW=shown` says otherwise.
     pub hidden: bool,
+    /// Whether the suites that can run beside each other do
+    /// ([`beside::by_default`], `--side-by-side`, `--in-order`).
+    pub side_by_side: bool,
+    /// In a harness a run started for some of its suites (`--worker`):
+    /// where it writes what it found, for that run to say and report.
+    pub worker: Option<PathBuf>,
+    /// The test build a worker drives (`--app`): the run's own copy.
+    pub app: Option<PathBuf>,
 }
 
 /// What `--window`, else `SNOB_HARNESS_WINDOW`, asked for: hidden unless
@@ -106,6 +119,21 @@ fn hidden(flag: Option<&str>) -> Result<bool, String> {
     Ok(hidden)
 }
 
+/// What `--in-order` or `--side-by-side`, else `SNOB_HARNESS_ORDER`, asked
+/// for, and [`beside::by_default`] when neither says.
+fn side_by_side(flag: Option<&str>, hidden: bool) -> Result<bool, String> {
+    let from_the_environment = std::env::var("SNOB_HARNESS_ORDER").ok();
+    match flag.or(from_the_environment.as_deref()) {
+        None => Ok(beside::by_default(hidden)),
+        Some("in-order") => Ok(false),
+        Some("side-by-side") => Ok(true),
+        Some(other) => Err(format!(
+            "SNOB_HARNESS_ORDER is in-order or side-by-side, not {other:?}\n\n{}",
+            usage()
+        )),
+    }
+}
+
 /// Where the app's own files are: the directory of its manifest.
 pub fn app_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -120,6 +148,7 @@ pub fn target_dir() -> PathBuf {
 fn usage() -> String {
     let mut text = String::from(
         "cargo harness [SUITE ...] [FILTER ...] [--approve] [--out DIR] [--window hidden|shown]\n\
+         \x20             [--in-order|--side-by-side]\n\
          cargo harness demo\n\n\
          A word that is no suite is a filter, and with no suite runs behavior. It\n\
          selects what a name holds, in any case: in behavior a scenario; in visual\n\
@@ -129,9 +158,20 @@ fn usage() -> String {
          the suites that run fails the run. The other suites take no filter.\n\n\
          On Windows the app's windows are hidden unless --window shown (or\n\
          SNOB_HARNESS_WINDOW=shown) asks for them: the same tests and pictures,\n\
-         nothing on the screen. The demo is always shown.\n\n\
-         With no suite, asks which to run. Suites:\n",
+         nothing on the screen. The demo is always shown.\n\n",
     );
+    text.push_str(&format!(
+        "Logic then behavior then privacy, visual, and accessibility run side by\n\
+         side, each in a harness of its own, every line led by its suite's name,\n\
+         where the windows are hidden on a machine of {} threads or more;\n\
+         elsewhere, and with --in-order (or SNOB_HARNESS_ORDER=in-order), one\n\
+         after another.\n\
+         --side-by-side (or SNOB_HARNESS_ORDER=side-by-side) asks for it anywhere.\n\
+         Privacy's look into a release build, performance and endurance always\n\
+         run alone, after them.\n\n\
+         With no suite, asks which to run. Suites:\n",
+        beside::FEWEST_THREADS
+    ));
     for (name, what, quick) in SUITES {
         let when = if quick { "" } else { " (nightly)" };
         text.push_str(&format!("  {name:<14} {what}{when}\n"));
@@ -183,8 +223,12 @@ fn asked(args: &[String]) -> Result<Asked, String> {
         demo: false,
         out: target_dir().join("harness"),
         hidden: false,
+        side_by_side: false,
+        worker: None,
+        app: None,
     };
     let mut window = None;
+    let mut order = None;
     let mut args = args.iter();
     while let Some(arg) = args.next() {
         match arg.as_str() {
@@ -194,6 +238,12 @@ fn asked(args: &[String]) -> Result<Asked, String> {
                 asked.out = args.next().map(PathBuf::from).ok_or_else(usage)?;
             }
             "--window" => window = Some(args.next().ok_or_else(usage)?.as_str()),
+            "--in-order" => order = Some("in-order"),
+            "--side-by-side" => order = Some("side-by-side"),
+            "--worker" => {
+                asked.worker = Some(args.next().map(PathBuf::from).ok_or_else(usage)?);
+            }
+            "--app" => asked.app = Some(args.next().map(PathBuf::from).ok_or_else(usage)?),
             "demo" => asked.demo = true,
             "all" => asked.suites = SUITES.iter().map(|suite| suite.0).collect(),
             "quick" => {
@@ -211,6 +261,7 @@ fn asked(args: &[String]) -> Result<Asked, String> {
         }
     }
     asked.hidden = hidden(window)?;
+    asked.side_by_side = side_by_side(order, asked.hidden)?;
     if asked.suites.is_empty() && !asked.demo {
         asked.suites = if asked.filters.is_empty() {
             choose()
