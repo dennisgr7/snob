@@ -216,6 +216,8 @@ pub enum PauseCause {
     LeaveSection,
     SignOut,
     SwitchAccount,
+    /// The settings opened over the section.
+    Covered,
 }
 
 /// Status of the currently selected reel's media.
@@ -1235,6 +1237,7 @@ mod tests {
             PauseCause::LeaveSection,
             PauseCause::SignOut,
             PauseCause::SwitchAccount,
+            PauseCause::Covered,
         ];
         for cause in causes {
             let mut s = loaded_state(2, true);

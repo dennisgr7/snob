@@ -3,7 +3,8 @@
 //! what the top band says ([`status`]), what a pasted session ID is
 //! ([`paste`]), what the command palette offers ([`commands`]), what the
 //! settings hold and which of it a search shows ([`settings`]), what they
-//! say of what is kept ([`storage`]), what is remembered between runs
+//! say of what is kept ([`storage`]), of a newer version ([`updates`]) and
+//! of snob and whose work it carries ([`about`]), what is remembered between runs
 //! ([`prefs`]), when the app rests ([`rest`]), the automations section:
 //! its introduction, its list and its editor's canvas ([`automations`]),
 //! the automation the editor holds ([`editing`]), its panel of steps
@@ -24,6 +25,7 @@
 //! automations' runs ([`notices`]).
 //! No window, no clock and no network in any of it.
 
+pub mod about;
 pub mod automations;
 pub mod commands;
 pub mod comments;
@@ -55,3 +57,4 @@ pub mod storage;
 pub mod stories;
 pub mod telemetry;
 pub mod touch;
+pub mod updates;

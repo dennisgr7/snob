@@ -386,7 +386,7 @@ const STDERR_LINES: usize = 40;
 
 /// The screens a picture is taken of and an audit made of, and how each is
 /// reached from the screen before it.
-const SCREENS: [&str; 84] = [
+const SCREENS: [&str; 88] = [
     "start",
     "paste",
     "failed",
@@ -407,9 +407,13 @@ const SCREENS: [&str; 84] = [
     "settings-mcp-advanced",
     "settings-mcp-clients",
     "settings-mcp-allow",
+    "settings-diagnostics",
     "settings-storage",
     "settings-accounts",
     "settings-forget",
+    "settings-about",
+    "settings-thanks",
+    "settings-es",
     "automations",
     "automations-list",
     "automations-editor",
@@ -545,25 +549,29 @@ async fn reach(stage: &mut Stage<'_>, screen: &str) -> anyhow::Result<()> {
             let app = stage.app()?;
             app.press("escape").await?;
             app.press(SETTINGS_KEYS).await?;
-            app.until_screen("settings").await?;
+            app.until_settings().await?;
         }
         "settings-languages" => {
             stage.app()?.click("settings-language").await?;
         }
         "settings-search" => {
+            // The palette closes, and the settings open again over Home.
             let app = stage.app()?;
             app.press("escape").await?;
+            app.press(SETTINGS_KEYS).await?;
+            app.until_settings().await?;
             app.click("settings-search").await?;
             app.type_in("cach").await?;
         }
         "settings-mcp" => {
-            // Come again, nothing typed, and turned down to the agents'.
+            // A section's name shows it whole, nothing typed any more.
             let app = stage.app()?;
-            app.click("rail-home").await?;
-            app.until_screen("home").await?;
-            app.press(SETTINGS_KEYS).await?;
-            app.until_screen("settings").await?;
-            turned_to(app, "settings-list", "settings-mcp", "settings-search").await?;
+            app.until("the storage found", |seen| {
+                shown(seen, "settings-category-storage")
+            })
+            .await?;
+            app.click("settings-category-storage").await?;
+            to_the_section(app, "settings-mcp").await?;
         }
         "settings-mcp-connect" => {
             let app = stage.app()?;
@@ -590,59 +598,38 @@ async fn reach(stage: &mut Stage<'_>, screen: &str) -> anyhow::Result<()> {
             })
             .await?;
             // Brought up first: the allowed clients above leave it under the fold.
-            turned_to(
-                app,
-                "settings-list",
-                "settings-mcp-permissions",
-                "settings-search",
-            )
-            .await?;
+            settings_turned_to(app, "settings-mcp-permissions", 1.0).await?;
             app.click("settings-mcp-permissions").await?;
             app.until("the permissions", |seen| shown(seen, "settings-mcp-expose"))
                 .await?;
         }
         "settings-mcp-exposed" => {
             let app = stage.app()?;
+            // Brought back first: a walk with Tab leaves the rows turned.
+            settings_turned_to(app, "settings-mcp-permissions", 1.0).await?;
             app.click("settings-mcp-expose").await?;
             app.until("the accounts", |seen| shown(seen, "settings-mcp-account-0"))
                 .await?;
-            turned_to(
-                app,
-                "settings-list",
-                "settings-mcp-permissions",
-                "settings-search",
-            )
-            .await?;
+            settings_turned_to(app, "settings-mcp-permissions", 1.0).await?;
         }
         "settings-mcp-advanced" => {
             let app = stage.app()?;
+            settings_turned_to(app, "settings-mcp-advanced", 1.0).await?;
             app.click("settings-mcp-advanced").await?;
             app.until("the advanced", |seen| shown(seen, "settings-mcp-copy-key"))
                 .await?;
-            turned_to(
-                app,
-                "settings-list",
-                "settings-mcp-advanced",
-                "settings-search",
-            )
-            .await?;
+            settings_turned_to(app, "settings-mcp-advanced", 1.0).await?;
         }
         // Steps of their own, boxed: every arm's locals are on one frame in a
         // debug build, which the main thread's stack no longer holds.
         "settings-mcp-clients" => Box::pin(a_client_asking(stage)).await?,
         "settings-mcp-allow" => Box::pin(allowing_a_client(stage)).await?,
-        "settings-storage" => {
+        "settings-diagnostics" => {
             Box::pin(no_client_allowed(stage)).await?;
-            let app = stage.app()?;
-            for fold in ["settings-mcp-advanced", "settings-mcp-permissions"] {
-                turned_to(app, "settings-list", fold, "settings-search").await?;
-                app.click(fold).await?;
-            }
-            app.until("the folds closed", |seen| {
-                !shown(seen, "settings-mcp-expose") && !shown(seen, "settings-mcp-copy-key")
-            })
-            .await?;
-            turned_to(app, "settings-list", "settings-storage", "settings-search").await?;
+            to_the_section(stage.app()?, "settings-diagnostics").await?;
+        }
+        "settings-storage" => {
+            to_the_section(stage.app()?, "settings-storage").await?;
         }
         "settings-accounts" => {
             // Turned down to the end: the accounts and what they hold.
@@ -660,8 +647,30 @@ async fn reach(stage: &mut Stage<'_>, screen: &str) -> anyhow::Result<()> {
         "settings-forget" => {
             stage.app()?.click("settings-forget-all").await?;
         }
+        "settings-about" => {
+            let app = stage.app()?;
+            app.press("escape").await?;
+            app.until("the question closed", |seen| !shown(seen, "forget"))
+                .await?;
+            to_the_section(app, "settings-about").await?;
+        }
+        "settings-thanks" => {
+            to_the_section(stage.app()?, "settings-thanks").await?;
+        }
+        "settings-es" => {
+            // The system's language, which the app follows: the words in
+            // Spanish are the longer ones.
+            let app = stage.app()?;
+            app.say(Said::Locale("es".into())).await?;
+            app.until("the words in Spanish", |seen| seen.language == "es")
+                .await?;
+            to_the_section(app, "settings-app").await?;
+        }
         "automations" => {
             let app = stage.app()?;
+            app.say(Said::Locale("en".into())).await?;
+            app.until("the words in English", |seen| seen.language == "en")
+                .await?;
             app.press("escape").await?;
             app.click("rail-automations").await?;
             app.until_screen("automations").await?;
@@ -1258,8 +1267,12 @@ async fn reach(stage: &mut Stage<'_>, screen: &str) -> anyhow::Result<()> {
         }
         "palette" => {
             let app = stage.app()?;
-            // The languages' list, open on the screen before, closes first.
+            // The languages' list, open on the screen before, closes first,
+            // then the settings: nothing opens over them.
             app.press("escape").await?;
+            app.press("escape").await?;
+            app.until("the settings closed", |seen| !seen.settings)
+                .await?;
             app.press(if cfg!(target_os = "macos") {
                 "cmd-k"
             } else {
@@ -1721,13 +1734,7 @@ async fn a_client_asking(stage: &mut Stage<'_>) -> anyhow::Result<()> {
         shown(seen, "settings-mcp-asking-0")
     })
     .await?;
-    turned_to(
-        app,
-        "settings-list",
-        "settings-mcp-grants-label",
-        "settings-search",
-    )
-    .await
+    settings_turned_to(app, "settings-mcp-grants-label", 1.0).await
 }
 
 /// Allow… asks for the code the client's page shows.
@@ -2070,20 +2077,11 @@ const PEOPLE_TURN: f32 = 300.0;
 /// on another part. Nothing for any other screen.
 async fn turned_for(app: &mut Driven, screen: &str, looks: Looks) -> anyhow::Result<()> {
     let (over, by) = match screen {
-        "settings-mcp"
-        | "settings-mcp-permissions"
-        | "settings-mcp-advanced"
-        | "settings-storage" => {
-            return turned_to(app, "settings-list", screen, "settings-search").await;
+        "settings-mcp-permissions" | "settings-mcp-advanced" => {
+            return settings_turned_to(app, screen, looks.text_scale).await;
         }
         "settings-mcp-exposed" => {
-            return turned_to(
-                app,
-                "settings-list",
-                "settings-mcp-permissions",
-                "settings-search",
-            )
-            .await;
+            return settings_turned_to(app, "settings-mcp-permissions", looks.text_scale).await;
         }
         "settings-accounts" => ("settings-list", 100_000.0),
         "profile-scrolled" => ("panel", PROFILE_TURN * looks.text_scale),
@@ -2172,30 +2170,40 @@ fn post_shown(seen: &Answer) -> bool {
         && node(seen, "post-loading").is_err()
 }
 
-/// What `over` holds, turned from its top down until the heading `to` is
-/// just under `under`, which stays over its top, once the scrollbar the
-/// turn showed has gone again: where a section starts depends on the text's
-/// size and on what is kept.
-async fn turned_to(app: &mut Driven, over: &str, to: &str, under: &str) -> anyhow::Result<()> {
+/// How far under what stays over a list a heading turned to is left.
+const UNDER_WHAT_STAYS: f32 = 24.0;
+
+/// The settings' section whose title is `heading`, shown by its name in
+/// the column: `settings-mcp` by `settings-category-mcp`.
+async fn to_the_section(app: &mut Driven, heading: &str) -> anyhow::Result<()> {
+    let category = heading.replacen("settings-", "settings-category-", 1);
+    app.click(&category).await?;
+    app.until("the section", |seen| shown(seen, heading))
+        .await?;
+    Ok(())
+}
+
+/// The settings' rows turned from their top down until `to` is just under
+/// what stays over them, once the scrollbar the turn moved rests: the strip
+/// their X is in beside the sections, or the one a section turned shows its
+/// name in where they are over the rows (36 at the usual text,
+/// `STRIP_STACKED` in `ui::screens::settings`). Where a row starts depends
+/// on the text's size and on what is kept.
+async fn settings_turned_to(app: &mut Driven, to: &str, text_scale: f32) -> anyhow::Result<()> {
     let seen = app.look().await?;
-    let (left, top, width, height) = crate::scenarios::bounds(&seen, over)?;
+    let (left, top, width, height) = crate::scenarios::bounds(&seen, "settings-list")?;
     let (x, y) = (left + width / 2.0, top + height / 2.0);
     app.point(x, y, snob_desktop::control::Pointing::Wheel(-100_000.0))
         .await?;
     let seen = app.look().await?;
     let (_, at, _, _) = crate::scenarios::bounds(&seen, to)?;
-    let (_, stays, _, tall) = crate::scenarios::bounds(&seen, under)?;
-    let clear = stays + tall + UNDER_WHAT_STAYS;
+    let (_, stays, _, tall) = crate::scenarios::bounds(&seen, "settings-close")?;
+    let clear = (stays + tall).max(top + 36.0 * text_scale) + UNDER_WHAT_STAYS;
     app.point(x, y, snob_desktop::control::Pointing::Wheel(at - clear))
         .await?;
-    // A picture taken while the scrollbar fades would never be the same
-    // twice.
     tokio::time::sleep(Duration::from_millis(2300)).await;
     Ok(())
 }
-
-/// How far under what stays over a list a heading turned to is left.
-const UNDER_WHAT_STAYS: f32 = 24.0;
 
 /// What `over` holds, turned from its top down by `by`, once the scrollbar
 /// the turn showed has gone again. The wheel is over its middle, or low in
@@ -2339,11 +2347,13 @@ fn acted_on(role: Option<&str>) -> bool {
 /// while it is open, and nothing under it. A list of suggestions or a
 /// select's options is no such thing: **the arrows walk them, not Tab**,
 /// and Tab leaves the field they hang from, which closes them.
-const OVER: [&str; 21] = [
+const OVER: [&str; 23] = [
     "account-menu",
     "sign-out",
     "palette",
+    "settings",
     "forget",
+    "mcp-allow-question",
     "photo-viewer",
     "profile-menu",
     "profile-about",
@@ -2574,20 +2584,32 @@ async fn accessibility(lab: &Lab, asked: &Asked) -> Vec<Outcome> {
                     )
             });
             if over {
-                // Of two, one open inside the other, the inner one holds Tab.
+                // Of two, one open inside the other, the inner one holds
+                // Tab; of two side by side it is what the settings ask,
+                // which lies over them. The nodes come in no order.
                 let open: Vec<&str> = seen
                     .nodes
                     .iter()
                     .filter(|node| node.visible && OVER.contains(&node.id.as_str()))
                     .map(|node| node.id.as_str())
                     .collect();
-                let inner = seen.nodes.iter().find(|node| {
-                    open.contains(&node.id.as_str())
-                        && node
-                            .inside
-                            .iter()
-                            .any(|above| open.contains(&above.as_str()))
-                });
+                let inner = seen
+                    .nodes
+                    .iter()
+                    .find(|node| {
+                        open.contains(&node.id.as_str())
+                            && node
+                                .inside
+                                .iter()
+                                .any(|above| open.contains(&above.as_str()))
+                    })
+                    .or_else(|| {
+                        seen.nodes.iter().find(|node| {
+                            open.len() > 1
+                                && node.id != "settings"
+                                && open.contains(&node.id.as_str())
+                        })
+                    });
                 wanted.retain(|path| {
                     path.iter().any(|above| match inner {
                         Some(inner) => *above == inner.id,

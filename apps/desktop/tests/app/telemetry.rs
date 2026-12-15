@@ -27,8 +27,7 @@ async fn at_home(cx: &mut TestAppContext, backend: Scripted) -> App {
 async fn at_the_diagnostic_data(cx: &mut TestAppContext, backend: Scripted) -> App {
     let app = at_home(cx, backend).await;
     app.press(cx, snob_desktop::ui::keys::SETTINGS.binding);
-    app.until_screen(cx, |screen| *screen == Screen::Settings)
-        .await;
+    app.until_settings(cx).await;
     app.click(cx, "settings-search");
     app.in_window(cx, |window, cx| window.input("diagnostic data", cx));
     app.until(cx, |window, _| {
@@ -93,8 +92,7 @@ async fn entering_a_screen_and_pressing_a_control_are_recorded(cx: &mut TestAppC
     );
     assert_eq!(screens(&app.backend).last(), Some(&Recorded::AccountMenu));
     app.click(cx, "menu-settings");
-    app.until_screen(cx, |screen| *screen == Screen::Settings)
-        .await;
+    app.until_settings(cx).await;
     assert_eq!(
         actions(&app.backend).last(),
         Some(&(AppAction::OpenSettings, How::Menu)),
@@ -103,10 +101,11 @@ async fn entering_a_screen_and_pressing_a_control_are_recorded(cx: &mut TestAppC
     assert_eq!(screens(&app.backend).last(), Some(&Recorded::Settings));
 
     app.press(cx, snob_desktop::ui::keys::BACK.binding);
-    app.until_screen(cx, |screen| *screen == Screen::Home).await;
+    assert!(!cx.read(|cx| app.shell.read(cx).settings_open()));
     assert_eq!(
         actions(&app.backend).last(),
-        Some(&(AppAction::Back, How::Key))
+        Some(&(AppAction::CloseSettings, How::Key)),
+        "back over the settings closes them"
     );
     let said = format!("{:?}", app.backend.recorded());
     assert!(!said.contains("\"me\""), "{said}");
@@ -223,8 +222,7 @@ async fn the_notice_is_shown_once(cx: &mut TestAppContext) {
         "the engine's words, one home for them"
     );
     app.click(cx, "notice-settings");
-    app.until_screen(cx, |screen| *screen == Screen::Settings)
-        .await;
+    app.until_settings(cx).await;
     assert!(backend.asked().contains(&Asked::NoticeShown));
     assert_eq!(
         actions(&backend).last(),
@@ -440,8 +438,7 @@ async fn what_is_recorded_is_seen_and_closed(cx: &mut TestAppContext) {
     app.press(cx, "escape");
     app.until(cx, |window, _| window.try_find("recorded-title").is_none())
         .await;
-    app.until_screen(cx, |screen| *screen == Screen::Settings)
-        .await;
+    app.until_settings(cx).await;
 }
 
 fn focused_close(app: &App, cx: &mut TestAppContext) -> bool {

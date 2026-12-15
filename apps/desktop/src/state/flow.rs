@@ -94,7 +94,6 @@ pub enum Screen {
     Search,
     Reels,
     Automations,
-    Settings,
     /// An account's profile, the viewer's own or another's.
     Profile(Named),
     /// One of an account's lists, read as it is shown.
@@ -112,7 +111,7 @@ pub enum Screen {
 
 impl Screen {
     /// Whether this is a screen of an app somebody is signed in to: a
-    /// section, the settings, or a page opened from them.
+    /// section, or a page opened from one.
     pub fn signed_in(&self) -> bool {
         matches!(
             self,
@@ -120,7 +119,6 @@ impl Screen {
                 | Self::Search
                 | Self::Reels
                 | Self::Automations
-                | Self::Settings
                 | Self::Profile(_)
                 | Self::People { .. }
                 | Self::Scan { .. }
@@ -254,7 +252,6 @@ pub enum Event {
     Welcomed,
     /// To a section of the app.
     Go(Place),
-    OpenSettings,
     AddAccount,
     /// The account in use was signed out; `next` is the account now in use,
     /// when another is signed in.
@@ -358,7 +355,7 @@ impl Flow {
 
     /// The section the screen shown belongs to: the section itself, or for
     /// a page the screen its run of pages was opened from, when that is a
-    /// section. None on the settings and on the way in.
+    /// section. None on the way in.
     pub fn section(&self) -> Option<Place> {
         Place::of(&self.screen).or_else(|| {
             self.screen
@@ -627,12 +624,6 @@ impl Flow {
 
             (screen, Event::Go(place)) if screen.signed_in() && self.offered().contains(&place) => {
                 match self.stepped(place.screen()) {
-                    Some(stepped) => stepped,
-                    None => return Vec::new(),
-                }
-            }
-            (screen, Event::OpenSettings) if screen.signed_in() => {
-                match self.stepped(Screen::Settings) {
                     Some(stepped) => stepped,
                     None => return Vec::new(),
                 }
@@ -953,7 +944,7 @@ mod tests {
 
         let (flow, _) = after([
             loaded(Found::SignedIn(me())),
-            Event::OpenSettings,
+            Event::Go(Place::Reels),
             Event::SignedOut { next: None },
         ]);
         assert_eq!(flow.screen(), &start());
@@ -972,11 +963,9 @@ mod tests {
     }
 
     #[test]
-    fn the_sections_and_the_settings_are_reached_from_one_another() {
+    fn the_sections_are_reached_from_one_another() {
         let (mut flow, _) = after([loaded(Found::SignedIn(me()))]);
         for place in [Place::Reels, Place::Automations, Place::Home] {
-            flow.on(Event::OpenSettings);
-            assert_eq!(flow.screen(), &Screen::Settings);
             assert!(flow.on(Event::Go(place)).is_empty());
             assert_eq!(flow.screen(), &place.screen());
             assert_eq!(Place::of(flow.screen()), Some(place));
@@ -1042,10 +1031,8 @@ mod tests {
     #[test]
     fn no_section_is_reached_before_somebody_is_signed_in() {
         let (mut flow, _) = after([loaded(Found::Nobody)]);
-        for event in [Event::Go(Place::Reels), Event::OpenSettings] {
-            assert!(flow.on(event).is_empty());
-            assert_eq!(flow.screen(), &start());
-        }
+        assert!(flow.on(Event::Go(Place::Reels)).is_empty());
+        assert_eq!(flow.screen(), &start());
         assert!(!Screen::Splash.signed_in() && !start().signed_in());
     }
 
@@ -1194,7 +1181,7 @@ mod tests {
     }
 
     #[test]
-    fn the_same_screen_again_is_no_new_step_and_sections_and_settings_go_back_too() {
+    fn the_same_screen_again_is_no_new_step_and_sections_go_back_too() {
         let (mut flow, _) = after([loaded(Found::SignedIn(me())), Event::OpenProfile(me())]);
         flow.on(Event::OpenProfile(me()));
         assert_eq!(flow.trail(), [Screen::Home]);
@@ -1202,9 +1189,7 @@ mod tests {
         flow.on(Event::Go(Place::Automations));
         flow.on(Event::Go(Place::Automations));
         assert_eq!(flow.screen(), &Screen::Automations);
-        flow.on(Event::OpenSettings);
-        flow.on(Event::OpenSettings);
-        assert_eq!(flow.section(), None);
+        assert_eq!(flow.section(), Some(Place::Automations));
         assert!(flow.can_go_back());
         assert_eq!(
             flow.trail(),
@@ -1212,12 +1197,10 @@ mod tests {
                 Screen::Home,
                 Screen::Profile(me()),
                 Screen::Profile(someone()),
-                Screen::Automations,
             ]
         );
 
         for before in [
-            Screen::Automations,
             Screen::Profile(someone()),
             Screen::Profile(me()),
             Screen::Home,
@@ -1237,9 +1220,6 @@ mod tests {
         flow.on(Event::OpenProfile(me()));
         flow.on(Event::OpenProfile(someone()));
         assert_eq!(flow.section(), Some(Place::Automations));
-        flow.on(Event::OpenSettings);
-        flow.on(Event::OpenProfile(me()));
-        assert_eq!(flow.section(), None, "opened from the settings");
     }
 
     #[test]
@@ -1374,7 +1354,7 @@ mod tests {
         assert_eq!(progress(&flow, false), None);
         flow.on(Event::Go(Place::Reels));
         assert_eq!(progress(&flow, false), None);
-        flow.on(Event::OpenSettings);
+        flow.on(Event::Go(Place::Automations));
         assert_eq!(progress(&flow, true), None, "only Home carries the notice");
     }
 

@@ -144,10 +144,12 @@ pub fn status_line(status: &Status, now: snob_core::Epoch, look: &Look) -> (&'st
     }
 }
 
-/// The frame around `screen`.
+/// The frame around `screen`, with the `settings` over it while they are
+/// open.
 pub fn render(
     shell: &mut Shell,
     screen: AnyElement,
+    settings: Option<AnyElement>,
     window: &mut Window,
     cx: &mut Context<Shell>,
 ) -> impl IntoElement {
@@ -173,6 +175,10 @@ pub fn render(
     let mut over: Vec<AnyElement> = Vec::new();
     over.extend(super::offer::render(shell, &look, window, cx));
     over.extend(super::start_offer::render(shell, &look, window, cx));
+    over.extend(super::overlays::render(shell, &look, window, cx));
+    // The settings over whatever the screen has open, and what they ask
+    // over them.
+    over.extend(settings);
     over.extend(super::screens::settings::forget_question(
         shell, &look, window, cx,
     ));
@@ -188,7 +194,6 @@ pub fn render(
     over.extend(super::screens::settings::allow_question(
         shell, &look, window, cx,
     ));
-    over.extend(super::overlays::render(shell, &look, window, cx));
     // The band's menu, and what it asks, over what a page opened under the
     // band: a story or a post is open while the band's button is pressed.
     over.extend(super::menu::render(shell, &look, window, cx));

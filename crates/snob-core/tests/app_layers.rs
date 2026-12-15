@@ -50,7 +50,12 @@ const IMPURE: [(&str, &str); 18] = [
 ];
 
 /// Where `state/` names one of [`IMPURE`] anyway, with what it is.
-const STATE_ROWS: [(&str, &str, &str); 2] = [
+const STATE_ROWS: [(&str, &str, &str); 3] = [
+    (
+        "apps/desktop/src/state/about.rs",
+        "gpui",
+        "the projects the app thanks, by name: their addresses and the words of their rows, no crate",
+    ),
     (
         "apps/desktop/src/state/prefs.rs",
         "std::fs",

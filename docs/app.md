@@ -30,7 +30,9 @@ whether or not it is enabled.
   it.
 - **Every dialog has one shape** (`ui::parts::dialog`), and its X does what Cancel does.
   The two offers have no X: each is answered before anything else, and an X would be a
-  "Not now" that does not say so.
+  "Not now" that does not say so. **The settings are laid on the same card**
+  (`dialog::Card`: the veil, the glass, the arrival, the role) with two panes in place of
+  a header, a body and answers, since they ask nothing.
 - **Keys are shown, bound and announced (`aria-keyshortcuts`) from one table**,
   `ui::keys`, so a shortcut shown is the one bound.
 - **The reel playing is never read for the band's glow** (`Picture::AsLit`): it is 52 px
@@ -96,6 +98,35 @@ the start what failed or was left waiting while the app was closed.
 
 ### Settings
 
+- **The settings are a window over the screen shown, not a screen**
+  (`Shell::show_settings`): the screen stays as it was under them, what plays there is
+  paused and never plays again by itself, and a screen that changes under them (a session
+  that expired) closes them. Escape closes what they ask first, then the languages, then
+  them, and the keys that go back do what Escape does; the X and a press outside close
+  them too, and focus goes back to what had it. The palette and the account's menu do not
+  open over them, and they do not open over a question.
+- **What they ask opens over them**: each dialog of theirs is drawn after them with its
+  own veil and its own focus trap, and hands focus back into them.
+- **One section at a time, and a search across all of them** (`state::settings`): what a
+  search finds is listed under each section's name, whatever section was shown. Narrower
+  than `two_panes` holds, the sections are a row of drawings over the pane; the smallest
+  window still holds both panes at the default text size.
+- **The row of updates says what the check at the start cannot** (`state::updates`): the
+  version it names is the engine's, the one a newer version is compared with
+  (`update::version::written`), and the person's own check (`look_for_update`) says three
+  things apart: nothing newer is out, nobody answered, this copy asks for no update. A
+  version it finds is fetched as one found at the start is, and the button then starts
+  the app again into it. **A copy a package manager owns is told to update from there and
+  offered no install.** The update is still no use case of the engine: the app calls
+  `platform::update::app` itself.
+- **The settings' rows are drawn in frames of their own** (`screens::settings::apart`),
+  and the settings are built before the frame, not inside it: a debug build keeps every
+  local of a function on the stack at once, one set per kind of row, and the main thread
+  of a Windows program has 1 MB.
+- **About and Thanks to ask GitHub for nothing**: the developer's picture is built in
+  (`assets/about`), and the marks hand an address to the person's browser, which takes
+  only the ones the app carries (`state::about::opens`). The projects thanked are those
+  of `CREDITS.md` a person meets in the app; the last row leads to the whole file.
 - **Its own settings are the engine's** (`api::app::Settings`, docs/mcp.md,
   "Configuration"): the theme, the language, the notification area, starting with the
   system and how much the diagnostic data holds are read and changed through it, so

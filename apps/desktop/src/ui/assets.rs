@@ -1,6 +1,7 @@
 //! The app's own drawings, built in: the icons a status, a button or a
 //! caption button shows. Each is a mask a view colors by role, never a
-//! picture with colors of its own.
+//! picture with colors of its own. Beside them, the one picture the app
+//! carries ([`DEVELOPER`]).
 
 use std::borrow::Cow;
 
@@ -102,7 +103,19 @@ icons! {
     TRASH = "trash.svg";
     RENAME = "rename.svg";
     AGENTS = "agents.svg";
+    INFO = "info.svg";
+    GITHUB = "github.svg";
 }
+
+/// The developer's picture, shown in the settings' About section: bundled
+/// (`assets/about/README.md`), so the app asks nobody for it.
+pub const DEVELOPER: &str = "about/dennisgr7.png";
+
+/// The pictures built in, which keep their own colors.
+const PICTURES: &[(&str, &[u8])] = &[(
+    DEVELOPER,
+    include_bytes!("../../assets/about/dennisgr7.png").as_slice(),
+)];
 
 /// The drawing of the browser the engine calls `name`: its own mark, drawn
 /// plain, or a browser like any other.
@@ -122,6 +135,7 @@ impl AssetSource for Assets {
     fn load(&self, path: &str) -> Result<Option<Cow<'static, [u8]>>> {
         Ok(ALL
             .iter()
+            .chain(PICTURES)
             .find(|(name, _)| *name == path)
             .map(|(_, bytes)| Cow::Borrowed(*bytes)))
     }
@@ -129,6 +143,7 @@ impl AssetSource for Assets {
     fn list(&self, path: &str) -> Result<Vec<SharedString>> {
         Ok(ALL
             .iter()
+            .chain(PICTURES)
             .filter(|(name, _)| name.starts_with(path))
             .map(|(name, _)| SharedString::from(*name))
             .collect())
@@ -141,12 +156,21 @@ mod tests {
 
     #[test]
     fn every_drawing_named_is_built_in_and_is_a_drawing() {
-        assert_eq!(ALL.len(), 82);
+        assert_eq!(ALL.len(), 84);
         for (name, bytes) in ALL {
             let loaded = Assets.load(name).unwrap().expect("built in");
             assert_eq!(&*loaded, *bytes);
             assert!(bytes.starts_with(b"<svg "), "{name}");
         }
         assert!(Assets.load("icons/none.svg").unwrap().is_none());
+    }
+
+    #[test]
+    fn every_picture_named_is_built_in_and_is_a_png() {
+        for (name, bytes) in PICTURES {
+            let loaded = Assets.load(name).unwrap().expect("built in");
+            assert_eq!(&*loaded, *bytes);
+            assert!(bytes.starts_with(b"\x89PNG\r\n\x1a\n"), "{name}");
+        }
     }
 }

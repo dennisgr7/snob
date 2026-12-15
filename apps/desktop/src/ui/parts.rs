@@ -381,6 +381,18 @@ pub fn small_button(
     small_of(id, label, Kind::Secondary, enabled, look)
 }
 
+/// A [`small_button`] of `kind`: the accent's where it is what the row is
+/// there for now.
+pub fn small_button_of(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    kind: Kind,
+    enabled: bool,
+    look: &Look,
+) -> Button {
+    small_of(id, label, kind, enabled, look)
+}
+
 /// A [`small_button`] for a clear or a delete the row does at once: the
 /// error's color, never the accent, so it is not the same control as
 /// opening a folder.
