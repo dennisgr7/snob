@@ -38,7 +38,10 @@ pub enum Request {
     Look,
     /// Draws the window once, then reads it as [`Request::Look`] does: what
     /// a view fits to the size it was last drawn at shows only in a frame
-    /// drawn after it, which a hidden window may not draw by itself.
+    /// drawn after it, which a hidden window may not draw by itself. What
+    /// asked for the next frame is told it then, as the window's own next
+    /// frame would tell it, and the answer says whether anything did
+    /// ([`Answer::moving`]).
     Draw,
     /// Presses the control `id` with the pointer, in its middle.
     Click { id: String },
@@ -174,6 +177,12 @@ pub struct Answer {
     pub dark: bool,
     /// The language the app's words are in.
     pub language: String,
+    /// Whether the window asked for another frame for something that has
+    /// yet to rest, as what comes in or goes: said by [`Request::Draw`]
+    /// alone, and never for what turns for as long as it is drawn, as a
+    /// loading ring.
+    #[serde(default)]
+    pub moving: bool,
 }
 
 /// A request on its way to the window's thread, and where its answer goes.
@@ -359,11 +368,19 @@ impl Driven {
     /// Does what `request` asks, and answers with the window as it is after.
     fn act(&self, request: Request, cx: &mut App) -> Answer {
         tracing::debug!(?request, "a test asked");
+        let mut moving = false;
         let done: Result<(), String> = match request {
             Request::Look => Ok(()),
             Request::Draw => self
                 .window
-                .update(cx, |_, window, cx| window.render_frame(cx))
+                .update(cx, |_, window, cx| {
+                    window.render_frame(cx);
+                    // Everything that asked for a frame, the toolkit's own
+                    // included, waits in the window's next-frame callbacks.
+                    let unresting = crate::ui::frames::unresting(window);
+                    let asked = window.simulate_next_frame(cx) as u64;
+                    moving = asked > crate::ui::frames::unresting(window) - unresting;
+                })
                 .map_err(|e| e.to_string()),
             // Minimized or maximized, a hidden window would be on the screen.
             Request::Click { id } if self.hidden() && SHOWS_THE_WINDOW.contains(&id.as_str()) => {
@@ -525,6 +542,7 @@ impl Driven {
             }
         };
         let mut answer = self.look(cx);
+        answer.moving = moving;
         if let Err(why) = done {
             answer.error = Some(why);
         }

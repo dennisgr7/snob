@@ -644,7 +644,7 @@ async fn reach(stage: &mut Stage<'_>, screen: &str) -> anyhow::Result<()> {
                 snob_desktop::control::Pointing::Wheel(2000.0),
             )
             .await?;
-            tokio::time::sleep(Duration::from_millis(2300)).await;
+            settled(app).await?;
         }
         "settings-forget" => {
             stage.app()?.click("settings-forget-all").await?;
@@ -2079,14 +2079,17 @@ async fn look_like(app: &mut Driven, looks: Looks) -> anyhow::Result<Answer> {
     app.look().await
 }
 
-/// The window once three frames in a row are drawn alike. What a view fits
-/// to the size it was last drawn at, as the editor's canvas is, comes a
-/// frame and a task later than a resize: so each look draws a frame first
-/// (`draw`), and the task a frame starts has run on the window's thread
-/// before the next request, which waits behind it, is answered. Three alike
-/// are then a window that no longer moves, whatever the machine's load,
-/// where looks alone could be three of a window not drawn again yet.
-/// Something that keeps moving is taken as it is after `SETTLE_AT_MOST`.
+/// The window once three frames in a row are drawn alike and the last asks
+/// for no other. What a view fits to the size it was last drawn at, as the
+/// editor's canvas is, comes a frame and a task later than a resize: so
+/// each look draws a frame first (`draw`), and the task a frame starts has
+/// run on the window's thread before the next request, which waits behind
+/// it, is answered. Three alike are then a window that no longer moves,
+/// whatever the machine's load, where looks alone could be three of a
+/// window not drawn again yet; and what comes in, goes or fades asks for
+/// frames until it is done ([`Answer::moving`]), where its place does not
+/// change. Something that keeps moving is taken as it is after
+/// `SETTLE_AT_MOST`.
 async fn settled(app: &mut Driven) -> anyhow::Result<Answer> {
     const SETTLE_AT_MOST: Duration = Duration::from_secs(3);
     let alike = |one: &Answer, other: &Answer| {
@@ -2106,7 +2109,7 @@ async fn settled(app: &mut Driven) -> anyhow::Result<Answer> {
         let again = app.draw().await?;
         same = if alike(&seen, &again) { same + 1 } else { 0 };
         seen = again;
-        if same == 2 || since.elapsed() > SETTLE_AT_MOST {
+        if (same >= 2 && !seen.moving) || since.elapsed() > SETTLE_AT_MOST {
             return Ok(seen);
         }
     }
@@ -2154,7 +2157,7 @@ async fn turned_for(app: &mut Driven, screen: &str, looks: Looks) -> anyhow::Res
 }
 
 /// The pointer over `id`, the page turned first from its top just far
-/// enough to bring it whole into the window.
+/// enough to bring it whole into the window, once what it shows has come in.
 async fn hovered(app: &mut Driven, id: &str) -> anyhow::Result<()> {
     use snob_desktop::control::Pointing;
     let seen = app.look().await?;
@@ -2176,9 +2179,7 @@ async fn hovered(app: &mut Driven, id: &str) -> anyhow::Result<()> {
     let (left, top, width, height) = crate::scenarios::bounds(&seen, id)?;
     app.point(left + width / 2.0, top + height / 2.0, Pointing::Move)
         .await?;
-    // The scrollbar a turn showed fades out first.
-    tokio::time::sleep(Duration::from_millis(2300)).await;
-    Ok(())
+    settled(app).await.map(drop)
 }
 
 /// Where what lies under the band starts.
@@ -2187,9 +2188,8 @@ fn frame_top(seen: &Answer) -> f32 {
 }
 
 /// The post's panel turned from its top until the top of `to` is `past`
-/// its own top (under it when negative), once the scrollbar the turn
-/// showed has gone again. A section's top line, a pixel past it, never
-/// doubles the header's.
+/// its own top (under it when negative), once the window rests. A
+/// section's top line, a pixel past it, never doubles the header's.
 async fn panel_turned_to(app: &mut Driven, to: &str, past: f32) -> anyhow::Result<()> {
     use snob_desktop::control::Pointing;
     let seen = app.look().await?;
@@ -2200,8 +2200,7 @@ async fn panel_turned_to(app: &mut Driven, to: &str, past: f32) -> anyhow::Resul
     let (_, at, _, _) = crate::scenarios::bounds(&seen, to)?;
     let (_, from, _, _) = crate::scenarios::bounds(&seen, "post-panel-scroll")?;
     app.point(x, y, Pointing::Wheel(at - from + past)).await?;
-    tokio::time::sleep(Duration::from_millis(2300)).await;
-    Ok(())
+    settled(app).await.map(drop)
 }
 
 /// The pointer moved off what a picture shows, to the window's bottom left
@@ -2238,11 +2237,11 @@ async fn to_the_section(app: &mut Driven, heading: &str) -> anyhow::Result<()> {
 }
 
 /// The settings' rows turned from their top down until `to` is just under
-/// what stays over them, once the scrollbar the turn moved rests: the strip
-/// their X is in beside the sections, or the one a section turned shows its
-/// name in where they are over the rows (36 at the usual text,
-/// `STRIP_STACKED` in `ui::screens::settings`). Where a row starts depends
-/// on the text's size and on what is kept.
+/// what stays over them, once the window rests: the strip their X is in
+/// beside the sections, or the one a section turned shows its name in where
+/// they are over the rows (36 at the usual text, `STRIP_STACKED` in
+/// `ui::screens::settings`). Where a row starts depends on the text's size
+/// and on what is kept.
 async fn settings_turned_to(app: &mut Driven, to: &str, text_scale: f32) -> anyhow::Result<()> {
     let seen = app.look().await?;
     let (left, top, width, height) = crate::scenarios::bounds(&seen, "settings-list")?;
@@ -2255,13 +2254,12 @@ async fn settings_turned_to(app: &mut Driven, to: &str, text_scale: f32) -> anyh
     let clear = (stays + tall).max(top + 36.0 * text_scale) + UNDER_WHAT_STAYS;
     app.point(x, y, snob_desktop::control::Pointing::Wheel(at - clear))
         .await?;
-    tokio::time::sleep(Duration::from_millis(2300)).await;
-    Ok(())
+    settled(app).await.map(drop)
 }
 
-/// What `over` holds, turned from its top down by `by`, once the scrollbar
-/// the turn showed has gone again. The wheel is over its middle, or low in
-/// the window where it reaches further down than the window.
+/// What `over` holds, turned from its top down by `by`, once the window
+/// rests. The wheel is over its middle, or low in the window where it
+/// reaches further down than the window.
 async fn turned(app: &mut Driven, over: &str, by: f32) -> anyhow::Result<()> {
     let seen = app.look().await?;
     let (left, top, width, height) = crate::scenarios::bounds(&seen, over)?;
@@ -2274,8 +2272,7 @@ async fn turned(app: &mut Driven, over: &str, by: f32) -> anyhow::Result<()> {
         app.point(x, y, snob_desktop::control::Pointing::Wheel(by))
             .await?;
     }
-    tokio::time::sleep(Duration::from_millis(2300)).await;
-    Ok(())
+    settled(app).await.map(drop)
 }
 
 /// The screens a reel's video, or a post's, is drawn on.
