@@ -2386,7 +2386,10 @@ async fn visual(lab: &Lab, asked: &Asked) -> Vec<Outcome> {
             });
         }
         if let Ok(app) = stage.app() {
+            // What fits itself to the window's size does so a frame and a
+            // task after it changes: the next screen starts from it at rest.
             let _ = look_like(app, USUAL).await;
+            let _ = settled(app).await;
         }
     }
     lab.world.hold_clips(None);
