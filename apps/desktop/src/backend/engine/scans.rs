@@ -292,6 +292,7 @@ async fn not_started(
     tracing::info!(
         code = doc.code.as_str(),
         reason = doc.reason.map(Reason::as_str).unwrap_or(""),
+        why = %doc.message,
         "a scan was not started"
     );
     match doc.reason {
