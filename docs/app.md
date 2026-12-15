@@ -317,6 +317,12 @@ with what the app shows instead:
   maximizing, Snap Layouts, or the login window of `start-browser`, which no scenario
   opens. `--window shown` runs them, and the nightly job runs `quick` shown once on
   Windows.
+- **A filter word** narrows the `visual` and `accessibility` suites as it narrows `behavior`:
+  `cargo harness visual post-comments` pictures that screen's seven looks, and the walk
+  still reaches every screen up to the last one named, as a whole run does. A screen with a
+  picture wanted goes through all its looks, pictured or not, and `LIGHT_FROM_PICTURES` in
+  `suites.rs` names the skipped screens that do too: what their looks leave drawn shows in
+  pictures taken later. What differs from a whole run's is a caret's blink and a spinner.
 - **`--through-the-browser`** sends the requests to `--instagram` through the headless
   browser's tab, which `/reels/` needs against `testing/fake-ig`.
 

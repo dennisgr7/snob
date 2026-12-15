@@ -2,9 +2,16 @@
 //! on a developer's machine, in Docker and on a CI runner.
 //!
 //! With no argument it asks which suites to run; with arguments it runs
-//! them without asking, and a word that is no suite's name filters the
-//! scenarios by name. `cargo harness demo` opens the test build by hand on
-//! the fake Instagram of readable names.
+//! them without asking, and a word that is no suite's name is a filter: with
+//! no suite named it runs `behavior`. A filter word selects what the name of
+//! a check holds, in any case: a scenario of `behavior`; in `visual` a
+//! picture, named `screen.look`, so that a screen's name selects its pictures
+//! and `post-comments.small-window` one; in `accessibility` a check, named
+//! `screen, look` or `screen, with Tab alone`, so that a screen's name
+//! selects its checks. The screens are all reached up to the last one
+//! selected, and a word that selects nothing in the suites that run fails the
+//! run. The other suites take no filter. `cargo harness demo` opens the test
+//! build by hand on the fake Instagram of readable names.
 //!
 //! **On Windows the app runs with its windows hidden** (`--window`): it is
 //! drawn and pictured the same, and a watch on the desktop fails the run
@@ -63,7 +70,7 @@ pub const SUITES: [(&str, &str, bool); 7] = [
 /// What a run was asked for.
 pub struct Asked {
     pub suites: Vec<&'static str>,
-    /// Only the scenarios whose name holds one of these.
+    /// Only the scenarios, pictures and checks whose name holds one of these.
     pub filters: Vec<String>,
     /// Takes the screenshots of this run as the approved ones.
     pub approve: bool,
@@ -114,6 +121,12 @@ fn usage() -> String {
     let mut text = String::from(
         "cargo harness [SUITE ...] [FILTER ...] [--approve] [--out DIR] [--window hidden|shown]\n\
          cargo harness demo\n\n\
+         A word that is no suite is a filter, and with no suite runs behavior. It\n\
+         selects what a name holds, in any case: in behavior a scenario; in visual\n\
+         a picture (post-comments: its pictures, post-comments.small-window: one); in\n\
+         accessibility a check (post-comments: all its checks). The screens are\n\
+         all reached up to the last one selected. A word that selects nothing in\n\
+         the suites that run fails the run. The other suites take no filter.\n\n\
          On Windows the app's windows are hidden unless --window shown (or\n\
          SNOB_HARNESS_WINDOW=shown) asks for them: the same tests and pictures,\n\
          nothing on the screen. The demo is always shown.\n\n\

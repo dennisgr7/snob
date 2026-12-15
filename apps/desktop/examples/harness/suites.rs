@@ -491,6 +491,99 @@ const SETTINGS_KEYS: &str = if cfg!(target_os = "macos") {
     "ctrl-,"
 };
 
+/// Which outcomes of a run were asked for: those whose name, lowercased,
+/// holds one of the filter words, and every one when it gave none.
+struct Wanted<'a>(&'a [String]);
+
+impl Wanted<'_> {
+    fn everything(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    fn has(&self, name: &str) -> bool {
+        let name = name.to_lowercase();
+        self.everything() || self.0.iter().any(|word| name.contains(word.as_str()))
+    }
+}
+
+/// The name of the picture of `screen` in `look`.
+fn picture_name(screen: &str, look: Looks) -> String {
+    format!("{screen}.{}", look.name)
+}
+
+/// The looks a screen is audited in, besides the keyboard's walk.
+const AUDITED: [Looks; 3] = [USUAL, LOOKS[4], LOOKS[5]];
+
+/// The name of the audit of `screen` in `look`.
+fn audit_name(screen: &str, look: Looks) -> String {
+    format!("{screen}, {}", look.name)
+}
+
+/// The name of the keyboard's walk over `screen`.
+fn walk_name(screen: &str) -> String {
+    format!("{screen}, with Tab alone")
+}
+
+/// The names of the pictures taken of `screen`.
+fn pictures_of(screen: &str) -> Vec<String> {
+    if NOT_PICTURED.contains(&screen) {
+        return Vec::new();
+    }
+    LOOKS
+        .iter()
+        .map(|look| picture_name(screen, *look))
+        .collect()
+}
+
+/// The names of the checks of `screen` in the accessibility suite.
+fn audits_of(screen: &str) -> Vec<String> {
+    let audits = AUDITED.iter().map(|look| audit_name(screen, *look));
+    audits.chain([walk_name(screen)]).collect()
+}
+
+/// Every name a filter word can select in `suite`.
+fn named_in(suite: &str) -> Vec<String> {
+    match suite {
+        "behavior" => scenarios::all()
+            .iter()
+            .map(|scenario| scenario.name.to_string())
+            .collect(),
+        "visual" => SCREENS.iter().flat_map(|s| pictures_of(s)).collect(),
+        "accessibility" => SCREENS.iter().flat_map(|s| audits_of(s)).collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// Why a run's filter words are of no use, when no suite that runs has a
+/// scenario, a picture or an audit they name: a typo must not pass.
+fn names_nothing(suites: &[&str], filters: &[String]) -> Option<String> {
+    if filters.is_empty() {
+        return None;
+    }
+    let wanted = Wanted(filters);
+    let found = suites
+        .iter()
+        .any(|suite| named_in(suite).iter().any(|name| wanted.has(name)));
+    (!found).then(|| {
+        format!(
+            "{filters:?} names no scenario, picture or audit of {}",
+            suites.join(", ")
+        )
+    })
+}
+
+/// How many of [`SCREENS`] a walk reaches: up to the last one with an
+/// outcome wanted, which `names` lists for a screen.
+fn walk_to(wanted: &Wanted, names: fn(&str) -> Vec<String>) -> usize {
+    if wanted.everything() {
+        return SCREENS.len();
+    }
+    SCREENS
+        .iter()
+        .rposition(|screen| names(screen).iter().any(|name| wanted.has(name)))
+        .map_or(0, |last| last + 1)
+}
+
 /// Takes the app from one of [`SCREENS`] to the next.
 async fn reach(stage: &mut Stage<'_>, screen: &str) -> anyhow::Result<()> {
     match screen {
@@ -2332,8 +2425,45 @@ fn approved_dir() -> PathBuf {
         .join(std::env::consts::OS)
 }
 
-/// A picture of every screen in every look, against the approved ones.
+/// The screens whose glass is lit by the pictures under it, which a filtered
+/// run drives through every look, pictured or not, even when none of their
+/// pictures is wanted: a post opened later over the same pictures draws
+/// their light as these looks left it. Measured: without them
+/// `post-reel.large-window` differs from a whole run's by 20 pixels at the
+/// video's seam, and either screen's seven looks are enough, none of their
+/// subsets (2026-12-15).
+///
+/// A screen with a picture wanted is driven through all its looks as well,
+/// those not wanted being no more than not pictured: stopped after
+/// `post-reel.small-window`, `reels-comments.text-200` later differs from a
+/// whole run's in 1,573 pixels, none by more than the tolerance.
+const LIGHT_FROM_PICTURES: [&str; 2] = ["scan-details-reels", "settings-reels"];
+
+/// Gives a video the time to take the size a look gave it, on the screens
+/// it is drawn on.
+async fn video_resized(screen: &str, look: Looks) {
+    if REEL_SHOWN.contains(&screen) && resized(look) {
+        tokio::time::sleep(VIDEO_RESIZED_WITHIN).await;
+    }
+}
+
+/// `screen` in `look`, ready to be pictured.
+async fn posed(app: &mut Driven, screen: &str, look: Looks) -> anyhow::Result<()> {
+    look_like(app, look).await?;
+    settled(app).await?;
+    turned_for(app, screen, look).await
+}
+
+/// A picture of every screen in every look, against the approved ones: of
+/// those the filter words name, when there are any, with every screen up to
+/// the last of them reached as ever. A screen with a picture wanted goes
+/// through all its looks, the others only not pictured.
 async fn visual(lab: &Lab, asked: &Asked) -> Vec<Outcome> {
+    let wanted = Wanted(&asked.filters);
+    let walk = walk_to(&wanted, pictures_of);
+    if walk == 0 {
+        return Vec::new();
+    }
     let mut outcomes = Vec::new();
     // The pictures show reels as nobody has liked them, whatever the
     // behavior suite liked in the same world before.
@@ -2351,7 +2481,8 @@ async fn visual(lab: &Lab, asked: &Asked) -> Vec<Outcome> {
         }
     };
     let shots = asked.out.join("shots");
-    for screen in SCREENS {
+    for screen in &SCREENS[..walk] {
+        let screen = *screen;
         let since = Instant::now();
         if let Err(e) = reach(&mut stage, screen).await {
             let failed = Outcome::of("visual", screen, since).failed(format!("{e:#}"));
@@ -2361,20 +2492,27 @@ async fn visual(lab: &Lab, asked: &Asked) -> Vec<Outcome> {
         if NOT_PICTURED.contains(&screen) {
             continue;
         }
+        let driven = LIGHT_FROM_PICTURES.contains(&screen)
+            || LOOKS
+                .iter()
+                .any(|look| wanted.has(&picture_name(screen, *look)));
         for look in LOOKS {
+            let name = picture_name(screen, look);
+            if !wanted.has(&name) {
+                if driven && let Ok(app) = stage.app() {
+                    let _ = posed(app, screen, look).await;
+                    video_resized(screen, look).await;
+                }
+                continue;
+            }
             let since = Instant::now();
-            let name = format!("{screen}.{}", look.name);
             let taken = shots.join(format!("{name}.png"));
             let outcome = Outcome::of("visual", &name, since);
             let pictured = async {
                 let app = stage.app()?;
-                look_like(app, look).await?;
-                settled(app).await?;
-                turned_for(app, screen, look).await?;
+                posed(app, screen, look).await?;
                 app.capture_as(&taken, POINTED.contains(&screen)).await?;
-                if REEL_SHOWN.contains(&screen) && resized(look) {
-                    tokio::time::sleep(VIDEO_RESIZED_WITHIN).await;
-                }
+                video_resized(screen, look).await;
                 anyhow::Ok(())
             }
             .await;
@@ -2589,8 +2727,15 @@ const UNDER_A_HEADING: [&str; 6] = [
 ];
 
 /// Every screen audited, at the default size, at twice the text and in the
-/// smallest window; and every control reached with Tab alone.
+/// smallest window; and every control reached with Tab alone: those the
+/// filter words name, when there are any, with every screen up to the last
+/// of them reached as ever.
 async fn accessibility(lab: &Lab, asked: &Asked) -> Vec<Outcome> {
+    let wanted = Wanted(&asked.filters);
+    let walk = walk_to(&wanted, audits_of);
+    if walk == 0 {
+        return Vec::new();
+    }
     let mut outcomes = Vec::new();
     let start = Start {
         reduce_motion: true,
@@ -2604,7 +2749,8 @@ async fn accessibility(lab: &Lab, asked: &Asked) -> Vec<Outcome> {
             ];
         }
     };
-    for screen in SCREENS {
+    for screen in &SCREENS[..walk] {
+        let screen = *screen;
         let since = Instant::now();
         if let Err(e) = reach(&mut stage, screen).await {
             let failed = Outcome::of("accessibility", screen, since).failed(format!("{e:#}"));
@@ -2612,9 +2758,13 @@ async fn accessibility(lab: &Lab, asked: &Asked) -> Vec<Outcome> {
                 .push(not_reached(&mut stage, &asked.out, "accessibility", screen, failed).await);
             break;
         }
-        for look in [USUAL, LOOKS[4], LOOKS[5]] {
+        for look in AUDITED {
+            let name = audit_name(screen, look);
+            if !wanted.has(&name) {
+                continue;
+            }
             let since = Instant::now();
-            let outcome = Outcome::of("accessibility", format!("{screen}, {}", look.name), since);
+            let outcome = Outcome::of("accessibility", name, since);
             let audited = async {
                 let app = stage.app()?;
                 look_like(app, look).await?;
@@ -2629,8 +2779,12 @@ async fn accessibility(lab: &Lab, asked: &Asked) -> Vec<Outcome> {
             });
         }
         // The keyboard alone: Tab comes to every control of the screen.
+        let name = walk_name(screen);
+        if !wanted.has(&name) {
+            continue;
+        }
         let since = Instant::now();
-        let outcome = Outcome::of("accessibility", format!("{screen}, with Tab alone"), since);
+        let outcome = Outcome::of("accessibility", name, since);
         let walked = async {
             let app = stage.app()?;
             look_like(app, USUAL).await?;
@@ -2819,6 +2973,11 @@ fn window_mode(hidden: bool) -> &'static str {
 /// answers whether everything passed.
 pub async fn run(asked: Asked) -> anyhow::Result<bool> {
     let since = Instant::now();
+    if !asked.demo
+        && let Some(why) = names_nothing(&asked.suites, &asked.filters)
+    {
+        bail!(why);
+    }
     std::fs::create_dir_all(&asked.out)?;
     let exe = test_build()?;
     let world = if asked.demo {
@@ -2843,13 +3002,8 @@ pub async fn run(asked: Asked) -> anyhow::Result<bool> {
     let window = window_mode(lab.hidden);
     println!("The app's windows are {window}.");
 
-    let matches = |scenario: &Scenario| {
-        asked.filters.is_empty()
-            || asked
-                .filters
-                .iter()
-                .any(|filter| scenario.name.to_lowercase().contains(filter))
-    };
+    let wanted = Wanted(&asked.filters);
+    let matches = |scenario: &Scenario| wanted.has(scenario.name);
     let mut outcomes = Vec::new();
     for suite in &asked.suites {
         println!("\n== {suite} ==");
@@ -3272,5 +3426,145 @@ mod tests {
         ] {
             assert!(!wears(&before, look), "{before:?}");
         }
+    }
+
+    fn words(words: &[&str]) -> Vec<String> {
+        words.iter().map(|word| word.to_string()).collect()
+    }
+
+    fn wanted_of(filters: &[&str], names: Vec<String>) -> Vec<String> {
+        let filters = words(filters);
+        let wanted = Wanted(&filters);
+        names.into_iter().filter(|name| wanted.has(name)).collect()
+    }
+
+    fn at(screen: &str) -> usize {
+        SCREENS.iter().position(|one| *one == screen).unwrap()
+    }
+
+    #[test]
+    fn with_no_filter_word_every_outcome_is_wanted_and_every_screen_reached() {
+        let nothing = words(&[]);
+        let wanted = Wanted(&nothing);
+        assert!(wanted.has("anything at all"));
+        assert_eq!(walk_to(&wanted, pictures_of), SCREENS.len());
+        assert_eq!(walk_to(&wanted, audits_of), SCREENS.len());
+    }
+
+    #[test]
+    fn a_screen_names_all_its_pictures_and_all_its_audits() {
+        let pictures = wanted_of(&["post-comments"], named_in("visual"));
+        assert_eq!(pictures, pictures_of("post-comments"));
+        assert_eq!(pictures.len(), LOOKS.len());
+        let audits = wanted_of(&["post-comments"], named_in("accessibility"));
+        assert_eq!(audits, audits_of("post-comments"));
+        assert_eq!(audits.len(), AUDITED.len() + 1);
+    }
+
+    #[test]
+    fn a_screen_and_a_look_joined_name_the_picture_and_what_its_name_holds() {
+        let one = wanted_of(&["post-comments.text-200"], named_in("visual"));
+        assert_eq!(one, ["post-comments.text-200"]);
+        let two = wanted_of(&["post-comments.dark"], named_in("visual"));
+        assert_eq!(two, ["post-comments.dark", "post-comments.dark-contrast"]);
+    }
+
+    #[test]
+    fn a_word_that_is_part_of_several_screens_names_each_of_them() {
+        let pictures = wanted_of(&["settings-mcp"], named_in("visual"));
+        let screens: std::collections::BTreeSet<&str> = pictures
+            .iter()
+            .filter_map(|name| name.split('.').next())
+            .collect();
+        assert!(screens.contains("settings-mcp-permissions"));
+        assert!(
+            screens
+                .iter()
+                .all(|screen| screen.starts_with("settings-mcp"))
+        );
+        assert!(!screens.contains("settings"));
+    }
+
+    #[test]
+    fn a_word_is_matched_against_names_in_any_case_and_a_scenario_by_the_same_rule() {
+        let found = wanted_of(&["first start"], named_in("behavior"));
+        assert_eq!(found, ["first start with nobody signed in"]);
+        let wanted = Wanted(&[]);
+        assert!(wanted.has("Any Name"));
+        let filters = words(&["sign in"]);
+        assert!(Wanted(&filters).has("Sign In With A Pasted Session ID"));
+    }
+
+    #[test]
+    fn the_keyboards_walk_of_every_screen_is_named_by_tab() {
+        let walks = wanted_of(&["tab alone"], named_in("accessibility"));
+        assert_eq!(walks.len(), SCREENS.len());
+        assert!(walks.iter().all(|name| name.ends_with(", with Tab alone")));
+        assert!(wanted_of(&["tab alone"], named_in("visual")).is_empty());
+    }
+
+    #[test]
+    fn a_walk_stops_at_the_last_screen_with_something_wanted() {
+        let filters = words(&["post-comments", "profile-split"]);
+        let wanted = Wanted(&filters);
+        assert_eq!(walk_to(&wanted, pictures_of), at("post-comments") + 1);
+        assert_eq!(walk_to(&wanted, audits_of), at("post-comments") + 1);
+        let filters = words(&["profile-split"]);
+        assert_eq!(
+            walk_to(&Wanted(&filters), pictures_of),
+            at("profile-split") + 1
+        );
+    }
+
+    #[test]
+    fn a_screen_nothing_is_pictured_of_ends_no_walk_of_pictures_but_ends_one_of_audits() {
+        let filters = words(&["settings-mcp-advanced"]);
+        let wanted = Wanted(&filters);
+        assert_eq!(walk_to(&wanted, pictures_of), 0);
+        assert_eq!(walk_to(&wanted, audits_of), at("settings-mcp-advanced") + 1);
+    }
+
+    #[test]
+    fn the_screens_driven_for_their_light_are_screens_that_are_pictured() {
+        for screen in LIGHT_FROM_PICTURES {
+            assert!(SCREENS.contains(&screen), "{screen}");
+            assert_eq!(pictures_of(screen).len(), LOOKS.len(), "{screen}");
+        }
+    }
+
+    #[test]
+    fn a_word_that_names_nothing_of_a_suite_walks_none_of_its_screens() {
+        let filters = words(&["a-scenario-only"]);
+        assert_eq!(walk_to(&Wanted(&filters), pictures_of), 0);
+        assert_eq!(walk_to(&Wanted(&filters), audits_of), 0);
+    }
+
+    #[test]
+    fn a_word_no_suite_that_runs_names_is_a_failure_that_says_which() {
+        let typo = words(&["no-such-screen"]);
+        let said = names_nothing(&["visual"], &typo).unwrap();
+        assert!(
+            said.contains("no-such-screen") && said.contains("visual"),
+            "{said}"
+        );
+        assert!(names_nothing(&["behavior", "visual", "accessibility"], &typo).is_some());
+    }
+
+    #[test]
+    fn a_word_one_of_the_suites_that_run_names_is_no_failure() {
+        let screen = words(&["post-comments"]);
+        assert!(names_nothing(&["visual"], &screen).is_none());
+        assert!(names_nothing(&["accessibility", "logic"], &screen).is_none());
+        let scenario = words(&["first start"]);
+        assert!(names_nothing(&["behavior", "visual"], &scenario).is_none());
+        assert!(names_nothing(&["visual"], &scenario).is_some());
+        let look = words(&["post-comments.dark"]);
+        assert!(names_nothing(&["visual", "accessibility"], &look).is_none());
+    }
+
+    #[test]
+    fn no_filter_word_is_never_a_failure_and_a_suite_that_takes_none_names_nothing() {
+        assert!(names_nothing(&["logic"], &[]).is_none());
+        assert!(names_nothing(&["logic", "endurance"], &words(&["post"])).is_some());
     }
 }
