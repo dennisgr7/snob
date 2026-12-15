@@ -2069,14 +2069,30 @@ const LOOKS: [Looks; 7] = [
     },
 ];
 
+/// The system set up as `looks` says and the window made its size, once the
+/// app is drawn with them: what the system says and a resize reach the
+/// window as tasks of their own, after the request that said them is
+/// answered.
 async fn look_like(app: &mut Driven, looks: Looks) -> anyhow::Result<Answer> {
     app.say(Said::Dark(looks.dark)).await?;
     app.say(Said::MoreContrast(looks.contrast)).await?;
     app.say(Said::TextScale(looks.text_scale)).await?;
     let (width, height) = looks.window;
     app.resize(width, height).await?;
-    tokio::time::sleep(Duration::from_millis(150)).await;
-    app.look().await
+    app.until(&format!("the {} look", looks.name), |seen| {
+        wears(seen, looks)
+    })
+    .await
+}
+
+/// Whether the window is drawn as `looks` says, at its size.
+fn wears(seen: &Answer, looks: Looks) -> bool {
+    let (width, height) = looks.window;
+    seen.dark == looks.dark
+        && seen.more_contrast == looks.contrast
+        && seen.text_scale == looks.text_scale
+        && (seen.window[0] - width).abs() < 0.5
+        && (seen.window[1] - height).abs() < 0.5
 }
 
 /// The window once three frames in a row are drawn alike and the last asks
@@ -2611,7 +2627,8 @@ async fn accessibility(lab: &Lab, asked: &Asked) -> Vec<Outcome> {
         let outcome = Outcome::of("accessibility", format!("{screen}, with Tab alone"), since);
         let walked = async {
             let app = stage.app()?;
-            let seen = look_like(app, USUAL).await?;
+            look_like(app, USUAL).await?;
+            let seen = settled(app).await?;
             // By where each is, as well as its id: two text fields have the
             // toolkit's id for their line of text.
             let mut wanted: Vec<Vec<String>> = seen
@@ -3212,5 +3229,42 @@ mod tests {
         let name = root_name(64, "Any scenario at all");
         assert_eq!(name.len(), 8, "{name}");
         assert!(name.chars().all(|c| c.is_ascii_hexdigit()), "{name}");
+    }
+
+    #[test]
+    fn a_look_is_worn_once_every_setting_and_the_size_are_the_ones_asked() {
+        let look = LOOKS[3];
+        let worn = Answer {
+            dark: true,
+            more_contrast: true,
+            text_scale: 1.0,
+            window: [1100.0, 760.0],
+            ..Answer::default()
+        };
+        assert!(wears(&worn, look));
+        for before in [
+            Answer {
+                dark: false,
+                ..worn.clone()
+            },
+            Answer {
+                more_contrast: false,
+                ..worn.clone()
+            },
+            Answer {
+                text_scale: 2.0,
+                ..worn.clone()
+            },
+            Answer {
+                window: [800.0, 760.0],
+                ..worn.clone()
+            },
+            Answer {
+                window: [1100.0, 600.0],
+                ..worn.clone()
+            },
+        ] {
+            assert!(!wears(&before, look), "{before:?}");
+        }
     }
 }

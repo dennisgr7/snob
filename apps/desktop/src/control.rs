@@ -177,6 +177,12 @@ pub struct Answer {
     pub dark: bool,
     /// The language the app's words are in.
     pub language: String,
+    /// Whether the system's more contrast is what the app is drawn with.
+    #[serde(default)]
+    pub more_contrast: bool,
+    /// The system's text size the app is drawn with, where 1 is its default.
+    #[serde(default)]
+    pub text_scale: f32,
     /// Whether the window asked for another frame for something that has
     /// yet to rest, as what comes in or goes: said by [`Request::Draw`]
     /// alone, and never for what turns for as long as it is drawn, as a
@@ -309,6 +315,8 @@ impl Driven {
             engine_up: shell.engine_is_up(),
             dark: crate::ui::look::Look::now(cx).scheme == crate::theme::tokens::Scheme::Dark,
             language: crate::ui::look::Look::now(cx).texts.language().to_string(),
+            more_contrast: crate::ui::look::Look::now(cx).settings.more_contrast,
+            text_scale: crate::ui::look::Look::now(cx).settings.text_scale,
             ..Answer::default()
         };
         if let Some(system) = &self.system {
