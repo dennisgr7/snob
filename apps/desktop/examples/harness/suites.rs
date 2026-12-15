@@ -1145,12 +1145,25 @@ async fn reach(stage: &mut Stage<'_>, screen: &str) -> anyhow::Result<()> {
             app.click("scan-details-following").await?;
             // Its own title, not only a scan's rows: those of the set opened
             // before may still be shown for a moment.
-            app.until("the scan's following", |seen| {
-                scenarios::results_shown(seen)
-                    && label(seen, "title").is_ok_and(|title| title.starts_with("Accounts "))
-            })
-            .await?;
-            app.click("person#0").await?;
+            // The one account by its name, not the first row: the rows come
+            // in another order from one run to the next.
+            let theirs = |seen: &Answer| {
+                (0..40).map(|at| format!("person#{at}")).find(|row| {
+                    label(seen, row).is_ok_and(|said| {
+                        said.strip_prefix("Open the profile of @me")
+                            .is_some_and(|rest| !rest.starts_with(char::is_alphanumeric))
+                    })
+                })
+            };
+            let seen = app
+                .until("the scan's following", |seen| {
+                    scenarios::results_shown(seen)
+                        && label(seen, "title").is_ok_and(|title| title.starts_with("Accounts "))
+                        && theirs(seen).is_some()
+                })
+                .await?;
+            let row = theirs(&seen).context("their row")?;
+            app.click(&row).await?;
             app.until_screen("profile").await?;
             app.until("their profile read", scenarios::profile_read)
                 .await?;
