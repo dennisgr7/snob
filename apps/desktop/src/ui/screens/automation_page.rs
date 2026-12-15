@@ -104,7 +104,8 @@ pub fn page(
     )
     .on_click(cx.listener(|page, _, window, cx| page.close_the_automation(window, cx)));
 
-    let stays = crate::ui::scroll::stays("automation-heading", window, cx);
+    let stays =
+        crate::ui::scroll::stays("automation-heading", window, cx).at_the_panel_top(page.panel_top);
     let covered = stays.tall(sp(84.).to_pixels(window.rem_size()));
     let header = div()
         .flex()

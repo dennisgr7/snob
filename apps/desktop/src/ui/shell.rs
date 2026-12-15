@@ -686,6 +686,17 @@ impl Shell {
         (geometry.left - geometry.right) / 2.0
     }
 
+    /// The radii of the panel's top corners now, left and right, in logical
+    /// pixels.
+    pub(crate) fn panel_top_corners(&self, cx: &App) -> [f32; 2] {
+        let elapsed = cx
+            .background_executor()
+            .now()
+            .saturating_duration_since(self.frame_since);
+        let [left, right, ..] = shape::geometry(self.frame.openness(elapsed)).radii;
+        [left, right]
+    }
+
     /// Starts reading and decoding each account's picture kept on disk, so
     /// a screen that shows one draws it in its first frame, from the cache,
     /// rather than an empty circle first. **A picture written again since it
