@@ -269,6 +269,107 @@ pub fn desktop_tests_fast(extra: &[String]) -> Step {
         .with_args(extra)
 }
 
+/// What `cargo harness` builds before it runs: its alias in
+/// `apps/desktop/.cargo/config.toml`, built and not run.
+fn harness_build() -> Step {
+    Step::cargo(
+        Dir::Desktop,
+        &[
+            "build",
+            "--locked",
+            "--features",
+            "testing",
+            "--example",
+            "harness",
+        ],
+    )
+}
+
+/// The flow with the app's test build started beside the build of the
+/// workspace's last tests before the app's, **when the two cannot wait on
+/// each other** (`apart`, asked only then): built side by side after a
+/// change to snob-engine, the two took 81 to 84 s where one after the other
+/// took 127 to 135 (one Windows PC, other builds beside, 2026-12-15). The
+/// tests themselves still run one after the other, as they did: the app's
+/// are slowed by load, and nextest takes every thread.
+pub fn app_built_beside(mut steps: Vec<Step>, apart: impl FnOnce() -> bool) -> Vec<Step> {
+    let Some(app) = steps.iter().position(|step| {
+        step.dir == Dir::Desktop
+            && matches!(
+                step.args.first().map(String::as_str),
+                Some("test" | "harness")
+            )
+    }) else {
+        return steps;
+    };
+    let Some(workspace) = steps[..app].iter().rposition(|step| {
+        step.dir == Dir::Root
+            && step
+                .args
+                .starts_with(&["nextest".to_string(), "run".to_string()])
+    }) else {
+        return steps;
+    };
+    if !apart() {
+        return steps;
+    }
+    let build = if steps[app].args[0] == "harness" {
+        harness_build()
+    } else {
+        let mut build = steps[app].clone();
+        if let Some(end) = build.args.iter().position(|arg| arg == "--") {
+            build.args.truncate(end);
+        }
+        build.with_args(&["--no-run"])
+    };
+    let mut tests_built = steps[workspace].clone();
+    tests_built.args.insert(2, "--no-run".to_string());
+    steps.insert(workspace, tests_built.beside(build));
+    steps
+}
+
+/// Whether the workspace and the app build in target directories of their
+/// own, so neither waits for the other's lock: not where `CARGO_TARGET_DIR`
+/// or a configuration names one for both, as in the Linux container. Cargo
+/// is asked, as it alone knows what its configuration says.
+pub fn builds_apart(root: &Path) -> bool {
+    let directories = |dir: &Path| -> Option<(String, Option<String>)> {
+        let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
+        let out = std::process::Command::new(cargo)
+            .args(["metadata", "--no-deps", "--format-version", "1", "--locked"])
+            .current_dir(dir)
+            .stderr(std::process::Stdio::null())
+            .output()
+            .ok()?;
+        let said = String::from_utf8(out.stdout).ok()?;
+        out.status.success().then_some(())?;
+        Some((
+            json_string(&said, "target_directory")?,
+            json_string(&said, "build_directory"),
+        ))
+    };
+    let (Some(workspace), Some(app)) = (
+        directories(root),
+        directories(&root.join("apps").join("desktop")),
+    ) else {
+        return false;
+    };
+    workspace.0 != app.0 && (workspace.1.is_none() || workspace.1 != app.1)
+}
+
+/// The string `key` holds at the top of a JSON object, as written: its
+/// escapes left in, which is enough to compare two of cargo's.
+fn json_string(json: &str, key: &str) -> Option<String> {
+    let start = json.find(&format!("\"{key}\":\""))? + key.len() + 4;
+    let mut escaped = false;
+    let end = json[start..].char_indices().find_map(|(at, c)| {
+        let ends = c == '"' && !escaped;
+        escaped = c == '\\' && !escaped;
+        ends.then_some(at)
+    })?;
+    Some(json[start..start + end].to_string())
+}
+
 /// The filter of the command line's tests that drive `snob mcp`.
 fn mcp_filter(root: &Path) -> Result<String, String> {
     let found = scan::mcp_tests(&root.join("crates").join("snob-cli").join("tests"))?;
@@ -877,6 +978,67 @@ mod tests {
         let mut args = asked(&["app"]);
         args.extra = strings(&["demo"]);
         assert!(verify_steps(root(), &args, Screen::Windows).is_err());
+    }
+
+    #[test]
+    fn what_is_built_beside_for_the_harness_is_what_its_alias_runs() {
+        let config =
+            std::fs::read_to_string(root().join("apps/desktop/.cargo/config.toml")).unwrap();
+        let alias = config
+            .lines()
+            .find_map(|line| line.strip_prefix("harness = \""))
+            .and_then(|line| line.strip_suffix(" --\""))
+            .unwrap();
+        let mut ran: Vec<&str> = alias.split(' ').filter(|word| *word != "--quiet").collect();
+        assert_eq!(ran.remove(0), "run");
+        let build = harness_build();
+        let mut built: Vec<&str> = build.args.iter().map(String::as_str).collect();
+        assert_eq!(built.remove(0), "build");
+        ran.sort_unstable();
+        built.sort_unstable();
+        assert_eq!(ran, built);
+    }
+
+    #[test]
+    fn the_app_is_built_beside_only_where_there_are_tests_of_both() {
+        let never = || -> bool { panic!("asked with nothing to build beside") };
+        let guards = guards_step(&[], Screen::Other).unwrap();
+        for steps in [
+            vec![guards.clone()],
+            vec![desktop_tests(&[])],
+            vec![desktop_tests(&[]), guards.clone()],
+            vec![ig_doc_tests(), desktop_tests(&[])],
+        ] {
+            assert_eq!(app_built_beside(steps.clone(), never), steps);
+        }
+        let steps = vec![guards.clone(), desktop_harness_tests()];
+        assert_eq!(app_built_beside(steps.clone(), || false), steps);
+        let beside = app_built_beside(steps.clone(), || true);
+        assert_eq!(beside[1..], steps);
+        assert_eq!(
+            beside[0].shown(),
+            "cargo nextest run --no-run -p snob-core --all-features --locked --profile agent \
+             -E 'package(snob-core) & kind(test)'"
+        );
+        assert_eq!(
+            beside[0].beside.as_deref().map(Step::shown).as_deref(),
+            Some(
+                "(cd apps/desktop && cargo test --features testing --example harness \
+                 --no-fail-fast --locked --no-run)"
+            )
+        );
+    }
+
+    #[test]
+    fn a_string_of_cargos_metadata_is_read_with_its_escapes() {
+        let said =
+            r#"{"packages":[],"target_directory":"C:\\a \"b\"\\target","build_directory":"x"}"#;
+        assert_eq!(
+            json_string(said, "target_directory").as_deref(),
+            Some(r#"C:\\a \"b\"\\target"#)
+        );
+        assert_eq!(json_string(said, "build_directory").as_deref(), Some("x"));
+        assert_eq!(json_string(said, "workspace_root"), None);
     }
 
     #[test]

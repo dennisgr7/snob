@@ -14,6 +14,10 @@ change Linux may take differently.
 `affected` runs the app's tests when the app, a crate it links or what builds both changed,
 and only the harness's own when nothing of the app changed but `examples/harness/` and the
 pictures it compares (`tests/approved/`): the app's library and `tests/` name neither.
+`affected`, `ci` and `quick-ci` build the app's tests beside the workspace's last test build
+when each workspace has a target directory of its own (not under one `CARGO_TARGET_DIR`,
+where each would wait on the other's lock), and run every test one after the other as
+before: the app's tests are slowed by load, and nextest takes every thread.
 
 ## Setting up a checkout
 

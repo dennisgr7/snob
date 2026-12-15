@@ -154,7 +154,10 @@ pub fn steps(root: &Path, args: &Args, screen: Screen) -> Result<Vec<Step>, Stri
     let changed = git::changed_files(root, args.base.as_deref())?;
     let refs: Vec<&str> = changed.iter().map(String::as_str).collect();
     let reach = reach_of(&refs, &workspace);
-    steps_for_reach(&reach, args, screen)
+    Ok(parts::app_built_beside(
+        steps_for_reach(&reach, args, screen)?,
+        || parts::builds_apart(root),
+    ))
 }
 
 fn steps_for_reach(reach: &Reach, args: &Args, screen: Screen) -> Result<Vec<Step>, String> {
@@ -1151,6 +1154,43 @@ mod tests {
                 "(cd apps/desktop && cargo clippy --all-targets --locked -- -D warnings)",
             ]
         );
+    }
+
+    #[test]
+    fn the_apps_tests_are_built_beside_the_workspaces_and_run_after_them_as_before() {
+        let ws = sample_workspace();
+        let engine = reach_of(&["crates/snob-engine/src/lib.rs"], &ws);
+        for (args, app_build) in [
+            (
+                Args::default(),
+                "(cd apps/desktop && cargo test --features testing --lib --tests --example \
+                 harness --no-fail-fast --locked --no-run)",
+            ),
+            (
+                Args {
+                    fast: true,
+                    ..Args::default()
+                },
+                "(cd apps/desktop && cargo test --features testing --lib --no-fail-fast \
+                 --locked --no-run)",
+            ),
+        ] {
+            let serial = steps_for_reach(&engine, &args, Screen::Other).unwrap();
+            let beside = parts::app_built_beside(serial.clone(), || true);
+            let at = serial.len() - 2;
+            assert_eq!(beside[..at], serial[..at]);
+            assert_eq!(beside[at + 1..], serial[at..]);
+            assert_eq!(
+                beside[at].shown(),
+                serial[at]
+                    .shown()
+                    .replacen("nextest run ", "nextest run --no-run ", 1)
+            );
+            assert_eq!(
+                beside[at].beside.as_deref().map(Step::shown).as_deref(),
+                Some(app_build)
+            );
+        }
     }
 
     #[test]

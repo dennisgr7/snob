@@ -231,6 +231,35 @@ mod tests {
     }
 
     #[test]
+    fn ci_builds_the_harness_beside_its_first_test_line_and_runs_every_line_as_before() {
+        let steps = ci_steps(&asked(&[]), Os::Hosted, Screen::Windows, Lines::All).unwrap();
+        let beside = parts::app_built_beside(steps.clone(), || true);
+        assert_eq!(beside.len(), steps.len() + 1);
+        assert_eq!(beside[..4], steps[..4]);
+        assert_eq!(beside[5..], steps[4..]);
+        assert_eq!(
+            beside[4].shown(),
+            "SNOB_TEST_REQUIRE_BROWSER=1 cargo nextest run --no-run --profile ci --workspace --locked"
+        );
+        assert_eq!(
+            beside[4].beside.as_deref().map(Step::shown).as_deref(),
+            Some("(cd apps/desktop && cargo build --locked --features testing --example harness)")
+        );
+        let without = ci_steps(
+            &asked(&["--no-desktop"]),
+            Os::Hosted,
+            Screen::Windows,
+            Lines::All,
+        )
+        .unwrap();
+        assert_eq!(
+            parts::app_built_beside(without.clone(), || panic!("no app")),
+            without
+        );
+        assert_eq!(parts::app_built_beside(steps.clone(), || false), steps);
+    }
+
+    #[test]
     fn where_nothing_hides_the_login_window_it_is_opened_only_when_asked() {
         let lines = |words: &[&str]| {
             shown(&ci_steps(&asked(words), Os::Hosted, Screen::Other, Lines::All).unwrap())

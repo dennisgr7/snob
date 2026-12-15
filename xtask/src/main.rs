@@ -26,10 +26,14 @@ cargo xtask <flow> [--print] [-- <arguments>]
 
 snob's test flows, cheapest first. Each prints the commands it runs, runs
 them in order, and stops at the first that fails, with its exit code;
---print prints them and runs nothing. It runs from any directory of the
-repository, apps/desktop included (an alias of its own), but two: those
-below apps/desktop, where that alias's relative path misses, and fuzz/, a
-workspace of its own where cargo finds no xtask.
+--print prints them and runs nothing. Where the workspace and the app
+build in target directories of their own, the app's test build starts
+beside the workspace's last one (`and beside it:`), its output held until
+that one ends; one that fails stops nothing, as its own step builds it
+again. The tests still run one after the other. It runs from any
+directory of the repository, apps/desktop included (an alias of its own),
+but two: those below apps/desktop, where that alias's relative path
+misses, and fuzz/, a workspace of its own where cargo finds no xtask.
 
 On Windows what a flow runs keeps its temporary files under target/tmp/xtask,
 not in the system's: a test killed half-way leaves its sandbox there, where
@@ -228,7 +232,10 @@ fn main() -> ExitCode {
                     ci::Lines::Quick
                 };
                 Ok((
-                    ci::ci_steps(&asked, ci::Os::this(), Screen::this(), lines)?,
+                    parts::app_built_beside(
+                        ci::ci_steps(&asked, ci::Os::this(), Screen::this(), lines)?,
+                        || parts::builds_apart(root),
+                    ),
                     asked.print,
                 ))
             })
