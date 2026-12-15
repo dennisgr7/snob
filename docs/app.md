@@ -135,10 +135,13 @@ the start what failed or was left waiting while the app was closed.
   and the settings are built before the frame, not inside it: a debug build keeps every
   local of a function on the stack at once, one set per kind of row, and the main thread
   of a Windows program has 1 MB.
-- **About and Thanks to ask GitHub for nothing**: the developer's picture is built in
-  (`assets/about`), and the marks hand an address to the person's browser, which takes
-  only the ones the app carries (`state::about::opens`). The projects thanked are those
-  of `CREDITS.md` a person meets in the app; the last row leads to the whole file.
+- **About and its acknowledgments ask GitHub for nothing**: the developer's picture is
+  built in (`assets/about`), and the marks hand an address to the person's browser, which
+  takes only the ones the app carries (`state::about::opens`). The acknowledgments are a
+  page of About's, with no category of their own (`settings::opened_from`): its last row
+  opens it, its back button or Escape goes back, and a search finds what it holds under
+  About. The projects thanked are those of `CREDITS.md` a person meets in the app; the
+  last row leads to the whole file.
 - **Its own settings are the engine's** (`api::app::Settings`, docs/mcp.md,
   "Configuration"): the theme, the language, the notification area, starting with the
   system and how much the diagnostic data holds are read and changed through it, so

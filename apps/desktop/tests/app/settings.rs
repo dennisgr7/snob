@@ -1,7 +1,7 @@
 //! The settings as a window over the screen shown, driven in process: how
 //! they open and close and where focus goes, their sections and their
-//! search, the row of updates, and what About and Thanks to hand to the
-//! person's browser.
+//! search, the row of updates, and what About and its acknowledgments hand
+//! to the person's browser.
 
 #![cfg(feature = "testing")]
 
@@ -38,6 +38,12 @@ fn shown(app: &App, cx: &mut TestAppContext, id: &'static str) -> bool {
     })
 }
 
+/// The acknowledgments, a page of About's.
+fn to_the_thanks(app: &App, cx: &mut TestAppContext) {
+    app.click(cx, "settings-category-about");
+    app.click(cx, "settings-thanks-open");
+}
+
 fn open_now(app: &App, cx: &mut TestAppContext) -> bool {
     cx.read(|cx| app.shell.read(cx).settings_open())
 }
@@ -51,7 +57,6 @@ fn marked(app: &App, cx: &mut TestAppContext) -> Vec<&'static str> {
             "settings-category-diagnostics",
             "settings-category-storage",
             "settings-category-about",
-            "settings-category-thanks",
         ]
         .into_iter()
         .filter(|id| window.try_find(*id).and_then(|found| found.selected()) == Some(true))
@@ -171,7 +176,6 @@ async fn one_section_is_shown_and_its_category_is_the_one_marked(cx: &mut TestAp
             "settings-category-diagnostics",
             "settings-category-storage",
             "settings-category-about",
-            "settings-category-thanks",
         ]
         .into_iter()
         .map(|id| {
@@ -189,7 +193,6 @@ async fn one_section_is_shown_and_its_category_is_the_one_marked(cx: &mut TestAp
                 "Diagnostic data",
                 "Storage",
                 "About",
-                "Thanks to"
             ]
         );
         for group in [
@@ -250,8 +253,15 @@ async fn about_and_thanks_hand_their_addresses_to_the_browser(cx: &mut TestAppCo
     app.click(cx, "settings-about-repo");
     app.click(cx, "settings-developer-profile");
 
-    app.click(cx, "settings-category-thanks");
+    // The acknowledgments are a page of About's, with the way back.
+    app.click(cx, "settings-thanks-open");
+    assert_eq!(app.label_of(cx, "settings-back"), "Back to About");
+    assert_eq!(marked(&app, cx), ["settings-category-about"]);
     app.in_window(cx, |window, _| {
+        assert_eq!(
+            window.find("settings-thanks").label(),
+            Some("Acknowledgments")
+        );
         assert_eq!(
             window.find("settings-credit-ffmpeg").label(),
             Some("FFmpeg")
@@ -291,6 +301,14 @@ async fn about_and_thanks_hand_their_addresses_to_the_browser(cx: &mut TestAppCo
             "https://github.com/dennisgr7/snob/blob/main/CREDITS.md",
         ]
     );
+
+    // Back, by its button or by Escape, to About: the settings stay open.
+    app.click(cx, "settings-back");
+    assert!(shown(&app, cx, "settings-about"));
+    app.click(cx, "settings-thanks-open");
+    app.press(cx, "escape");
+    assert!(shown(&app, cx, "settings-about"));
+    assert!(open_now(&app, cx));
 }
 
 #[gpui_kit::test]
@@ -298,7 +316,7 @@ async fn a_search_lists_what_it_found_in_every_section_and_a_category_shows_one_
     cx: &mut TestAppContext,
 ) {
     let app = at_the_settings(cx, me()).await;
-    app.click(cx, "settings-category-thanks");
+    to_the_thanks(&app, cx);
     app.click(cx, "settings-search");
     app.in_window(cx, |window, cx| window.input("version", cx));
     app.in_window(cx, |window, _| {
@@ -382,7 +400,7 @@ async fn the_sections_are_a_row_of_drawings_where_two_panes_do_not_fit(cx: &mut 
 async fn a_section_scrolled_keeps_its_title_over_what_scrolls(cx: &mut TestAppContext) {
     let app = at_the_settings(cx, me()).await;
     cx.simulate_window_resize(app.window, size(px(800.), px(600.)));
-    app.click(cx, "settings-category-thanks");
+    to_the_thanks(&app, cx);
     assert!(!shown(&app, cx, "settings-title-small"));
     app.in_window(cx, |window, cx| {
         window.scroll(
@@ -431,7 +449,7 @@ async fn a_section_all_in_sight_shows_no_title_when_the_wheel_turns(cx: &mut Tes
 async fn the_bar_beside_a_long_section_is_dragged_to_its_end(cx: &mut TestAppContext) {
     let app = at_the_settings(cx, me()).await;
     cx.simulate_window_resize(app.window, size(px(800.), px(600.)));
-    app.click(cx, "settings-category-thanks");
+    to_the_thanks(&app, cx);
     assert!(!shown(&app, cx, "settings-credits-open"), "under the fold");
     let (x, top, bottom) = app.in_window(cx, |window, _| {
         // The bar is at the rows' right edge, from under the strip the X

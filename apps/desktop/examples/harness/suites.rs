@@ -657,7 +657,12 @@ async fn reach(stage: &mut Stage<'_>, screen: &str) -> anyhow::Result<()> {
             to_the_section(app, "settings-about").await?;
         }
         "settings-thanks" => {
-            to_the_section(stage.app()?, "settings-thanks").await?;
+            // A page of About's, reached from its row.
+            let app = stage.app()?;
+            to_the_section(app, "settings-about").await?;
+            app.click("settings-thanks-open").await?;
+            app.until("the acknowledgments", |seen| shown(seen, "settings-thanks"))
+                .await?;
         }
         "settings-es" => {
             // The system's language, which the app follows: the words in

@@ -178,6 +178,7 @@ fn group_heading(group: Group) -> Option<&'static str> {
         | Group::Accounts
         | Group::Snob
         | Group::Developer
+        | Group::Thanks
         | Group::Credits
         | Group::Whole => None,
     }
@@ -544,6 +545,7 @@ fn words(row: Row, storage: Option<&Storage>, look: &Look) -> String {
             credit_license(credit, look),
             all(&["thanks-keywords"])
         ),
+        Row::Thanks => all(&["settings-thanks", "thanks-keywords"]),
         Row::Credits => all(&["credits-all", "credits-all-note", "thanks-keywords"]),
         Row::McpClients => {
             let names: Vec<&str> = TILES.iter().map(|tile| tile.id).collect();
@@ -2662,6 +2664,38 @@ fn row(
                 )
                 .into_any_element()
         }),
+        Row::Thanks => apart(|| {
+            let page = page_entity.clone();
+            let label = look.tr("settings-thanks");
+            Button::new("settings-thanks-open")
+                .accessibility_label(label.clone())
+                .w_full()
+                .flex()
+                .items_center()
+                .gap(sp(14.))
+                .px(sp(18.))
+                .py(sp(12.))
+                .cursor_pointer()
+                .focus_visible(parts::focus_ring(&palette))
+                .when(!first, |line| {
+                    line.border_t_1().border_color(color(palette.line))
+                })
+                .child(parts::glass::lively(look))
+                .child(words_of("settings-thanks-label", label, None, look))
+                .child(
+                    icon(assets::CHEVRON, 14.)
+                        .text_color(color(palette.secondary))
+                        .with_transformation(gpui_kit::Transformation::rotate(gpui_kit::radians(
+                            -std::f32::consts::FRAC_PI_2,
+                        ))),
+                )
+                .on_click(move |_, window, cx| {
+                    page.update(cx, |page, cx| {
+                        page.go_to_section(Section::Thanks, window, cx);
+                    });
+                })
+                .into_any_element()
+        }),
         Row::Credits => apart(|| {
             let page = page_entity.clone();
             line(
@@ -2685,6 +2719,33 @@ fn row(
             .into_any_element()
         }),
     }
+}
+
+/// The way back from a page to the section `from` it is of, at the left
+/// of the strip over the pane, where it stays however far the page is
+/// scrolled.
+fn back_to(from: Section, page: &Entity<SettingsPage>, look: &Look) -> Button {
+    let page = page.clone();
+    let named = heading(from, look);
+    let label = look.tr_with("settings-back", &[("section", named.as_str())]);
+    Button::new("settings-back")
+        .accessibility_label(label.clone())
+        .tooltip(parts::tip(label))
+        .flex_none()
+        .size(sp(28.))
+        .min_w(px(shape::MIN_TARGET))
+        .min_h(px(shape::MIN_TARGET))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(shape::CONTROL_RADIUS))
+        .focus_visible(parts::focus_ring(&look.palette))
+        .cursor_pointer()
+        .child(parts::glass::lively(look))
+        .child(icon(assets::BACK, 16.).text_color(color(look.palette.text)))
+        .on_click(move |_, window, cx| {
+            page.update(cx, |page, cx| page.go_to_section(from, window, cx));
+        })
 }
 
 /// What a row says at its end in place of a control: a version, a license.
@@ -3272,7 +3333,8 @@ pub fn modal(
     };
     let strip = apart(|| {
         let glass = parts::glass::of(look);
-        (two || scrolled).then(|| {
+        let from = at.and_then(listed::opened_from);
+        (two || scrolled || from.is_some()).then(|| {
             div()
                 .absolute()
                 .top_0()
@@ -3298,8 +3360,12 @@ pub fn modal(
                         })
                         .children(crate::ui::glow::frost_again("settings", look))
                 })
-                // As wide as the X, so the title between them is centered.
-                .when(two, |strip| strip.child(div().flex_none().w(sp(28.))))
+                // The way back from a page, or as wide as the X, so the title
+                // between them is centered.
+                .map(|strip| match from {
+                    Some(from) => strip.child(back_to(from, &page_entity, look)),
+                    None => strip.when(two, |strip| strip.child(div().flex_none().w(sp(28.)))),
+                })
                 .child(
                     div()
                         .flex_1()
@@ -3319,6 +3385,9 @@ pub fn modal(
                         }),
                 )
                 .children(two.then(|| close(cx)))
+                .when(!two && from.is_some(), |strip| {
+                    strip.child(div().flex_none().w(sp(28.)))
+                })
         })
     });
     let pane = apart(|| {
@@ -3389,7 +3458,13 @@ pub fn modal(
             .prefix(icon(assets::SEARCH, 15.).text_color(color(palette.secondary)));
         let listed_now = listed::categories(&shown);
         // The one section a search found is where it is going.
-        let column = categories(&page_entity, &listed_now, at.or(alone), two, look);
+        let column = categories(
+            &page_entity,
+            &listed_now,
+            at.or(alone).map(listed::category),
+            two,
+            look,
+        );
         let edge = parts::glass::edge(look);
         if two {
             div()

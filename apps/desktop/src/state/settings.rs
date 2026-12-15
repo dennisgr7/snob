@@ -28,19 +28,36 @@ pub enum Section {
     Diagnostics,
     /// What snob is, its version and who makes it.
     About,
-    /// Whose work snob carries, each with its license.
+    /// Whose work snob carries, each with its license: a page of About's,
+    /// reached from its row ([`Row::Thanks`]), with no category of its own.
     Thanks,
 }
 
 /// Every section, in the order the column lists them.
-pub const SECTIONS: [Section; 6] = [
+pub const SECTIONS: [Section; 5] = [
     Section::App,
     Section::Mcp,
     Section::Diagnostics,
     Section::Storage,
     Section::About,
-    Section::Thanks,
 ];
+
+/// The section a page of another's is reached from, or none for one the
+/// column lists.
+pub fn opened_from(section: Section) -> Option<Section> {
+    match section {
+        Section::Thanks => Some(Section::About),
+        Section::App | Section::Storage | Section::Mcp | Section::Diagnostics | Section::About => {
+            None
+        }
+    }
+}
+
+/// The category marked while `section` is shown: its own, or that of the
+/// section it is a page of.
+pub fn category(section: Section) -> Section {
+    opened_from(section).unwrap_or(section)
+}
 
 /// One setting, or one line of what is kept.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -91,6 +108,8 @@ pub enum Row {
     About,
     /// Who develops snob, with the ways to its repository and to them.
     Developer,
+    /// The way to the page of whose work snob carries ([`Section::Thanks`]).
+    Thanks,
     /// One project snob carries, with its license and the way to it.
     Credit(Credit),
     /// The way to the whole list of them.
@@ -113,6 +132,7 @@ pub enum Group {
     Accounts,
     Snob,
     Developer,
+    Thanks,
     Credits,
     Whole,
 }
@@ -135,6 +155,7 @@ pub fn group(row: Row) -> Group {
         Row::Accounts | Row::Account(_) => Group::Accounts,
         Row::About => Group::Snob,
         Row::Developer => Group::Developer,
+        Row::Thanks => Group::Thanks,
         Row::Credit(_) => Group::Credits,
         Row::Credits => Group::Whole,
     }
@@ -191,7 +212,10 @@ pub fn every(storage: Vec<Row>) -> Vec<(Section, Vec<Row>)> {
         (Section::Mcp, MCP.to_vec()),
         (Section::Diagnostics, DIAGNOSTICS.to_vec()),
         (Section::Storage, kept),
-        (Section::About, vec![Row::About, Row::Developer]),
+        (
+            Section::About,
+            vec![Row::About, Row::Developer, Row::Thanks],
+        ),
         (Section::Thanks, thanks),
     ]
 }
@@ -256,9 +280,17 @@ pub const COLUMN: f32 = 216.0;
 pub const PANE_LEAST: f32 = 500.0;
 
 /// The categories listed beside the rows: the sections `shown` holds, in
-/// its order, so a search narrows them with what it found.
+/// its order, so a search narrows them with what it found; a page of
+/// another section's under that section's category.
 pub fn categories(shown: &[(Section, Vec<Row>)]) -> Vec<Section> {
-    shown.iter().map(|(section, _)| *section).collect()
+    let mut listed: Vec<Section> = Vec::new();
+    for (section, _) in shown {
+        let category = category(*section);
+        if !listed.contains(&category) {
+            listed.push(category);
+        }
+    }
+    listed
 }
 
 /// Whether the categories are a column of names beside the pane, or a row
@@ -331,6 +363,7 @@ mod tests {
             Row::Update => "Version 1.4.2 Check for updates download install restart",
             Row::About => "snob Version 1.4.2 MIT License",
             Row::Developer => "Developed by Dennis GitHub repository profile",
+            Row::Thanks => "Acknowledgments thanks credits licenses",
             Row::Credit(credit) => return format!("{} {}", credit.name(), credit.license()),
             Row::Credits => "Everything else CREDITS.md",
         }
@@ -344,7 +377,7 @@ mod tests {
             Section::Mcp => "Agents (MCP)",
             Section::Diagnostics => "Diagnostic data",
             Section::About => "About",
-            Section::Thanks => "Thanks to",
+            Section::Thanks => "Acknowledgments",
         }
         .to_string()
     }
@@ -367,7 +400,8 @@ mod tests {
         assert_eq!(shown[2], (Section::Diagnostics, DIAGNOSTICS.to_vec()));
         assert_eq!(shown[3].1[0], Row::StorageDisk);
         let sections: Vec<Section> = shown.iter().map(|(section, _)| *section).collect();
-        assert_eq!(sections, SECTIONS);
+        assert_eq!(sections[..SECTIONS.len()], SECTIONS);
+        assert_eq!(sections[SECTIONS.len()..], [Section::Thanks]);
     }
 
     #[test]
@@ -411,9 +445,11 @@ mod tests {
             shown(all(), "ffmpeg", words, named),
             [(Section::Thanks, vec![Row::Credit(Credit::Ffmpeg)])]
         );
-        let thanked = shown(all(), "thanks", words, named);
-        assert_eq!(thanked.len(), 1);
-        assert_eq!(thanked[0].1.len(), Credit::ALL.len() + 1);
+        // The row to the acknowledgments, and the page of them whole.
+        let thanked = shown(all(), "acknowledgments", words, named);
+        assert_eq!(thanked.len(), 2);
+        assert_eq!(thanked[0], (Section::About, vec![Row::Thanks]));
+        assert_eq!(thanked[1].1.len(), Credit::ALL.len() + 1);
     }
 
     #[test]
@@ -493,6 +529,29 @@ mod tests {
             [Section::Storage]
         );
         assert!(categories(&shown(all(), "printer", words, named)).is_empty());
+    }
+
+    #[test]
+    fn the_acknowledgments_are_a_page_of_about_and_found_under_it() {
+        assert_eq!(category(Section::Thanks), Section::About);
+        assert_eq!(opened_from(Section::About), None);
+        assert_eq!(
+            all()[4],
+            (
+                Section::About,
+                vec![Row::About, Row::Developer, Row::Thanks]
+            )
+        );
+        let found = shown(all(), "ffmpeg", words, named);
+        assert_eq!(
+            found,
+            [(Section::Thanks, vec![Row::Credit(Credit::Ffmpeg)])]
+        );
+        assert_eq!(categories(&found), [Section::About]);
+        // Found by their row's name and their page's, under one category.
+        let named_so = shown(all(), "acknowledgments", words, named);
+        assert_eq!(named_so[0], (Section::About, vec![Row::Thanks]));
+        assert_eq!(categories(&named_so), [Section::About]);
     }
 
     #[test]

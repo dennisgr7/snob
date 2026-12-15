@@ -1440,7 +1440,7 @@ async fn no_two_controls_of_a_screen_share_a_name(cx: &mut TestAppContext) {
         "settings-category-diagnostics",
         "settings-category-storage",
         "settings-category-about",
-        "settings-category-thanks",
+        "settings-thanks-open",
     ] {
         app.click(cx, section);
         cx.run_until_parked();

@@ -1371,6 +1371,11 @@ impl Shell {
                 page.toggle_the_languages(window, cx);
                 return true;
             }
+            // A page of a section's goes back to the section.
+            if let Some(from) = crate::state::settings::opened_from(page.section) {
+                page.show_section(from, window, cx);
+                return true;
+            }
             false
         });
         if !inside {
