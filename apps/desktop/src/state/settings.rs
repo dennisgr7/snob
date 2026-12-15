@@ -223,10 +223,29 @@ pub fn shown(
         .collect()
 }
 
-/// How wide and how tall the settings' window is where the app's window
-/// leaves it the room, in points of the text.
+/// How wide and how tall the settings' window is at least where the app's
+/// window leaves it the room, in points of the text.
 pub const WIDE: f32 = 880.0;
 pub const TALL: f32 = 640.0;
+
+/// How much of the app's window the settings take where that is more than
+/// [`WIDE`] by [`TALL`], and the most they grow to: in a maximized window
+/// they are not a small card in its middle, and past [`WIDEST`] a row's
+/// control would be too far from its name to be read as one line.
+pub const SHARE_WIDE: f32 = 0.58;
+pub const SHARE_TALL: f32 = 0.78;
+pub const WIDEST: f32 = 1080.0;
+pub const TALLEST: f32 = 800.0;
+
+/// How wide and how tall the settings' window is in an app's window of
+/// `window` logical pixels at the text's `scale`, in points of the text.
+/// The card itself stops at the window's edges (`dialog::Card`).
+pub fn size(window: (f32, f32), scale: f32) -> (f32, f32) {
+    (
+        (window.0 * SHARE_WIDE / scale).clamp(WIDE, WIDEST),
+        (window.1 * SHARE_TALL / scale).clamp(TALL, TALLEST),
+    )
+}
 
 /// How wide the column of categories is, in points of the text.
 pub const COLUMN: f32 = 216.0;
@@ -474,6 +493,20 @@ mod tests {
             [Section::Storage]
         );
         assert!(categories(&shown(all(), "printer", words, named)).is_empty());
+    }
+
+    #[test]
+    fn the_settings_grow_with_the_window_between_their_least_and_their_most() {
+        // The first window and the smallest: as small as they come.
+        assert_eq!(size((1100.0, 760.0), 1.0), (WIDE, TALL));
+        assert_eq!(size((800.0, 600.0), 1.0), (WIDE, TALL));
+        // A window maximized on a 1920 by 1080 screen: their most.
+        assert_eq!(size((1920.0, 1040.0), 1.0), (WIDEST, TALLEST));
+        // Between them, a share of the window.
+        let (wide, tall) = size((1600.0, 900.0), 1.0);
+        assert!((wide - 928.0).abs() < 0.01 && (tall - 702.0).abs() < 0.01);
+        // In points of the text: twice the text, half the points.
+        assert_eq!(size((1920.0, 1040.0), 2.0), (WIDE, TALL));
     }
 
     #[test]

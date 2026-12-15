@@ -667,6 +667,41 @@ pub fn paint_frost(bounds: Bounds<Pixels>, frost: Arc<RenderImage>, window: &mut
     let _ = window.paint_image(bounds, past, corners, frost, 0, false);
 }
 
+/// The frost of the glass `key` once more, cut to where this is: over a
+/// part of what the glass holds that hides what scrolls under it (a heading
+/// that stays), so the glass's light goes on through it and it reads as the
+/// glass itself. The image the glass painted in this frame, nothing made.
+pub fn frost_again(key: &'static str, look: &Look) -> Option<Canvas<()>> {
+    look.translucent().then(|| {
+        canvas(
+            |_, _, _| {},
+            move |bounds, (), window, _| {
+                let id = window_id(window);
+                let kept = WINDOWS.with_borrow(|windows| {
+                    let lit = windows
+                        .iter()
+                        .find(|(each, _)| *each == id)
+                        .and_then(|(_, lit)| lit.upgrade())?;
+                    let lit = lit.borrow();
+                    let kept = lit.frosts.get(key)?;
+                    Some((kept.glass, kept.image.clone()?))
+                });
+                if let Some((glass, image)) = kept {
+                    let glass = Bounds::new(
+                        point(px(glass.x), px(glass.y)),
+                        size(px(glass.w), px(glass.h)),
+                    );
+                    window.with_content_mask(Some(ContentMask { bounds }), |window| {
+                        paint_frost(glass, image, window);
+                    });
+                }
+            },
+        )
+        .absolute()
+        .inset_0()
+    })
+}
+
 /// The frost of the glass `key`, as a canvas over its fill and under its
 /// hairline: the light of the pictures under it, which tells the glass
 /// from a plain veil. None where the glass is opaque. `settles` while the

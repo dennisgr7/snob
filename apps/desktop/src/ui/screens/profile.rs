@@ -93,6 +93,11 @@ const SHADE: Rgb = Rgb(0x00, 0x00, 0x00);
 /// text size: past it, the page stays in the middle.
 const STACKED_WIDTH: f32 = 980.0;
 
+/// How far under the panel's top the picture is with the card above the
+/// posts: as far as beside them, where the column's 18, the card's 8 and
+/// the ring's room add up to it.
+const STACKED_TOP: f32 = 32.0;
+
 /// How wide a post of the grid may grow before the grid takes another
 /// column.
 const WIDEST_TILE: f32 = 260.0;
@@ -338,7 +343,7 @@ pub fn render(
             .flex_col()
             .items_center()
             .px(sp(32.))
-            .pt(sp(18.))
+            .pt(sp(STACKED_TOP))
             .pb(sp(40.))
             .child(
                 div()

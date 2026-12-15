@@ -386,7 +386,7 @@ const STDERR_LINES: usize = 40;
 
 /// The screens a picture is taken of and an audit made of, and how each is
 /// reached from the screen before it.
-const SCREENS: [&str; 89] = [
+const SCREENS: [&str; 90] = [
     "start",
     "paste",
     "failed",
@@ -465,6 +465,7 @@ const SCREENS: [&str; 89] = [
     "post-tags",
     "profile-reels",
     "scan-details-reels",
+    "settings-reels",
     "post-reel",
     "reels-paused",
     "reels",
@@ -1510,15 +1511,28 @@ async fn reach(stage: &mut Stage<'_>, screen: &str) -> anyhow::Result<()> {
             scenarios::open_scan_details(stage.app()?).await?;
             pointer_away(stage.app()?).await?;
         }
-        "post-reel" => {
-            // The details closed; a reel of the tab opened, held at its
-            // first frame.
+        "settings-reels" => {
+            // The details closed; the settings over the tab's tiles, a
+            // section turned until its name is in the strip: the card and
+            // the strip are one glass, lit by the pictures under them.
             let app = stage.app()?;
             app.press("escape").await?;
             app.until("the details closed", |seen| {
                 node(seen, "scan-details").is_err()
             })
             .await?;
+            app.press(SETTINGS_KEYS).await?;
+            app.until_settings().await?;
+            to_the_section(app, "settings-mcp").await?;
+            pointer_away(app).await?;
+        }
+        "post-reel" => {
+            // The settings closed; a reel of the tab opened, held at its
+            // first frame.
+            let app = stage.app()?;
+            app.press("escape").await?;
+            app.until("the settings closed", |seen| !seen.settings)
+                .await?;
             app.click("profile-tile#1").await?;
             app.until("the reel held", |seen| {
                 post_shown(seen) && label(seen, "post-play-pause").is_ok_and(|said| said == "Play")
@@ -2083,6 +2097,8 @@ fn shown(seen: &Answer, id: &str) -> bool {
 /// How far the profile is turned under the band, and a list of people in
 /// its own box, at the usual text.
 const PROFILE_TURN: f32 = 240.0;
+/// Past where a section's name goes into the strip over its rows.
+const SETTINGS_TURN: f32 = 120.0;
 const PEOPLE_TURN: f32 = 300.0;
 
 /// A list turned to a part of it, turned again in each look: its scroll is
@@ -2097,6 +2113,7 @@ async fn turned_for(app: &mut Driven, screen: &str, looks: Looks) -> anyhow::Res
             return settings_turned_to(app, "settings-mcp-permissions", looks.text_scale).await;
         }
         "settings-accounts" => ("settings-list", 100_000.0),
+        "settings-reels" => ("settings-list", SETTINGS_TURN * looks.text_scale),
         "profile-scrolled" => ("panel", PROFILE_TURN * looks.text_scale),
         "people-scrolled" => ("people-list", PEOPLE_TURN * looks.text_scale),
         "profile-hover" => return hovered(app, "profile-tile#0").await,

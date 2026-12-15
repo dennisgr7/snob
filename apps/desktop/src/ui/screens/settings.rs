@@ -539,7 +539,7 @@ fn words(row: Row, storage: Option<&Storage>, look: &Look) -> String {
             credit.name(),
             credit.by(),
             credit_license(credit, look),
-            all(&[credit_what(credit), "thanks-keywords"])
+            all(&["thanks-keywords"])
         ),
         Row::Credits => all(&["credits-all", "credits-all-note", "thanks-keywords"]),
         Row::McpClients => {
@@ -2615,7 +2615,7 @@ fn row(
         }),
         Row::Credit(credit) => apart(|| {
             let id = format!("settings-credit-{}", credit.word());
-            let note = format!("{}. {}", credit.by(), look.tr(credit_what(credit)));
+            let note = credit.by().to_string();
             let open = look.tr_with("credit-open", &[("name", credit.name())]);
             let page = page_entity.clone();
             line(&id, credit.name().to_string(), Some(note), first, look)
@@ -2723,21 +2723,6 @@ fn credit_license(credit: Credit, look: &Look) -> String {
         look.tr("credit-public-domain")
     } else {
         credit.license().to_string()
-    }
-}
-
-/// What snob uses a project it carries for, as its message.
-fn credit_what(credit: Credit) -> &'static str {
-    match credit {
-        Credit::Gpui => "credit-gpui",
-        Credit::GpuiKit => "credit-gpui-kit",
-        Credit::Ffmpeg => "credit-ffmpeg",
-        Credit::Dav1d => "credit-dav1d",
-        Credit::Sqlite => "credit-sqlite",
-        Credit::Inter => "credit-inter",
-        Credit::Plex => "credit-plex",
-        Credit::LobeIcons => "credit-lobe-icons",
-        Credit::Chromium => "credit-chromium",
     }
 }
 
@@ -3183,8 +3168,12 @@ pub fn modal(
     });
 
     let scale = look.settings.text_scale();
-    let room =
-        (f32::from(window.viewport_size().width) - frame::SIDE * 4.).min(listed::WIDE * scale);
+    let viewport = window.viewport_size();
+    let (wide, tall) = listed::size(
+        (f32::from(viewport.width), f32::from(viewport.height)),
+        scale,
+    );
+    let room = (f32::from(viewport.width) - frame::SIDE * 4.).min(wide * scale);
     let two = listed::two_panes(room, scale);
     let at = listed::section_shown(&shown, chosen, searching);
     let named = match at {
@@ -3291,17 +3280,19 @@ pub fn modal(
                 .gap(sp(8.))
                 .px(sp(12.))
                 .when(scrolled, |strip| {
+                    // The glass again, not a veil: at `frame::VEIL` the rows
+                    // read through it sharp, and at the glass's own alpha as
+                    // a ghost, nothing dimming them under it. The strip is at
+                    // the card's top, where its fill is the sheen.
                     strip
                         .block_mouse_except_scroll()
-                        .bg(color_at(
-                            glass.fill,
-                            if look.translucent() { frame::VEIL } else { 1.0 },
-                        ))
+                        .bg(color(glass.sheen))
                         .border_b_1()
                         .border_color(parts::glass::edge(look))
                         .when(two, |strip| {
                             strip.rounded_tr(px(crate::theme::tokens::glass::RADIUS - 1.))
                         })
+                        .children(crate::ui::glow::frost_again("settings", look))
                 })
                 // As wide as the X, so the title between them is centered.
                 .when(two, |strip| strip.child(div().flex_none().w(sp(28.))))
@@ -3456,8 +3447,8 @@ pub fn modal(
     let shell_entity = cx.entity().downgrade();
     Some(apart(|| {
         Card::new("settings", look.tr("settings-title"))
-            .width(listed::WIDE)
-            .height(listed::TALL)
+            .width(wide)
+            .height(tall)
             .outside(move |_, window, cx| {
                 shell_entity
                     .update(cx, |shell, cx| shell.close_settings(window, cx))

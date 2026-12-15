@@ -250,11 +250,11 @@ pub struct Glass {
     /// ghost; at 0.99 they are under three levels from its fill.
     pub bare_alpha: f32,
     /// How much of the light of a picture under it a dialog's glass takes,
-    /// where it is all under it: a little more than the veil leaves of it
-    /// around the glass (`frame::DIALOG_VEIL`), so the pictures go on under
-    /// the glass, softened. At the band's share (0.55, 0.62) the glass was
-    /// more vivid than the screen around it, a light of its own. None where
-    /// it is opaque.
+    /// where it is all under it: about what the veil leaves of it around
+    /// the glass (`frame::DIALOG_VEIL`) and a little under, a hint of the
+    /// pictures' light. At 0.35 and 0.45 the pictures read as showing
+    /// through it; at the band's share (0.55, 0.62) the glass was more
+    /// vivid than the screen around it. None where it is opaque.
     pub frost: f32,
     /// The outline.
     pub edge: Rgb,
@@ -285,7 +285,7 @@ impl Glass {
                 sheen: WHITE,
                 alpha: 0.98,
                 bare_alpha: 0.99,
-                frost: 0.35,
+                frost: 0.22,
                 edge: BLACK,
                 edge_alpha: 0.10,
                 light: WHITE,
@@ -301,7 +301,7 @@ impl Glass {
                 sheen: Rgb::hex(0x1a1c20),
                 alpha: 0.98,
                 bare_alpha: 0.99,
-                frost: 0.45,
+                frost: 0.30,
                 edge: WHITE,
                 edge_alpha: 0.12,
                 light: WHITE,

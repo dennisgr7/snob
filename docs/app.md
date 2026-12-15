@@ -36,7 +36,8 @@ whether or not it is enabled.
   registers for the band's glow (`Glow::under`: a profile's posts and highlights, the
   reels) light it; under anything else it is the fill alone. Menus, lists of choices and
   tips take the same fill and no frost: they are small, brief, and lie over what opened
-  them.
+  them. The strip a section's name goes into over the settings' rows is the glass again,
+  its frost drawn once more cut to the strip (`glow::frost_again`), not a veil over them.
 - **Every dialog has one shape** (`ui::parts::dialog`), and its X does what Cancel does.
   The two offers have no X: each is answered before anything else, and an X would be a
   "Not now" that does not say so. **The settings are laid on the same card**
@@ -119,7 +120,9 @@ the start what failed or was left waiting while the app was closed.
 - **One section at a time, and a search across all of them** (`state::settings`): what a
   search finds is listed under each section's name, whatever section was shown. Narrower
   than `two_panes` holds, the sections are a row of drawings over the pane; the smallest
-  window still holds both panes at the default text size.
+  window still holds both panes at the default text size. The card grows with the app's
+  window, from 880 by 640 to 1080 by 800 (`settings::size`), so it is not a small card in
+  the middle of a maximized one.
 - **The row of updates says what the check at the start cannot** (`state::updates`): the
   version it names is the engine's, the one a newer version is compared with
   (`update::version::written`), and the person's own check (`look_for_update`) says three

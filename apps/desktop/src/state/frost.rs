@@ -306,10 +306,10 @@ mod tests {
             let frost = frost(GLASS, &[under], &tone, &mut Known::default()).unwrap();
             assert_eq!((frost.wide, frost.tall), (60, 40), "a texel past each side");
             let middle = texel(&frost, 30, 20);
-            assert_eq!(
-                middle,
-                (tempered(red, &tone), (tone.glow * 255.0).round() as u8)
-            );
+            assert_eq!(middle.0, tempered(red, &tone));
+            // Within a level: the blur's weights sum to one but for their
+            // rounding, which a share that lands on a half shows.
+            assert!((f32::from(middle.1) - tone.glow * 255.0).abs() <= 1.0);
             assert!(middle.0.0 > middle.0.1, "{scheme:?}: still red, {middle:?}");
         }
     }
