@@ -330,7 +330,7 @@ with what the app shows instead:
   `--approve` leaves an approved picture alone when the new one is of its size and within
   the tolerance of it, so a run writes only the pictures that changed.
 - **The suites that measure nothing run side by side** on Windows with the windows hidden,
-  on 16 threads or more (`examples/harness/beside.rs`): `logic` then `behavior` then
+  on 8 threads or more (`examples/harness/beside.rs`): `logic` then `behavior` then
   `privacy`'s scenarios in one harness, beside one for `visual` and one for `accessibility`,
   each with its own fake Instagram, on a copy of the test build, since any cargo in the
   app's target links the app there again. Logic's tests beside the scenarios slowed the

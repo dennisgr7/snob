@@ -33,11 +33,12 @@ use crate::suites::Outcome;
 pub const SUITES: [&str; 5] = ["logic", "behavior", "visual", "accessibility", "privacy"];
 
 /// The fewest threads a machine runs the suites side by side on when
-/// nothing says: 16, where four whole `quick` runs side by side failed
-/// nothing, one of them beside a looping clean build, and took 553 to 763 s
-/// where one in order took 1,616 s (2026-12-15, Windows 11). Under that, as
-/// on CI's runners of 4, nothing was measured, so they run in order.
-pub const FEWEST_THREADS: usize = 16;
+/// nothing says, from whole `quick` runs on one 16-thread machine held to
+/// fewer (2026-12-15, Windows 11, other tests on the threads left): on 8,
+/// two side by side failed nothing and took 682 and 901 s, where one in
+/// order took 1,485 s; on 4, two side by side failed, in the app's own
+/// tests and at the end of the reels, where one in order failed nothing.
+pub const FEWEST_THREADS: usize = 8;
 
 /// Whether the suites run side by side when nothing says: on Windows with
 /// the windows hidden, on [`FEWEST_THREADS`] threads or more. A shown
@@ -53,8 +54,8 @@ pub fn by_default(hidden: bool) -> bool {
 /// those of them asked. Privacy's scenarios are behavior's own, with the
 /// same roots. Logic's build and tests slow the app's closing after a sign
 /// in from 0.29 s at most in order to 7.3 s beside them, and once past the
-/// 10 s `Driven::quit` gives it (2026-12-15, this PC): they run before the
-/// scenarios, beside the walks alone, whose apps closed within 0.27 s.
+/// 10 s `Driven::quit` gives it (2026-12-15, on 16 threads): they run before
+/// the scenarios, beside the walks alone, whose apps closed within 0.27 s.
 pub const CHAINED: [&str; 3] = ["logic", "behavior", "privacy"];
 
 /// The groups of `suites` that run beside each other: the [`CHAINED`]

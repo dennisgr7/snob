@@ -94,8 +94,9 @@ adds about 5 minutes in the workspace and 6 for the app.
       against the fake Instagram. cli and mcp drive `snob` and `snob mcp`
       without a browser (2.5 min the two, 4 min), browser through a
       headless one (5 min, 14 min), app is `cargo harness quick`
-      (11 min on Windows with 16 threads, where its suites run side by
-      side, 21 min in order, 2026-12-15). All four when none is named.
+      (11 min on Windows with 8 threads or more, where its suites run
+      side by side, 21 min in order on 16, 2026-12-15). All four when
+      none is named.
 
   quick-ci [--no-desktop] [--open-browser-window]                     7 min
       While a branch is under way: ci but the two lines that build snob
