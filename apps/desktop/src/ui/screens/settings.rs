@@ -27,8 +27,8 @@ use gpui_kit::base::{
 use gpui_kit::component::input::Input;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Context, Div, Entity, FocusHandle, FontWeight, MouseDownEvent, Role,
-    SharedString, Stateful, Toggled, Window, deferred, div, px, relative,
+    AnyElement, App, Context, Div, Entity, FocusHandle, FontWeight, MouseDownEvent, Pixels, Role,
+    ScrollHandle, SharedString, Stateful, Toggled, Window, deferred, div, px, relative,
 };
 use snob_core::Pk;
 use snob_engine::local::storage::Kind;
@@ -72,6 +72,14 @@ const BAR_SHORT: f32 = 8.0;
 /// How far the pane is scrolled before its title shows in the strip: once
 /// the title itself has gone under it.
 const TITLE_GONE: f32 = 30.0;
+
+/// Whether `scroll` is down past `gone`, within what it can scroll: a turn
+/// of the wheel is added to the offset as it comes and taken back only when
+/// the pane is laid out again, so a pane with all of it in sight would seem
+/// scrolled until then.
+fn past(scroll: &ScrollHandle, gone: Pixels) -> bool {
+    (-scroll.offset().y).min(scroll.max_offset().y) > gone
+}
 
 /// The languages offered: the system's, then each the app speaks, named in
 /// itself.
@@ -3249,7 +3257,7 @@ pub fn modal(
     });
 
     let gone = sp(TITLE_GONE).to_pixels(window.rem_size());
-    let scrolled = -scroll.offset().y > gone;
+    let scrolled = past(&scroll, gone);
     let strip_tall = if two { STRIP } else { STRIP_STACKED };
     // The bar measures what shows under the strip, as under a heading that
     // stays (`scroll::Stays::under`), and it is drawn that much shorter
@@ -3332,7 +3340,7 @@ pub fn modal(
                 move |_, _, cx| {
                     page.update(cx, |page, cx| {
                         page.close_the_languages(cx);
-                        let now = -scroll.offset().y > gone;
+                        let now = past(&scroll, gone);
                         if page.scrolled != now {
                             page.scrolled = now;
                             cx.notify();

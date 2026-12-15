@@ -410,6 +410,24 @@ async fn a_section_scrolled_keeps_its_title_over_what_scrolls(cx: &mut TestAppCo
 }
 
 #[gpui_kit::test]
+async fn a_section_all_in_sight_shows_no_title_when_the_wheel_turns(cx: &mut TestAppContext) {
+    let app = at_the_settings(cx, me()).await;
+    cx.simulate_window_resize(app.window, size(px(1200.), px(1000.)));
+    app.click(cx, "settings-category-app");
+    // Looked at in the frame the turn is drawn in: nothing may draw the
+    // next, and the strip would stay.
+    let small = app.in_window(cx, |window, cx| {
+        window.scroll(
+            "settings-list",
+            ScrollDelta::Pixels(point(px(0.), px(-200.))),
+            cx,
+        );
+        window.try_find("settings-title-small").is_some()
+    });
+    assert!(!small);
+}
+
+#[gpui_kit::test]
 async fn the_bar_beside_a_long_section_is_dragged_to_its_end(cx: &mut TestAppContext) {
     let app = at_the_settings(cx, me()).await;
     cx.simulate_window_resize(app.window, size(px(800.), px(600.)));
