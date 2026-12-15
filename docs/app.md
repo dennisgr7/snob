@@ -334,12 +334,13 @@ with what the app shows instead:
   `privacy`'s scenarios in one harness, beside one for `visual` and one for `accessibility`,
   each with its own fake Instagram, on a copy of the test build, since any cargo in the
   app's target links the app there again. Logic's tests beside the scenarios slowed the
-  app's closing after a sign-in from 0.3 s to past the 10 s it is given. Privacy's look into a release build, `performance` and
-  `endurance` run alone after them, and the report and the watch stay the run's. Each line
-  starts with its suite's name. A shown window takes the foreground from another, and
-  Xvfb's window manager focuses each window as it opens, so elsewhere, on CI's runners
-  of 4 threads and with `--in-order`, they run one after another. In order, the walks after
-  `logic` drive the app as its `cargo test` linked it last, not as the test build did.
+  app's closing after a sign-in from 0.3 s to past the 10 s it is given. Privacy's look
+  into a release build, `performance` and `endurance` run alone after them, and the report
+  and the watch stay the run's. Each line starts with its suite's name. A shown window
+  takes the foreground from another, and Xvfb's window manager focuses each window as it
+  opens, so elsewhere, on CI's runners of 4 threads and with `--in-order`, they run one
+  after another. In order, the walks after `logic` drive the app as its `cargo test` linked
+  it last, not as the test build did.
 - **`--through-the-browser`** sends the requests to `--instagram` through the headless
   browser's tab, which `/reels/` needs against `testing/fake-ig`.
 
