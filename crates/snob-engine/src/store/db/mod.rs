@@ -18,7 +18,7 @@ pub mod watch;
 pub mod watch_posts;
 
 use std::path::Path;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use rusqlite::{Connection, OptionalExtension, params};
 use rusqlite_migration::Migrations;
@@ -271,13 +271,36 @@ pub(in crate::store) fn user_version(conn: &Connection) -> Result<i64, StoreErro
     Ok(conn.query_row("PRAGMA user_version", [], |row| row.get(0))?)
 }
 
+/// How long an open waits for another connection to let go of the database.
+const BUSY_WITHIN: Duration = Duration::from_millis(5_000);
+
+/// Puts the database in WAL mode, waiting up to [`BUSY_WITHIN`] for another
+/// connection: **SQLite answers this one busy at once, whatever the busy
+/// timeout**, so two that open a database being made would have one fail.
+fn use_wal(conn: &Connection) -> rusqlite::Result<()> {
+    let since = Instant::now();
+    loop {
+        // It returns a row, so `pragma_update` would fail on it.
+        let mode = conn.query_row("PRAGMA journal_mode = WAL", [], |row| {
+            row.get::<_, String>(0)
+        });
+        match mode {
+            Err(e)
+                if e.sqlite_error_code() == Some(rusqlite::ErrorCode::DatabaseBusy)
+                    && since.elapsed() < BUSY_WITHIN =>
+            {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            other => return other.map(drop),
+        }
+    }
+}
+
 /// Settings applied on every open, by `SqliteRateBudget::open` and
 /// `Shared::open` too. `foreign_keys` is not here: [`migrate`] owns it.
 pub(in crate::store) fn configure(conn: &Connection) -> Result<(), StoreError> {
-    conn.busy_timeout(Duration::from_millis(5_000))?;
-
-    // `journal_mode` returns a row, so `pragma_update` would fail on it.
-    let _mode: String = conn.query_row("PRAGMA journal_mode = WAL", [], |row| row.get(0))?;
+    conn.busy_timeout(BUSY_WITHIN)?;
+    use_wal(conn)?;
 
     conn.pragma_update(None, "synchronous", "NORMAL")?;
 
@@ -534,6 +557,30 @@ mod tests {
         let db = Store::open_at(&tmp.path().join("test.db")).unwrap();
         let mode: String = db
             .conn()
+            .query_row("PRAGMA journal_mode", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(mode, "wal");
+    }
+
+    /// A database another connection is writing as it is made, so not in WAL
+    /// yet, is waited for, not refused.
+    #[test]
+    fn a_database_being_made_by_another_is_waited_for() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("test.db");
+        let first = Connection::open(&path).unwrap();
+        first
+            .execute_batch("BEGIN IMMEDIATE; CREATE TABLE made (id INTEGER)")
+            .unwrap();
+        let held = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(200));
+            first.execute_batch("COMMIT").unwrap();
+        });
+
+        let second = Connection::open(&path).unwrap();
+        configure(&second).unwrap();
+        held.join().unwrap();
+        let mode: String = second
             .query_row("PRAGMA journal_mode", [], |row| row.get(0))
             .unwrap();
         assert_eq!(mode, "wal");
