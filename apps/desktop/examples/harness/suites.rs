@@ -554,19 +554,22 @@ fn named_in(suite: &str) -> Vec<String> {
     }
 }
 
-/// Why a run's filter words are of no use, when no suite that runs has a
-/// scenario, a picture or an audit they name: a typo must not pass.
+/// Why a run's filter words are of no use, when one of them names no
+/// scenario, picture or audit of any suite that runs: a typo must not pass,
+/// beside words that name something either.
 fn names_nothing(suites: &[&str], filters: &[String]) -> Option<String> {
-    if filters.is_empty() {
-        return None;
-    }
-    let wanted = Wanted(filters);
-    let found = suites
+    let named: Vec<String> = suites.iter().flat_map(|suite| named_in(suite)).collect();
+    let stray: Vec<&String> = filters
         .iter()
-        .any(|suite| named_in(suite).iter().any(|name| wanted.has(name)));
-    (!found).then(|| {
+        .filter(|word| {
+            !named
+                .iter()
+                .any(|name| Wanted(std::slice::from_ref(*word)).has(name))
+        })
+        .collect();
+    (!stray.is_empty()).then(|| {
         format!(
-            "{filters:?} names no scenario, picture or audit of {}",
+            "{stray:?} names no scenario, picture or audit of {}",
             suites.join(", ")
         )
     })
@@ -3548,6 +3551,12 @@ mod tests {
             "{said}"
         );
         assert!(names_nothing(&["behavior", "visual", "accessibility"], &typo).is_some());
+        let beside = words(&["post-comments", "no-such-screen"]);
+        let said = names_nothing(&["visual"], &beside).unwrap();
+        assert!(
+            said.contains("no-such-screen") && !said.contains("post-comments"),
+            "{said}"
+        );
     }
 
     #[test]
