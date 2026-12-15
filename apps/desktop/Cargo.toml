@@ -170,6 +170,24 @@ undocumented_unsafe_blocks = "warn"
 [profile.dev]
 debug = "line-tables-only"
 
+# The dependencies carry none, as in the root's profile, but for snob's own
+# crates, whose frames keep their lines in a backtrace. Measured on the build
+# of the app's tests on one Windows PC (2026-12-15, means of two or three
+# builds with other agents' builds beside): what it links writes 0.57 GB of
+# PDBs instead of 1.2 GB, and its CPU time after a change to the app goes from
+# 118 s to 102 s (wall 47 s to 43 s), after one to snob-engine from 163 s to
+# 135 s (wall 64 s to 60 s).
+[profile.dev.package."*"]
+debug = false
+[profile.dev.package.snob-core]
+debug = "line-tables-only"
+[profile.dev.package.snob-ig]
+debug = "line-tables-only"
+[profile.dev.package.snob-engine]
+debug = "line-tables-only"
+[profile.dev.package.snob-fake-ig]
+debug = "line-tables-only"
+
 # The PNG codec, optimized in the build the tests run: the harness has the app
 # write every picture it compares and reads each back with its approved one,
 # 462 pictures a run of the visual suite, which took 18 min 37 s unoptimized
