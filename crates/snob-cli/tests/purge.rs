@@ -56,18 +56,28 @@ fn keyring_lock() -> std::sync::MutexGuard<'static, ()> {
     LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
-fn setup(
-    name: &str,
-) -> (
-    tempfile::TempDir,
-    AppPaths,
-    SecretStore,
-    std::sync::MutexGuard<'static, ()>,
-) {
-    let held = keyring_lock();
+/// Held while a test has the keyring. Dropped, it removes what the test left
+/// there, which one that fails would otherwise leave for good.
+struct Held {
+    store: SecretStore,
+    _lock: std::sync::MutexGuard<'static, ()>,
+}
+
+impl Drop for Held {
+    fn drop(&mut self) {
+        let _ = self.store.delete_all(&[ME, snob_core::Pk::new(43)]);
+    }
+}
+
+fn setup(name: &str) -> (tempfile::TempDir, AppPaths, SecretStore, Held) {
+    let lock = keyring_lock();
     let tmp = tempfile::tempdir().unwrap();
     let paths = AppPaths::rooted_at(tmp.path());
     let store = SecretStore::new(paths.clone(), true).with_service(&service(name));
+    let held = Held {
+        store: store.clone(),
+        _lock: lock,
+    };
     (tmp, paths, store, held)
 }
 
