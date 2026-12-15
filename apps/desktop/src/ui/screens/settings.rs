@@ -403,14 +403,9 @@ fn words(row: Row, storage: Option<&Storage>, look: &Look) -> String {
         ]),
         Row::StartWithSystem => all(&[
             "settings-start-with-system",
-            "settings-start-with-system-note",
             "settings-start-with-system-keywords",
         ]),
-        Row::KeepInTray => all(&[
-            "settings-keep-in-tray",
-            "settings-keep-in-tray-note",
-            "settings-keep-in-tray-keywords",
-        ]),
+        Row::KeepInTray => all(&["settings-keep-in-tray", "settings-keep-in-tray-keywords"]),
         Row::StorageDisk => {
             let said = storage.map(|storage| {
                 format!(
@@ -1554,19 +1549,20 @@ fn row(
                 let page = page_entity.read(cx);
                 (page.starts_with_system, page.start_said)
             };
+            // Words only when the system kept snob from starting with it.
             let note = if said == Some(false) {
-                look.tr("settings-start-with-system-refused")
+                Some(look.tr("settings-start-with-system-refused"))
             } else if said == Some(true) && on == Some(false) {
-                look.tr("settings-start-with-system-blocked")
+                Some(look.tr("settings-start-with-system-blocked"))
             } else {
-                look.tr("settings-start-with-system-note")
+                None
             };
             let page = page_entity.clone();
             let on = on.unwrap_or(false);
             line(
                 "settings-start-with-system-label",
                 look.tr("settings-start-with-system"),
-                Some(note),
+                note,
                 first,
                 look,
             )
@@ -1589,7 +1585,7 @@ fn row(
             line(
                 "settings-keep-in-tray-label",
                 look.tr("settings-keep-in-tray"),
-                Some(look.tr("settings-keep-in-tray-note")),
+                None,
                 first,
                 look,
             )
