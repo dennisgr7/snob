@@ -11,6 +11,10 @@ way (it leaves out the two lines that build snob as it ships, which CI still run
 `ci` after touching default features), `ci` before a pull request, and `docker` only for a
 change Linux may take differently.
 
+`affected` runs the app's tests when the app, a crate it links or what builds both changed,
+and only the harness's own when nothing of the app changed but `examples/harness/` and the
+pictures it compares (`tests/approved/`): the app's library and `tests/` name neither.
+
 ## Setting up a checkout
 
 `bash tools/setup.sh --help` is the description of what it sets up.

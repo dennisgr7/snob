@@ -75,12 +75,15 @@ adds about 5 minutes in the workspace and 6 for the app.
       tests) and the source-reading guards, snob-ig's doc tests when
       snob-ig or snob-core changed, then, in the app's own cargo, the
       app's tests when the app, a crate it links or what builds both
-      changed. With --fast, runs fmt, guards and unit tests (--lib
+      changed: the harness's own alone when nothing of the app changed
+      but apps/desktop/examples/harness and the pictures it compares
+      (tests/approved). With --fast, runs fmt, guards and unit tests (--lib
       --bins) only, skipping integration and binary-level tests while
       iterating; does not replace full `affected` before a commit. Takes
       --open-browser-window like `test`. A change to the app alone runs
-      fmt, the guards and the app (30 s and 96 s). Everything changed is
-      `test all`.
+      fmt, the guards and the app (30 s and 96 s), to its harness alone
+      the harness's own instead of the app's (27 s, where they took 96 to
+      138 s, 2026-12-15). Everything changed is `test all`.
 
   verify [cli|mcp|browser|app]...                             2.5 to 40 min
       Before handing over a change a person would see: the real binary

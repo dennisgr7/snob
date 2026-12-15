@@ -233,6 +233,24 @@ pub fn desktop_tests(extra: &[String]) -> Step {
         .with_args(extra)
 }
 
+/// The harness's own unit tests alone: all a change to nothing of the app
+/// but its harness can reach.
+pub fn desktop_harness_tests() -> Step {
+    Step::cargo(
+        Dir::Desktop,
+        &[
+            "test",
+            "--features",
+            "testing",
+            "--example",
+            "harness",
+            "--no-fail-fast",
+            "--locked",
+        ],
+    )
+    .with_args(&["--", "--format", "terse"])
+}
+
 /// The app's library unit tests alone (`--fast`): skips `tests/` and the
 /// harness example while iterating.
 pub fn desktop_tests_fast(extra: &[String]) -> Step {

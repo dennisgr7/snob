@@ -10,7 +10,10 @@
 //! its tests run after the workspace's when a change is under `apps/desktop/`,
 //! in a crate it links, or in what builds both. When only the app changed,
 //! the workspace's run is fmt and the guards alone, snob-core built and
-//! nothing else (they read the app's sources too), then the app's tests.
+//! nothing else (they read the app's sources too), then the app's tests:
+//! the harness's own alone when nothing of the app changed but the harness
+//! and the pictures it compares, which neither its library nor its `tests/`
+//! name.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -75,6 +78,28 @@ const THE_APP_LINKS: [&str; 4] = ["snob-core", "snob-ig", "snob-engine", "snob-f
 
 const APP_DIR: &str = "apps/desktop/";
 
+/// What of the app only its harness reads: its sources, and the pictures its
+/// visual suite compares.
+const THE_HARNESS_ALONE: [&str; 2] = [
+    "apps/desktop/examples/harness/",
+    "apps/desktop/tests/approved/",
+];
+
+/// Which of the app's tests a set of changed paths reaches.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum App {
+    Untouched,
+    /// The harness's own unit tests: nothing changed but [`THE_HARNESS_ALONE`].
+    Harness,
+    Whole,
+}
+
+impl App {
+    pub fn reached(self) -> bool {
+        self != App::Untouched
+    }
+}
+
 /// Workspace directories that hold member crates (`crates/<dir>/` and
 /// `testing/<dir>/`).
 const PACKAGE_ROOTS: [&str; 2] = ["crates/", "testing/"];
@@ -108,7 +133,7 @@ pub struct Reach {
     /// marked as seen and which nextest does not run: when snob-ig or what
     /// it builds on changed.
     pub ig_doc_tests: bool,
-    pub app: bool,
+    pub app: App,
 }
 
 /// The crates snob-ig's doc tests are built from.
@@ -133,18 +158,18 @@ pub fn steps(root: &Path, args: &Args, screen: Screen) -> Result<Vec<Step>, Stri
 }
 
 fn steps_for_reach(reach: &Reach, args: &Args, screen: Screen) -> Result<Vec<Step>, String> {
-    if reach.filter.is_none() && !reach.app {
+    if reach.filter.is_none() && !reach.app.reached() {
         return Ok(Vec::new());
     }
     let mut steps = vec![Step::cargo(Dir::Root, &["fmt", "--all", "--check"])];
-    if reach.app {
+    if reach.app.reached() {
         steps.push(Step::cargo(Dir::Desktop, &["fmt", "--check"]));
     }
     if args.lint {
-        steps.extend(lint_steps(&reach.lint, reach.app));
+        steps.extend(lint_steps(&reach.lint, reach.app.reached()));
     }
     if args.fast {
-        let guards_alone = reach.filter.as_deref() == Some(GUARDS_FILTER) && !reach.app;
+        let guards_alone = reach.filter.as_deref() == Some(GUARDS_FILTER) && !reach.app.reached();
         let guards_extra: &[String] = if guards_alone { &args.extra } else { &[] };
         steps.push(parts::guards_step(guards_extra, screen)?);
         if let Some(filter) = &reach.filter
@@ -170,12 +195,11 @@ fn steps_for_reach(reach: &Reach, args: &Args, screen: Screen) -> Result<Vec<Ste
     if reach.ig_doc_tests {
         steps.push(parts::ig_doc_tests());
     }
-    if reach.app {
-        steps.push(if args.fast {
-            parts::desktop_tests_fast(&[])
-        } else {
-            parts::desktop_tests(&[])
-        });
+    match reach.app {
+        App::Untouched => {}
+        App::Harness => steps.push(parts::desktop_harness_tests()),
+        App::Whole if args.fast => steps.push(parts::desktop_tests_fast(&[])),
+        App::Whole => steps.push(parts::desktop_tests(&[])),
     }
     Ok(steps)
 }
@@ -476,13 +500,27 @@ fn package_name(manifest: &str) -> Option<String> {
 /// What a list of repository-relative paths runs.
 pub fn reach_of(paths: &[&str], workspace: &Workspace) -> Reach {
     let packages = &workspace.packages;
-    let app = paths.iter().any(|path| {
-        path.starts_with(APP_DIR)
-            || BUILDS_THE_APP_TOO
-                .iter()
-                .any(|wide| path == wide || (wide.ends_with('/') && path.starts_with(wide)))
-            || built_on(path, packages).is_some_and(|package| THE_APP_LINKS.contains(&package))
-    });
+    let reaching: Vec<&str> = paths
+        .iter()
+        .copied()
+        .filter(|path| {
+            path.starts_with(APP_DIR)
+                || BUILDS_THE_APP_TOO
+                    .iter()
+                    .any(|wide| *path == *wide || (wide.ends_with('/') && path.starts_with(wide)))
+                || built_on(path, packages).is_some_and(|package| THE_APP_LINKS.contains(&package))
+        })
+        .collect();
+    let app = if reaching.is_empty() {
+        App::Untouched
+    } else if reaching
+        .iter()
+        .all(|path| THE_HARNESS_ALONE.iter().any(|dir| path.starts_with(dir)))
+    {
+        App::Harness
+    } else {
+        App::Whole
+    };
     let plan = plan_for(paths, workspace);
     let ig_doc_tests = plan.filter.as_deref() == Some("all()")
         || paths.iter().any(|path| {
@@ -741,7 +779,7 @@ mod tests {
     fn no_changed_files_returns_no_filter() {
         let ws = sample_workspace();
         assert_eq!(filter_for(&[], &ws), None);
-        assert!(!reach_of(&[], &ws).app);
+        assert!(!reach_of(&[], &ws).app.reached());
         let steps = steps_for_reach(&reach_of(&[], &ws), &Args::default(), Screen::Other).unwrap();
         assert!(steps.is_empty());
     }
@@ -773,7 +811,7 @@ mod tests {
                 unit_packages: Vec::new(),
                 lint: Lint::None,
                 ig_doc_tests: false,
-                app: false,
+                app: App::Untouched,
             }
         );
     }
@@ -791,7 +829,7 @@ mod tests {
                 unit_packages: strs(&["snob-engine"]),
                 lint: Lint::Packages(strs(&["snob-engine"])),
                 ig_doc_tests: false,
-                app: false,
+                app: App::Untouched,
             }
         );
         // A guard changed: snob-core's tests, built as `test guards` does.
@@ -804,7 +842,7 @@ mod tests {
                 unit_packages: strs(&["snob-core"]),
                 lint: Lint::Packages(strs(&["snob-core"])),
                 ig_doc_tests: false,
-                app: false,
+                app: App::Untouched,
             }
         );
         let selection = selection_of(&guard, false);
@@ -904,7 +942,7 @@ mod tests {
                 unit_packages: Vec::new(),
                 lint: Lint::None,
                 ig_doc_tests: false,
-                app: false,
+                app: App::Untouched,
             }
         );
     }
@@ -1020,8 +1058,98 @@ mod tests {
                 unit_packages: Vec::new(),
                 lint: Lint::None,
                 ig_doc_tests: false,
-                app: true,
+                app: App::Whole,
             }
+        );
+    }
+
+    #[test]
+    fn a_change_to_the_harness_alone_runs_the_harnesss_own_tests_alone() {
+        let ws = sample_workspace();
+        let app = |paths: &[&str]| reach_of(paths, &ws).app;
+        for paths in [
+            &["apps/desktop/examples/harness/suites.rs"][..],
+            &["apps/desktop/tests/approved/windows/home.dark.png"],
+            &[
+                "apps/desktop/examples/harness/main.rs",
+                "apps/desktop/tests/approved/linux/home.png",
+            ],
+            // What the app cannot see leaves its step as narrow.
+            &[
+                "apps/desktop/examples/harness/scenarios.rs",
+                "docs/app.md",
+                "crates/snob-cli/src/main.rs",
+            ],
+        ] {
+            assert_eq!(app(paths), App::Harness, "{paths:?}");
+        }
+        for paths in [
+            &[
+                "apps/desktop/examples/harness/suites.rs",
+                "apps/desktop/src/control.rs",
+            ][..],
+            &[
+                "apps/desktop/examples/harness/suites.rs",
+                "apps/desktop/tests/app/home.rs",
+            ],
+            &[
+                "apps/desktop/tests/approved/windows/home.dark.png",
+                "apps/desktop/Cargo.toml",
+            ],
+            &[
+                "apps/desktop/examples/harness/suites.rs",
+                "crates/snob-engine/src/lib.rs",
+            ],
+            &["apps/desktop/examples/harness/suites.rs", "Cargo.toml"],
+            &["apps/desktop/examples/harness.rs"],
+            &["apps/desktop/tests/approved.rs"],
+        ] {
+            assert_eq!(app(paths), App::Whole, "{paths:?}");
+        }
+
+        let shown = |paths: &[&str], args: &Args| {
+            steps_for_reach(&reach_of(paths, &ws), args, Screen::Other)
+                .unwrap()
+                .iter()
+                .map(Step::shown)
+                .collect::<Vec<_>>()
+        };
+        let harness = "(cd apps/desktop && cargo test --features testing --example harness \
+                       --no-fail-fast --locked -- --format terse)";
+        let plain = shown(
+            &["apps/desktop/examples/harness/suites.rs"],
+            &Args::default(),
+        );
+        assert_eq!(
+            plain,
+            [
+                "cargo fmt --all --check",
+                "(cd apps/desktop && cargo fmt --check)",
+                "cargo nextest run -p snob-core --all-features --locked --profile agent \
+                 -E 'package(snob-core) & kind(test)'",
+                harness,
+            ]
+        );
+        let fast = Args {
+            fast: true,
+            ..Args::default()
+        };
+        assert_eq!(
+            shown(&["apps/desktop/examples/harness/suites.rs"], &fast).last(),
+            Some(&harness.to_string())
+        );
+        // The lints stay whole: clippy reads every target either way.
+        let lint = Args {
+            lint: true,
+            ..Args::default()
+        };
+        let linted = shown(&["apps/desktop/examples/harness/suites.rs"], &lint);
+        assert_eq!(
+            linted[2..4],
+            [
+                "(cd apps/desktop && cargo clippy --all-targets --features testing --locked -- -D warnings)",
+                "(cd apps/desktop && cargo clippy --all-targets --locked -- -D warnings)",
+            ]
         );
     }
 
@@ -1037,7 +1165,7 @@ mod tests {
             "rust-toolchain.toml",
             ".cargo/config.toml",
         ] {
-            assert!(reach_of(&[path], &ws).app, "{path}");
+            assert_eq!(reach_of(&[path], &ws).app, App::Whole, "{path}");
         }
     }
 
@@ -1052,7 +1180,7 @@ mod tests {
             ".config/nextest.toml",
             "apps/desktop-other/x.rs",
         ] {
-            assert!(!reach_of(&[path], &ws).app, "{path}");
+            assert_eq!(reach_of(&[path], &ws).app, App::Untouched, "{path}");
         }
     }
 
