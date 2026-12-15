@@ -28,6 +28,15 @@ whether or not it is enabled.
 - **What is part of the screen is not glass**: the filters' sheet, a reel's comments, the
   editor's panels and the picture viewer's dark backdrop. Glass is for what floats over
   it.
+- **The glass is frosted, not see-through** (`ui::parts::glass`, `state::frost`): with no
+  blur to draw, a glass that let the screen through showed its words sharp and dimmed. Its
+  fill is dense enough that nothing sharp reads through it, and a dialog's, the settings'
+  and the palette's show the light of the pictures under them, blurred as the band shows
+  those under it, from the colors the band reads of them once. Only the pictures a view
+  registers for the band's glow (`Glow::under`: a profile's posts and highlights, the
+  reels) light it; under anything else it is the fill alone. Menus, lists of choices and
+  tips take the same fill and no frost: they are small, brief, and lie over what opened
+  them.
 - **Every dialog has one shape** (`ui::parts::dialog`), and its X does what Cancel does.
   The two offers have no X: each is answered before anything else, and an X would be a
   "Not now" that does not say so. **The settings are laid on the same card**

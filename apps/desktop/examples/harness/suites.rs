@@ -386,7 +386,7 @@ const STDERR_LINES: usize = 40;
 
 /// The screens a picture is taken of and an audit made of, and how each is
 /// reached from the screen before it.
-const SCREENS: [&str; 88] = [
+const SCREENS: [&str; 89] = [
     "start",
     "paste",
     "failed",
@@ -464,6 +464,7 @@ const SCREENS: [&str; 88] = [
     "post-people",
     "post-tags",
     "profile-reels",
+    "scan-details-reels",
     "post-reel",
     "reels-paused",
     "reels",
@@ -1503,9 +1504,21 @@ async fn reach(stage: &mut Stage<'_>, screen: &str) -> anyhow::Result<()> {
             pictures_settled(stage).await;
             pointer_away(stage.app()?).await?;
         }
+        "scan-details-reels" => {
+            // The scan's details over the tab's tiles: what floats over the
+            // pictures shows them through its glass as light.
+            scenarios::open_scan_details(stage.app()?).await?;
+            pointer_away(stage.app()?).await?;
+        }
         "post-reel" => {
-            // A reel of the tab opened, held at its first frame.
+            // The details closed; a reel of the tab opened, held at its
+            // first frame.
             let app = stage.app()?;
+            app.press("escape").await?;
+            app.until("the details closed", |seen| {
+                node(seen, "scan-details").is_err()
+            })
+            .await?;
             app.click("profile-tile#1").await?;
             app.until("the reel held", |seen| {
                 post_shown(seen) && label(seen, "post-play-pause").is_ok_and(|said| said == "Play")
@@ -2091,7 +2104,8 @@ async fn turned_for(app: &mut Driven, screen: &str, looks: Looks) -> anyhow::Res
             panel_turned_to(app, "post-comments", 1.0).await?;
             return pointer_away(app).await;
         }
-        "post" | "post-carousel" | "post-people" | "post-tags" | "profile-reels" | "post-reel" => {
+        "post" | "post-carousel" | "post-people" | "post-tags" | "profile-reels"
+        | "scan-details-reels" | "post-reel" => {
             return pointer_away(app).await;
         }
         _ => return Ok(()),

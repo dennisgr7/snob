@@ -2814,7 +2814,7 @@ impl Render for Shell {
         self.judge_the_rest(window, cx);
         self.see_the_pictures(window, cx);
         let phase = self.phase(window, cx);
-        self.glow.begin(Look::now(cx), phase.presence);
+        self.glow.begin(Look::now(cx), phase.presence, window);
         let screen: AnyElement = screens::render(self, phase, window, cx);
         // Built here, as the screen is, and not inside the frame: their
         // rows are the deepest thing the app draws, and the frame's own

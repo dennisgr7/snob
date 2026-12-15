@@ -18,7 +18,8 @@
 //! often the window is drawn while something moves ([`frames`]), how slow
 //! decoration is paced ([`pace`]), how a
 //! control answers the pointer ([`touch`]), what the band shows of the
-//! pictures that go under it ([`glow`]), the story viewer's cards, time and
+//! pictures that go under it ([`glow`]) and the glass of a dialog of those
+//! under it ([`frost`]), the story viewer's cards, time and
 //! carousel ([`stories`]), the post viewer's item, comments and layout
 //! ([`post`]), what the recorder is told of it
 //! ([`telemetry`]), and what the system's notifications tell of the
@@ -34,6 +35,7 @@ pub mod filters;
 pub mod flow;
 pub mod frame;
 pub mod frames;
+pub mod frost;
 pub mod glow;
 pub mod greeting;
 pub mod home;
