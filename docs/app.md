@@ -6,6 +6,10 @@ No line of `ci.yml` builds `apps/desktop`, and `Formula/`, `bucket/` and WinGet 
 nothing of it. Keep `gpui-kit` pinned with `=`: GPUI is pre-1.0 and breaks between
 releases.
 
+To try the app by hand, `cargo try` in `apps/desktop` builds it into `target/try/` with
+thin LTO (`[profile.try]`), in some 40% of the time `--release` takes. It is never what
+ships: every release and check of one builds `--release`.
+
 The app's `Cargo.lock` holds a second GPUI, `gpui-fast`, that is never built: GPUI's
 test support names it as an optional dependency, and Cargo locks what a feature names
 whether or not it is enabled.

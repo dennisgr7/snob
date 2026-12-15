@@ -222,3 +222,15 @@ opt-level = 3
 panic = "abort"
 lto = "fat"
 codegen-units = 1
+
+# The release, built to be tried by hand without waiting for the build that
+# ships (`cargo try`, into `target/try`): thin LTO over 16 codegen units.
+# **Not what ships**: every release, rehearsal and check of one builds
+# `--release`. On one Windows PC with other builds beside (2026-12-15, `-j8`),
+# from nothing in 291 s instead of 729, a 42.0 MB binary instead of 37.2; no
+# LTO over 16 units took 298 s for 40.4 MB. Built again after a change to the
+# app, 185 s instead of 629 (under more load: 420 s and 808 from nothing).
+[profile.try]
+inherits = "release"
+lto = "thin"
+codegen-units = 16
