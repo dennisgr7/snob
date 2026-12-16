@@ -125,11 +125,14 @@ the start what failed or was left waiting while the app was closed.
   the middle of a maximized one.
 - **The row of updates says what the check at the start cannot** (`state::updates`): the
   version it names is the engine's, the one a newer version is compared with
-  (`update::version::written`), and the person's own check (`look_for_update`) says three
-  things apart: nothing newer is out, nobody answered, this copy asks for no update. A
-  version it finds is fetched as one found at the start is, and the button then starts
-  the app again into it. **A copy a package manager owns is told to update from there and
-  offered no install.** The update is still no use case of the engine: the app calls
+  (`update::version::written`), and the person's own check (`look_for_update`,
+  `update::app::look`) says three things apart: nothing newer is out, nobody answered,
+  this copy asks for no update. **It asks GitHub whatever the automatic updates are**,
+  and says "up to date" only when GitHub names nothing newer. A version it finds is
+  fetched as one found at the start is, and the button then starts the app again into
+  it. **A copy a package manager owns, one snob does not recognize, one with no `snob`
+  beside it, or one whose automatic updates are off is told to update from where it was
+  installed and offered no install.** The update is still no use case of the engine: the app calls
   `platform::update::app` itself.
 - **The settings' rows are drawn in frames of their own** (`screens::settings::apart`),
   and the settings are built before the frame, not inside it: a debug build keeps every

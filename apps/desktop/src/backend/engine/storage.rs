@@ -195,7 +195,7 @@ impl StorageBackend for EngineBackend {
             if !snob_engine::platform::update::enabled(sandboxed) {
                 return Looked::Off;
             }
-            match update::check(&paths, sandboxed).await {
+            match update::look(&paths, sandboxed).await {
                 Ok(update::Offer::Nothing) => Looked::Current,
                 Ok(update::Offer::Ready) => Looked::Ready,
                 Ok(update::Offer::Elsewhere) => Looked::ByItsManager,

@@ -9,6 +9,10 @@
 //! fetched and applied by the app; any other is said in its band, as a
 //! command says it.
 //!
+//! **A person's press asks GitHub whatever the automatic updates are**
+//! ([`look`]), and a newer version is said even where the app does not
+//! install it; the day's own [`check`] asks nothing with them off.
+//!
 //! **Applied before the app claims its one instance** ([`apply_at_start`]):
 //! the version started next finds no earlier one holding it.
 
@@ -69,18 +73,52 @@ pub async fn check(paths: &AppPaths, sandboxed: bool) -> anyhow::Result<Offer> {
     if auto == Auto::Off {
         return Ok(Offer::Nothing);
     }
-    let newer = super::check(&files, &super::origin()).await;
-    let newer = match newer {
-        Ok(newer) => newer,
-        Err(e) => {
-            super::note_failure(&files, &format!("{e:#}"));
-            return Err(e);
-        }
-    };
-    if newer.is_none() {
+    if asked(&files, &super::origin()).await?.is_none() {
         return Ok(Offer::Nothing);
     }
     Ok(offer(how::detect(&snob, &how::System).applies(), auto))
+}
+
+/// Asks GitHub whether a newer version is out because the person pressed
+/// for it: asked even with automatic updates off, and said even to a copy
+/// the app does not install it in ([`Offer::Elsewhere`]): one with no
+/// `snob` beside it, or installed in a way snob does not know.
+/// [`Offer::Nothing`] only when GitHub names none newer.
+pub async fn look(paths: &AppPaths, sandboxed: bool) -> anyhow::Result<Offer> {
+    anyhow::ensure!(super::enabled(sandboxed), "this copy asks for no update");
+    look_at(
+        &Files::of(paths),
+        &super::origin(),
+        snob_beside_app().as_deref(),
+    )
+    .await
+}
+
+async fn look_at(
+    files: &Files,
+    origin: &github::Origin,
+    snob: Option<&Path>,
+) -> anyhow::Result<Offer> {
+    std::fs::create_dir_all(files.dir())?;
+    if asked(files, origin).await?.is_none() {
+        return Ok(Offer::Nothing);
+    }
+    let applies = snob.map_or(Applies::Never, |snob| {
+        how::detect(snob, &how::System).applies()
+    });
+    Ok(match offer(applies, state::load(files).auto) {
+        Offer::Nothing => Offer::Elsewhere,
+        offered => offered,
+    })
+}
+
+/// The newer version GitHub names, a failure written down.
+async fn asked(files: &Files, origin: &github::Origin) -> anyhow::Result<Option<Version>> {
+    let newer = super::check(files, origin).await;
+    if let Err(e) = &newer {
+        super::note_failure(files, &format!("{e:#}"));
+    }
+    newer
 }
 
 /// Fetches the newer version [`check`] found, telling `told` how far it has
@@ -204,6 +242,57 @@ mod tests {
         }
         assert_eq!(offer(Applies::Never, Auto::Apply), Offer::Nothing);
         assert_eq!(offer(Applies::Itself, Auto::Off), Offer::Nothing);
+    }
+
+    mod looked {
+        use url::Url;
+        use wiremock::matchers::{method, path};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+
+        use super::*;
+
+        /// GitHub answering `status` with its latest release `tag`, and the
+        /// updater's files, automatic updates off.
+        async fn github(status: u16, tag: &str) -> (MockServer, tempfile::TempDir, Files) {
+            let server = MockServer::start().await;
+            let release = format!(r#"{{"tag_name":"{tag}","draft":false,"prerelease":false}}"#);
+            Mock::given(method("GET"))
+                .and(path("/repos/dennisgr7/snob/releases/latest"))
+                .respond_with(ResponseTemplate::new(status).set_body_string(release))
+                .expect(1)
+                .mount(&server)
+                .await;
+            let root = tempfile::tempdir().unwrap();
+            let files = Files::of(&AppPaths::rooted_at(root.path()));
+            std::fs::create_dir_all(files.dir()).unwrap();
+            state::change(&files, |s| s.auto = Auto::Off).unwrap();
+            (server, root, files)
+        }
+
+        fn origin(server: &MockServer) -> github::Origin {
+            github::Origin::at(&Url::parse(&server.uri()).unwrap())
+        }
+
+        #[tokio::test]
+        async fn a_press_asks_github_with_automatic_updates_off_and_no_snob_beside() {
+            let (server, _root, files) = github(200, "v999.0.0").await;
+            let looked = look_at(&files, &origin(&server), None).await.unwrap();
+            assert_eq!(looked, Offer::Elsewhere, "out, and not installed here");
+        }
+
+        #[tokio::test]
+        async fn up_to_date_is_said_only_when_github_names_nothing_newer() {
+            let (server, _root, files) = github(200, "v0.0.1").await;
+            let looked = look_at(&files, &origin(&server), None).await.unwrap();
+            assert_eq!(looked, Offer::Nothing);
+
+            let (server, _root, files) = github(500, "v999.0.0").await;
+            assert!(look_at(&files, &origin(&server), None).await.is_err());
+            assert!(
+                state::load(&files).error.is_some(),
+                "the failure is written"
+            );
+        }
     }
 
     #[test]

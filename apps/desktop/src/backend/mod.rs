@@ -554,8 +554,10 @@ pub trait StorageBackend: Send + Sync + 'static {
     fn check_for_update(&self) -> Answer<Update>;
 
     /// Asks again, for the person who pressed for it, whether a newer
-    /// version is out: what [`Self::check_for_update`] asks, with a check
-    /// nobody answered and a copy that asks for none told apart.
+    /// version is out: GitHub is asked even with automatic updates off,
+    /// and a version this copy does not install is still said
+    /// ([`Looked::ByItsManager`]). A check nobody answered and a copy that
+    /// asks for none are told apart.
     fn look_for_update(&self) -> Answer<Looked>;
 
     /// Fetches the newer version, saying how far it has come as a whole
