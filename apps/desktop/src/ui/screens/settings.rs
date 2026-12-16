@@ -50,7 +50,7 @@ use crate::ui::parts::{self, Kind as ButtonKind, icon};
 use crate::ui::shell::{Done, KeyAsk, McpSaid, SettingsPage, Shell, TelemetrySaid};
 use crate::ui::turns::{Shift, Thumb};
 use snob_core::doc::mcp::KeyHeld;
-use snob_core::doc::telemetry::OffBy;
+use snob_core::doc::telemetry::OffSource;
 use snob_core::telemetry::Depth;
 
 mod clients;
@@ -2226,11 +2226,13 @@ fn row(
         }),
         Row::DiagnosticsLevel => apart(|| {
             let label = look.tr("diagnostics-level");
-            let off_by = telemetry.as_ref().and_then(|told| told.off_by);
-            let note = match (&telemetry_said, off_by) {
+            let off_source = telemetry.as_ref().and_then(|told| told.off_source);
+            let note = match (&telemetry_said, off_source) {
                 (Some(said @ TelemetrySaid::NotChanged), _) => telemetry_said_words(said, look),
-                (_, Some(OffBy::Environment)) => look.tr("telemetry-off-env"),
-                (_, Some(OffBy::Setting)) => look.tr("diagnostics-off-setting"),
+                (_, Some(OffSource::DoNotTrack)) => look.tr("telemetry-off-do-not-track"),
+                (_, Some(OffSource::SnobTelemetry)) => look.tr("telemetry-off-snob-telemetry"),
+                (_, Some(OffSource::Ci)) => look.tr("telemetry-off-ci"),
+                (_, Some(OffSource::Setting)) => look.tr("diagnostics-off-setting"),
                 (_, None) => look.tr(depth_note_id(depth)),
             };
             let levels = parts::segmented("settings-diagnostics-level", label.clone(), look)
@@ -2247,7 +2249,7 @@ fn row(
             // the least it keeps. Left off from the command line, it is
             // turned on again here.
             let page_on = page_entity.clone();
-            let turn_on = (off_by == Some(OffBy::Setting)).then(|| {
+            let turn_on = (off_source == Some(OffSource::Setting)).then(|| {
                 parts::small_button(
                     "settings-diagnostics-turn-on",
                     look.tr("diagnostics-turn-on"),

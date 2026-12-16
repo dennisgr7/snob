@@ -93,10 +93,11 @@ fn command_of(program: &Path, root: &Path, instagram: Option<&MockServer>) -> Co
         "SSH_CLIENT",
         "SSH_TTY",
         "SNOB_TEST_UPDATE_ORIGIN",
-        "SNOB_TELEMETRY",
-        "DO_NOT_TRACK",
     ] {
         command.env_remove(inherited);
+    }
+    for recording in snob_engine::telemetry::setting::VARIABLES {
+        command.env_remove(recording);
     }
     command
 }
@@ -13695,7 +13696,10 @@ fn telemetry_off_records_nothing_more() {
 
 #[test]
 fn do_not_track_records_nothing() {
-    for env in [("DO_NOT_TRACK", "1"), ("SNOB_TELEMETRY", "0")] {
+    for (env, source) in [
+        (("DO_NOT_TRACK", "1"), "do_not_track"),
+        (("SNOB_TELEMETRY", "0"), "snob_telemetry"),
+    ] {
         let tmp = tempfile::tempdir().unwrap();
         snob_with(tmp.path(), None, &[env], &["whoami", "--offline"]);
         let out = snob_with(tmp.path(), None, &[env], &["telemetry", "--json"]);
@@ -13703,12 +13707,48 @@ fn do_not_track_records_nothing() {
         let told = json(&out);
         assert_eq!(told["enabled"], false, "{env:?}");
         assert_eq!(told["off_by"], "environment", "{env:?}");
+        assert_eq!(told["off_source"], source, "{env:?}");
         assert!(
             !tmp.path().join("data").join("telemetry").exists(),
             "{env:?} made the file"
         );
         let out = snob_with(tmp.path(), None, &[env], &["telemetry", "on"]);
-        assert!(stderr(&out).contains("DO_NOT_TRACK=1"), "{}", stderr(&out));
+        assert!(stderr(&out).contains(env.0), "{}", stderr(&out));
+    }
+}
+
+#[test]
+fn ci_records_nothing_and_says_so() {
+    for env in [&[("CI", "true")][..], &[("GITHUB_ACTIONS", "true")]] {
+        let tmp = tempfile::tempdir().unwrap();
+        snob_with(tmp.path(), None, env, &["whoami", "--offline"]);
+        let out = snob_with(tmp.path(), None, env, &["telemetry", "--json"]);
+        assert!(out.status.success(), "{}", stderr(&out));
+        let told = json(&out);
+        assert_eq!(told["enabled"], false, "{env:?}");
+        assert_eq!(told["off_by"], "environment", "{env:?}");
+        assert_eq!(told["off_source"], "ci", "{env:?}");
+        assert!(
+            !tmp.path().join("data").join("telemetry").exists(),
+            "{env:?} made the file"
+        );
+        let out = snob_with(tmp.path(), None, env, &["telemetry"]);
+        assert!(stdout(&out).contains("off by CI"), "{}", stdout(&out));
+    }
+    for env in [
+        &[("CI", "")][..],
+        &[("CI", "0")],
+        &[("CI", "false")],
+        &[("CI", "true"), ("SNOB_TELEMETRY", "1")],
+    ] {
+        let tmp = tempfile::tempdir().unwrap();
+        snob_with(tmp.path(), None, env, &["whoami", "--offline"]);
+        let out = snob_with(tmp.path(), None, env, &["telemetry", "--json"]);
+        assert_eq!(json(&out)["enabled"], true, "{env:?}");
+        assert!(
+            tmp.path().join("data").join("telemetry").is_dir(),
+            "{env:?} records"
+        );
     }
 }
 

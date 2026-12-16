@@ -19,6 +19,9 @@ pub struct Telemetry {
     pub enabled: bool,
     /// Why it does not; `null` when it does.
     pub off_by: Option<OffBy>,
+    /// What turned it off, more precisely than `off_by`; `null` when it
+    /// records.
+    pub off_source: Option<OffSource>,
     pub kept: Kept,
     pub keeps: Keeps,
     /// The export waiting to be offered, after what; `null` when none is.
@@ -32,8 +35,32 @@ pub struct Telemetry {
 pub enum OffBy {
     /// The person turned it off, or the setting's file does not read.
     Setting,
-    /// `SNOB_TELEMETRY=0` or `DO_NOT_TRACK=1`, whatever the setting says.
+    /// A variable in the environment, whatever the setting says
+    /// (`off_source` says which).
     Environment,
+}
+
+/// What turned recording off.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum OffSource {
+    /// The person turned it off, or the setting's file does not read.
+    Setting,
+    /// `DO_NOT_TRACK` on.
+    DoNotTrack,
+    /// `SNOB_TELEMETRY` set to an off value.
+    SnobTelemetry,
+    /// `CI` or `GITHUB_ACTIONS` on, and `SNOB_TELEMETRY` not set on.
+    Ci,
+}
+
+impl OffSource {
+    pub const fn off_by(self) -> OffBy {
+        match self {
+            Self::Setting => OffBy::Setting,
+            Self::DoNotTrack | Self::SnobTelemetry | Self::Ci => OffBy::Environment,
+        }
+    }
 }
 
 /// How much is kept on this computer.
@@ -160,6 +187,7 @@ pub fn shown() -> Telemetry {
     Telemetry {
         enabled: true,
         off_by: None,
+        off_source: None,
         kept: Kept {
             events: 12_480,
             bytes: 3_276_800,
@@ -175,12 +203,13 @@ pub fn shown() -> Telemetry {
     }
 }
 
-/// Turned off by the environment, nothing kept.
+/// Turned off by CI in the environment, nothing kept.
 #[cfg(any(test, feature = "samples"))]
 pub fn off() -> Telemetry {
     Telemetry {
         enabled: false,
         off_by: Some(OffBy::Environment),
+        off_source: Some(OffSource::Ci),
         kept: Kept {
             events: 0,
             bytes: 0,

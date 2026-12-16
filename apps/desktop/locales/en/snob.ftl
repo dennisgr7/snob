@@ -1507,7 +1507,9 @@ mcp-allow-wrong = That is not the code of this request. Check the page in your b
 mcp-allow-confirm = Allow
 
 ## What snob records of its own use: the settings section, the notice.
-telemetry-off-env = Off while SNOB_TELEMETRY=0 or DO_NOT_TRACK=1 is set where snob starts.
+telemetry-off-do-not-track = Off by DO_NOT_TRACK, set where snob starts.
+telemetry-off-snob-telemetry = Off by SNOB_TELEMETRY, set where snob starts.
+telemetry-off-ci = Off by CI, set where snob starts; SNOB_TELEMETRY=1 records there too.
 telemetry-reading = Reading the diagnostic data…
 telemetry-unread = The diagnostic data could not be read.
 telemetry-exported = Written to { $file }.

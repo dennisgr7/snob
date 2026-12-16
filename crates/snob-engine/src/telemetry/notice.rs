@@ -13,9 +13,11 @@ pub const TEXT: &str = "snob keeps a record of how it runs, on this computer onl
 
 /// Whether `front` has yet to say [`TEXT`]: it records, and has not.
 pub fn due(paths: &AppPaths, front: Front) -> bool {
-    if setting::off_by_env() {
-        return false;
-    }
+    !setting::off_by_env() && due_by_file(paths, front)
+}
+
+/// Whether the file alone has `front` say it.
+fn due_by_file(paths: &AppPaths, front: Front) -> bool {
     setting::stored(paths).is_ok_and(|stored| stored.enabled && !stored.noticed(front))
 }
 
@@ -40,15 +42,12 @@ mod tests {
 
     #[test]
     fn the_notice_is_due_once_a_front() {
-        if setting::off_by_env() {
-            return;
-        }
         let tmp = tempfile::tempdir().unwrap();
         let paths = AppPaths::rooted_at(tmp.path());
-        assert!(due(&paths, Front::Cli));
+        assert!(due_by_file(&paths, Front::Cli));
         shown(&paths, Front::Cli);
-        assert!(!due(&paths, Front::Cli));
-        assert!(due(&paths, Front::App), "each front says it once");
+        assert!(!due_by_file(&paths, Front::Cli));
+        assert!(due_by_file(&paths, Front::App), "each front says it once");
         shown(&paths, Front::Cli);
         assert_eq!(setting::stored(&paths).unwrap().noticed, ["cli"]);
     }

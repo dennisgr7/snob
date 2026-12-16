@@ -8,8 +8,11 @@
 //! told so by `SNOB_TEST_CRASH`, recording into a temporary directory
 //! (`AppPaths::rooted_at`) and nowhere else. It opens no window, keeps no
 //! core, and on Windows shows no error box. Skipped under Miri or a
-//! sanitizer, which take faults for themselves, and when the environment
-//! turns recording off. Linux runs it here; Windows and macOS on CI.
+//! sanitizer, which take faults for themselves; where the environment turns
+//! recording off, each test runs again where it does not. Linux runs it
+//! here; Windows and macOS on CI.
+
+mod common;
 
 use std::path::Path;
 use std::process::{Command, Output, Stdio};
@@ -35,7 +38,11 @@ fn a_native_crash_is_recorded_where_in_snob_it_happened_and_offered_next() {
     if let Some(root) = told("fault") {
         crash_in(&root, fault);
     }
-    if skipped() {
+    if skipped()
+        || !common::records_or_ran_again(
+            "a_native_crash_is_recorded_where_in_snob_it_happened_and_offered_next",
+        )
+    {
         return;
     }
     let tmp = tempfile::tempdir().unwrap();
@@ -92,7 +99,11 @@ fn rusts_own_guard_still_says_a_stack_overflowed_once_the_record_is_left() {
             std::hint::black_box(overflow(0));
         });
     }
-    if skipped() {
+    if skipped()
+        || !common::records_or_ran_again(
+            "rusts_own_guard_still_says_a_stack_overflowed_once_the_record_is_left",
+        )
+    {
         return;
     }
     let tmp = tempfile::tempdir().unwrap();
@@ -171,15 +182,16 @@ fn crash_in(root: &Path, how: impl FnOnce()) -> ! {
 
 /// This binary, run again for `test` alone, told to die of `how` in `root`.
 fn run(test: &str, how: &str, root: &Path) -> Output {
-    Command::new(std::env::current_exe().unwrap())
+    let mut child = Command::new(std::env::current_exe().unwrap());
+    child
         .args(["--exact", test, "--nocapture"])
         .env(CRASH, how)
         .env(ROOT, root)
-        .env_remove("SNOB_TELEMETRY")
-        .env_remove("DO_NOT_TRACK")
-        .stdin(Stdio::null())
-        .output()
-        .unwrap()
+        .stdin(Stdio::null());
+    for name in telemetry::setting::VARIABLES {
+        child.env_remove(name);
+    }
+    child.output().unwrap()
 }
 
 /// What a fault is called here, checked to be what the child died of:
@@ -252,8 +264,6 @@ fn skipped() -> bool {
         "Miri takes faults for itself"
     } else if sanitized() {
         "a sanitizer takes faults for itself"
-    } else if telemetry::setting::off_by_env() {
-        "SNOB_TELEMETRY=0 or DO_NOT_TRACK=1 turns recording off here"
     } else {
         return false;
     };
