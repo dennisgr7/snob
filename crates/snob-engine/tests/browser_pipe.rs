@@ -391,6 +391,80 @@ async fn closing_the_browser_leaves_none_of_its_processes() {
     assert!(left.is_empty(), "still running once closed: {left:?}");
 }
 
+/// No page of a browser without a window runs at the lowest priority, a tab
+/// opened behind another included: on a machine with every processor busy it
+/// would get no turn, and the browser would answer nothing asked of that tab.
+#[cfg(windows)]
+#[test]
+fn no_page_of_a_windowless_browser_runs_at_the_lowest_priority() {
+    out_of_sight(
+        "no_page_of_a_windowless_browser_runs_at_the_lowest_priority",
+        Shows::Nothing,
+        async {
+            let Some((_temporary, _, cdp)) = started(true).await else {
+                return;
+            };
+            cdp.browser_call(
+                "Target.createTarget",
+                serde_json::json!({ "url": "about:blank", "background": true }),
+            )
+            .await
+            .expect("a second tab opens");
+
+            // Chrome lowers a page a moment after it starts it, so they are
+            // looked at for a while.
+            let mut seen = 0;
+            for _ in 0..20 {
+                let info = cdp
+                    .browser_call("SystemInfo.getProcessInfo", serde_json::json!({}))
+                    .await
+                    .expect("it lists its processes");
+                for process in info["processInfo"].as_array().expect("a list") {
+                    let pid = process["id"]
+                        .as_u64()
+                        .and_then(|id| u32::try_from(id).ok())
+                        .expect("a process id");
+                    if process["type"] == "renderer"
+                        && let Some(class) = priority_class(pid)
+                    {
+                        seen += 1;
+                        assert_ne!(
+                            class,
+                            windows_sys::Win32::System::Threading::IDLE_PRIORITY_CLASS,
+                            "{process}"
+                        );
+                    }
+                }
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+            assert!(seen > 0, "no page's process was found");
+            cdp.close().await;
+        },
+    );
+}
+
+/// The priority class of a process, or nothing once it has gone.
+#[cfg(windows)]
+fn priority_class(pid: u32) -> Option<u32> {
+    use windows_sys::Win32::Foundation::CloseHandle;
+    use windows_sys::Win32::System::Threading::{
+        GetPriorityClass, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
+    };
+    // SAFETY: opening a process by id for one right; a null handle is checked
+    // before use.
+    let process = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
+    if process.is_null() {
+        return None;
+    }
+    // SAFETY: the handle was opened above and is closed once.
+    let class = unsafe {
+        let class = GetPriorityClass(process);
+        CloseHandle(process);
+        class
+    };
+    (class != 0).then_some(class)
+}
+
 /// Every TCP socket this pid is listening on.
 ///
 /// Read from `netstat` rather than from a crate, because what is being checked

@@ -354,6 +354,15 @@ with what the app shows instead:
   opens, so elsewhere, on CI's runners of 4 threads and with `--in-order`, they run one
   after another. In order, the walks after `logic` drive the app as its `cargo test` linked
   it last, not as the test build did.
+- **A scenario or a screen that fails** leaves its picture and its logs in `failures/` under
+  `--out`, which CI keeps: the app's, and the browser owner's beside it
+  (`<name>.browser-owner.log`) when one ran. A wait that ran out on "Checking with
+  Instagram" is explained by the second: it says when each step of a browser's start was
+  reached. `owner-logs/` keeps the same log of every scenario that started a browser,
+  passed or not, to compare with.
+- **The installed browser is started once before the suites**, outside any step's time
+  (`browser_started_once` in `suites.rs`): the first start on a new CI runner can take
+  longer than the 30 s a step is given. The run says how long it took.
 - **`--through-the-browser`** sends the requests to `--instagram` through the headless
   browser's tab, which `/reels/` needs against `testing/fake-ig`.
 

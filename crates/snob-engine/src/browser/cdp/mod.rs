@@ -216,6 +216,15 @@ fn launch_in(
         // `the_realtime_host_is_out_of_reach_of_the_tab_and_its_workers`).
         realtime_rules(),
     ];
+    if windowless {
+        // Chrome on Windows runs every page it takes for hidden at the lowest
+        // priority, and nobody sees a page here: with every processor busy
+        // the reels tab got no turn, and setting it up ran out of time in ten
+        // starts of ten, and in none of twenty with this. Measured on
+        // Windows 11 (16 threads, 20 busy processes) in December 2026. It
+        // changes the process's priority only, nothing a page can read.
+        arguments.push("--disable-renderer-backgrounding".to_string());
+    }
     arguments.extend(flags.iter().cloned());
     arguments.push(start_at.to_string());
 

@@ -466,6 +466,8 @@ async fn every_key_of_the_table_acts_and_a_key_held_moves_nothing(cx: &mut TestA
                 card_says(&app, cx, &format!("{}, story 1 of 3", titles[card])).await;
             }
             KeyAction::TogglePause => {
+                // The card before may still be loading its story.
+                arrived(&app, cx).await;
                 app.press(cx, key);
                 assert_eq!(label_of(&app, cx, "stories-play-pause"), "Play");
                 app.press(cx, key);
