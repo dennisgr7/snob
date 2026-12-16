@@ -167,7 +167,7 @@ Whether it records is the environment first, then the setting (`telemetry::setti
 `DO_NOT_TRACK` on records nothing; then `SNOB_TELEMETRY` set to an off value; then
 `SNOB_TELEMETRY` set to an on value leaves it to the setting, which is how CI records on
 purpose; then `CI` or `GITHUB_ACTIONS` on records nothing; then the setting. A switch is on
-as `platform::system::env::flag` reads it: empty, `0`, `false` and `no` are off. A
+as `platform::system::env::flag` reads it: empty, `0`, `false`, `no` and `off` are off. A
 development build records as a release does: nothing gates on the build type.
 
 A new use case, call, error class, command, tool or argument, screen, flow event or app

@@ -195,6 +195,9 @@ mod tests {
             (&[("SNOB_TELEMETRY", "0")], Some(WhyOff::SnobTelemetry)),
             (&[("SNOB_TELEMETRY", "false")], Some(WhyOff::SnobTelemetry)),
             (&[("SNOB_TELEMETRY", "no")], Some(WhyOff::SnobTelemetry)),
+            (&[("SNOB_TELEMETRY", "off")], Some(WhyOff::SnobTelemetry)),
+            (&[("SNOB_TELEMETRY", "OFF")], Some(WhyOff::SnobTelemetry)),
+            (&[("DO_NOT_TRACK", "off")], None),
             (&[("SNOB_TELEMETRY", "1")], None),
             (&[("SNOB_TELEMETRY", "")], None),
             (&[("CI", "true")], Some(WhyOff::Ci)),
@@ -211,6 +214,10 @@ mod tests {
                 None,
             ),
             (&[("CI", "true"), ("SNOB_TELEMETRY", "")], Some(WhyOff::Ci)),
+            (
+                &[("CI", "true"), ("SNOB_TELEMETRY", "off")],
+                Some(WhyOff::SnobTelemetry),
+            ),
             (
                 &[("CI", "true"), ("SNOB_TELEMETRY", "0")],
                 Some(WhyOff::SnobTelemetry),
