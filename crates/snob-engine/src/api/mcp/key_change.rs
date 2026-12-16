@@ -217,11 +217,21 @@ mod tests {
         (tmp, engine, secrets)
     }
 
+    /// Removes the key a test that fails would leave in the keyring.
+    struct Forgotten(SecretStore);
+
+    impl Drop for Forgotten {
+        fn drop(&mut self) {
+            let _ = self.0.forget_secret(Kind::McpKey);
+        }
+    }
+
     /// A key is made once, refused a second time unless it replaces the
     /// first, handed over beside the document alone, and removed again.
     #[tokio::test]
     async fn a_key_is_made_replaced_and_revoked_in_the_keyring() {
         let (_tmp, engine, secrets) = sandbox("cycle").await;
+        let _forgotten = Forgotten(secrets.clone());
         if std::env::var_os(key::ENV).is_some_and(|set| !set.is_empty()) {
             return; // that key is the one in force, whatever the keyring holds
         }
