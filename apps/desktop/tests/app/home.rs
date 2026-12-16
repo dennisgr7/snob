@@ -411,7 +411,7 @@ async fn a_story_of_the_tray_opens_the_story_viewer_and_a_post_its_viewer(cx: &m
 }
 
 #[gpui_kit::test]
-async fn the_feed_reads_its_next_page_near_its_end_and_says_when_one_failed(
+async fn the_feed_reads_its_next_page_near_its_end_says_when_one_failed_and_where_it_ends(
     cx: &mut TestAppContext,
 ) {
     let backend = me();
@@ -445,6 +445,42 @@ async fn the_feed_reads_its_next_page_near_its_end_and_says_when_one_failed(
     }
     assert_eq!(posts_shown(&app, cx), 12);
     assert_eq!(feed_pages_asked(&backend), vec![1, 2, 2, 3]);
+    scroll_to_the_end(&app, cx);
+    app.until(cx, |window, _| window.try_find("home-feed-end").is_some())
+        .await;
+    assert_eq!(app.label_of(cx, "home-feed-end"), "That's all for now.");
+}
+
+#[gpui_kit::test]
+async fn home_left_before_its_stories_came_reads_them_again_when_shown(cx: &mut TestAppContext) {
+    let backend = me();
+    backend.script(|script| {
+        script.feed(None);
+    });
+    backend.hold_the_tray();
+    let app = open(cx, backend.clone());
+    app.until_screen(cx, |screen| *screen == Screen::Home).await;
+    app.until(cx, |window, _| {
+        window.try_find("home-feed-reading").is_some()
+    })
+    .await;
+    app.click(cx, "rail-automations");
+    app.until_screen(cx, |screen| *screen == Screen::Automations)
+        .await;
+    // What came for the Home left is not shown, nor is its page read.
+    backend.release();
+    app.click(cx, "rail-home");
+    app.until(cx, |window, _| {
+        window.try_find(("home-feed-post", 0usize)).is_some()
+    })
+    .await;
+    let trays = backend
+        .asked()
+        .iter()
+        .filter(|asked| matches!(asked, Asked::StoriesTray))
+        .count();
+    assert_eq!(trays, 2);
+    assert_eq!(feed_pages_asked(&backend), vec![1]);
 }
 
 #[gpui_kit::test]

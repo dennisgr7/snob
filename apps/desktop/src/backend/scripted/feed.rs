@@ -59,7 +59,7 @@ impl Script<'_> {
 }
 
 impl FeedBackend for Scripted {
-    fn stories_tray(&self, viewer: Pk) -> Answer<Result<Tray, FeedUnread>> {
+    fn stories_tray(&self, viewer: Pk, _stop: CancelToken) -> Answer<Result<Tray, FeedUnread>> {
         self.answer(Asked::StoriesTray, move |state| {
             if !state.feed.on {
                 return Err(FeedUnread::NotYet);

@@ -585,6 +585,7 @@ mod tests {
         let entry = |pk: u64, seen: bool| TrayEntry {
             owner: named(pk, "someone"),
             picture: None,
+            picture_at: None,
             seen,
             latest_at: None,
         };

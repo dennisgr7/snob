@@ -1,22 +1,156 @@
-//! Home's stories tray and feed on the engine: **not read yet**. The engine
-//! has no use case for either (nor a like of a post that is not a reel, nor
-//! a post's files kept from the app), so every call answers
-//! [`FeedUnread::NotYet`] at once, sending nothing, and Home shows its
-//! summary alone.
+//! Home's stories tray and feed on the engine: the tray and the feed's
+//! **first page** are `api::media::StoriesTray` and `api::content::HomeFeed`,
+//! both off the one home page, so Home asks them one after the other. The
+//! engine reads no page past the first yet, so the feed's page names none
+//! after it. A ring's picture is the one kept, else its address for
+//! `ProfileBackend::pictures`; a post's picture, a photo's or a carousel's
+//! first, is fetched with `api::media::Fetch` into scratch files beside the
+//! story viewer's, and a video's shows none, the document naming no cover.
+//! Suggestions are left out: the feed shows the accounts followed.
+//!
+//! **No like of a post that is not a reel, nor a post's files kept from the
+//! app**: both answer [`FeedUnread::NotYet`] at once, sending nothing.
 //!
 //! A test build told `--feed-fixtures` answers the invented tray and feed of
 //! `feed::invented` instead, their pictures drawn once into the data
 //! directory, so the harness pictures the feed against the real app.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
+use snob_core::doc::home::{HomeFeed, StoriesTray};
+use snob_core::model::post::Post;
 use snob_core::{Epoch, Pk};
-use snob_engine::api::CancelToken;
+use snob_engine::actions::fetch::To;
+use snob_engine::api::{self, Call, CancelToken, Who};
+use snob_engine::local::paths::AppPaths;
 use tokio::sync::watch;
 
-use super::EngineBackend;
-use crate::backend::feed::{FeedBackend, FeedPage, FeedUnread, Saved, Tray};
-use crate::backend::{Answer, Cursor, answered};
+use super::{EngineBackend, said_as};
+use crate::backend::feed::{FeedBackend, FeedPage, FeedPost, FeedUnread, Saved, Tray, TrayEntry};
+use crate::backend::{Answer, Cursor, Tile, TileKind, Unread, answered};
+use crate::state::flow::Named;
+
+/// The engine's failure, in the feed's words.
+fn unread_of(paths: &AppPaths, viewer: Pk, failure: &api::Failure) -> FeedUnread {
+    match said_as(paths, viewer, &failure.doc, failure.error()) {
+        Unread::NoSession => FeedUnread::NoSession,
+        Unread::Paused(until) => FeedUnread::Paused(until),
+        Unread::Failed(id) => FeedUnread::Failed(id),
+        Unread::Hidden | Unread::Nobody | Unread::BlocksYou | Unread::Elsewhere => {
+            FeedUnread::Failed(String::new())
+        }
+    }
+}
+
+/// The tray's rings, in its order: a ring whose pk is not a number is left
+/// out.
+fn tray_of(paths: &AppPaths, viewer: Pk, tray: StoriesTray) -> Tray {
+    Tray {
+        entries: tray
+            .reels
+            .into_iter()
+            .filter_map(|reel| {
+                let pk = Pk::new(reel.pk.parse().ok()?);
+                let picture = snob_engine::session::cache::picture(paths, viewer, pk);
+                Some(TrayEntry {
+                    owner: Named {
+                        pk,
+                        username: reel.username,
+                    },
+                    picture_at: reel.picture.filter(|_| picture.is_none()),
+                    picture,
+                    seen: reel.all_seen,
+                    latest_at: reel.latest_at,
+                })
+            })
+            .collect(),
+    }
+}
+
+/// A post of the feed as a card shows it, its picture `thumb`; none whose
+/// owner has no pk.
+fn post_of(paths: &AppPaths, viewer: Pk, post: Post, thumb: Option<PathBuf>) -> Option<FeedPost> {
+    let pk = Pk::new(post.owner_pk.as_deref()?.parse().ok()?);
+    let first = post.items.first();
+    let size = first.and_then(|item| Some((item.width?, item.height?)));
+    let kind = match post.kind.as_str() {
+        "video" => TileKind::Video,
+        "reel" => TileKind::Reel,
+        "carousel" => TileKind::Carousel(post.items.len()),
+        _ => TileKind::Photo,
+    };
+    let caption = post
+        .caption
+        .lines()
+        .next()
+        .filter(|line| !line.is_empty())
+        .map(str::to_string);
+    let owner = (!post.owner.is_empty()).then(|| post.owner.clone());
+    Some(FeedPost {
+        tile: Tile {
+            code: post.code,
+            kind,
+            thumb,
+            caption,
+            owner: owner.clone(),
+            taken_at: Some(Epoch::new(post.taken_at)),
+            likes: post.likes,
+            comments: post.comments,
+            plays: post.plays.or(post.views),
+            pinned: false,
+            ai_label: post.ai_label,
+        },
+        owner: Named {
+            pk,
+            username: owner,
+        },
+        owner_picture: snob_engine::session::cache::picture(paths, viewer, pk),
+        size,
+        liked: None,
+        likes_hidden: post.likes_hidden,
+    })
+}
+
+/// The address of the picture a card of `post` shows: its first item's,
+/// when that is a photo.
+fn picture_of(post: &Post) -> Option<&str> {
+    let first = post.items.first()?;
+    (first.kind == "photo").then_some(first.url.as_deref()?)
+}
+
+/// Where the pictures of the feed's posts are kept while the app runs.
+fn scratch(paths: &AppPaths) -> PathBuf {
+    paths
+        .stories_root()
+        .join(format!("home-{}", std::process::id()))
+}
+
+/// The picture of the post `code` at `address`, fetched into `dir` once.
+async fn fetched(
+    engine: &snob_engine::Engine,
+    viewer: Pk,
+    dir: &Path,
+    code: &str,
+    address: &str,
+    stop: &CancelToken,
+) -> Option<PathBuf> {
+    let to = dir.join(format!("{code}.jpg"));
+    if to.is_file() {
+        return Some(to);
+    }
+    std::fs::create_dir_all(dir).ok()?;
+    let request = api::media::fetch::Request {
+        url: address.to_string(),
+        to: To::File(to.clone()),
+        user_agent: None,
+    };
+    let call = Call::quiet(Who::Pk(viewer)).stopped_by(stop.clone());
+    engine
+        .run::<api::media::Fetch>(call, request)
+        .await
+        .ok()
+        .map(|_| to)
+}
 
 impl EngineBackend {
     /// Where the invented feed's pictures are drawn, when the test build was told
@@ -29,7 +163,7 @@ impl EngineBackend {
 }
 
 impl FeedBackend for EngineBackend {
-    fn stories_tray(&self, _viewer: Pk) -> Answer<Result<Tray, FeedUnread>> {
+    fn stories_tray(&self, viewer: Pk, stop: CancelToken) -> Answer<Result<Tray, FeedUnread>> {
         #[cfg(feature = "testing")]
         if let Some(dir) = self.fixture_pictures() {
             return self.runtime.run(move || async move {
@@ -40,15 +174,25 @@ impl FeedBackend for EngineBackend {
                 Ok(invented::tray(Some(&dir)))
             });
         }
-        answered(Err(FeedUnread::NotYet))
+        let (engine, paths) = (self.engine.clone(), self.paths.clone());
+        self.runtime.run(move || async move {
+            let call = Call::quiet(Who::Pk(viewer)).stopped_by(stop);
+            match engine
+                .run::<api::media::StoriesTray>(call, api::media::stories_tray::Request {})
+                .await
+            {
+                Ok(tray) => Ok(tray_of(&paths, viewer, tray)),
+                Err(failure) => Err(unread_of(&paths, viewer, &failure)),
+            }
+        })
     }
 
     fn home_feed(
         &self,
         after: Option<Cursor>,
-        _viewer: Pk,
+        viewer: Pk,
         _resting: watch::Sender<Option<Epoch>>,
-        _stop: CancelToken,
+        stop: CancelToken,
     ) -> Answer<Result<FeedPage, FeedUnread>> {
         #[cfg(feature = "testing")]
         if let Some(dir) = self.fixture_pictures() {
@@ -66,8 +210,30 @@ impl FeedBackend for EngineBackend {
                 })
             });
         }
-        let _ = after;
-        answered(Err(FeedUnread::NotYet))
+        // No page past the first is read yet: none names one after it.
+        if after.is_some() {
+            return answered(Err(FeedUnread::NotYet));
+        }
+        let (engine, paths) = (self.engine.clone(), self.paths.clone());
+        self.runtime.run(move || async move {
+            let call = Call::quiet(Who::Pk(viewer)).stopped_by(stop.clone());
+            let page: HomeFeed = engine
+                .run::<api::content::HomeFeed>(call, api::content::home_feed::Request {})
+                .await
+                .map_err(|failure| unread_of(&paths, viewer, &failure))?;
+            let dir = scratch(&paths);
+            let mut posts = Vec::with_capacity(page.posts.len());
+            for one in page.posts.into_iter().filter(|one| !one.suggested) {
+                let thumb = match picture_of(&one.post) {
+                    Some(address) if !stop.is_canceled() => {
+                        fetched(&engine, viewer, &dir, &one.post.code, address, &stop).await
+                    }
+                    _ => None,
+                };
+                posts.extend(post_of(&paths, viewer, one.post, thumb));
+            }
+            Ok(FeedPage { posts, next: None })
+        })
     }
 
     fn like_feed_post(

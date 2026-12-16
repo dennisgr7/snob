@@ -192,6 +192,7 @@ pub fn tray(dir: Option<&Path>) -> Tray {
             .map(|(pk, username, seen, ago)| TrayEntry {
                 owner: named(*pk, username),
                 picture: account_picture(dir, *pk),
+                picture_at: None,
                 seen: *seen,
                 latest_at: Some(Epoch::new(AT - ago)),
             })

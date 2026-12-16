@@ -65,13 +65,20 @@ whether or not it is enabled.
   progress and the telemetry notice stay over both columns; the other accounts' scans are
   listed under the summary's automations.
 - **The tray and the feed are read once an account while the app runs**
-  (`ui::shell::home`): Home shown again sends nothing, and the feed reads its next page as
-  a profile's posts do (`state::profile::reads_on`). The summary's profile is its cache's
-  and the automations their files: nothing is sent for them.
-- **The engine reads neither the home tray nor the feed yet**: `backend::feed` is their
-  seam and the engine's backend answers "not yet". The scripted backend and the testing
-  build's `--feed-fixtures` answer with `backend::feed::invented`, invented accounts and
-  pictures, which the harness's `home-feed` pictures.
+  (`ui::shell::home`), the tray first and the feed after it, never both at once: Home
+  shown again sends nothing. Home left before they answered lets them go, so the engine
+  is free for the screen shown, and reads them when shown next. The summary's profile is its cache's and the automations
+  their files: nothing is sent for them.
+- **The engine reads the tray and the feed's first page only**
+  (`api::media::StoriesTray`, `api::content::HomeFeed`), through `backend::feed`'s seam:
+  past its first page the feed says it is all for now, with nothing to scroll for. The
+  seam keeps its cursor, so a next page is the engine's to add; the scripted backend's
+  three pages read on as a profile's posts do (`state::profile::reads_on`). The rings'
+  pictures come as the profiles' do; a post's picture is fetched to a scratch folder
+  under the stories', a video's has none, and Instagram's suggested posts are left out.
+  A refusal or a pause is said, with its end, and nothing is retried. The testing
+  build's `--feed-fixtures` answers with `backend::feed::invented`, which the harness's
+  `home-feed` pictures.
 - **A like goes out only from a press of a post's heart**, one at a time a post
   (`state::home::Heart`); until the engine likes a post of the feed it refuses, and the
   app says so, as it says its download keeps nothing yet.

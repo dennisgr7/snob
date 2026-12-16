@@ -53,7 +53,7 @@ pub(super) fn column(
     window: &mut Window,
     cx: &mut Context<Shell>,
 ) -> ObservedElement<Stateful<Div>> {
-    let (tray, feed, failed_more, reading_more, resting_until, hearts, saving) = {
+    let (tray, feed, failed_more, reading_more, resting_until, hearts, saving, ended) = {
         let home = shell.home.read(cx);
         (
             home.tray.clone(),
@@ -63,6 +63,7 @@ pub(super) fn column(
             home.further.resting_until,
             home.hearts.clone(),
             home.saving.clone(),
+            home.next.is_none(),
         )
     };
     let now = crate::ui::now::of(cx);
@@ -138,6 +139,7 @@ pub(super) fn column(
             }
             column.child(list).children(further(
                 failed_more.is_some(),
+                ended,
                 reading_more,
                 resting_until,
                 now,
@@ -518,9 +520,12 @@ fn action(
 }
 
 /// What the feed says past its last post: its next page on its way, the
-/// pause it rests for, or that it was not read and its "Try again".
+/// pause it rests for, that it was not read and its "Try again", or, with
+/// no page after it to read, that this is all for now.
+#[allow(clippy::too_many_arguments)]
 fn further(
     failed: bool,
+    ended: bool,
     reading: bool,
     resting_until: Option<Epoch>,
     now: Epoch,
@@ -557,6 +562,22 @@ fn further(
             ),
             look,
         ));
+    }
+    if ended && !reading {
+        return Some(
+            div().w_full().py(sp(8.)).flex().justify_center().child(
+                div()
+                    .id("home-feed-end")
+                    .test_support()
+                    .role(Role::Label)
+                    .aria_label(look.tr("home-feed-end"))
+                    .child(parts::paragraph(
+                        "home-feed-end-words",
+                        look.tr("home-feed-end"),
+                        look,
+                    )),
+            ),
+        );
     }
     reading.then(|| {
         div().w_full().child(

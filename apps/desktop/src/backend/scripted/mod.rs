@@ -183,6 +183,8 @@ struct State {
     holding_kept: bool,
     /// Whether a list's walk does, alone.
     holding_lists: bool,
+    /// Whether Home's stories tray does, alone.
+    holding_tray: bool,
     held: Vec<Held>,
     /// The token of the window login in flight, to see it stopped.
     window: Option<CancelToken>,
@@ -382,6 +384,7 @@ impl Scripted {
             holding_work: false,
             holding_kept: false,
             holding_lists: false,
+            holding_tray: false,
             held: Vec::new(),
             window: None,
             storage: Storage::default(),
@@ -494,6 +497,11 @@ impl Scripted {
         self.state().holding_lists = true;
     }
 
+    /// From now on Home's stories tray alone waits until [`Self::release`].
+    pub fn hold_the_tray(&self) {
+        self.state().holding_tray = true;
+    }
+
     /// Lets every answer held go, and stops holding; a scan scripted to go
     /// ([`Script::scan_goes`]) goes one step on.
     pub fn release(&self) {
@@ -503,6 +511,7 @@ impl Scripted {
             state.holding_work = false;
             state.holding_kept = false;
             state.holding_lists = false;
+            state.holding_tray = false;
             for steps in state.scan_steps.values_mut() {
                 if steps.len() > 1 {
                     steps.remove(0);
@@ -540,8 +549,13 @@ impl Scripted {
                     | Asked::StartScan(_)
             );
             let list = matches!(asked, Asked::List(..));
+            let tray = matches!(asked, Asked::StoriesTray);
             state.asked.push(asked);
-            if state.holding || (state.holding_work && work) || (state.holding_lists && list) {
+            if state.holding
+                || (state.holding_work && work)
+                || (state.holding_lists && list)
+                || (state.holding_tray && tray)
+            {
                 state.held.push(Box::new(send));
                 None
             } else {

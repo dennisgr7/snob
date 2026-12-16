@@ -2370,6 +2370,9 @@ impl Shell {
         if self.shown == Screen::Reels {
             self.enter_reels(window, cx);
         }
+        if before == Screen::Home && self.shown != Screen::Home {
+            self.home.update(cx, |home, cx| home.left(cx));
+        }
         self.menu = None;
         self.signing_out = None;
         self.settle_the_pages(window, cx);

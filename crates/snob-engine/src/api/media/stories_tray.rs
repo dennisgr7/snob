@@ -24,7 +24,7 @@ impl UseCase for StoriesTray {
         fronts: Fronts {
             cli: Offer::Yes,
             mcp: Offer::Yes,
-            app: Offer::No("the Home screen is joined to it LATER (feat/desktop-home)"),
+            app: Offer::Yes,
         },
     };
     type Request = Request;

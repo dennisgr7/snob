@@ -5,8 +5,8 @@
 //! automations the summary names.
 //!
 //! **The tray and the feed are read once an account**, when Home is first
-//! shown for it, and kept while the app runs: Home shown again sends
-//! nothing. **Nothing else here sends anything**: the profile is the cache's
+//! shown for it, the feed after the tray since both are one page, and kept
+//! while the app runs: Home shown again sends nothing. **Nothing else here sends anything**: the profile is the cache's
 //! (`ProfileBackend::profile_kept`) and the automations are files, both read
 //! again each time Home is shown. **A like goes out only from a press of its
 //! heart**, one at a time a post (`state::home::Heart`), and nothing marks a
@@ -110,6 +110,11 @@ pub(crate) struct HomeFeed {
     pub profile: Option<Profile>,
     /// What the summary says of the automations, once read.
     pub automations: Option<Vec<AutomationLine>>,
+    /// Stops the tray's and the first page's reads: Home left before they
+    /// answered, or another account.
+    first_stop: CancelToken,
+    /// Stops the rings' pictures being fetched for the account before.
+    rings_stop: CancelToken,
     /// Each story's and each post's focus, and where each story was drawn:
     /// where focus goes back and the viewer grows from.
     story_focus: HashMap<Pk, FocusHandle>,
@@ -132,6 +137,8 @@ impl HomeFeed {
             saving: HashSet::new(),
             profile: None,
             automations: None,
+            first_stop: CancelToken::default(),
+            rings_stop: CancelToken::default(),
             story_focus: HashMap::new(),
             story_drawn: HashMap::new(),
             post_focus: HashMap::new(),
@@ -176,9 +183,20 @@ impl HomeFeed {
         if let Some((_, stop)) = self.further.reading.take() {
             stop.cancel();
         }
+        self.first_stop.cancel();
+        self.rings_stop.cancel();
         let (backend, shell) = (Arc::clone(&self.backend), self.shell.clone());
         *self = Self::new(backend, shell);
         cx.notify();
+    }
+
+    /// Home left with its tray or its first page still being read: both
+    /// are let go of, so the engine is free for the screen shown, and read
+    /// again when Home is shown next.
+    pub(crate) fn left(&mut self, cx: &mut Context<Self>) {
+        if matches!(self.tray, Load::Reading) || matches!(self.feed, Load::Reading) {
+            self.forget(cx);
+        }
     }
 
     /// Home is shown for `own`, the account in use: the tray and the feed
@@ -191,8 +209,9 @@ impl HomeFeed {
         if self.of != Some(viewer) {
             self.forget(cx);
             self.of = Some(viewer);
+            // The two are read off one page: one after the other, as the
+            // engine asks, so the page is loaded once.
             self.read_the_tray(viewer, window, cx);
-            self.read_the_first_page(viewer, window, cx);
         }
         self.read_the_profile(own, cx);
         self.read_the_automations(cx);
@@ -200,12 +219,12 @@ impl HomeFeed {
 
     fn read_the_tray(&mut self, viewer: Pk, window: &mut Window, cx: &mut Context<Self>) {
         self.tray = Load::Reading;
-        let reading = self.backend.stories_tray(viewer);
+        let reading = self.backend.stories_tray(viewer, self.first_stop.clone());
         cx.spawn_in(window, async move |this, cx| {
             let read = reading
                 .await
                 .unwrap_or_else(|_| Err(FeedUnread::Failed(String::new())));
-            this.update(cx, |this, cx| {
+            this.update_in(cx, |this, window, cx| {
                 if this.of != Some(viewer) {
                     return;
                 }
@@ -215,8 +234,49 @@ impl HomeFeed {
                     Err(why) => Load::Failed(why),
                 };
                 cx.notify();
+                this.read_the_first_page(viewer, window, cx);
             })
             .ok();
+        })
+        .detach();
+    }
+
+    /// The rings' pictures not on disk yet, through the app's way of
+    /// fetching an account's small picture: each comes in as it is kept.
+    fn fetch_the_rings(&mut self, viewer: Pk, cx: &mut Context<Self>) {
+        let Load::Read(entries) = &self.tray else {
+            return;
+        };
+        let wanted: Vec<(Pk, String)> = entries
+            .iter()
+            .filter(|entry| entry.picture.is_none())
+            .filter_map(|entry| Some((entry.owner.pk, entry.picture_at.clone()?)))
+            .collect();
+        if wanted.is_empty() {
+            return;
+        }
+        let (came, mut heard) = tokio::sync::mpsc::unbounded_channel();
+        let answer = self
+            .backend
+            .pictures(wanted, viewer, came, self.rings_stop.clone());
+        cx.spawn(async move |this, cx| {
+            while let Some((pk, picture, _)) = heard.recv().await {
+                let told = this.update(cx, |this, cx| {
+                    if this.of != Some(viewer) {
+                        return;
+                    }
+                    if let Load::Read(entries) = &mut this.tray {
+                        for entry in entries.iter_mut().filter(|entry| entry.owner.pk == pk) {
+                            entry.picture = Some(picture.clone());
+                        }
+                        cx.notify();
+                    }
+                });
+                if told.is_err() {
+                    return;
+                }
+            }
+            let _ = answer.await;
         })
         .detach();
     }
@@ -226,7 +286,7 @@ impl HomeFeed {
         let (resting, _) = watch::channel(None);
         let reading = self
             .backend
-            .home_feed(None, viewer, resting, CancelToken::default());
+            .home_feed(None, viewer, resting, self.first_stop.clone());
         cx.spawn_in(window, async move |this, cx| {
             let read = reading
                 .await
@@ -239,6 +299,11 @@ impl HomeFeed {
                         return None;
                     }
                     let said = this.first_page_came(read, cx);
+                    // The rings' pictures after the page, one thing at a
+                    // time; none while Instagram asks for a pause.
+                    if !said.as_ref().is_some_and(|(_, paused)| *paused) {
+                        this.fetch_the_rings(viewer, cx);
+                    }
                     cx.notify();
                     said
                 })

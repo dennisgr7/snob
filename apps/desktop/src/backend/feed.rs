@@ -32,6 +32,9 @@ pub struct TrayEntry {
     pub owner: Named,
     /// Its small picture on disk, when it came.
     pub picture: Option<PathBuf>,
+    /// Where its small picture is, when it is not on disk yet: what
+    /// `ProfileBackend::pictures` fetches.
+    pub picture_at: Option<String>,
     /// Every story it has up was seen, as Instagram says: **snob never
     /// marks one**, so what the person watches here does not change it.
     pub seen: bool,
@@ -94,7 +97,7 @@ pub trait FeedBackend: Send + Sync + 'static {
     /// The stories tray of `viewer`, the account in use: **one request, and
     /// no story is read or marked as seen**; a story pressed is opened by
     /// the story viewer (`stories::Stories::open`).
-    fn stories_tray(&self, viewer: Pk) -> Answer<Result<Tray, FeedUnread>>;
+    fn stories_tray(&self, viewer: Pk, stop: CancelToken) -> Answer<Result<Tray, FeedUnread>>;
 
     /// A page of `viewer`'s home feed: the first with `after` none, else the
     /// one `after` points at, handed out by the page before. **One request,

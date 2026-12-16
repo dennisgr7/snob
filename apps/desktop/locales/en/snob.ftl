@@ -200,6 +200,7 @@ home-feed-empty = Nothing new in your feed.
 home-feed-not-yet = Your feed cannot be read yet.
 home-feed-failed = Your feed could not be read.
 home-feed-more-failed = More posts could not be read.
+home-feed-end = That's all for now.
 search-title = Search
 search-note = Look up an account, its posts and its lists. Not ready yet.
 reels-title = Reels

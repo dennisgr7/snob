@@ -199,6 +199,7 @@ home-feed-empty = No hay nada nuevo en tu inicio.
 home-feed-not-yet = Tu inicio aún no se puede leer.
 home-feed-failed = No se pudo leer tu inicio.
 home-feed-more-failed = No se pudieron leer más publicaciones.
+home-feed-end = Eso es todo por ahora.
 search-title = Buscar
 search-note = Busca una cuenta, sus publicaciones y sus listas. Aún no está lista.
 reels-title = Reels
