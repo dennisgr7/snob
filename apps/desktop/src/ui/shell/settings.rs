@@ -1302,7 +1302,8 @@ impl Shell {
     /// Opens the settings over the screen shown, at `section` or at their
     /// first one; already open, shows `section`. **What plays under them
     /// is paused, and nothing plays again by itself**: the screen is not
-    /// left, and is as it was when they close. Not over a question.
+    /// left, and is as it was when they close. Not over a question, and
+    /// not over a screen on its way out, whose going drops them.
     pub(super) fn show_settings(
         &mut self,
         section: Option<Section>,
@@ -1316,6 +1317,7 @@ impl Shell {
             return;
         }
         if self.signing_out.is_some()
+            || self.leaving.is_some()
             || self.offer_is_asked(cx)
             || self.start_offer_is_asked(cx)
             || self.automations_ask(cx)

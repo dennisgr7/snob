@@ -2114,9 +2114,13 @@ impl Shell {
     }
 
     /// The scan of the profile shown in full, over it, focus on its button
-    /// that closes it. **Nothing is read for it.**
+    /// that closes it. **Nothing is read for it.** Not under the settings:
+    /// the profile's line opens it once they close.
     pub(crate) fn open_the_scan_details(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.profile_page().is_none() || self.pages.scan_details.is_some() {
+        if self.profile_page().is_none()
+            || self.pages.scan_details.is_some()
+            || self.settings.is_some()
+        {
             return;
         }
         act!(cx, self.backend, AppAction::OpenScanDetails);

@@ -104,7 +104,8 @@ the start what failed or was left waiting while the app was closed.
   where it is and how it ended are in its details (`overlays::scan_details`), so nothing
   under the line moves when a scan starts, goes or ends. The button of the details is
   named with what the scan says of itself and marked when it ended short, and **a start
-  refused opens them**: the line has no room for why.
+  refused opens them**: the line has no room for why. Under the settings it opens
+  nothing and takes no focus: the line opens them once the settings close.
 
 ### Settings
 
@@ -114,7 +115,7 @@ the start what failed or was left waiting while the app was closed.
   that expired) closes them. Escape closes what they ask first, then the languages, then
   them, and the keys that go back do what Escape does; the X and a press outside close
   them too, and focus goes back to what had it. The palette and the account's menu do not
-  open over them, and they do not open over a question.
+  open over them, and they do not open over a question or over a screen on its way out.
 - **What they ask opens over them**: each dialog of theirs is drawn after them with its
   own veil and its own focus trap, and hands focus back into them.
 - **One section at a time, and a search across all of them** (`state::settings`): what a

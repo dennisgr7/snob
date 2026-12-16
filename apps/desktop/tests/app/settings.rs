@@ -132,6 +132,26 @@ async fn the_settings_open_over_the_screen_and_close_back_to_what_opened_them(
     );
 }
 
+/// The screen that comes in drops the settings over the one that goes:
+/// they do not open while it goes, to vanish a moment later.
+#[gpui_kit::test]
+async fn the_settings_do_not_open_over_a_screen_on_its_way_out(cx: &mut TestAppContext) {
+    let app = at_home(cx, me()).await;
+    app.click(cx, "account");
+    app.click(cx, "menu-profile");
+    assert_eq!(
+        cx.read(|cx| app.shell.read(cx).shown().clone()),
+        Screen::Home,
+        "on its way out"
+    );
+    app.press(cx, snob_desktop::ui::keys::SETTINGS.binding);
+    assert!(!open_now(&app, cx));
+    app.until_screen(cx, |screen| matches!(screen, Screen::Profile(_)))
+        .await;
+    app.press(cx, snob_desktop::ui::keys::SETTINGS.binding);
+    app.until_settings(cx).await;
+}
+
 #[gpui_kit::test]
 async fn tab_stays_inside_the_settings_and_nothing_opens_over_them(cx: &mut TestAppContext) {
     let app = at_the_settings(cx, me()).await;
