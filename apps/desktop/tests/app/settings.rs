@@ -655,13 +655,41 @@ async fn a_copy_a_package_manager_owns_is_never_offered_an_install(cx: &mut Test
     cx.run_until_parked();
     assert_eq!(
         app.label_of(cx, "settings-update-label-note"),
-        "A newer version is out. Update snob from where you installed it."
+        "A newer version is out."
     );
     assert_eq!(app.label_of(cx, "settings-update"), "Check for updates");
     app.click(cx, "settings-update");
     cx.run_until_parked();
     assert_eq!(app.label_of(cx, "settings-update"), "Check for updates");
     assert!(!backend.asked().contains(&Asked::FetchUpdate));
+    assert_eq!(app.system.restarts(), 0);
+}
+
+#[gpui_kit::test]
+async fn a_version_found_at_the_start_that_waits_for_a_press_is_offered_for_download(
+    cx: &mut TestAppContext,
+) {
+    let backend = me();
+    backend.script(|script| {
+        script.update(Update::OnAsk).fetch(vec![Some(100)], true);
+    });
+    let app = at_the_settings(cx, backend.clone()).await;
+    cx.run_until_parked();
+    assert_eq!(
+        app.label_of(cx, "settings-update-label-note"),
+        "A newer version is out."
+    );
+    assert_eq!(app.label_of(cx, "settings-update"), "Download and install");
+    assert!(
+        !backend.asked().contains(&Asked::FetchUpdate),
+        "nothing fetched before the press"
+    );
+    app.click(cx, "settings-update");
+    app.until(cx, |window, _| {
+        window.find("settings-update").label() == Some("Restart to update")
+    })
+    .await;
+    assert!(backend.asked().contains(&Asked::FetchUpdate));
     assert_eq!(app.system.restarts(), 0);
 }
 
