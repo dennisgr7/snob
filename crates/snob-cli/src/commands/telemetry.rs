@@ -4,7 +4,7 @@
 //! (`api::telemetry::Export`). This file prints what came back.
 
 use anyhow::Result;
-use snob_core::doc::telemetry::{Done, OffBy, Recorded, Telemetry};
+use snob_core::doc::telemetry::{Done, OffSource, Recorded, Telemetry};
 use snob_core::outcome::Outcome;
 use snob_engine::api;
 use snob_engine::api::telemetry::settings::Request;
@@ -79,10 +79,12 @@ fn print(told: &Telemetry, output: StatusOutputArgs) -> Result<()> {
     match told.done {
         Done::Shown => crate::ui::say!("{}", describe(told)),
         Done::TurnedOn if told.enabled => crate::ui::info("snob records how it runs again."),
-        Done::TurnedOn => crate::ui::warn(
-            "kept as on, but SNOB_TELEMETRY=0 or DO_NOT_TRACK=1 in the environment still \
-             keeps snob from recording here",
-        ),
+        Done::TurnedOn => crate::ui::warn(&format!(
+            "kept as on, but {} still keeps snob from recording here",
+            told.off_source
+                .and_then(variable)
+                .unwrap_or("the environment")
+        )),
         Done::TurnedOff => crate::ui::info(
             "snob records nothing more. What it kept stays until it is thirty days old, or \
              until \"snob telemetry forget\".",
@@ -92,14 +94,28 @@ fn print(told: &Telemetry, output: StatusOutputArgs) -> Result<()> {
     Ok(())
 }
 
+/// The variable that turned recording off, as a person sets it.
+fn variable(source: OffSource) -> Option<&'static str> {
+    match source {
+        OffSource::Setting => None,
+        OffSource::DoNotTrack => Some("DO_NOT_TRACK"),
+        OffSource::SnobTelemetry => Some("SNOB_TELEMETRY"),
+        OffSource::Ci => Some("CI"),
+    }
+}
+
 /// Where things stand, a line each.
 fn describe(told: &Telemetry) -> String {
-    let recording = match told.off_by {
+    let recording = match told.off_source {
         None => "on".to_string(),
-        Some(OffBy::Setting) => "off (\"snob telemetry on\" records again)".to_string(),
-        Some(OffBy::Environment) => {
-            "off (SNOB_TELEMETRY=0 or DO_NOT_TRACK=1 in the environment)".to_string()
+        Some(OffSource::Setting) => "off (\"snob telemetry on\" records again)".to_string(),
+        Some(OffSource::Ci) => {
+            "off by CI in the environment (SNOB_TELEMETRY=1 records here too)".to_string()
         }
+        Some(source) => format!(
+            "off by {} in the environment",
+            variable(source).unwrap_or("a variable")
+        ),
     };
     let kept = match (told.kept.oldest, told.kept.newest) {
         (Some(oldest), Some(newest)) if told.kept.events > 0 => format!(
@@ -201,7 +217,33 @@ mod tests {
         assert!(said.contains("30 days and 128 MiB"), "{said}");
         assert!(said.contains("snob telemetry export"), "{said}");
         let off = describe(&snob_core::doc::telemetry::off());
-        assert!(off.contains("DO_NOT_TRACK=1") && off.contains("Kept:          nothing"));
+        assert!(
+            off.contains("off by CI in the environment (SNOB_TELEMETRY=1 records here too)")
+                && off.contains("Kept:          nothing"),
+            "{off}"
+        );
+        for (source, said) in [
+            (
+                OffSource::DoNotTrack,
+                "off by DO_NOT_TRACK in the environment",
+            ),
+            (
+                OffSource::SnobTelemetry,
+                "off by SNOB_TELEMETRY in the environment",
+            ),
+            (
+                OffSource::Setting,
+                "off (\"snob telemetry on\" records again)",
+            ),
+        ] {
+            let told = Telemetry {
+                enabled: false,
+                off_by: Some(source.off_by()),
+                off_source: Some(source),
+                ..snob_core::doc::telemetry::off()
+            };
+            assert!(describe(&told).contains(said), "{source:?}");
+        }
     }
 
     #[test]

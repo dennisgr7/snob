@@ -162,8 +162,9 @@ the start what failed or was left waiting while the app was closed.
 - **The MCP card has no switch**: it is always on in the app, and `api::mcp::Settings`
   still keeps and reports it for `snob mcp settings --card`.
 - **The app has no switch to stop recording**: the counts are the least it keeps, and
-  left off by `snob telemetry off` the section turns it on again on a press; while
-  `SNOB_TELEMETRY=0` or `DO_NOT_TRACK=1` is set it says so and offers nothing.
+  left off by `snob telemetry off` the section turns it on again on a press; while a
+  variable in the environment turns it off (`DO_NOT_TRACK`, `SNOB_TELEMETRY=0`, `CI`) it
+  says which and offers nothing.
 - **Allowed clients** lists the clients of `snob mcp --listen --oauth` and those asking
   (`api::mcp::Grants`): each request with the agent it is and the host its code goes to,
   allowed only with the code its page shows, typed (docs/mcp.md, "OAuth"), or refused;

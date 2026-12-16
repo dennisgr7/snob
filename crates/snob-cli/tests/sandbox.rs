@@ -13696,7 +13696,10 @@ fn telemetry_off_records_nothing_more() {
 
 #[test]
 fn do_not_track_records_nothing() {
-    for env in [("DO_NOT_TRACK", "1"), ("SNOB_TELEMETRY", "0")] {
+    for (env, source) in [
+        (("DO_NOT_TRACK", "1"), "do_not_track"),
+        (("SNOB_TELEMETRY", "0"), "snob_telemetry"),
+    ] {
         let tmp = tempfile::tempdir().unwrap();
         snob_with(tmp.path(), None, &[env], &["whoami", "--offline"]);
         let out = snob_with(tmp.path(), None, &[env], &["telemetry", "--json"]);
@@ -13704,12 +13707,13 @@ fn do_not_track_records_nothing() {
         let told = json(&out);
         assert_eq!(told["enabled"], false, "{env:?}");
         assert_eq!(told["off_by"], "environment", "{env:?}");
+        assert_eq!(told["off_source"], source, "{env:?}");
         assert!(
             !tmp.path().join("data").join("telemetry").exists(),
             "{env:?} made the file"
         );
         let out = snob_with(tmp.path(), None, &[env], &["telemetry", "on"]);
-        assert!(stderr(&out).contains("DO_NOT_TRACK=1"), "{}", stderr(&out));
+        assert!(stderr(&out).contains(env.0), "{}", stderr(&out));
     }
 }
 
@@ -13723,10 +13727,13 @@ fn ci_records_nothing_and_says_so() {
         let told = json(&out);
         assert_eq!(told["enabled"], false, "{env:?}");
         assert_eq!(told["off_by"], "environment", "{env:?}");
+        assert_eq!(told["off_source"], "ci", "{env:?}");
         assert!(
             !tmp.path().join("data").join("telemetry").exists(),
             "{env:?} made the file"
         );
+        let out = snob_with(tmp.path(), None, env, &["telemetry"]);
+        assert!(stdout(&out).contains("off by CI"), "{}", stdout(&out));
     }
     for env in [
         &[("CI", "")][..],

@@ -8,7 +8,7 @@
 //! what was recorded: its front shows it nothing of what was recorded.
 
 use serde::Serialize;
-use snob_core::doc::telemetry::{Done, Keeps, OffBy, Telemetry};
+use snob_core::doc::telemetry::{Done, Keeps, OffSource, Telemetry};
 use snob_core::telemetry::Event;
 
 use crate::api::{
@@ -154,17 +154,23 @@ fn turn(paths: &AppPaths, on: bool) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// What `why` is called in a document.
+fn source(why: setting::WhyOff) -> OffSource {
+    match why {
+        setting::WhyOff::Setting => OffSource::Setting,
+        setting::WhyOff::DoNotTrack => OffSource::DoNotTrack,
+        setting::WhyOff::SnobTelemetry => OffSource::SnobTelemetry,
+        setting::WhyOff::Ci => OffSource::Ci,
+    }
+}
+
 /// Where things stand after `done`.
 fn state(paths: &AppPaths, done: Done) -> anyhow::Result<Telemetry> {
-    let off_by = setting::why_off(paths).map(|why| match why {
-        setting::WhyOff::Setting => OffBy::Setting,
-        setting::WhyOff::DoNotTrack | setting::WhyOff::SnobTelemetry | setting::WhyOff::Ci => {
-            OffBy::Environment
-        }
-    });
+    let off_source = setting::why_off(paths).map(source);
     Ok(Telemetry {
-        enabled: off_by.is_none(),
-        off_by,
+        enabled: off_source.is_none(),
+        off_by: off_source.map(OffSource::off_by),
+        off_source,
         kept: telemetry::read::kept(paths)?,
         keeps: Keeps {
             days: u32::try_from(KEPT_FOR.as_secs() / 86_400).unwrap_or(u32::MAX),
@@ -227,12 +233,24 @@ pub(super) mod tests {
 
     /// Shown, turned off and on, and forgotten: the choice is kept, the
     /// environment wins over it, and forgetting empties what is kept but
-    /// leaves the choice.
+    /// leaves the choice. Every step runs whatever the environment says.
     #[tokio::test]
     async fn a_person_sees_turns_off_and_forgets_what_was_recorded() {
         let records = lately(snob_core::telemetry::samples::records());
         let (_tmp, paths, engine) = engine_keeping(&records).await;
         let run = |request| engine.run::<Settings>(Call::quiet(Who::Active), request);
+        let env = setting::env_off().map(source);
+        let agrees = |told: &Telemetry, enabled: bool| {
+            assert_eq!(
+                setting::stored(&paths).unwrap().enabled,
+                enabled,
+                "{told:?}"
+            );
+            let expected = env.or((!enabled).then_some(OffSource::Setting));
+            assert_eq!(told.off_source, expected, "{told:?}");
+            assert_eq!(told.off_by, expected.map(OffSource::off_by), "{told:?}");
+            assert_eq!(told.enabled, expected.is_none(), "{told:?}");
+        };
 
         let shown = run(Request::Show).await.unwrap();
         assert_eq!(shown.done, Done::Shown);
@@ -240,26 +258,20 @@ pub(super) mod tests {
         assert_eq!(shown.kept.oldest, records.first().map(|record| record.at));
         assert_eq!(shown.keeps.days, 30);
         assert_eq!(shown.keeps.bytes, 128 * 1024 * 1024);
-        if setting::off_by_env() {
-            assert_eq!(shown.off_by, Some(OffBy::Environment));
-            assert!(!shown.enabled);
-            return;
-        }
-        assert!(shown.enabled && shown.off_by.is_none());
+        agrees(&shown, true);
 
         let off = run(Request::TurnOff).await.unwrap();
         assert_eq!(off.done, Done::TurnedOff);
-        assert_eq!(off.off_by, Some(OffBy::Setting));
-        assert!(!setting::stored(&paths).unwrap().enabled);
+        agrees(&off, false);
 
         let on = run(Request::TurnOn).await.unwrap();
-        assert!(on.enabled && on.done == Done::TurnedOn);
+        assert_eq!(on.done, Done::TurnedOn);
+        agrees(&on, true);
 
         let forgotten = run(Request::Forget).await.unwrap();
         assert_eq!(forgotten.done, Done::Forgotten);
         assert_eq!(forgotten.kept.events, 0);
-        assert!(forgotten.enabled, "the choice stays");
-        assert!(setting::stored(&paths).unwrap().enabled);
+        agrees(&forgotten, true);
     }
 
     /// An agent never forgets what was recorded, and turns the record on or

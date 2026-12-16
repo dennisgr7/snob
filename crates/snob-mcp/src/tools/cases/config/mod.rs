@@ -48,7 +48,7 @@ pub(crate) fn mcp_view(body: Value, accounts: bool) -> Value {
 /// recorded.
 pub(crate) fn recording_view(body: &Value) -> Value {
     let mut view = Map::new();
-    for key in ["enabled", "off_by"] {
+    for key in ["enabled", "off_by", "off_source"] {
         view.insert(key.into(), body.get(key).cloned().unwrap_or(Value::Null));
     }
     Value::Object(view)
