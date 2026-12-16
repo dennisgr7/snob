@@ -9,6 +9,7 @@ use super::{Asked, Script, Scripted};
 use crate::backend::{AccountStorage, Answer, Cleared, Forgotten, Storage, StorageBackend};
 use crate::state::flow::Update;
 use crate::state::prefs::{Appearance, Placement};
+use crate::state::updates::Looked;
 
 impl Scripted {
     /// Where the window was last said to be.
@@ -25,6 +26,13 @@ impl Script<'_> {
 
     pub fn update(&mut self, update: Update) -> &mut Self {
         self.0.update = update;
+        self
+    }
+
+    /// What a check the person asks for answers, where that is not what
+    /// the start's check does: nobody reached, or a copy that asks for none.
+    pub fn looked(&mut self, looked: Looked) -> &mut Self {
+        self.0.looked = Some(looked);
         self
     }
 
@@ -174,6 +182,30 @@ impl StorageBackend for Scripted {
             }
         }
         self.answer(Asked::CheckForUpdate, |state| state.update)
+    }
+
+    fn look_for_update(&self) -> Answer<Looked> {
+        {
+            let mut state = self.state();
+            if state.stalled.is_some() {
+                let (answer, answered) = oneshot::channel();
+                state.stalled_looks.push(answer);
+                state.asked.push(Asked::LookForUpdate);
+                return answered;
+            }
+        }
+        self.answer(Asked::LookForUpdate, |state| {
+            state.looked.unwrap_or(match state.update {
+                Update::Unknown => Looked::Unreached,
+                Update::None => Looked::Current,
+                Update::Ready => Looked::Ready,
+                Update::ByItsManager => Looked::ByItsManager,
+            })
+        })
+    }
+
+    fn version(&self) -> String {
+        "1.4.2".to_string()
     }
 
     fn fetch_update(&self, progress: watch::Sender<Option<u8>>) -> Answer<bool> {

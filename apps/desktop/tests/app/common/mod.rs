@@ -72,6 +72,15 @@ impl App {
         .await;
     }
 
+    /// Waits until the settings are open over the screen shown.
+    pub async fn until_settings(&self, cx: &mut TestAppContext) {
+        let shell = self.shell.clone();
+        cx.wait_for(self.window, SOON, move |_, cx| {
+            shell.read(cx).settings_open()
+        })
+        .await;
+    }
+
     /// Waits until `wanted` holds of the window.
     pub async fn until(
         &self,

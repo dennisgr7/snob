@@ -330,6 +330,7 @@ pub fn note_applied(files: &Files, to: &str) {
     let to = to.to_string();
     let _ = state::change(files, |s| {
         s.staged = None;
+        s.asked = None;
         s.error = None;
         s.applied = Some(state::Applied {
             from,

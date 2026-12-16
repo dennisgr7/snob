@@ -1,6 +1,6 @@
 //! What opens over a profile, the frame included: the press anywhere that
 //! closes a small menu, the question a list of another account asks first,
-//! the question a scan asks before it starts,
+//! the question a scan asks before it starts, a scan's details,
 //! "About this account", the picture large over a dark backdrop, which
 //! grows from where the page draws it and goes back there once closed, and
 //! the story viewer (`screens::stories`), which does the same from the
@@ -81,6 +81,7 @@ pub fn render(
         );
     }
     over.extend(question(shell, look, window, cx));
+    over.extend(scan_details(shell, look, window, cx));
     over.extend(scan_question(shell, look, window, cx));
     over.extend(about(shell, look, window, cx));
     over.extend(viewer(shell, look, window, cx));
@@ -356,6 +357,406 @@ fn scan_question(
             .outside(move |_, window, cx| keep_from_scanning(window, cx))
             .render(look, window),
     )
+}
+
+/// How tall a row of the scan's details is, and how far its words are from
+/// its card's edge.
+const DETAILS_ROW: f32 = 44.0;
+const DETAILS_ROW_PAD: f32 = 14.0;
+
+/// A profile's scan in full: what it says of itself first (where the one
+/// going is, with its bar, or how the last one ended and what it read),
+/// then the two lists' counts and what the scan crossed of them, each a row
+/// that opens its list, and at the foot the scan's own button or its Stop.
+/// **What the page left out of its one line is here**, and nothing is sent
+/// to show it. A crossing no scan of one moment gave says so and opens
+/// nothing.
+fn scan_details(
+    shell: &mut Shell,
+    look: &Look,
+    window: &Window,
+    cx: &mut Context<Shell>,
+) -> Option<AnyElement> {
+    use super::screens::scanning;
+    use crate::backend::{Mutuals, ScanSet};
+    use crate::state::scan::Button as ScanButton;
+
+    let palette = look.palette;
+    let language = look.texts.language();
+    let details = shell.pages.scan_details.as_ref()?;
+    let (trap, close_focus, scroll) = (
+        details.focus.clone(),
+        details.close.clone(),
+        details.scroll.clone(),
+    );
+    let page = shell.profile_page()?;
+    let (named, profile, kept) = {
+        let page = page.read(cx);
+        (
+            page.profile
+                .as_ref()
+                .map_or_else(|| page.who.clone(), |profile| profile.named.clone()),
+            page.profile.clone(),
+            page.scan.clone(),
+        )
+    };
+    let (profile, kept) = (profile.as_ref(), kept.as_ref());
+    let row = shell.scan_row(&named, profile, kept, cx);
+    let own = shell
+        .active()
+        .is_none_or(|account| account.named.pk == named.pk);
+    let open = profile.is_some_and(|profile| profile.visible == Some(true));
+    let now = crate::ui::now::of(cx);
+    let account = handle(&named);
+
+    // What the scan says of itself.
+    let going = matches!(row.button, ScanButton::Going(_));
+    let said = scanning::scan_said(&row, kept, now, look);
+    let reason = scanning::button_reason(&row.button, now, look);
+    let words = if said.words.is_empty() {
+        // Why a scan cannot start is said before that there is none yet.
+        reason
+            .clone()
+            .filter(|_| !row.button.starts())
+            .unwrap_or_else(|| look.tr("scan-details-never"))
+    } else {
+        said.words.clone()
+    };
+    let line = div()
+        .id("profile-scan-said")
+        .test_support()
+        .role(Role::Status)
+        .aria_label(words.clone())
+        .flex()
+        .items_start()
+        .gap(sp(8.))
+        .text_size(sp(14.))
+        .line_height(sp(21.))
+        .text_color(color(palette.secondary))
+        .when(said.warned, |line| {
+            line.child(
+                div()
+                    .flex_none()
+                    .pt(sp(3.))
+                    .child(icon(assets::ERROR, 14.).text_color(color(palette.error))),
+            )
+        })
+        .child(div().flex_1().min_w_0().child(words));
+    let bar = going.then(|| {
+        let share = row
+            .progress
+            .as_ref()
+            .and_then(crate::state::scan::share)
+            .map_or(0.0, |share| f32::from(share) / 100.0);
+        div()
+            .id("profile-scan-bar")
+            .test_support()
+            .role(Role::ProgressIndicator)
+            .aria_label(look.tr("profile-scanning"))
+            .w_full()
+            .h(px(3.))
+            .rounded_full()
+            .bg(color_at(palette.text, 0.08))
+            .overflow_hidden()
+            .child(
+                div()
+                    .h_full()
+                    .w(gpui_kit::relative(share.max(0.02)))
+                    .rounded_full()
+                    .bg(color(palette.accent)),
+            )
+    });
+    let status = div()
+        .flex_none()
+        .flex()
+        .flex_col()
+        .gap(sp(10.))
+        .child(line)
+        .children(bar);
+
+    // The two lists, as the page's counts open them. The page is still
+    // under the details: nothing here is named as a control of it is.
+    let mut lists = Vec::new();
+    for side in [Side::Followers, Side::Following] {
+        let (id, count) = match side {
+            Side::Followers => (
+                "scan-details-followers",
+                profile.and_then(|profile| profile.followers),
+            ),
+            Side::Following => (
+                "scan-details-following",
+                profile.and_then(|profile| profile.following),
+            ),
+        };
+        let what = look.tr(id);
+        let claimed = row.claimed.contains(&side);
+        let number = count.map_or_else(|| "\u{2014}".to_string(), |n| grouped(n, language));
+        let label = if claimed {
+            format!("{what}: {}", look.tr("profile-list-scanning"))
+        } else {
+            look.tr_with(
+                "scan-details-list-open",
+                &[("what", &what), ("count", &number)],
+            )
+        };
+        lists.push(
+            details_row(id, what, number, label, open && !claimed, look).on_click(cx.listener(
+                move |shell, _, window, cx| {
+                    shell.close_the_scan_details(window, cx);
+                    shell.open_a_list(side, window, cx);
+                },
+            )),
+        );
+    }
+
+    // What a scan of one moment crossed of them, its counts with no
+    // subfilter.
+    let tally = (open && crate::state::scan::crossings_shown(kept))
+        .then(|| kept.and_then(|kept| kept.tally(None)))
+        .flatten();
+    let (friends, unfollowers) = if own {
+        (
+            ("scan-details-friends", "profile-friends-open"),
+            ("scan-details-unfollowers", "profile-unfollowers-open"),
+        )
+    } else {
+        (
+            ("scan-details-mutual", "profile-mutual-open"),
+            (
+                "scan-details-unfollowers-theirs",
+                "profile-unfollowers-theirs-open",
+            ),
+        )
+    };
+    let fans = if own {
+        "scan-details-fans"
+    } else {
+        "scan-details-fans-theirs"
+    };
+    let mut crossings = Vec::new();
+    for (id, set, count, (what, label)) in [
+        (
+            "profile-friends",
+            ScanSet::Friends,
+            tally.as_ref().map(|tally| tally.friends),
+            friends,
+        ),
+        (
+            "profile-fans",
+            ScanSet::Fans,
+            tally.as_ref().map(|tally| tally.fans),
+            (fans, "profile-fans-open"),
+        ),
+        (
+            "profile-unfollowers",
+            ScanSet::Unfollowers,
+            tally.as_ref().map(|tally| tally.unfollowers),
+            unfollowers,
+        ),
+    ] {
+        let what = look.tr(what);
+        let (number, label) = match count {
+            Some(count) => {
+                let number = grouped(count, language);
+                let label =
+                    look.tr_count(label, count, &[("count", &number), ("account", &account)]);
+                (number, label)
+            }
+            None => (
+                "\u{2014}".to_string(),
+                look.tr_with("scan-details-unknown", &[("what", &what)]),
+            ),
+        };
+        crossings.push(
+            details_row(id, what, number, label, count.is_some(), look).on_click(cx.listener(
+                move |shell, _, window, cx| {
+                    shell.close_the_scan_details(window, cx);
+                    shell.open_a_set(set, window, cx);
+                },
+            )),
+        );
+    }
+    if !own
+        && kept.is_some_and(|kept| kept.followed_by == Mutuals::Shown)
+        && let Some(count) = tally.as_ref().and_then(|tally| tally.followed_by)
+    {
+        let number = grouped(count, language);
+        let label = look.tr_count("profile-followed-by-open", count, &[("count", &number)]);
+        crossings.push(
+            details_row(
+                "profile-followed-by",
+                look.tr("scan-details-followed-by"),
+                number,
+                label,
+                true,
+                look,
+            )
+            .on_click(cx.listener(|shell, _, window, cx| {
+                shell.close_the_scan_details(window, cx);
+                shell.open_a_set(ScanSet::FollowedBy, window, cx);
+            })),
+        );
+    }
+
+    // The scan's own button, or its Stop: what the page's line offers.
+    let scans = shell.scans.clone();
+    let mut answers = Vec::new();
+    if going && row.stoppable {
+        let stop = look.tr("profile-scan-stop-open");
+        answers.push(
+            parts::button(
+                "scan-details-stop",
+                look.tr("profile-scan-stop"),
+                Kind::Secondary,
+                true,
+                look,
+            )
+            .tooltip(parts::tip(stop))
+            .on_click(move |_, window, cx| {
+                scans.update(cx, |scans, cx| scans.stop_the_scan(window, cx));
+            })
+            .into_any_element(),
+        );
+    } else if row.button.starts() {
+        let name = if own {
+            look.tr("profile-scan-own-open")
+        } else {
+            look.tr_with("profile-scan-open", &[("account", &account)])
+        };
+        answers.push(
+            parts::button(
+                "scan-details-scan",
+                look.tr(if matches!(row.button, ScanButton::ScanAgain { .. }) {
+                    "scan-details-scan-again"
+                } else {
+                    "profile-scan"
+                }),
+                Kind::Primary,
+                true,
+                look,
+            )
+            .tooltip(parts::tip(name))
+            // Its question is asked over the page, focus back on what
+            // opens these details once answered.
+            .on_click(cx.listener(move |shell, _, window, cx| {
+                shell.close_the_scan_details(window, cx);
+                scans.update(cx, |scans, cx| scans.press_scan(window, cx));
+            }))
+            .into_any_element(),
+        );
+    }
+
+    let title = if own {
+        look.tr("scan-details-title-own")
+    } else {
+        look.tr_with("scan-details-title", &[("account", &account)])
+    };
+    Some(
+        Dialog::new("scan-details", title, &trap)
+            .drawing(assets::FOLLOWERS)
+            .width(440.)
+            .body([
+                status.into_any_element(),
+                details_card(lists, look).into_any_element(),
+                details_card(crossings, look).into_any_element(),
+            ])
+            .body_id("scan-details-body")
+            .scrolls(&scroll, "scan-details-scrollbar")
+            .answers(answers)
+            .close(
+                Some(look.tr("scan-details-close-name")),
+                cx.listener(|shell, _, window, cx| shell.close_the_scan_details(window, cx)),
+            )
+            .close_as("scan-details-close", &close_focus)
+            .trap_id("scan-details-items")
+            .outside(cx.listener(|shell, _, window, cx| {
+                shell.close_the_scan_details(window, cx);
+            }))
+            .render(look, window),
+    )
+}
+
+/// A card of the scan's details: its rows, a line between each two.
+fn details_card(rows: Vec<Button>, look: &Look) -> Div {
+    let edge = parts::glass::edge(look);
+    div()
+        .flex_none()
+        .flex()
+        .flex_col()
+        .rounded(px(shape::CARD_RADIUS))
+        .border_1()
+        .border_color(edge)
+        .children(rows.into_iter().enumerate().map(|(at, row)| {
+            div()
+                .when(at > 0, |held| held.border_t_1().border_color(edge))
+                .child(row)
+        }))
+}
+
+/// A row of the scan's details: what it counts at the left, how many at
+/// the right before the mark of a way on, the whole row a button named
+/// `label`, its tooltip while it opens nothing.
+fn details_row(
+    id: &'static str,
+    what: String,
+    number: String,
+    label: String,
+    enabled: bool,
+    look: &Look,
+) -> Button {
+    let palette = look.palette;
+    let ink = if enabled {
+        palette.text
+    } else {
+        palette.disabled_text
+    };
+    Button::new(id)
+        .accessibility_label(label.clone())
+        .when(!enabled, |button| button.tooltip(parts::tip(label)))
+        .disabled(!enabled)
+        .w_full()
+        .h(sp(DETAILS_ROW))
+        .px(sp(DETAILS_ROW_PAD))
+        .flex()
+        .items_center()
+        .gap(sp(10.))
+        .rounded(px(shape::CARD_RADIUS - 1.))
+        .focus_visible(parts::focus_ring(&palette))
+        .text_size(sp(14.))
+        .line_height(sp(20.))
+        .when(enabled, |button| {
+            let wash = parts::glass::wash(look);
+            button.cursor_pointer().hover(move |style| style.bg(wash))
+        })
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .text_color(color(ink))
+                .child(what),
+        )
+        .child(
+            div()
+                .flex_none()
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(color(ink))
+                .child(number),
+        )
+        .child(
+            // The chevron points down as drawn: turned to point on.
+            div().flex_none().child(
+                icon(assets::CHEVRON, 14.)
+                    .text_color(color(if enabled {
+                        palette.secondary
+                    } else {
+                        palette.disabled_text
+                    }))
+                    .with_transformation(gpui_kit::Transformation::rotate(gpui_kit::radians(
+                        -std::f32::consts::FRAC_PI_2,
+                    ))),
+            ),
+        )
 }
 
 /// "About this account": the picture, the @username and what Instagram's

@@ -6,7 +6,10 @@
 //! and leaves a short trace (`ui::arrive`).
 //!
 //! **Every dialog of the app is this one shape**, its ids the caller's, so
-//! the tests and the harness that name them keep doing so.
+//! the tests and the harness that name them keep doing so. What it is laid
+//! on is a [`Card`]: the veil, the glass, the arrival and the role. The
+//! settings, which are two panes and no header, body and answers, are laid
+//! on the same card (`screens::settings`).
 
 use gpui_kit::base::{FocusTrapElement as _, TestSupportExt as _};
 use gpui_kit::prelude::*;
@@ -367,6 +370,96 @@ impl Dialog {
             .children(foot)
             .focus_trap(trap_id, &trap);
 
+        Card {
+            id,
+            label: label.unwrap_or(title),
+            description,
+            alert,
+            width,
+            least_width,
+            height: None,
+            max_height,
+            outside,
+            backdrop_id,
+        }
+        .render(content, look, window)
+    }
+}
+
+/// What a dialog is laid on: the veil over the window, and on it a card on
+/// the glass that keeps the pointer from what is under it, arriving
+/// (`arrive::dialog`). What the card holds, and the focus it keeps, are the
+/// caller's.
+#[must_use]
+pub struct Card {
+    id: &'static str,
+    label: String,
+    description: Option<String>,
+    alert: bool,
+    /// Logical pixels at the default text size.
+    width: f32,
+    least_width: Option<f32>,
+    /// How tall it is whatever it holds, where the window leaves the room.
+    height: Option<f32>,
+    /// The share of the window's height it may take; all of it by default.
+    max_height: Option<f32>,
+    outside: Option<OnPress>,
+    backdrop_id: ElementId,
+}
+
+impl Card {
+    /// A card known by `id`, which a screen reader calls `label`.
+    pub fn new(id: &'static str, label: impl Into<String>) -> Self {
+        Self {
+            id,
+            label: label.into(),
+            description: None,
+            alert: false,
+            width: 460.0,
+            least_width: None,
+            height: None,
+            max_height: None,
+            outside: None,
+            backdrop_id: SharedString::from(format!("{id}-backdrop")).into(),
+        }
+    }
+
+    pub fn width(mut self, width: f32) -> Self {
+        self.width = width;
+        self
+    }
+
+    /// As tall as this whatever it holds, so what it shows can change
+    /// without the card changing size; less where the window is lower.
+    pub fn height(mut self, height: f32) -> Self {
+        self.height = Some(height);
+        self
+    }
+
+    /// A press on the veil, outside the card.
+    pub fn outside(
+        mut self,
+        on: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.outside = Some(Box::new(on));
+        self
+    }
+
+    /// The veil and the card on it, holding `content`.
+    pub fn render(self, content: impl IntoElement, look: &Look, window: &Window) -> AnyElement {
+        let palette = look.palette;
+        let Card {
+            id,
+            label,
+            description,
+            alert,
+            width,
+            least_width,
+            height,
+            max_height,
+            outside,
+            backdrop_id,
+        } = self;
         let arrival = crate::ui::arrive::dialog(id, look, window);
         let card = div()
             .id(id)
@@ -376,7 +469,7 @@ impl Dialog {
             } else {
                 Role::Dialog
             })
-            .aria_label(label.unwrap_or(title))
+            .aria_label(label)
             .when_some(description, |card, description| {
                 card.aria_description(description)
             })
@@ -385,6 +478,7 @@ impl Dialog {
             .w(sp(width))
             .when_some(least_width, |card, least| card.min_w(sp(least)))
             .max_w_full()
+            .when_some(height, |card, height| card.h(sp(height)))
             .map(|card| match max_height {
                 Some(share) => card.max_h(relative(share)),
                 None => card.max_h_full(),

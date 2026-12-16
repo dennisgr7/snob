@@ -351,6 +351,8 @@ Screen
   stories_menu
   mcp_allow
   post
+  settings_about
+  settings_thanks
 FlowEvent
   loaded
   chose
@@ -418,6 +420,7 @@ AppAction
   open_profile
   open_profile_in_browser
   open_profile_picture
+  open_scan_details
   open_set
   open_settings
   open_story
@@ -488,6 +491,11 @@ AppAction
   post_open_in_browser
   post_retry
   post_close
+  check_for_update
+  fetch_update
+  restart_to_update
+  open_about_link
+  close_settings
 EventKind
   started
   ended

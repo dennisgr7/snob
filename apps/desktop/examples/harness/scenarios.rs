@@ -169,9 +169,9 @@ pub fn all() -> Vec<Scenario> {
             forgetting_history
         ),
         scenario!(
-            "the settings' categories follow the list",
+            "the settings show one section at a time",
             "9",
-            categories_follow_the_list
+            one_section_at_a_time
         ),
         scenario!("switching between two accounts", "3", switch_accounts),
         scenario!("signing out asks first", "3", signing_out),
@@ -219,7 +219,7 @@ pub fn all() -> Vec<Scenario> {
             every_account_copied
         ),
         scenario!(
-            "a scan stored opens from the counters and its filters choose and narrow a set",
+            "a scan stored opens from its details and its filters choose and narrow a set",
             "3 8",
             results_of_a_pair
         ),
@@ -583,8 +583,35 @@ pub fn results_shown(seen: &Answer) -> bool {
         })
 }
 
+/// What opens a scan's details is named with what it does, then with what
+/// the scan says of itself.
+const SCAN_DETAILS: &str = "The scan's details: its counts and their lists.";
+
+/// Whether a profile's scan says of itself, on the page, something `wanted`
+/// takes.
+pub fn scan_says(seen: &Answer, wanted: impl Fn(&str) -> bool) -> bool {
+    label(seen, "profile-scan-details").is_ok_and(|name| {
+        name.strip_prefix(SCAN_DETAILS)
+            .is_some_and(|said| wanted(said.trim_start()))
+    })
+}
+
+/// Whether the scan's details, open, offer what the scan crossed.
+pub fn crossings_offered(seen: &Answer) -> bool {
+    node(seen, "profile-friends").is_ok_and(|row| row.disabled != Some(true))
+}
+
+/// The scan's details, opened from the page's line.
+pub async fn open_scan_details(app: &mut Driven) -> anyhow::Result<Answer> {
+    app.click("profile-scan-details").await?;
+    app.until("the scan's details", |seen| {
+        node(seen, "scan-details").is_ok()
+    })
+    .await
+}
+
 /// Both of the own lists read here, a few minutes apart: a pair of one
-/// moment, whatever read it, so **the counters open the scan's sets, read
+/// moment, whatever read it, so **the scan's details open its sets, read
 /// from what is stored with no list page asked**, and the filters beside
 /// the rows choose a set with the keyboard and narrow it.
 async fn results_of_a_pair(stage: &mut Stage<'_>) -> anyhow::Result<()> {
@@ -596,14 +623,12 @@ async fn results_of_a_pair(stage: &mut Stage<'_>) -> anyhow::Result<()> {
         app.click("band-back").await?;
         app.until("the own profile read", profile_read).await?;
     }
-    // The scan stored is read after the page is: its counters open its sets
+    // The scan stored is read after the page is: its details open its sets
     // once its crossings show.
-    app.until("the pair's crossings", |seen| {
-        node(seen, "profile-friends").is_ok()
-    })
-    .await?;
+    open_scan_details(app).await?;
+    app.until("the pair's crossings", crossings_offered).await?;
     let before = world.search_surfaces().len();
-    app.click("profile-followers").await?;
+    app.click("scan-details-followers").await?;
     let seen = app.until("the scan's followers", results_shown).await?;
     expect_eq(
         label(&seen, "title")?.as_str(),
@@ -740,7 +765,7 @@ async fn profile_and_lists(stage: &mut Stage<'_>) -> anyhow::Result<()> {
 /// The own profile's Scan: **its question opens once its cost is read,
 /// sending nothing**; a no sends nothing; a yes starts the command line's
 /// job beside the app, which goes on when the page is left, and once both
-/// lists are read every count opens the scan's sets.
+/// lists are read its details open the scan's sets.
 async fn a_scan_in_a_job(stage: &mut Stage<'_>) -> anyhow::Result<()> {
     let world = stage.lab.world.clone();
     let app = on_the_own_profile(stage, "scan").await?;
@@ -783,9 +808,7 @@ async fn a_scan_in_a_job(stage: &mut Stage<'_>) -> anyhow::Result<()> {
     app.click("menu-profile").await?;
     let seen = app
         .until("the scan done", |seen| {
-            profile_read(seen)
-                && node(seen, "profile-friends").is_ok()
-                && label(seen, "profile-scan-said").is_ok_and(|said| said.starts_with("Last scan"))
+            profile_read(seen) && scan_says(seen, |said| said.starts_with("Last scan"))
         })
         .await?;
     expect(world.search_surfaces().len() > before, || {
@@ -794,6 +817,12 @@ async fn a_scan_in_a_job(stage: &mut Stage<'_>) -> anyhow::Result<()> {
     expect(node(&seen, "profile-scan-stop").is_err(), || {
         "a scan ended offers its stop".to_string()
     })?;
+    open_scan_details(app).await?;
+    let seen = app.until("the scan's crossings", crossings_offered).await?;
+    expect(
+        label(&seen, "profile-scan-said").is_ok_and(|said| said.starts_with("Last scan")),
+        || "the details do not say when the lists were read".to_string(),
+    )?;
     let read = world.search_surfaces().len();
     app.click("profile-fans").await?;
     app.until("the scan's fans", |seen| {
@@ -859,7 +888,7 @@ async fn a_scan_outlives_the_app(stage: &mut Stage<'_>) -> anyhow::Result<()> {
     // Its job answered: going, or already done.
     app.until("the scan's job started", |seen| {
         node(seen, "profile-scan-stop").is_ok()
-            || label(seen, "profile-scan-said").is_ok_and(|said| said.starts_with("Last scan"))
+            || scan_says(seen, |said| said.starts_with("Last scan"))
     })
     .await?;
     stage.close().await?;
@@ -870,9 +899,7 @@ async fn a_scan_outlives_the_app(stage: &mut Stage<'_>) -> anyhow::Result<()> {
     app.click("menu-profile").await?;
     let seen = app
         .until("the scan found done at the next start", |seen| {
-            profile_read(seen)
-                && node(seen, "profile-friends").is_ok()
-                && label(seen, "profile-scan-said").is_ok_and(|said| said.starts_with("Last scan"))
+            profile_read(seen) && scan_says(seen, |said| said.starts_with("Last scan"))
         })
         .await?;
     expect(world.search_surfaces().len() > before, || {
@@ -881,12 +908,14 @@ async fn a_scan_outlives_the_app(stage: &mut Stage<'_>) -> anyhow::Result<()> {
     expect(node(&seen, "profile-scan-stop").is_err(), || {
         "a scan ended offers its stop".to_string()
     })?;
+    open_scan_details(app).await?;
+    app.until("the scan's crossings", crossings_offered).await?;
     started_in_the_sandbox(&app.log(), &stage.root, 0, 1)
 }
 
 /// Another account's Scan: **its question asks the consent another's lists
 /// need before anything of it is sent**, a no sends nothing, and a yes scans
-/// it in a job; with the own following stored, its counts then say who of
+/// it in a job; with the own following stored, its details then say who of
 /// it the account in use follows, which opens from what is stored.
 async fn another_account_scanned(stage: &mut Stage<'_>) -> anyhow::Result<()> {
     let world = stage.lab.world.clone();
@@ -925,13 +954,17 @@ async fn another_account_scanned(stage: &mut Stage<'_>) -> anyhow::Result<()> {
     .await?;
     app.click("scan-question-confirm").await?;
     app.until("their scan done", |seen| {
-        node(seen, "profile-followed-by").is_ok()
-            && label(seen, "profile-scan-said").is_ok_and(|said| said.starts_with("Last scan"))
+        scan_says(seen, |said| said.starts_with("Last scan"))
     })
     .await?;
     expect(world.search_surfaces().len() > before, || {
         "their scan read no list".to_string()
     })?;
+    open_scan_details(app).await?;
+    app.until("who of yours follow them, counted", |seen| {
+        node(seen, "profile-followed-by").is_ok()
+    })
+    .await?;
     let read = world.search_surfaces().len();
     app.click("profile-followed-by").await?;
     app.until("who of yours follow them", results_shown).await?;
@@ -944,7 +977,7 @@ async fn another_account_scanned(stage: &mut Stage<'_>) -> anyhow::Result<()> {
 }
 
 /// A scan whose following Instagram shows only part of: **the profile says
-/// which list and why, and offers no crossing**. The world shows it whole
+/// which list and why, and its details offer no crossing**. The world shows it whole
 /// again after, whatever the scenario came to.
 async fn a_scan_cut_short(stage: &mut Stage<'_>) -> anyhow::Result<()> {
     let world = stage.lab.world.clone();
@@ -962,14 +995,18 @@ async fn cut_short(stage: &mut Stage<'_>) -> anyhow::Result<()> {
     })
     .await?;
     app.click("scan-question-confirm").await?;
-    let seen = app
-        .until("the scan cut short", |seen| {
-            node(seen, "profile-scan-stop").is_err()
-                && label(seen, "profile-scan-said")
-                    .is_ok_and(|said| said.contains("only part of the following"))
-        })
-        .await?;
-    expect(node(&seen, "profile-friends").is_err(), || {
+    app.until("the scan cut short", |seen| {
+        node(seen, "profile-scan-stop").is_err()
+            && scan_says(seen, |said| said.contains("only part of the following"))
+    })
+    .await?;
+    let seen = open_scan_details(app).await?;
+    expect(
+        label(&seen, "profile-scan-said")
+            .is_ok_and(|said| said.contains("only part of the following")),
+        || "the details do not say which list was cut short".to_string(),
+    )?;
+    expect(!crossings_offered(&seen), || {
         "a list cut short was crossed".to_string()
     })?;
     started_in_the_sandbox(&app.log(), &stage.root, 1, 1)
@@ -997,14 +1034,13 @@ async fn stopped_and_resumed(world: &World, app: &mut Driven) -> anyhow::Result<
     .await?;
     app.click("scan-question-confirm").await?;
     app.until("a page of the followers read", |seen| {
-        label(seen, "profile-scan-said")
-            .is_ok_and(|said| said.starts_with("Reading the followers: 12"))
+        scan_says(seen, |said| said.starts_with("Reading the followers: 12"))
     })
     .await?;
     app.click("profile-scan-stop").await?;
     app.until("the scan stopped", |seen| {
         node(seen, "profile-scan-stop").is_err()
-            && label(seen, "profile-scan-said").is_ok_and(|said| said.contains("Stopped."))
+            && scan_says(seen, |said| said.contains("Stopped."))
     })
     .await?;
     let first = world.search_surfaces().len() - before;
@@ -1018,10 +1054,11 @@ async fn stopped_and_resumed(world: &World, app: &mut Driven) -> anyhow::Result<
     .await?;
     app.click("scan-question-confirm").await?;
     app.until("the scan done", |seen| {
-        node(seen, "profile-friends").is_ok()
-            && label(seen, "profile-scan-said").is_ok_and(|said| said.starts_with("Last scan"))
+        scan_says(seen, |said| said.starts_with("Last scan"))
     })
     .await?;
+    open_scan_details(app).await?;
+    app.until("the scan's crossings", crossings_offered).await?;
     let second = world.search_surfaces().len() - again;
     // The followers are 25 here, three pages of twelve: read whole, the
     // second scan would ask all three.
@@ -1233,7 +1270,7 @@ async fn menu_and_settings(stage: &mut Stage<'_>) -> anyhow::Result<()> {
 
     app.click("account").await?;
     app.click("menu-settings").await?;
-    app.until_screen("settings").await?;
+    app.until_settings().await?;
     app.click("settings-search").await?;
     let seen = app.type_in("diagnostic data").await?;
     expect_eq(
@@ -1267,8 +1304,17 @@ async fn menu_and_settings(stage: &mut Stage<'_>) -> anyhow::Result<()> {
     expect(!report.contains("@me"), || {
         "the report names the account".to_string()
     })?;
-    app.click("rail-home").await?;
-    app.until_screen("home").await.map(drop)
+    // Closed, they give focus back to what opened them.
+    app.click("settings-close").await?;
+    let seen = app
+        .until("the settings closed", |seen| !seen.settings)
+        .await?;
+    expect_eq(seen.screen.as_str(), "home", "the screen under them")?;
+    expect_eq(
+        node(&seen, "account")?.focused,
+        Some(true),
+        "focus back on the picture",
+    )
 }
 
 /// Opens the settings by their keys.
@@ -1279,7 +1325,7 @@ async fn to_the_settings(app: &mut Driven) -> anyhow::Result<Answer> {
         "ctrl-,"
     })
     .await?;
-    app.until_screen("settings").await
+    app.until_settings().await
 }
 
 async fn frame_and_sections(stage: &mut Stage<'_>) -> anyhow::Result<()> {
@@ -1374,9 +1420,9 @@ async fn theme_and_language(stage: &mut Stage<'_>) -> anyhow::Result<()> {
         .until("the words in Spanish", |seen| seen.language == "es")
         .await?;
     expect_eq(
-        label(&seen, "title")?.as_str(),
+        label(&seen, "settings")?.as_str(),
         "Configuraci\u{f3}n",
-        "the title in Spanish",
+        "the settings' name in Spanish",
     )?;
 
     // Kept for the next start, whatever the system says then.
@@ -1434,7 +1480,7 @@ async fn clearing_the_cache(stage: &mut Stage<'_>) -> anyhow::Result<()> {
         std::fs::read_dir(&cache).map_or(true, |mut left| left.next().is_none()),
         || "files are left in the cache".to_string(),
     )?;
-    expect_eq(seen.screen.as_str(), "settings", "still in the settings")?;
+    expect(seen.settings, || "the settings closed".to_string())?;
     expect(account.dir().exists(), || {
         "the account's directory went with the cache".to_string()
     })?;
@@ -1488,13 +1534,13 @@ async fn forgetting_history(stage: &mut Stage<'_>) -> anyhow::Result<()> {
             label(seen, "storage-account-0-note").is_ok_and(|note| note.ends_with("freed"))
         })
         .await?;
-    expect_eq(seen.screen.as_str(), "settings", "still in the settings")?;
+    expect(seen.settings, || "the settings closed".to_string())?;
     // The session stays: a start goes home.
     let app = stage.open().await?;
     app.until_screen("home").await.map(drop)
 }
 
-async fn categories_follow_the_list(stage: &mut Stage<'_>) -> anyhow::Result<()> {
+async fn one_section_at_a_time(stage: &mut Stage<'_>) -> anyhow::Result<()> {
     stage.open().await?;
     stage.sign_in(world::ME, "categories").await?;
     let app = stage.app()?;
@@ -1508,8 +1554,11 @@ async fn categories_follow_the_list(stage: &mut Stage<'_>) -> anyhow::Result<()>
     expect_eq(
         node(&seen, "settings-category-app")?.selected,
         Some(true),
-        "the first category marked at the top",
+        "the first category marked at first",
     )?;
+    expect(node(&seen, "settings-diagnostics").is_err(), || {
+        "another section is shown with the first".to_string()
+    })?;
     app.click("settings-category-diagnostics").await?;
     let seen = app
         .until("the diagnostic data marked", |seen| {
@@ -1517,23 +1566,18 @@ async fn categories_follow_the_list(stage: &mut Stage<'_>) -> anyhow::Result<()>
                 .is_ok_and(|category| category.selected == Some(true))
         })
         .await?;
-    let (_, heading, _, _) = bounds(&seen, "settings-diagnostics")?;
-    let (_, search, _, tall) = bounds(&seen, "settings-search")?;
-    expect(heading >= search + tall, || {
-        "the diagnostic data's heading is under the search".to_string()
+    expect(node(&seen, "settings-diagnostics").is_ok(), || {
+        "the diagnostic data is not shown".to_string()
     })?;
-    let (left, top, width, height) = bounds(&seen, "settings-list")?;
-    app.point(
-        left + width / 2.0,
-        top + height / 2.0,
-        Pointing::Wheel(-100_000.0),
-    )
-    .await?;
-    app.until("the first category marked again", |seen| {
-        node(seen, "settings-category-app").is_ok_and(|category| category.selected == Some(true))
-    })
-    .await
-    .map(drop)
+    expect(node(&seen, "settings-app").is_err(), || {
+        "the first section is still shown".to_string()
+    })?;
+    // Escape closes them over the screen they opened on.
+    app.press("escape").await?;
+    let seen = app
+        .until("the settings closed", |seen| !seen.settings)
+        .await?;
+    expect_eq(seen.screen.as_str(), "home", "the screen under them")
 }
 
 async fn switch_accounts(stage: &mut Stage<'_>) -> anyhow::Result<()> {
@@ -1760,7 +1804,7 @@ async fn no_secret_is_written(stage: &mut Stage<'_>) -> anyhow::Result<()> {
     let app = stage.app()?;
     app.click("account").await?;
     app.click("menu-settings").await?;
-    app.until_screen("settings").await?;
+    app.until_settings().await?;
     app.click("settings-search").await?;
     app.type_in("diagnostic data").await?;
     app.click("settings-detailed").await?;
@@ -1856,7 +1900,7 @@ async fn telemetry_settings_by_keys(stage: &mut Stage<'_>) -> anyhow::Result<()>
     )?;
     tab_to(app, "notice-settings").await?;
     app.press("enter").await?;
-    app.until_screen("settings").await?;
+    app.until_settings().await?;
     let seen = app
         .until("the diagnostic data's section", |seen| {
             node(seen, "diagnostics-level-stats").is_ok()
@@ -2009,7 +2053,7 @@ async fn keyboard_alone(stage: &mut Stage<'_>) -> anyhow::Result<()> {
         "ctrl-,"
     })
     .await?;
-    app.until_screen("settings").await.map(drop)
+    app.until_settings().await.map(drop)
 }
 
 /// The moment a picture's words are said against (`--fixed-now`): the
@@ -2854,7 +2898,7 @@ async fn no_secret_from_a_post(stage: &mut Stage<'_>) -> anyhow::Result<()> {
 
     app.click("account").await?;
     app.click("menu-settings").await?;
-    app.until_screen("settings").await?;
+    app.until_settings().await?;
     app.click("settings-search").await?;
     app.type_in("diagnostic data").await?;
     app.click("settings-detailed").await?;
@@ -2902,6 +2946,9 @@ async fn no_secret_from_a_post(stage: &mut Stage<'_>) -> anyhow::Result<()> {
     })?;
 
     let app = stage.app()?;
+    app.press("escape").await?;
+    app.until("the settings closed", |seen| !seen.settings)
+        .await?;
     app.click("rail-home").await?;
     app.until_screen("home").await?;
     app.click("account").await?;
@@ -3147,7 +3194,7 @@ async fn reels_privacy_and_scratch(stage: &mut Stage<'_>) -> anyhow::Result<()> 
     // Copy diagnostic report and check log, report, and disk for any leaked play id or video URL.
     app.click("account").await?;
     app.click("menu-settings").await?;
-    app.until_screen("settings").await?;
+    app.until_settings().await?;
     app.click("settings-search").await?;
     app.type_in("diagnostic data").await?;
     app.click("settings-detailed").await?;
@@ -3187,6 +3234,9 @@ async fn reels_privacy_and_scratch(stage: &mut Stage<'_>) -> anyhow::Result<()> 
     }
 
     // Re-enter Reels, then sign out -> scratch cleared on sign-out too.
+    app.click("settings-close").await?;
+    app.until("the settings closed", |seen| !seen.settings)
+        .await?;
     app.click("rail-reels").await?;
     app.until_screen("reels").await?;
     app.until("reel shown before sign-out", |seen| {

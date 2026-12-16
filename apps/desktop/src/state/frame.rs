@@ -329,7 +329,6 @@ mod tests {
             Screen::Search,
             Screen::Reels,
             Screen::Automations,
-            Screen::Settings,
         ] {
             assert_eq!(shape_of(&screen), Shape::Open, "{screen:?}");
         }

@@ -13,6 +13,7 @@ use crate::state::flow::Named;
 use crate::state::profile::Side;
 use crate::state::scan::{self, Button, Line, Phase, Said, Told};
 use crate::ui::look::Look;
+use crate::ui::shell::ScanRow;
 
 /// A length of time said roughly, in whole minutes up: minutes, or hours
 /// and minutes.
@@ -214,6 +215,49 @@ pub fn stored_words(kept: Option<&Scan>, told: Option<&Told>, now: Epoch, look: 
         Line::Nothing | Line::Missing(_) => {}
     }
     said.join(" ")
+}
+
+/// What a profile's scan says of itself, and whether it warns.
+pub(crate) struct ScanSaid {
+    pub words: String,
+    pub warned: bool,
+}
+
+/// What `row`'s scan says: where the one going is, or why none starts,
+/// then what is stored of the last one (`kept`), how it ended first.
+pub(crate) fn scan_said(row: &ScanRow, kept: Option<&Scan>, now: Epoch, look: &Look) -> ScanSaid {
+    if matches!(row.button, Button::Going(_)) {
+        return ScanSaid {
+            words: going_words(row.progress.as_ref(), row.ends_with_the_app, now, look),
+            warned: false,
+        };
+    }
+    let mut said = Vec::new();
+    let mut warned = false;
+    if let Some(why) = &row.refused {
+        said.push(crate::ui::shell::not_started_words(why, now, look));
+        warned = true;
+    }
+    if matches!(
+        row.button,
+        Button::Busy(_) | Button::NoSnob | Button::Unnamed
+    ) {
+        said.extend(button_reason(&row.button, now, look));
+    }
+    warned = warned
+        || matches!(scan::line(kept), Line::WholeBefore { .. } | Line::Apart)
+        || matches!(
+            row.told,
+            Some(Told::Short(..) | Told::Failed(_) | Told::Apart)
+        );
+    let stored = stored_words(kept, row.told.as_ref(), now, look);
+    if !stored.is_empty() {
+        said.push(stored);
+    }
+    ScanSaid {
+        words: said.join(" "),
+        warned,
+    }
 }
 
 /// How many of each list a scan read, each count of one said by its own

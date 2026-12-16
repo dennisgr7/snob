@@ -81,11 +81,13 @@ pub fn render(
     let off_center = shell.panel_off_center(cx);
     let resting = shell.is_resting();
     let panel_width = shell.panel_width(window, cx);
+    let panel_top = shell.panel_top_corners(cx);
     let title = shell.title.clone();
     let Some(page_entity) = shell.automations.clone() else {
         return div().into_any_element();
     };
     page_entity.update(cx, |page, cx| {
+        page.panel_top = panel_top;
         render_page(
             page,
             &title,
@@ -375,7 +377,8 @@ fn list(
     // The search in the middle while the title and "Create" leave room for
     // it; under them when they do not. Over the cards, which show through
     // it as they scroll under.
-    let stays = crate::ui::scroll::stays("automations-heading", window, cx);
+    let stays = crate::ui::scroll::stays("automations-heading", window, cx)
+        .at_the_panel_top(page.panel_top);
     let covered = stays.tall(sp(84.).to_pixels(rem));
     let header = div()
         .flex()

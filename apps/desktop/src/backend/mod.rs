@@ -31,6 +31,7 @@ use tokio::sync::{mpsc, oneshot, watch};
 use crate::state::flow::{Found, Method, Named, Update};
 use crate::state::prefs::{Appearance, Placement};
 use crate::state::profile::{Side, Tab};
+use crate::state::updates::Looked;
 
 pub use snob_core::automation::{Automation, Problem};
 pub use snob_core::doc::automations::{Going as RunGoing, Kept, KeptKind, Library};
@@ -566,10 +567,23 @@ pub trait StorageBackend: Send + Sync + 'static {
     /// Whether a newer version is out.
     fn check_for_update(&self) -> Answer<Update>;
 
+    /// Asks again, for the person who pressed for it, whether a newer
+    /// version is out: GitHub is asked even with automatic updates off.
+    /// A copy snob replaces itself is offered the install whatever they are
+    /// ([`Looked::Ready`]), the press being consent to that version alone;
+    /// a version any other copy does not install is still said
+    /// ([`Looked::ByItsManager`]). A check nobody answered and a copy that
+    /// asks for none are told apart.
+    fn look_for_update(&self) -> Answer<Looked>;
+
     /// Fetches the newer version, saying how far it has come as a whole
     /// number from 0 to 100 when the size is known, and answers whether it
     /// is ready to restart into.
     fn fetch_update(&self, progress: watch::Sender<Option<u8>>) -> Answer<bool>;
+
+    /// This copy's version, as snob's releases are numbered: the one a
+    /// newer version is compared with.
+    fn version(&self) -> String;
 
     /// The log's switch for the detailed level: until when it is on.
     fn detailed_until(&self) -> Option<Epoch>;

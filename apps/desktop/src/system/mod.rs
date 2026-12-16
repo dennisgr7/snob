@@ -346,9 +346,11 @@ pub trait System {
     fn choose_folder(&self, cx: &mut App) -> tokio::sync::oneshot::Receiver<Option<PathBuf>>;
 
     /// Opens `url` in the person's default browser, as any link would:
-    /// **only an account's address on Instagram** ([`profile_address`]),
-    /// anything else refused ([`opens`]). Their browser is handed the
-    /// address and nothing else: snob neither drives it nor reads it.
+    /// **only an account's address on Instagram** ([`profile_address`])
+    /// **and the addresses the settings name of snob and of whose work it
+    /// carries** (`state::about`), anything else refused ([`opens`]). Their
+    /// browser is handed the address and nothing else: snob neither drives
+    /// it nor reads it.
     fn open_url(&self, url: &str, cx: &mut App);
 
     /// Puts a window opened hidden on the screen at `bounds`, in front.
@@ -454,8 +456,12 @@ const PROFILES: &str = "https://www.instagram.com/";
 /// Whether `url` is one the app may open: an account's address on
 /// Instagram, a story's, a highlight's or a post's, as [`profile_address`],
 /// [`story_address`], [`highlight_address`] and [`post_address`] write
-/// them, and nothing more.
+/// them, one of the addresses the settings name (`state::about::opens`),
+/// and nothing more.
 pub fn opens(url: &str) -> bool {
+    if crate::state::about::opens(url) {
+        return true;
+    }
     let Some(rest) = url
         .strip_prefix(PROFILES)
         .and_then(|rest| rest.strip_suffix('/'))
@@ -714,7 +720,7 @@ mod tests {
                 "https://www\\.instagram\\.com/[A-Za-z0-9_.@/:?#%-]{0,60}",
             ],
         ) {
-            if opens(&url) {
+            if opens(&url) && !crate::state::about::opens(&url) {
                 let rest = url.strip_prefix("https://www.instagram.com/").unwrap();
                 assert!(rest.ends_with('/'));
                 assert!(rest.bytes().all(|b| b.is_ascii_alphanumeric() || b"_./".contains(&b)), "{url}");

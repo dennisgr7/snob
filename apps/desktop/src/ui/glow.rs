@@ -11,12 +11,19 @@
 //! else drew repeats the rectangles of the one before when nothing of them
 //! moved. Off, with nothing registered and nothing drawn, where the band is
 //! opaque (`Look::translucent`).
+//!
+//! The glass of a dialog, the settings or the palette shows the same
+//! pictures' light ([`frost`], `state::frost`): every picture registered
+//! where it shows is noted, and the glass reads the colors of those near it
+//! as the band does, once. Its frost is one small picture made again only
+//! when what is under the glass or where the glass is changes, painted
+//! stretched over the glass and cut to its corners: one sprite a frame.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -28,10 +35,11 @@ use gpui_kit::{
 };
 
 use super::look::{Look, color_at};
+use crate::state::frost::{self, Known, Under};
 use crate::state::glow::{self, Cells, MOST_SPLATS, REACH, Source, Splat, Tone};
 use crate::state::profile::Rect;
 use crate::theme::motion;
-use crate::theme::tokens::frame;
+use crate::theme::tokens::{self, Glass, frame};
 
 pub use crate::state::glow::Fit;
 
@@ -74,6 +82,7 @@ fn hashed(path: &Path, at: usize) -> u64 {
 }
 
 /// Where the colors of what glows are read from.
+#[derive(Clone)]
 pub enum Picture {
     /// A picture the view holds, as it draws it.
     Drawn(Arc<RenderImage>),
@@ -90,6 +99,26 @@ struct Near {
     seen: Rect,
     cells: Rc<Cells>,
     dim: f32,
+}
+
+/// Something registered in this frame wherever it shows, which a glass over
+/// it may take the light of.
+struct Visible {
+    key: Key,
+    place: Rect,
+    seen: Rect,
+    picture: Picture,
+    fit: Fit,
+    dim: f32,
+}
+
+/// The frost of a glass as it was last made, and from what.
+struct Frosted {
+    glass: Rect,
+    from: Vec<Drawn>,
+    image: Option<Arc<RenderImage>>,
+    /// The frame it was last painted in.
+    frame: u64,
 }
 
 /// A glow since it came near the band: its colors hold for as long as it
@@ -169,17 +198,40 @@ struct Lit {
     band: Rect,
     splats: Vec<Splat>,
     shown: Vec<Rect>,
+    /// What the glass is tempered against, or none where it is opaque.
+    glass: Option<Tone>,
+    visible: Vec<Visible>,
+    frosts: HashMap<&'static str, Frosted>,
+    known: Known,
+    /// Frost no glass paints any more, let go of once nothing else holds it.
+    retired: Vec<Arc<RenderImage>>,
 }
 
 /// The glow of one window's band.
 #[derive(Clone, Default)]
 pub struct Glow(Rc<RefCell<Lit>>);
 
+thread_local! {
+    /// The glow of each window, for the glass drawn in it.
+    static WINDOWS: RefCell<Vec<(u64, Weak<RefCell<Lit>>)>> = const { RefCell::new(Vec::new()) };
+}
+
+fn window_id(window: &Window) -> u64 {
+    window.window_handle().window_id().as_u64()
+}
+
 impl Glow {
     /// Before a frame's screen is rendered: forgets what the frame before
     /// registered and follows `look`. `presence` is how much of the screen
     /// shown is there, which its glow follows.
-    pub fn begin(&self, look: &Look, presence: f32) {
+    pub fn begin(&self, look: &Look, presence: f32, window: &mut Window) {
+        let id = window_id(window);
+        WINDOWS.with_borrow_mut(|windows| {
+            windows.retain(|(_, lit)| lit.strong_count() > 0);
+            if !windows.iter().any(|(each, _)| *each == id) {
+                windows.push((id, Rc::downgrade(&self.0)));
+            }
+        });
         let mut lit = self.0.borrow_mut();
         let tone = look
             .translucent()
@@ -193,11 +245,36 @@ impl Glow {
             lit.shown.clear();
             lit.tone = tone;
         }
+        let glass = look
+            .translucent()
+            .then(|| Tone::glass(&look.palette, &Glass::of(look.scheme), look.scheme));
+        let lit = &mut *lit;
+        let painted = lit.frame;
+        let retired = &mut lit.retired;
+        lit.frosts.retain(|_, frosted| {
+            let kept = frosted.frame == painted && glass == lit.glass;
+            if !kept {
+                retired.extend(frosted.image.take());
+            }
+            kept
+        });
+        if glass != lit.glass {
+            lit.known = Known::default();
+        }
+        lit.glass = glass;
+        lit.retired.retain(|image| {
+            if Arc::strong_count(image) > 1 {
+                return true;
+            }
+            let _ = window.drop_image(Arc::clone(image));
+            false
+        });
         lit.arrives = look.moved(motion::PICTURE_ARRIVES, 0.0, 1.0).lasts;
         lit.leaves = look.moved(motion::EXIT, 0.0, 1.0).lasts;
         lit.presence = presence;
         lit.frame += 1;
         lit.near.clear();
+        lit.visible.clear();
     }
 
     /// `element`, glowing through the band where it goes under it, with
@@ -273,7 +350,18 @@ impl Lit {
             h: frame::BAND,
         };
         let place = rect_of(bounds);
-        let seen = glow::seen(rect_of(window.content_mask().bounds), band);
+        let cut = rect_of(window.content_mask().bounds);
+        if self.glass.is_some() && glow::inside(place, cut).is_some() {
+            self.visible.push(Visible {
+                key,
+                place,
+                seen: cut,
+                picture: picture.clone(),
+                fit,
+                dim,
+            });
+        }
+        let seen = glow::seen(cut, band);
         if !glow::near(place, seen, band) {
             return;
         }
@@ -477,4 +565,166 @@ impl Lit {
             });
         });
     }
+
+    /// Paints the frost of the glass `key` at `bounds`, made again when
+    /// what is under it changed or where it is did; while it `settles`
+    /// into its place, a frost made for a place a texel away is stretched
+    /// over the new one instead. What it painted, if anything.
+    fn frost(
+        &mut self,
+        key: &'static str,
+        bounds: Bounds<Pixels>,
+        settles: bool,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Option<Arc<RenderImage>> {
+        let tone = self.glass?;
+        let glass = rect_of(bounds);
+        let visible = std::mem::take(&mut self.visible);
+        let mut from = Vec::new();
+        for each in &visible {
+            if !frost::near(each.place, each.seen, glass) {
+                continue;
+            }
+            let cells = match &each.picture {
+                Picture::AsLit => self
+                    .arrived
+                    .get(&each.key)
+                    .map(|arrived| Rc::clone(&arrived.cells)),
+                picture => self.read(
+                    picture.clone(),
+                    (each.place.w, each.place.h),
+                    each.fit,
+                    window,
+                    cx,
+                ),
+            };
+            from.extend(cells.map(|cells| Drawn {
+                place: each.place,
+                seen: each.seen,
+                cells,
+                dim: each.dim,
+                presence: self.presence,
+            }));
+        }
+        self.visible = visible;
+        let near = |one: Rect, other: Rect| {
+            let off = if settles { frost::TEXEL } else { 0.25 };
+            (one.x - other.x).abs() <= off
+                && (one.y - other.y).abs() <= off
+                && (one.w - other.w).abs() <= off
+                && (one.h - other.h).abs() <= off
+        };
+        let frame = self.frame;
+        let made = self
+            .frosts
+            .get(key)
+            .is_some_and(|kept| kept.from == from && near(kept.glass, glass));
+        if !made {
+            let under: Vec<Under<'_>> = from
+                .iter()
+                .map(|drawn| Under {
+                    place: drawn.place,
+                    seen: drawn.seen,
+                    cells: &drawn.cells,
+                    dim: drawn.dim * drawn.presence,
+                })
+                .collect();
+            let image = frost::frost(glass, &under, &tone, &mut self.known)
+                .and_then(|made| crate::player::render_image(made.wide, made.tall, made.bgra));
+            let kept = Frosted {
+                glass,
+                from,
+                image,
+                frame,
+            };
+            if let Some(old) = self.frosts.insert(key, kept) {
+                self.retired.extend(old.image);
+            }
+        }
+        let kept = self.frosts.get_mut(key)?;
+        kept.frame = frame;
+        let image = kept.image.clone()?;
+        paint_frost(bounds, Arc::clone(&image), window);
+        Some(image)
+    }
+}
+
+/// Paints `frost` over the glass at `bounds`, cut to its corners, its ring
+/// past the glass (`frost::Frost`) outside them.
+pub fn paint_frost(bounds: Bounds<Pixels>, frost: Arc<RenderImage>, window: &mut Window) {
+    let made = frost.size(0);
+    let (wide, tall) = (made.width.0.max(3) - 2, made.height.0.max(3) - 2);
+    let ring = size(
+        bounds.size.width / wide as f32,
+        bounds.size.height / tall as f32,
+    );
+    let past = Bounds::new(
+        bounds.origin - point(ring.width, ring.height),
+        bounds.size + ring + ring,
+    );
+    let corners = Corners::all(px(tokens::glass::RADIUS - 1.0));
+    let _ = window.paint_image(bounds, past, corners, frost, 0, false);
+}
+
+/// The frost of the glass `key` once more, cut to where this is: over a
+/// part of what the glass holds that hides what scrolls under it (a heading
+/// that stays), so the glass's light goes on through it and it reads as the
+/// glass itself. The image the glass painted in this frame, nothing made.
+pub fn frost_again(key: &'static str, look: &Look) -> Option<Canvas<()>> {
+    look.translucent().then(|| {
+        canvas(
+            |_, _, _| {},
+            move |bounds, (), window, _| {
+                let id = window_id(window);
+                let kept = WINDOWS.with_borrow(|windows| {
+                    let lit = windows
+                        .iter()
+                        .find(|(each, _)| *each == id)
+                        .and_then(|(_, lit)| lit.upgrade())?;
+                    let lit = lit.borrow();
+                    let kept = lit.frosts.get(key)?;
+                    Some((kept.glass, kept.image.clone()?))
+                });
+                if let Some((glass, image)) = kept {
+                    let glass = Bounds::new(
+                        point(px(glass.x), px(glass.y)),
+                        size(px(glass.w), px(glass.h)),
+                    );
+                    window.with_content_mask(Some(ContentMask { bounds }), |window| {
+                        paint_frost(glass, image, window);
+                    });
+                }
+            },
+        )
+        .absolute()
+        .inset_0()
+    })
+}
+
+/// The frost of the glass `key`, as a canvas over its fill and under its
+/// hairline: the light of the pictures under it, which tells the glass
+/// from a plain veil. None where the glass is opaque. `settles` while the
+/// glass still grows into its place. No room, no press, no accessibility
+/// node.
+pub fn frost(key: &'static str, look: &Look, settles: bool) -> Option<Canvas<()>> {
+    look.translucent().then(|| {
+        canvas(
+            |_, _, _| {},
+            move |bounds, (), window, cx| {
+                let id = window_id(window);
+                let lit = WINDOWS.with_borrow(|windows| {
+                    windows
+                        .iter()
+                        .find(|(each, _)| *each == id)
+                        .and_then(|(_, lit)| lit.upgrade())
+                });
+                let image =
+                    lit.and_then(|lit| lit.borrow_mut().frost(key, bounds, settles, window, cx));
+                super::arrive::frosted(key, image, window);
+            },
+        )
+        .absolute()
+        .inset_0()
+    })
 }

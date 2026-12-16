@@ -302,6 +302,9 @@ pub(crate) struct AutomationsPage {
     pub editor: Editor,
     /// What scrolls the list of automations.
     pub list_scroll: gpui_kit::ScrollHandle,
+    /// The radii of the panel's top corners on the frame being drawn, which
+    /// the heading over the top of a stage takes.
+    pub panel_top: [f32; 2],
     /// The menu of a card, the question deleting asks and the dialog that
     /// renames, while one is open (`automations_menu`).
     pub card_menu: Option<CardMenu>,
@@ -498,6 +501,7 @@ impl AutomationsPage {
             grid: Rc::default(),
             editor: Editor::new(true, cx),
             list_scroll: gpui_kit::ScrollHandle::new(),
+            panel_top: [0.0; 2],
             card_menu: None,
             deleting: None,
             renaming: None,

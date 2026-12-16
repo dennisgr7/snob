@@ -31,8 +31,7 @@ async fn at_the_clients(cx: &mut TestAppContext, backend: Scripted) -> App {
     let app = open(cx, backend);
     app.until_screen(cx, |screen| *screen == Screen::Home).await;
     app.press(cx, snob_desktop::ui::keys::SETTINGS.binding);
-    app.until_screen(cx, |screen| *screen == Screen::Settings)
-        .await;
+    app.until_settings(cx).await;
     app.click(cx, "settings-search");
     app.in_window(cx, |window, cx| window.input("oauth", cx));
     app.until(cx, |window, _| {
@@ -170,8 +169,7 @@ async fn a_client_asking_is_a_notification_whose_click_shows_it(cx: &mut TestApp
         about: Notice::ClientAsking,
         act: snob_desktop::system::Act::Open,
     });
-    app.until_screen(cx, |screen| *screen == Screen::Settings)
-        .await;
+    app.until_settings(cx).await;
     app.until(cx, |window, _| {
         window.try_find("settings-mcp-asking-0").is_some()
     })

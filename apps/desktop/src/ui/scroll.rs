@@ -105,6 +105,8 @@ fn faded(
 #[derive(Clone, Default)]
 pub struct Stays {
     tall: Rc<Cell<Pixels>>,
+    /// The radii of its top corners, left and right.
+    round: [f32; 2],
 }
 
 /// The [`Stays`] kept under `key` by the view being drawn.
@@ -116,6 +118,25 @@ pub fn stays(key: &'static str, window: &mut Window, cx: &mut App) -> Stays {
 }
 
 impl Stays {
+    /// What stays `tall` over an area whoever draws it: a strip of a height
+    /// of its own, which need not be drawn to be measured.
+    pub fn fixed(tall: Pixels) -> Self {
+        Self {
+            tall: Rc::new(Cell::new(tall)),
+            round: [0.0; 2],
+        }
+    }
+
+    /// What stays over the top of the panel, rounded as its `corners` are:
+    /// where the frame shows through around them, a square strip would
+    /// fill them in.
+    pub fn at_the_panel_top(self, corners: [f32; 2]) -> Self {
+        Self {
+            round: corners,
+            ..self
+        }
+    }
+
     /// How tall it was drawn, or `guess` before it ever was.
     pub fn tall(&self, guess: Pixels) -> Pixels {
         let tall = self.tall.get();
@@ -130,11 +151,14 @@ impl Stays {
     pub fn over(&self, heading: impl IntoElement, look: &Look) -> Div {
         let tall = self.tall.clone();
         let veil = if look.translucent() { frame::VEIL } else { 1.0 };
+        let [left, right] = self.round;
         div()
             .absolute()
             .top_0()
             .left_0()
             .right_0()
+            .rounded_tl(px(left))
+            .rounded_tr(px(right))
             .block_mouse_except_scroll()
             .bg(color_at(look.palette.panel, veil))
             .on_prepaint(move |bounds, window, _| {

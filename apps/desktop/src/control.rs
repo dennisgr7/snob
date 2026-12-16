@@ -145,6 +145,9 @@ pub struct Answer {
     pub error: Option<String>,
     /// The screen shown, as the log names it.
     pub screen: String,
+    /// Whether the settings are open over it.
+    #[serde(default)]
+    pub settings: bool,
     /// What the band says, in the app's words.
     pub status: Option<String>,
     /// Whether the engine's browser answered lately, so the next read through
@@ -284,6 +287,7 @@ impl Driven {
         let shell = self.shell.read(cx);
         let mut answer = Answer {
             screen: shell.screen_name().to_string(),
+            settings: shell.settings_open(),
             status: shell.status().map(|status| {
                 crate::ui::frame::status_line(
                     status,

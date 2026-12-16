@@ -403,6 +403,8 @@ closed! {
         StoriesMenu = "stories_menu",
         McpAllow = "mcp_allow",
         Post = "post",
+        SettingsAbout = "settings_about",
+        SettingsThanks = "settings_thanks",
     }
 }
 
@@ -480,6 +482,7 @@ closed! {
         OpenProfile = "open_profile",
         OpenProfileInBrowser = "open_profile_in_browser",
         OpenProfilePicture = "open_profile_picture",
+        OpenScanDetails = "open_scan_details",
         OpenSet = "open_set",
         OpenSettings = "open_settings",
         OpenStory = "open_story",
@@ -550,5 +553,10 @@ closed! {
         PostOpenInBrowser = "post_open_in_browser",
         PostRetry = "post_retry",
         PostClose = "post_close",
+        CheckForUpdate = "check_for_update",
+        FetchUpdate = "fetch_update",
+        RestartToUpdate = "restart_to_update",
+        OpenAboutLink = "open_about_link",
+        CloseSettings = "close_settings",
     }
 }
