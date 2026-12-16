@@ -246,6 +246,45 @@ impl ScanTracker {
         else {
             return;
         };
+        self.ask_the_cost(owner, viewer, row, window, cx);
+    }
+
+    /// Home's Scan: the account in use's own, asked as the profile's Scan
+    /// asks it, from Home's summary.
+    pub(crate) fn press_scan_of_the_own(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((owner, viewer, row)) = self
+            .shell
+            .read_with(cx, |shell, _| {
+                let owner = shell.active()?.named.clone();
+                let viewer = owner.pk;
+                let row = self.scan_row(
+                    Some(viewer),
+                    &owner,
+                    None,
+                    None,
+                    shell.band.paused_until(),
+                    shell.band.offline(),
+                );
+                Some((owner, viewer, row))
+            })
+            .ok()
+            .flatten()
+        else {
+            return;
+        };
+        self.ask_the_cost(owner, viewer, row, window, cx);
+    }
+
+    /// The scan of `owner` asked about as `viewer`: its cost read first,
+    /// sending nothing, then its question.
+    fn ask_the_cost(
+        &mut self,
+        owner: Named,
+        viewer: Pk,
+        row: ScanRow,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if !row.button.starts() {
             return;
         }
@@ -274,9 +313,14 @@ impl ScanTracker {
                     .shell
                     .read_with(cx, |shell, cx| {
                         let now = shell.active().map(|account| account.named.pk)?;
-                        let reading_here =
-                            matches!(&shell.shown, Screen::Profile(who) if who.pk == owner.pk)
-                                .then(|| shell.reading_here(owner.pk, cx));
+                        // Asked on the profile, or on Home of the account
+                        // in use's own.
+                        let shown = match &shell.shown {
+                            Screen::Profile(who) => who.pk == owner.pk,
+                            Screen::Home => owner.pk == now,
+                            _ => false,
+                        };
+                        let reading_here = shown.then(|| shell.reading_here(owner.pk, cx));
                         Some((now, reading_here))
                     })
                     .ok()
@@ -812,12 +856,16 @@ impl Shell {
         if cleared {
             self.quiet(Band::clear_scan, cx);
         }
+        if is_home {
+            self.show_home(window, cx);
+        }
     }
 
     /// Everything of a scan the shell held, let go of: the account it was
     /// of signed out, which stops its jobs in the engine.
     pub(crate) fn drop_the_scans(&mut self, cx: &mut Context<Self>) {
         self.scans.update(cx, |scans, cx| scans.drop_the_scans(cx));
+        self.forget_home(cx);
         self.quiet(Band::clear_scan, cx);
     }
 

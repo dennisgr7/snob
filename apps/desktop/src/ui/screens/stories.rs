@@ -515,7 +515,7 @@ fn own(entity: &Entity<StoriesPage>) -> Div {
 }
 
 /// How old something is, in words.
-fn age_words(age: Age, look: &Look) -> String {
+pub(crate) fn age_words(age: Age, look: &Look) -> String {
     let counted = |id: &str, n: u64| look.tr_with(id, &[("n", &n.to_string())]);
     match age {
         Age::Now => look.tr("stories-age-now"),

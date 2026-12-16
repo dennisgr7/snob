@@ -1525,25 +1525,55 @@ impl Shell {
             };
             (profile, page.viewer)
         };
+        let tray = profile
+            .highlights
+            .iter()
+            .map(|highlight| {
+                (
+                    highlight.id.clone(),
+                    highlight.title.clone(),
+                    highlight.cover.clone(),
+                )
+            })
+            .collect();
+        self.open_stories_of(
+            profile.named.clone(),
+            viewer,
+            profile.picture.clone(),
+            tray,
+            on,
+            (origin, back_to),
+            window,
+            cx,
+        );
+    }
+
+    /// Opens a viewer of `who`'s stories as `viewer`, `tray` its highlights
+    /// in their order: from a profile, or from Home's tray with none.
+    /// **Nothing of it is marked as seen.** It grows from `opener`'s place,
+    /// whose focus is where focus goes back.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn open_stories_of(
+        &mut self,
+        who: Named,
+        viewer: Pk,
+        picture: Option<PathBuf>,
+        tray: Vec<(String, String, Option<PathBuf>)>,
+        on: Open,
+        opener: (Rc<Cell<Bounds<Pixels>>>, FocusHandle),
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let (origin, back_to) = opener;
         self.leave_stories(window, cx);
         self.stories_visit += 1;
         let look = Look::now(cx).clone();
         let opening = Opening {
-            who: profile.named.clone(),
+            who,
             viewer,
-            picture: profile.picture.clone(),
+            picture,
             on,
-            tray: profile
-                .highlights
-                .iter()
-                .map(|highlight| {
-                    (
-                        highlight.id.clone(),
-                        highlight.title.clone(),
-                        highlight.cover.clone(),
-                    )
-                })
-                .collect(),
+            tray,
             way: way_from(&origin, window, &look),
             origin,
             back_to: Some(back_to),

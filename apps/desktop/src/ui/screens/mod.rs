@@ -21,6 +21,7 @@ mod automation_page;
 mod automations;
 mod comments;
 mod failed;
+mod feed;
 mod home;
 mod paste;
 pub mod people;
@@ -164,7 +165,7 @@ fn shown(
         Screen::Paste => paste::render(shell, phase, window, cx),
         Screen::Failed { why, id, retry } => failed::render(shell, why, id, retry, phase, cx),
         Screen::Welcome(account) => welcome::render(shell, account, phase, cx),
-        Screen::Home => home::home(shell, phase, cx),
+        Screen::Home => home::home(shell, phase, window, cx),
         Screen::Search => home::search(shell, phase, cx),
         Screen::Reels => reels::render(shell, phase, window, cx),
         Screen::Automations => automations::render(shell, phase, window, cx),

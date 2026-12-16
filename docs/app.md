@@ -56,6 +56,29 @@ whether or not it is enabled.
   entry in `SCREENS` (`examples/harness/suites.rs`), with its step; the harness starts the
   app without `SNOB_FLAGS`, and the app has no page or control for the flags.
 
+### Home
+
+- **Two columns where both fit whole** (`state::home::columns`): the feed, 540 wide with
+  the stories over it, and the summary, 320, beside it, centered; narrower, or under
+  larger text, the summary stands above the feed. While the tray and the feed cannot be
+  read Home is the summary alone, as wide as its cards were. The crash card, the way in's
+  progress and the telemetry notice stay over both columns; the other accounts' scans are
+  listed under the summary's automations.
+- **The tray and the feed are read once an account while the app runs**
+  (`ui::shell::home`): Home shown again sends nothing, and the feed reads its next page as
+  a profile's posts do (`state::profile::reads_on`). The summary's profile is its cache's
+  and the automations their files: nothing is sent for them.
+- **The engine reads neither the home tray nor the feed yet**: `backend::feed` is their
+  seam and the engine's backend answers "not yet". The scripted backend and the testing
+  build's `--feed-fixtures` answer with `backend::feed::invented`, invented accounts and
+  pictures, which the harness's `home-feed` pictures.
+- **A like goes out only from a press of a post's heart**, one at a time a post
+  (`state::home::Heart`); until the engine likes a post of the feed it refuses, and the
+  app says so, as it says its download keeps nothing yet.
+- **The last scan's card names nobody**: it says how many came and went, as Home did, with
+  no faces. **No line of AI agents or downloads today**: the app reads neither; the
+  settings' MCP section lists the clients set up.
+
 ### Automations
 
 The automations run in the command line's scheduler, never in the app's process: the app
@@ -286,8 +309,9 @@ with what the app shows instead:
   the likers.
 - **No post's files kept**: `snob post -d` saves a post's, `snob posts -d` a tab's, and
   `snob_post_download` one post's.
-- **No reply or reaction to a story, and none of the home tray's stories**: the viewer
-  opens the stories and highlights of the profile shown. `snob stories` reads the tray.
+- **No reply or reaction to a story**: the viewer opens the stories and highlights of the
+  profile shown, and from Home's tray those of the account pressed. `snob stories` reads
+  the tray.
 - **Nothing agents did is listed**: `snob status --agents` and `snob_status` say what each
   did today, and which agent a grant checked it was.
 - **No capture listed and nobody named who came or went**: Home says how many moved of

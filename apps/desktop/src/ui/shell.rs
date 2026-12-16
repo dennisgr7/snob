@@ -45,6 +45,7 @@ use crate::theme::motion;
 use crate::ui::input::act;
 use snob_core::telemetry::AppAction;
 
+mod home;
 mod pages;
 mod post;
 mod reels;
@@ -53,6 +54,7 @@ mod settings;
 mod stories;
 mod tiles;
 
+pub(crate) use home::{FeedDue, FeedMeasured, Load, unread_words};
 pub(crate) use pages::{
     Further, Measured, Pages, PictureDrawn, PopupKind, ProfilePage, ReadDue, TabRead, eased,
     viewer_fit,
@@ -345,6 +347,9 @@ pub struct Shell {
     /// their jobs go on whatever screen is shown.
     pub(crate) scans: Entity<scanning::ScanTracker>,
     _scans_obs: Subscription,
+    /// Home's tray, feed and summary (`home::HomeFeed`).
+    pub(crate) home: Entity<home::HomeFeed>,
+    _home_obs: Subscription,
     /// The Reels section while it is shown (`reels`).
     pub(crate) reels: Option<Entity<reels::ReelsPage>>,
     _reels_obs: Option<Subscription>,
@@ -529,8 +534,11 @@ impl Shell {
         .detach();
 
         let shell = cx.entity().downgrade();
-        let scans = cx.new(|cx| scanning::ScanTracker::new(Arc::clone(&backend), shell, cx));
+        let scans =
+            cx.new(|cx| scanning::ScanTracker::new(Arc::clone(&backend), shell.clone(), cx));
         let _scans_obs = cx.observe(&scans, |_, _, cx| cx.notify());
+        let home = cx.new(|_| home::HomeFeed::new(Arc::clone(&backend), shell));
+        let _home_obs = cx.observe(&home, |_, _, cx| cx.notify());
 
         tracing::info!(screen = "splash", "screen");
         record_what_the_window_is_on(&*backend, window, cx);
@@ -601,6 +609,8 @@ impl Shell {
             pages: Pages::default(),
             scans,
             _scans_obs,
+            home,
+            _home_obs,
             reels: None,
             _reels_obs: None,
             reels_visit: 0,
