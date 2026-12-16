@@ -158,7 +158,9 @@ fn turn(paths: &AppPaths, on: bool) -> anyhow::Result<()> {
 fn state(paths: &AppPaths, done: Done) -> anyhow::Result<Telemetry> {
     let off_by = setting::why_off(paths).map(|why| match why {
         setting::WhyOff::Setting => OffBy::Setting,
-        setting::WhyOff::Env => OffBy::Environment,
+        setting::WhyOff::DoNotTrack | setting::WhyOff::SnobTelemetry | setting::WhyOff::Ci => {
+            OffBy::Environment
+        }
     });
     Ok(Telemetry {
         enabled: off_by.is_none(),

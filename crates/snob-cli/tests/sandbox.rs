@@ -93,10 +93,11 @@ fn command_of(program: &Path, root: &Path, instagram: Option<&MockServer>) -> Co
         "SSH_CLIENT",
         "SSH_TTY",
         "SNOB_TEST_UPDATE_ORIGIN",
-        "SNOB_TELEMETRY",
-        "DO_NOT_TRACK",
     ] {
         command.env_remove(inherited);
+    }
+    for recording in snob_engine::telemetry::setting::VARIABLES {
+        command.env_remove(recording);
     }
     command
 }
@@ -13709,6 +13710,38 @@ fn do_not_track_records_nothing() {
         );
         let out = snob_with(tmp.path(), None, &[env], &["telemetry", "on"]);
         assert!(stderr(&out).contains("DO_NOT_TRACK=1"), "{}", stderr(&out));
+    }
+}
+
+#[test]
+fn ci_records_nothing_and_says_so() {
+    for env in [&[("CI", "true")][..], &[("GITHUB_ACTIONS", "true")]] {
+        let tmp = tempfile::tempdir().unwrap();
+        snob_with(tmp.path(), None, env, &["whoami", "--offline"]);
+        let out = snob_with(tmp.path(), None, env, &["telemetry", "--json"]);
+        assert!(out.status.success(), "{}", stderr(&out));
+        let told = json(&out);
+        assert_eq!(told["enabled"], false, "{env:?}");
+        assert_eq!(told["off_by"], "environment", "{env:?}");
+        assert!(
+            !tmp.path().join("data").join("telemetry").exists(),
+            "{env:?} made the file"
+        );
+    }
+    for env in [
+        &[("CI", "")][..],
+        &[("CI", "0")],
+        &[("CI", "false")],
+        &[("CI", "true"), ("SNOB_TELEMETRY", "1")],
+    ] {
+        let tmp = tempfile::tempdir().unwrap();
+        snob_with(tmp.path(), None, env, &["whoami", "--offline"]);
+        let out = snob_with(tmp.path(), None, env, &["telemetry", "--json"]);
+        assert_eq!(json(&out)["enabled"], true, "{env:?}");
+        assert!(
+            tmp.path().join("data").join("telemetry").is_dir(),
+            "{env:?} records"
+        );
     }
 }
 

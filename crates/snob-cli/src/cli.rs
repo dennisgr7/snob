@@ -376,7 +376,8 @@ Environment:
                     the two secrets a command line would otherwise carry;
                     see \"snob login --help\" and \"snob watch --help\"
   SNOB_TELEMETRY    0 records nothing of how snob runs, whatever \"snob
-                    telemetry\" was told; DO_NOT_TRACK=1 does the same",
+                    telemetry\" was told; DO_NOT_TRACK=1 does the same, and
+                    so does CI unless SNOB_TELEMETRY=1",
     mcp_key_variable!()
 );
 
@@ -836,7 +837,8 @@ pub enum Command {
                       With no subcommand, the same as \"status\". \"off\" records nothing more \
                       and keeps what is there until it ages out or is forgotten; \"forget\" \
                       removes it all and leaves the choice as it is. SNOB_TELEMETRY=0 or \
-                      DO_NOT_TRACK=1 record nothing, whatever was chosen here. \"export\" \
+                      DO_NOT_TRACK=1 record nothing, whatever was chosen here, and so does \
+                      CI or GITHUB_ACTIONS unless SNOB_TELEMETRY=1. \"export\" \
                       writes it to a file you choose, for you to hand over if you want to."
     )]
     Telemetry(TelemetryArgs),
