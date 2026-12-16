@@ -37,7 +37,7 @@ impl IgClient {
     pub async fn home(&self) -> Result<HomePage, IgError> {
         if !self.has_page() {
             return Err(IgError::BrowserOnly {
-                what: "the home page",
+                what: "the stories tray and the home feed",
             });
         }
         let held = self.held_home().await?;
