@@ -2668,6 +2668,7 @@ fn row(
             let page = page_entity.clone();
             let label = look.tr("settings-thanks");
             Button::new("settings-thanks-open")
+                .track_focus(&page_entity.read(cx).thanks)
                 .accessibility_label(label.clone())
                 .w_full()
                 .flex()
@@ -2724,11 +2725,13 @@ fn row(
 /// The way back from a page to the section `from` it is of, at the left
 /// of the strip over the pane, where it stays however far the page is
 /// scrolled.
-fn back_to(from: Section, page: &Entity<SettingsPage>, look: &Look) -> Button {
+fn back_to(from: Section, page: &Entity<SettingsPage>, look: &Look, cx: &App) -> Button {
+    let back = page.read(cx).back.clone();
     let page = page.clone();
     let named = heading(from, look);
     let label = look.tr_with("settings-back", &[("section", named.as_str())]);
     Button::new("settings-back")
+        .track_focus(&back)
         .accessibility_label(label.clone())
         .tooltip(parts::tip(label))
         .flex_none()
@@ -3363,7 +3366,7 @@ pub fn modal(
                 // The way back from a page, or as wide as the X, so the title
                 // between them is centered.
                 .map(|strip| match from {
-                    Some(from) => strip.child(back_to(from, &page_entity, look)),
+                    Some(from) => strip.child(back_to(from, &page_entity, look, cx)),
                     None => strip.when(two, |strip| strip.child(div().flex_none().w(sp(28.)))),
                 })
                 .child(

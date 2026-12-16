@@ -142,9 +142,9 @@ the start what failed or was left waiting while the app was closed.
   built in (`assets/about`), and the marks hand an address to the person's browser, which
   takes only the ones the app carries (`state::about::opens`). The acknowledgments are a
   page of About's, with no category of their own (`settings::opened_from`): its last row
-  opens it, its back button or Escape goes back, and a search finds what it holds under
-  About. The projects thanked are those of `CREDITS.md` a person meets in the app; the
-  last row leads to the whole file.
+  opens it, focus on its back button, and its back button or Escape goes back, focus on
+  that row; a search finds what it holds under About. The projects thanked are those of
+  `CREDITS.md` a person meets in the app; the last row leads to the whole file.
 - **Its own settings are the engine's** (`api::app::Settings`, docs/mcp.md,
   "Configuration"): the theme, the language, the notification area, starting with the
   system and how much the diagnostic data holds are read and changed through it, so

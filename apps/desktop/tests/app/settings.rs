@@ -312,6 +312,23 @@ async fn about_and_thanks_hand_their_addresses_to_the_browser(cx: &mut TestAppCo
 }
 
 #[gpui_kit::test]
+async fn focus_goes_into_the_acknowledgments_and_back_to_the_row_that_opened_them(
+    cx: &mut TestAppContext,
+) {
+    let app = at_the_settings(cx, me()).await;
+    to_the_thanks(&app, cx);
+    assert!(focused(&app, cx, "settings-back"), "on the way back");
+    app.click(cx, "settings-back");
+    assert!(
+        focused(&app, cx, "settings-thanks-open"),
+        "on what opened them"
+    );
+    app.click(cx, "settings-thanks-open");
+    app.press(cx, "escape");
+    assert!(focused(&app, cx, "settings-thanks-open"), "by Escape too");
+}
+
+#[gpui_kit::test]
 async fn a_search_lists_what_it_found_in_every_section_and_a_category_shows_one_whole(
     cx: &mut TestAppContext,
 ) {

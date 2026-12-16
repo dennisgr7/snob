@@ -1455,6 +1455,9 @@ impl Shell {
         act!(cx, self.backend, AppAction::OpenTelemetrySettings);
         self.telemetry_notice = false;
         self.backend.notice_shown();
+        // The notice's button is drawn no more: the settings hand focus
+        // back to the title.
+        window.focus(&self.title, cx);
         self.show_settings(
             Some(crate::state::settings::Section::Diagnostics),
             window,
