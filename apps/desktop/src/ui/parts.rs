@@ -1282,7 +1282,7 @@ pub fn stepper<V: 'static>(
 /// reads as a ring that shimmers rather than one that turns.
 pub fn ring(size: f32, look: &Look, window: &mut Window) -> AnyElement {
     static STARTED: OnceLock<Instant> = OnceLock::new();
-    crate::ui::frames::ask(window);
+    crate::ui::frames::spin(window);
     let turned = turn_at(STARTED.get_or_init(Instant::now).elapsed());
     let ink = color(look.palette.accent);
     canvas(

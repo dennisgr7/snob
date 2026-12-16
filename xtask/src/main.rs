@@ -26,10 +26,14 @@ cargo xtask <flow> [--print] [-- <arguments>]
 
 snob's test flows, cheapest first. Each prints the commands it runs, runs
 them in order, and stops at the first that fails, with its exit code;
---print prints them and runs nothing. It runs from any directory of the
-repository, apps/desktop included (an alias of its own), but two: those
-below apps/desktop, where that alias's relative path misses, and fuzz/, a
-workspace of its own where cargo finds no xtask.
+--print prints them and runs nothing. Where the workspace and the app
+build in target directories of their own, the app's test build starts
+beside the workspace's last one (`and beside it:`), its output held until
+that one ends; one that fails stops nothing, as its own step builds it
+again. The tests still run one after the other. It runs from any
+directory of the repository, apps/desktop included (an alias of its own),
+but two: those below apps/desktop, where that alias's relative path
+misses, and fuzz/, a workspace of its own where cargo finds no xtask.
 
 On Windows what a flow runs keeps its temporary files under target/tmp/xtask,
 not in the system's: a test killed half-way leaves its sandbox there, where
@@ -75,19 +79,24 @@ adds about 5 minutes in the workspace and 6 for the app.
       tests) and the source-reading guards, snob-ig's doc tests when
       snob-ig or snob-core changed, then, in the app's own cargo, the
       app's tests when the app, a crate it links or what builds both
-      changed. With --fast, runs fmt, guards and unit tests (--lib
+      changed: the harness's own alone when nothing of the app changed
+      but apps/desktop/examples/harness and the pictures it compares
+      (tests/approved). With --fast, runs fmt, guards and unit tests (--lib
       --bins) only, skipping integration and binary-level tests while
       iterating; does not replace full `affected` before a commit. Takes
       --open-browser-window like `test`. A change to the app alone runs
-      fmt, the guards and the app (30 s and 96 s). Everything changed is
-      `test all`.
+      fmt, the guards and the app (30 s and 96 s), to its harness alone
+      the harness's own instead of the app's (27 s, where they took 96 to
+      138 s, 2026-12-15). Everything changed is `test all`.
 
   verify [cli|mcp|browser|app]...                             2.5 to 40 min
       Before handing over a change a person would see: the real binary
       against the fake Instagram. cli and mcp drive `snob` and `snob mcp`
       without a browser (2.5 min the two, 4 min), browser through a
       headless one (5 min, 14 min), app is `cargo harness quick`
-      (30 min). All four when none is named.
+      (11 min on Windows with 8 threads or more, where its suites run
+      side by side, 21 min in order on 16, 2026-12-15). All four when
+      none is named.
 
   quick-ci [--no-desktop] [--open-browser-window]                     7 min
       While a branch is under way: ci but the two lines that build snob
@@ -225,7 +234,10 @@ fn main() -> ExitCode {
                     ci::Lines::Quick
                 };
                 Ok((
-                    ci::ci_steps(&asked, ci::Os::this(), Screen::this(), lines)?,
+                    parts::app_built_beside(
+                        ci::ci_steps(&asked, ci::Os::this(), Screen::this(), lines)?,
+                        || parts::builds_apart(root),
+                    ),
                     asked.print,
                 ))
             })

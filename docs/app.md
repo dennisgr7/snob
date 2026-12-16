@@ -6,6 +6,10 @@ No line of `ci.yml` builds `apps/desktop`, and `Formula/`, `bucket/` and WinGet 
 nothing of it. Keep `gpui-kit` pinned with `=`: GPUI is pre-1.0 and breaks between
 releases.
 
+To try the app by hand, `cargo try` in `apps/desktop` builds it into `target/try/` with
+thin LTO (`[profile.try]`), in some 40% of the time `--release` takes. It is never what
+ships: every release and check of one builds `--release`.
+
 The app's `Cargo.lock` holds a second GPUI, `gpui-fast`, that is never built: GPUI's
 test support names it as an optional dependency, and Cargo locks what a feature names
 whether or not it is enabled.
@@ -326,6 +330,26 @@ with what the app shows instead:
   maximizing, Snap Layouts, or the login window of `start-browser`, which no scenario
   opens. `--window shown` runs them, and the nightly job runs `quick` shown once on
   Windows.
+- **A filter word** narrows the `visual` and `accessibility` suites as it narrows `behavior`:
+  `cargo harness visual post-comments` pictures that screen's seven looks, and the walk
+  still reaches every screen up to the last one named, as a whole run does. A screen with a
+  picture wanted goes through all its looks, pictured or not, and `LIGHT_FROM_PICTURES` in
+  `suites.rs` names the skipped screens that do too: what their looks leave drawn shows in
+  pictures taken later. What differs from a whole run's is a caret's blink and a spinner.
+  `--approve` leaves an approved picture alone when the new one is of its size and within
+  the tolerance of it, so a run writes only the pictures that changed.
+- **The suites that measure nothing run side by side** on Windows with the windows hidden,
+  on 8 threads or more (`examples/harness/beside.rs`): `logic` then `behavior` then
+  `privacy`'s scenarios in one harness, beside one for `visual` and one for `accessibility`,
+  each with its own fake Instagram, on a copy of the test build, since any cargo in the
+  app's target links the app there again. Logic's tests beside the scenarios slowed the
+  app's closing after a sign-in from 0.3 s to past the 10 s it is given. Privacy's look
+  into a release build, `performance` and `endurance` run alone after them, and the report
+  and the watch stay the run's. Each line starts with its suite's name. A shown window
+  takes the foreground from another, and Xvfb's window manager focuses each window as it
+  opens, so elsewhere, on CI's runners of 4 threads and with `--in-order`, they run one
+  after another. In order, the walks after `logic` drive the app as its `cargo test` linked
+  it last, not as the test build did.
 - **`--through-the-browser`** sends the requests to `--instagram` through the headless
   browser's tab, which `/reels/` needs against `testing/fake-ig`.
 

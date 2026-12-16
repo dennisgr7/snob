@@ -3,6 +3,9 @@
 # still holds here: Cargo reads both.
 [alias]
 harness = "run --quiet --locked --features testing --example harness --"
+# `cargo try`: the app built to be tried by hand (`[profile.try]`), started
+# by nobody: `target/try/snob-desktop`.
+try = "build --locked --profile try --bin snob-desktop"
 # The repository's test flows, which live in the other workspace. An alias
 # path is read from where cargo runs, so this holds in this directory alone.
 xtask = "run --quiet --locked --manifest-path ../../xtask/Cargo.toml --"
