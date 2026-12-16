@@ -5878,6 +5878,15 @@ impl McpClient {
         client.initialize(capabilities).await
     }
 
+    /// The same on a computer where snob's window can open, whether or not
+    /// the one running the tests has a display: on Linux without one, a
+    /// sign-in is refused before anybody is asked.
+    async fn start_on_a_display(root: &Path, instagram: &MockServer) -> Self {
+        let program = Path::new(env!("CARGO_BIN_EXE_snob"));
+        let client = Self::spawn_with(program, root, instagram, &[], &[("DISPLAY", ":0")]);
+        client.initialize(serde_json::json!({})).await
+    }
+
     /// A server started from a copy of the binary at `program`.
     async fn start_from(program: &Path, root: &Path, instagram: &MockServer) -> Self {
         let client = Self::spawn_from(program, root, instagram, &[]);
@@ -5919,9 +5928,20 @@ impl McpClient {
     }
 
     fn spawn_from(program: &Path, root: &Path, instagram: &MockServer, args: &[&str]) -> Self {
+        Self::spawn_with(program, root, instagram, args, &[])
+    }
+
+    fn spawn_with(
+        program: &Path,
+        root: &Path,
+        instagram: &MockServer,
+        args: &[&str],
+        env: &[(&str, &str)],
+    ) -> Self {
         use tokio::io::AsyncBufReadExt;
         let mut command = tokio::process::Command::from(command_of(program, root, Some(instagram)));
         command
+            .envs(env.iter().copied())
             .arg("mcp")
             .args(args)
             .stdin(std::process::Stdio::piped())
@@ -8368,7 +8388,7 @@ async fn an_agent_signs_in_again_only_as_the_account_it_acts_as_after_a_yes() {
         std::fs::read(me.session_file()).unwrap(),
         std::fs::read(other.session_file()).unwrap(),
     );
-    let mut client = McpClient::start(tmp.path(), &instagram, &[]).await;
+    let mut client = McpClient::start_on_a_display(tmp.path(), &instagram).await;
 
     for wrong in [
         serde_json::json!({ "password": "hunter2" }),
@@ -13043,6 +13063,10 @@ fn release_target() -> Option<&'static str> {
     }
 }
 
+/// What the copy says its version is until a release is put in its place.
+#[cfg(unix)]
+const THIS_VERSION: &str = concat!("snob ", env!("CARGO_PKG_VERSION"));
+
 /// A copy of snob where the install script would put it (a directory this
 /// user writes, outside `target`), and a fake GitHub whose latest release,
 /// 9.9.9, is a script that says its version and the arguments it was given.
@@ -13181,11 +13205,7 @@ async fn snob_update_replaces_a_script_install_with_the_latest_release() {
         return;
     };
     let root = tmp.path().join("root");
-    assert!(
-        release.version().starts_with("snob 0."),
-        "{}",
-        release.version()
-    );
+    assert_eq!(release.version(), THIS_VERSION);
 
     let out = release
         .command(&root)
@@ -13198,10 +13218,7 @@ async fn snob_update_replaces_a_script_install_with_the_latest_release() {
         "{}",
         stderr(&out)
     );
-    assert!(
-        release.version().starts_with("snob 0."),
-        "--check changed nothing"
-    );
+    assert_eq!(release.version(), THIS_VERSION, "--check changed nothing");
 
     // No terminal and no -y: refused, with nothing changed.
     let out = release.command(&root).arg("update").output().unwrap();
@@ -13300,10 +13317,7 @@ async fn a_release_is_fetched_in_the_background_and_applied_on_a_cold_start() {
         );
         std::thread::sleep(std::time::Duration::from_millis(200));
     }
-    assert!(
-        release.version().starts_with("snob 0."),
-        "staged, not applied yet"
-    );
+    assert_eq!(release.version(), THIS_VERSION, "staged, not applied yet");
 
     let out = release
         .command(&root)
