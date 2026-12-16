@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 use snob_ig::pace::CancelToken;
 
 use super::COMMAND_TIMEOUT;
-use super::launch::attach_to_a_tab;
+use super::launch::{attach_to_a_tab, reached};
 use super::tab::{evaluate, navigate_tab};
 use crate::browser::cdp::Cdp;
 use crate::platform::system::sync::lock;
@@ -177,10 +177,12 @@ pub(super) async fn ask_without_the_flag(
     let flags = ["--headless=new".to_string()];
     let launched = crate::browser::cdp::launch_headless(browser, &dir.0, &flags)?;
     let cdp = Cdp::connect(launched, &cancel).await?;
+    reached("the browser asked about the machine answers");
     let found = match attach_to_a_tab(&cdp).await {
         Ok(tab) => probe_platform(&cdp, &tab.session).await,
         Err(e) => Err(e),
     };
+    reached("the machine was asked about");
     let closing = tokio::spawn(async move {
         cdp.close().await;
         dir.gone().await;

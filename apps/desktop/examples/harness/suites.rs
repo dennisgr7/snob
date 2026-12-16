@@ -270,6 +270,10 @@ async fn run_scenario(suite: &'static str, lab: &Lab, out: &Path, scenario: &Sce
             outcome.log = app.keep_logs(&failures, &slug(scenario.name));
         }
     }
+    // Of a pass too: how long a browser took to start says little alone.
+    if let Some(app) = stage.app.as_ref() {
+        app.keep_owners_log(&out.join("owner-logs"), &slug(scenario.name));
+    }
     let _ = stage.close().await;
     outcome
 }

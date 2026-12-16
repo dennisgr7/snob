@@ -357,7 +357,9 @@ with what the app shows instead:
 - **A scenario or a screen that fails** leaves its picture and its logs in `failures/` under
   `--out`, which CI keeps: the app's, and the browser owner's beside it
   (`<name>.browser-owner.log`) when one ran. A wait that ran out on "Checking with
-  Instagram" is explained by the second.
+  Instagram" is explained by the second: it says when each step of a browser's start was
+  reached. `owner-logs/` keeps the same log of every scenario that started a browser,
+  passed or not, to compare with.
 - **`--through-the-browser`** sends the requests to `--instagram` through the headless
   browser's tab, which `/reels/` needs against `testing/fake-ig`.
 

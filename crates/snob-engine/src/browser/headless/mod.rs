@@ -759,6 +759,7 @@ impl Headless {
             // The site the listener counts, when it is not Instagram's own.
             *lock(&live.listened.site) = host_of(&origin);
             navigate(&live.cdp, &live.account.tab, &format!("{origin}/")).await?;
+            launch::reached("the site loaded");
             // What the first load handed this profile, for the live check:
             // device cookies are never made up, only kept and noted.
             if let (Ok(jar), Some(host)) = (live.cdp.cookies().await, host_of(&origin)) {
