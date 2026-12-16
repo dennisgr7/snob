@@ -23,6 +23,10 @@ pub enum Ask {
     /// The reels the story gallery opens over, of the home document's
     /// stories tray (`model::web::tray_ids`). Nothing is sent.
     Tray,
+    /// What the tab's document preloads of the home page: its stories tray
+    /// and its feed's first page (`model::home`), as text, with the path the
+    /// tab is at and when its document was loaded. Nothing is sent.
+    Home,
     /// The pk behind a name: the route definitions, or the profile document
     /// when the app has made no route call to copy.
     Pk { name: String },
@@ -98,7 +102,7 @@ impl Ask {
     /// The path the ask's answer is read as having come from.
     pub fn endpoint(&self) -> String {
         match self {
-            Self::Viewer | Self::Tray => "/".into(),
+            Self::Viewer | Self::Tray | Self::Home => "/".into(),
             Self::Pk { .. } => BULK_ROUTE_DEFINITIONS.into(),
             Self::Document { path } => path.clone(),
             Self::Query { operation, .. } => operation.path().into(),
@@ -315,6 +319,7 @@ mod tests {
         for ask in [
             Ask::Viewer,
             Ask::Tray,
+            Ask::Home,
             Ask::Document {
                 path: "/someone/".into(),
             },
@@ -399,6 +404,7 @@ mod tests {
         for ask in [
             Ask::Viewer,
             Ask::Tray,
+            Ask::Home,
             Ask::Pk {
                 name: "someone".into(),
             },

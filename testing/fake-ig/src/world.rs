@@ -1246,16 +1246,33 @@ impl State {
                                 "reel_type": "user_reel",
                                 "latest_reel_media": latest,
                                 "seen": seen,
-                                "user": { "pk": pk.to_string() },
+                                "expiring_at": latest.map(|at| at + 86_400),
+                                "muted": false,
+                                "has_besties_media": false,
+                                "user": {
+                                    "pk": pk.to_string(),
+                                    "id": pk.to_string(),
+                                    "username": person.username,
+                                    "profile_pic_url": self.picture(pk, "small"),
+                                    "hd_profile_pic_url_info": { "url": self.picture(pk, "hd") },
+                                },
                             }),
                         )
                     })
                     .collect();
                 tray.sort_by_key(|(seen, _)| *seen);
-                let tray: Vec<Value> = tray.into_iter().map(|(_, reel)| reel).collect();
+                let tray: Vec<Value> = tray
+                    .into_iter()
+                    .enumerate()
+                    .map(|(place, (_, mut reel))| {
+                        reel["ranked_position"] = json!(place + 1);
+                        reel
+                    })
+                    .collect();
                 extra_json = format!(
-                    r#"<script type="application/json">{{"require":[["RelayPrefetchedStreamCache","next",[],["adp_PolarisStoriesV3TrayContainerQueryRelayPreloader",{{"__bbox":{{"complete":true,"result":{{"data":{{"xdt_api__v1__feed__reels_tray":{}}}}}}}}}]]]}}</script>"#,
-                    json!({ "tray": tray })
+                    r#"<script type="application/json">{{"require":[["RelayPrefetchedStreamCache","next",[],["adp_PolarisStoriesV3TrayContainerQueryRelayPreloader",{{"__bbox":{{"complete":true,"result":{{"data":{{"xdt_api__v1__feed__reels_tray":{}}}}}}}}}]]]}}</script><script type="application/json">{{"require":[["RelayPrefetchedStreamCache","next",[],["adp_PolarisFeedTimelineRootV2QueryRelayPreloader",{{"__bbox":{{"complete":true,"result":{{"data":{{"xdt_api__v1__feed__timeline__connection":{}}}}}}}}}]]]}}</script>"#,
+                    json!({ "broadcasts": [], "tray": tray }),
+                    self.home_feed(viewer),
                 );
             }
             Some(Some(pk)) => {
@@ -2675,6 +2692,47 @@ impl State {
     /// of a 3:4 photo (1080 by 1440, the tallest Instagram publishes) and a
     /// video tagging `user1`, the second a reel, the rest 4:5 photos. Each
     /// is liked by `user2` among others, and mentions `user3`.
+    /// The home feed's first page as the home document preloads it: the
+    /// newest three posts of the accounts `viewer` follows, newest first,
+    /// with an ad third, as most home documents of the captures held them
+    /// (2026-11-13 to 2026-12-07: four edges, one an ad), and a cursor.
+    fn home_feed(&self, viewer: u64) -> Value {
+        let mut posts: Vec<Value> = self
+            .following(viewer)
+            .into_iter()
+            .filter(|pk| self.may_see(viewer, *pk))
+            .flat_map(|pk| self.posts_of(pk))
+            .collect();
+        posts.sort_by_key(|post| std::cmp::Reverse(post["taken_at"].as_i64()));
+        let mut edges: Vec<Value> = posts
+            .into_iter()
+            .take(3)
+            .map(|mut post| {
+                post["user"]["friendship_status"] =
+                    json!({ "following": true, "is_feed_favorite": false });
+                post["inventory_source"] = json!("media_or_ad");
+                json!({ "node": { "__typename": "XDTFeedItem", "media": post, "explore_story": null, "ad": null } })
+            })
+            .collect();
+        let ad = json!({ "node": {
+            "__typename": "XDTFeedItem",
+            "media": null,
+            "explore_story": null,
+            "ad": { "ad_id": "1", "label": "Ad", "items": [] },
+        }});
+        edges.insert(edges.len().min(2), ad);
+        json!({
+            "pagination_source": null,
+            "edges": edges,
+            "page_info": {
+                "has_next_page": true,
+                "end_cursor": "KCEAfakecursor",
+                "has_previous_page": false,
+                "start_cursor": null,
+            },
+        })
+    }
+
     fn posts_of(&self, pk: u64) -> Vec<Value> {
         let person = self.account(pk);
         // The posts published since come first, the last of them first.

@@ -95,6 +95,20 @@ its webhook included, show captures as they were. No check keeps `actions/histor
 
 `automation/monitor/posts.rs` holds it.
 
+### The home page
+
+The stories tray and the home feed's first page are read off the signed-in home document
+`/`, which preloads both (`adp_PolarisStoriesV3TrayContainerQueryRelayPreloader`,
+`adp_PolarisFeedTimelineRootV2QueryRelayPreloader`: 9 of 9 home documents in the captures
+of 2026-11-13 to 2026-12-07). Nothing beyond the document is sent: `IgClient::home` reads
+what the tab holds and loads `/` only when the tab is elsewhere or loaded it over a minute
+ago (`HOME_FRESH`). **Reading the tray marks nothing as seen**: the captures mark a story
+seen only with `PolarisStoriesV3SeenMutation`, from `/stories/`, which snob never sends
+(`no_seen.rs`). In the feed an `ad` is left out and counted, an `explore_story` (a post of
+an account not followed) is kept and marked `suggested`, and every post carries
+`following` as the answer says it. `snob_ig::model::home` holds the shapes, with the
+captures' counts.
+
 ## Known walls
 
 What Instagram does that snob can only report:
@@ -137,6 +151,15 @@ and a push-back. And by hand, outside the recorder: snob's own tab with the
 realtime hosts unresolved, its `navigator.maxTouchPoints` on a touch screen,
 and one comparison of the REST and Relay tokens' hashes.
 
+- **The home feed's next pages.** The captures hold the pagination
+  (`PolarisFeedRootPaginationCachedQuery_subscribe`, `first: 12`, `after` the last
+  `end_cursor`) only from the build of 2026-11-22; by 2026-12-07 the first page's query had
+  a new number and a new Relay flag, and no page was recorded on that build, so snob reads
+  the first page alone. The next capture should open `/` cold, wait ten seconds, scroll
+  slowly past three pages and quickly past a fourth, leave for a profile and come back with
+  Home, then reload and scroll one page.
+- why some plain `media` nodes of the feed say `following: false` (a collaboration?), and
+  what the tray holds for a live broadcast
 - the paths and thresholds the listener counts as push-back
   (`headless/listen.rs`): no capture has drawn one;
 - whether Instagram varies on `Sec-Fetch-*` (`client/headers.rs`);

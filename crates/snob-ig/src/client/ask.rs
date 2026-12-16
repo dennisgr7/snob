@@ -53,7 +53,7 @@ impl IgClient {
             return Err(IgError::NoCsrfToken);
         }
         match ask {
-            Ask::Viewer | Ask::Tray => {
+            Ask::Viewer | Ask::Tray | Ask::Home => {
                 if self.pacer.cancel_token().is_canceled() {
                     return Err(IgError::Canceled);
                 }
@@ -144,7 +144,7 @@ impl IgClient {
                 bytes: answer.body.len() as u64,
                 ..Asked::of(op, Via::Browser, answer.status)
             }),
-            Told::Viewer(_) | Told::Tray(_) => None,
+            Told::Viewer(_) | Told::Tray(_) | Told::Home(_) => None,
         };
         let read = match told {
             // Judged where it was loaded, into a verdict alone: what a
@@ -185,7 +185,7 @@ impl IgClient {
                     bundles,
                     seed,
                 }),
-            told @ (Told::Viewer(_) | Told::Tray(_) | Told::Asset(_)) => Ok(told),
+            told @ (Told::Viewer(_) | Told::Tray(_) | Told::Home(_) | Told::Asset(_)) => Ok(told),
         };
         if let Some(heard) = heard {
             // An asset's body is the file, read for nothing here.
@@ -721,6 +721,7 @@ fn ask_name(ask: &Ask) -> &'static str {
     match ask {
         Ask::Viewer => "viewer",
         Ask::Tray => "tray",
+        Ask::Home => "home",
         Ask::Pk { .. } => "pk",
         Ask::Document { .. } => "document",
         Ask::Query { operation, .. } => operation.friendly_name(),

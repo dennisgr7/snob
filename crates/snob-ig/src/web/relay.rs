@@ -407,6 +407,7 @@ impl<'a> Context<'a> {
             Ask::Played(played) => self.report(played, referrer),
             Ask::Viewer
             | Ask::Tray
+            | Ask::Home
             | Ask::Document { .. }
             | Ask::Asset { .. }
             | Ask::SignedOut { .. } => {

@@ -631,6 +631,41 @@ pub(super) async fn tray(
     Ok(found.as_str().and_then(snob_ig::model::web::tray_ids))
 }
 
+/// How much of the home feed's preload is handed back, from its marker: a
+/// first page of four posts was 140 to 900 KB as an answer of the app's own
+/// query (captures of 2026-11-13 to 2026-12-07), with room to spare.
+const FEED_REACH: usize = 2 * 1024 * 1024;
+
+/// What the tab's document preloads of the home page
+/// (`snob_ig::model::home`), the path the tab is at and when its document
+/// began loading. Read from the isolated world; nothing is sent.
+pub(super) async fn home(
+    cdp: &Cdp,
+    listened: &listen::Shared,
+    state: &mut TabState,
+) -> Result<snob_ig::web::Home, PageError> {
+    use snob_ig::model::home::{FEED_MARKER, TRAY_MARKER};
+    let world = isolated_world(cdp, listened, state).await?;
+    // The one script that reads a document's inline scripts, once per
+    // marker for its own reach.
+    let expression = format!(
+        "({{ path: location.pathname, loaded: Math.floor(performance.timeOrigin), \
+         tray: {DEFINITIONS}({}, {TRAY_REACH})[0], feed: {DEFINITIONS}({}, {FEED_REACH})[0] }})",
+        json!([TRAY_MARKER]),
+        json!([FEED_MARKER]),
+    );
+    let found = evaluate_in(cdp, &state.tab, Some(world), &expression, COMMAND_TIMEOUT)
+        .await
+        .map_err(broken)?;
+    let text = |key: &str| found.get(key).and_then(|v| v.as_str()).map(str::to_string);
+    Ok(snob_ig::web::Home {
+        path: text("path").unwrap_or_default(),
+        loaded_ms: found.get("loaded").and_then(serde_json::Value::as_u64),
+        tray: text("tray"),
+        feed: text("feed"),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

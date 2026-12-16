@@ -266,6 +266,7 @@ impl Scripted {
         match &call.ask {
             Ask::Viewer => Ok(Told::Viewer(viewer)),
             Ask::Tray => Ok(Told::Tray(tray.clone())),
+            Ask::Home => Ok(Told::Home(crate::web::Home::default())),
             Ask::Document { path } => {
                 let request = PageRequest {
                     method: super::page::Method::Get,

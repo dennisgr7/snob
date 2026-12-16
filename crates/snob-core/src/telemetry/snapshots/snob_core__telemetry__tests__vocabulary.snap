@@ -114,6 +114,7 @@ Op
   graphql
   other
   signed_out_profile
+  home
 ErrorClass
   session_expired
   signed_out_here
@@ -1070,3 +1071,10 @@ KEYS
   wearable_attribution_info
   attribution_title
   attribution_type
+  ranked_position
+  muted
+  has_besties_media
+  reel_type
+  explore_story
+  ad
+  seen

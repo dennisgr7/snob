@@ -9,6 +9,7 @@ pub mod clips;
 pub mod comet;
 pub mod comments;
 pub mod dash;
+pub mod home;
 pub mod post;
 pub mod web;
 
