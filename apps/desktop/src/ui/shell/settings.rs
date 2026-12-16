@@ -178,6 +178,11 @@ pub(crate) struct SettingsPage {
     pub title: FocusHandle,
     /// What had focus when they opened, where it goes back.
     pub from: Option<FocusHandle>,
+    /// The way back from a page of a section's, where focus goes as the
+    /// page opens: the row that opened it is drawn no more.
+    pub back: FocusHandle,
+    /// The row that opens the acknowledgments, where focus goes back.
+    pub thanks: FocusHandle,
     pub search: Entity<InputState>,
     pub scroll: ScrollHandle,
     /// Whether the pane is scrolled past its title, which then shows over
@@ -282,6 +287,8 @@ impl SettingsPage {
             focus: cx.focus_handle(),
             title: cx.focus_handle(),
             from,
+            back: cx.focus_handle(),
+            thanks: cx.focus_handle(),
             search,
             scroll,
             scrolled: false,
@@ -1219,7 +1226,9 @@ impl SettingsPage {
         self.show_section(section, window, cx);
     }
 
-    /// Shows `section`, as its category pressed does.
+    /// Shows `section`, as its category pressed does. Into a page, focus
+    /// goes to its way back, and out of it to the row that opened it: what
+    /// had focus is drawn no more.
     pub(crate) fn show_section(
         &mut self,
         section: Section,
@@ -1229,6 +1238,11 @@ impl SettingsPage {
         self.backend.record(snob_core::telemetry::Event::Screen {
             screen: crate::state::telemetry::section(section),
         });
+        if crate::state::settings::opened_from(section).is_some() {
+            window.focus(&self.back, cx);
+        } else if crate::state::settings::opened_from(self.section) == Some(section) {
+            window.focus(&self.thanks, cx);
+        }
         self.close_the_languages(cx);
         self.section = section;
         self.searched = None;
@@ -1288,7 +1302,8 @@ impl Shell {
     /// Opens the settings over the screen shown, at `section` or at their
     /// first one; already open, shows `section`. **What plays under them
     /// is paused, and nothing plays again by itself**: the screen is not
-    /// left, and is as it was when they close. Not over a question.
+    /// left, and is as it was when they close. Not over a question, and
+    /// not over a screen on its way out, whose going drops them.
     pub(super) fn show_settings(
         &mut self,
         section: Option<Section>,
@@ -1302,6 +1317,7 @@ impl Shell {
             return;
         }
         if self.signing_out.is_some()
+            || self.leaving.is_some()
             || self.offer_is_asked(cx)
             || self.start_offer_is_asked(cx)
             || self.automations_ask(cx)

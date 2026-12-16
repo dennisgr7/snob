@@ -108,7 +108,8 @@ the start what failed or was left waiting while the app was closed.
   where it is and how it ended are in its details (`overlays::scan_details`), so nothing
   under the line moves when a scan starts, goes or ends. The button of the details is
   named with what the scan says of itself and marked when it ended short, and **a start
-  refused opens them**: the line has no room for why.
+  refused opens them**: the line has no room for why. Under the settings it opens
+  nothing and takes no focus: the line opens them once the settings close.
 
 ### Settings
 
@@ -118,7 +119,7 @@ the start what failed or was left waiting while the app was closed.
   that expired) closes them. Escape closes what they ask first, then the languages, then
   them, and the keys that go back do what Escape does; the X and a press outside close
   them too, and focus goes back to what had it. The palette and the account's menu do not
-  open over them, and they do not open over a question.
+  open over them, and they do not open over a question or over a screen on its way out.
 - **What they ask opens over them**: each dialog of theirs is drawn after them with its
   own veil and its own focus trap, and hands focus back into them.
 - **One section at a time, and a search across all of them** (`state::settings`): what a
@@ -129,11 +130,14 @@ the start what failed or was left waiting while the app was closed.
   the middle of a maximized one.
 - **The row of updates says what the check at the start cannot** (`state::updates`): the
   version it names is the engine's, the one a newer version is compared with
-  (`update::version::written`), and the person's own check (`look_for_update`) says three
-  things apart: nothing newer is out, nobody answered, this copy asks for no update. A
-  version it finds is fetched as one found at the start is, and the button then starts
-  the app again into it. **A copy a package manager owns is told to update from there and
-  offered no install.** The update is still no use case of the engine: the app calls
+  (`update::version::written`), and the person's own check (`look_for_update`,
+  `update::app::look`) says three things apart: nothing newer is out, nobody answered,
+  this copy asks for no update. **It asks GitHub whatever the automatic updates are**,
+  and says "up to date" only when GitHub names nothing newer. A version it finds is
+  fetched as one found at the start is, and the button then starts the app again into
+  it. **A copy a package manager owns, one snob does not recognize, one with no `snob`
+  beside it, or one whose automatic updates are off is told to update from where it was
+  installed and offered no install.** The update is still no use case of the engine: the app calls
   `platform::update::app` itself.
 - **The settings' rows are drawn in frames of their own** (`screens::settings::apart`),
   and the settings are built before the frame, not inside it: a debug build keeps every
@@ -143,9 +147,9 @@ the start what failed or was left waiting while the app was closed.
   built in (`assets/about`), and the marks hand an address to the person's browser, which
   takes only the ones the app carries (`state::about::opens`). The acknowledgments are a
   page of About's, with no category of their own (`settings::opened_from`): its last row
-  opens it, its back button or Escape goes back, and a search finds what it holds under
-  About. The projects thanked are those of `CREDITS.md` a person meets in the app; the
-  last row leads to the whole file.
+  opens it, focus on its back button, and its back button or Escape goes back, focus on
+  that row; a search finds what it holds under About. The projects thanked are those of
+  `CREDITS.md` a person meets in the app; the last row leads to the whole file.
 - **Its own settings are the engine's** (`api::app::Settings`, docs/mcp.md,
   "Configuration"): the theme, the language, the notification area, starting with the
   system and how much the diagnostic data holds are read and changed through it, so
@@ -299,8 +303,9 @@ with what the app shows instead:
   home document in the account's tab, which the first read would have waited for. A
   browser still up loads nothing again. Nothing starts where there is no window (a start
   beside the clock), in a pause, with nobody signed in, or where no browser sends the
-  requests, which keeps the day's check; offline it waits for the network. Left alone
-  the browser closes as before (`snob_engine::browser::IDLE`).
+  requests, which keeps the day's check; offline it waits for the network, for the
+  account the window opened as alone: one switched to, or signed in again, keeps the
+  day's check. Left alone the browser closes as before (`snob_engine::browser::IDLE`).
 - **An engine's sentence is never shown as it is written**, in English inside an app that
   may speak another: the backend answers why in a word of the app's (`RunRefused`,
   `NotKept`), the page says it in its own words, and the engine's sentence goes to the

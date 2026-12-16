@@ -28,7 +28,7 @@ use tokio::sync::watch;
 use super::look::{Backdrop, Look};
 use super::parts;
 use super::{frame, screens};
-use crate::backend::{Account, Backend, Loaded, SessionCheck, SignIn};
+use crate::backend::{Account, Backend, Loaded, SessionCheck, SessionChecked, SignIn};
 use crate::state::automations::Introduced;
 use crate::state::commands::{self, Command};
 use crate::state::flow::{
@@ -367,11 +367,13 @@ pub struct Shell {
     /// Whether the startup update check was skipped because the system was
     /// offline and should run once when connectivity returns.
     update_check_deferred: bool,
-    /// The window was opened and the account's browser not started for it
-    /// yet: the next check of the session starts it
+    /// The account the window opened signed in as, while its browser was
+    /// not started for it yet: the next check of its session starts it
     /// (`SessionCheck::Opening`), the one made as the window opens, or the
-    /// first once there is a network.
-    browser_to_start: bool,
+    /// first once there is a network. **Let go of when the account in use
+    /// changes or signs out**, so no load of Instagram follows a later
+    /// sign-in.
+    browser_to_start: Option<Pk>,
     /// What the person's own check for a newer version answered, and how
     /// far fetching one has come: what the settings' row says of it.
     updates: Updates,
@@ -612,7 +614,7 @@ impl Shell {
             _post_obs: None,
             post_visit: 0,
             update_check_deferred,
-            browser_to_start: false,
+            browser_to_start: None,
             updates: Updates::default(),
             window_visible: true,
             _keys: super::input::keys(cx),
@@ -1263,6 +1265,7 @@ impl Shell {
     /// Makes `pk` the account in use.
     pub(crate) fn switch_to(&mut self, pk: Pk, window: &mut Window, cx: &mut Context<Self>) {
         act!(cx, self.backend, AppAction::SwitchAccount);
+        self.browser_to_start = None;
         self.close_the_menu(window, cx);
         self.forget_reading_on(cx);
         self.leave_reels(crate::state::reels::PauseCause::SwitchAccount, window, cx);
@@ -1375,6 +1378,7 @@ impl Shell {
                     }
                 };
                 this.accounts = accounts;
+                this.browser_to_start = None;
                 this.quiet(Band::clear_pause, cx);
                 // Signing out stopped the account's jobs in the engine.
                 this.drop_the_scans(cx);
@@ -1455,6 +1459,9 @@ impl Shell {
         act!(cx, self.backend, AppAction::OpenTelemetrySettings);
         self.telemetry_notice = false;
         self.backend.notice_shown();
+        // The notice's button is drawn no more: the settings hand focus
+        // back to the title.
+        window.focus(&self.title, cx);
         self.show_settings(
             Some(crate::state::settings::Section::Diagnostics),
             window,
@@ -1655,8 +1662,11 @@ impl Shell {
         self.crash = loaded.crash;
         self.ask_for_the_notice(window, cx);
         self.watch_the_offers(window, cx);
-        let signed_in = matches!(loaded.found, Found::SignedIn(_));
-        if signed_in {
+        let signed_in = match &loaded.found {
+            Found::SignedIn(named) => Some(named.pk),
+            _ => None,
+        };
+        if signed_in.is_some() {
             self.read_the_pause(window, cx);
         }
         self.happened(
@@ -1667,8 +1677,8 @@ impl Shell {
             window,
             cx,
         );
-        if signed_in {
-            self.browser_to_start = true;
+        if signed_in.is_some() {
+            self.browser_to_start = signed_in;
             self.check_the_session(window, cx);
             self.find_the_scan(window, cx);
         }
@@ -1710,6 +1720,7 @@ impl Shell {
                 self.decode_the_pictures(cx);
                 if before != Some(now.pk) {
                     tracing::info!("the account in use was changed from outside the app");
+                    self.browser_to_start = None;
                     self.quiet(Band::clear_pause, cx);
                     self.read_the_pause(window, cx);
                     self.find_the_scan(window, cx);
@@ -1725,6 +1736,7 @@ impl Shell {
             (true, Found::Nobody) => {
                 tracing::info!("everybody was signed out from outside the app");
                 self.accounts = loaded.accounts;
+                self.browser_to_start = None;
                 (self.menu, self.signing_out, self.palette) = (None, None, None);
                 self.quiet(Band::clear_pause, cx);
                 self.drop_the_scans(cx);
@@ -1751,28 +1763,34 @@ impl Shell {
         if !self.is_signed_in() || self.system.online() == Some(false) {
             return;
         }
-        let check = if std::mem::take(&mut self.browser_to_start) {
+        let active = self.active().map(|account| account.named.pk);
+        let check = if self
+            .browser_to_start
+            .take()
+            .is_some_and(|pk| Some(pk) == active)
+        {
             SessionCheck::Opening
         } else {
             SessionCheck::Later
         };
         let checking = self.backend.expired_session(check);
         cx.spawn_in(window, async move |this, cx| {
-            let Ok(expired) = checking.await else {
+            let Ok(checked) = checking.await else {
                 return;
             };
-            this.update_in(cx, |this, window, cx| match expired {
-                Some(account) => this.session_expired(account, window, cx),
-                None => {
-                    if check == SessionCheck::Opening {
-                        // The browser is up: the band does not say it is
-                        // being prepared at the first read.
-                        this.engine_answered(cx);
+            this.update_in(cx, |this, window, cx| {
+                match checked {
+                    SessionChecked::Expired(account) => {
+                        return this.session_expired(account, window, cx);
                     }
-                    // A check that went out kept what the account's tab said
-                    // of it, a new picture included: read from the files.
-                    this.look_again(window, cx);
+                    // The band does not say the browser is being prepared
+                    // at the first read.
+                    SessionChecked::BrowserAnswered => this.engine_answered(cx),
+                    SessionChecked::NoBrowserAnswer => {}
                 }
+                // A check that went out kept what the account's tab said of
+                // it, a new picture included: read from the files.
+                this.look_again(window, cx);
             })
             .ok();
         })
@@ -1788,6 +1806,7 @@ impl Shell {
         self.leave_reels(crate::state::reels::PauseCause::SignOut, window, cx);
         self.leave_stories(window, cx);
         self.leave_post(window, cx);
+        self.browser_to_start = None;
         self.menu = None;
         self.signing_out = None;
         self.palette = None;
@@ -2244,6 +2263,7 @@ impl Shell {
         match outcome {
             Some(SignIn::Done(account)) => {
                 self.renewing = None;
+                self.browser_to_start = None;
                 let named = account.named.clone();
                 for other in &mut self.accounts {
                     other.active = false;
@@ -2519,7 +2539,7 @@ impl Shell {
     }
 
     /// Whether the engine's browser answered lately enough to be up still.
-    pub(crate) fn engine_is_up(&self) -> bool {
+    pub fn engine_is_up(&self) -> bool {
         self.engine_answered
             .is_some_and(|at| at.elapsed() < snob_engine::browser::IDLE)
     }

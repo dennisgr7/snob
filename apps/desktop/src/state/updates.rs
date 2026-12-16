@@ -17,7 +17,8 @@ pub enum Looked {
     Current,
     /// One is out, and the app replaces itself with it.
     Ready,
-    /// One is out, and something else puts it in place.
+    /// One is out, and the app does not install it: a package manager or
+    /// the person puts it in place, or automatic updates are off.
     ByItsManager,
     /// Nobody answered: no network, or a failure the log holds.
     Unreached,

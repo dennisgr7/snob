@@ -957,6 +957,35 @@ async fn a_walk_of_the_app_s_that_does_not_end_when_told_starts_no_scan_and_says
 }
 
 #[gpui_kit::test]
+async fn a_scan_refused_under_the_settings_leaves_its_details_to_the_profile_s_line(
+    cx: &mut TestAppContext,
+) {
+    let backend = me();
+    let app = open(cx, backend.clone());
+    followers_read_beside(cx, &app).await;
+    say_yes(&app, cx).await;
+    app.press(cx, snob_desktop::ui::keys::SETTINGS.binding);
+    app.until_settings(cx).await;
+    for _ in 0..12 {
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(1));
+        cx.run_until_parked();
+    }
+    assert!(!asked_to_start(&backend));
+    app.in_window(cx, |window, _| {
+        assert!(window.try_find("scan-details").is_none());
+    });
+    assert!(focused(&app, cx, "settings-app"), "focus stays in them");
+
+    app.press(cx, "escape");
+    open_details(&app, cx).await;
+    assert!(
+        app.label_of(cx, "profile-scan-said")
+            .contains("this app is still reading one of the lists")
+    );
+}
+
+#[gpui_kit::test]
 async fn a_push_back_in_a_scan_puts_the_band_in_its_pause_and_the_button_says_when_it_lifts(
     cx: &mut TestAppContext,
 ) {

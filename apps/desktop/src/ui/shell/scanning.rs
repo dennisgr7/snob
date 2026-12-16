@@ -401,13 +401,19 @@ impl ScanTracker {
     ) {
         self.starting = None;
         let look = Look::now(cx).clone();
-        if started.is_err() && std::mem::take(&mut self.stop_takes_focus) {
+        // Under the settings, focus stays in them.
+        let covered = self
+            .shell
+            .read_with(cx, |shell, _| shell.settings_open())
+            .unwrap_or(false);
+        let takes_focus = std::mem::take(&mut self.stop_takes_focus) && !covered;
+        if started.is_err() && takes_focus {
             window.focus(&self.focus.button, cx);
         }
         match started {
             Ok(scanning) => {
                 tracing::info!("the scan's job started");
-                if std::mem::take(&mut self.stop_takes_focus) {
+                if takes_focus {
                     window.focus(&self.focus.stop, cx);
                 }
                 let mut said = look.tr("scan-starting");

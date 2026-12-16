@@ -8,7 +8,7 @@
 
 #![cfg(feature = "testing")]
 
-use crate::common::{App, open};
+use crate::common::{App, focused, open};
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{Role, TestAppContext};
 use snob_core::telemetry::{
@@ -202,6 +202,31 @@ async fn the_environment_wins(cx: &mut TestAppContext) {
     app.in_window(cx, |window, _| {
         assert!(window.try_find("settings-diagnostics-turn-on").is_none());
     });
+}
+
+/// The notice's "Settings" pressed by the keys: the notice is gone when the
+/// settings close, and focus goes to the title.
+#[gpui_kit::test]
+async fn the_settings_the_notice_opened_close_to_the_title(cx: &mut TestAppContext) {
+    let backend = me();
+    backend.script(|script| {
+        script.notice_due();
+    });
+    let app = at_home(cx, backend.clone()).await;
+    app.until(cx, |window, _| window.try_find("notice-title").is_some())
+        .await;
+    for _ in 0..20 {
+        if focused(&app, cx, "notice-settings") {
+            break;
+        }
+        app.press(cx, "tab");
+    }
+    assert!(focused(&app, cx, "notice-settings"));
+    app.press(cx, "enter");
+    app.until_settings(cx).await;
+    app.press(cx, "escape");
+    assert!(!cx.read(|cx| app.shell.read(cx).settings_open()));
+    assert!(app.title(cx).1, "focus on the title");
 }
 
 /// The notice is a card on Home until it is read, then never again; its

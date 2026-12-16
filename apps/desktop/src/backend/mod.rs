@@ -114,6 +114,20 @@ pub enum SessionCheck {
     Later,
 }
 
+/// What a check of the session found.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SessionChecked {
+    /// Instagram no longer takes the session of this account.
+    Expired(Named),
+    /// Instagram took it, asked through the account's browser: that browser
+    /// is up.
+    BrowserAnswered,
+    /// No browser answered: nothing was sent (a pause, nobody signed in, a
+    /// session found to work lately), it was sent without a browser, or it
+    /// could not be asked about, the browser not starting included.
+    NoBrowserAnswer,
+}
+
 /// The browsers a pasted session can be said to come from.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Browsers {
@@ -219,12 +233,12 @@ pub trait AuthBackend: Send + Sync + 'static {
     /// Read from its budget; nothing is sent.
     fn paused_until(&self) -> Answer<Option<Epoch>>;
 
-    /// The account in use, when Instagram no longer takes its session.
-    /// **Asked of Instagram once a day at most, and never during a pause**:
-    /// `None` is a session that works, one found to work lately, or one
-    /// that could not be asked about. **At the window's opening it also
-    /// starts the account's browser** ([`SessionCheck::Opening`]).
-    fn expired_session(&self, check: SessionCheck) -> Answer<Option<Named>>;
+    /// Whether Instagram still takes the session of the account in use.
+    /// **Asked of Instagram once a day at most, and never during a pause**.
+    /// **At the window's opening it also starts the account's browser**
+    /// ([`SessionCheck::Opening`]), which is up only when the answer says
+    /// it answered.
+    fn expired_session(&self, check: SessionCheck) -> Answer<SessionChecked>;
 
     /// Remembers the method chosen before a restart for an update, or with
     /// `None` forgets it.
@@ -554,8 +568,10 @@ pub trait StorageBackend: Send + Sync + 'static {
     fn check_for_update(&self) -> Answer<Update>;
 
     /// Asks again, for the person who pressed for it, whether a newer
-    /// version is out: what [`Self::check_for_update`] asks, with a check
-    /// nobody answered and a copy that asks for none told apart.
+    /// version is out: GitHub is asked even with automatic updates off,
+    /// and a version this copy does not install is still said
+    /// ([`Looked::ByItsManager`]). A check nobody answered and a copy that
+    /// asks for none are told apart.
     fn look_for_update(&self) -> Answer<Looked>;
 
     /// Fetches the newer version, saying how far it has come as a whole
