@@ -48,7 +48,11 @@ async fn agrees(client: &mut McpClient, root: &std::path::Path) {
     let recorded = read(root, &["telemetry"]);
     assert_eq!(
         body["recording"],
-        json!({ "enabled": recorded["enabled"], "off_by": recorded["off_by"] }),
+        json!({
+            "enabled": recorded["enabled"],
+            "off_by": recorded["off_by"],
+            "off_source": recorded["off_source"],
+        }),
         "{body}"
     );
 }

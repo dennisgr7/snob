@@ -110,12 +110,13 @@ pub fn spawn(exe: &Path, root: &Path, start: &Start) -> anyhow::Result<Child> {
     cmd.args(arguments(root, start))
         // Nothing of the developer's own run reaches the app under test.
         .env_remove("SNOB_LOG")
-        .env_remove("SNOB_TELEMETRY")
-        .env_remove("DO_NOT_TRACK")
         .env_remove("SNOB_FLAGS")
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
+    for recording in snob_engine::telemetry::setting::VARIABLES {
+        cmd.env_remove(recording);
+    }
     if start.unrecorded {
         cmd.env("SNOB_TELEMETRY", "0");
     }

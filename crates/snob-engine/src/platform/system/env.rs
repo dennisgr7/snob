@@ -12,7 +12,7 @@ pub fn switched_off(name: &str) -> bool {
     is_off(std::env::var_os(name).as_deref())
 }
 
-fn is_off(value: Option<&std::ffi::OsStr>) -> bool {
+pub(crate) fn is_off(value: Option<&std::ffi::OsStr>) -> bool {
     value
         .and_then(|value| value.to_str())
         .map(str::trim)
@@ -21,7 +21,7 @@ fn is_off(value: Option<&std::ffi::OsStr>) -> bool {
         })
 }
 
-fn is_on(value: Option<&std::ffi::OsStr>) -> bool {
+pub(crate) fn is_on(value: Option<&std::ffi::OsStr>) -> bool {
     let Some(value) = value else {
         return false;
     };

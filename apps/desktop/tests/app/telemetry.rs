@@ -11,6 +11,7 @@
 use crate::common::{App, focused, open};
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{Role, TestAppContext};
+use snob_core::doc::telemetry::OffSource;
 use snob_core::telemetry::{
     AppAction, Depth, Event, FlowEvent, How, OfferAfter, Screen as Recorded, WindowEvent,
 };
@@ -183,25 +184,31 @@ async fn left_off_from_the_command_line_it_is_turned_on_here(cx: &mut TestAppCon
     assert!(!app.backend.asked().contains(&Asked::TurnTelemetry(false)));
 }
 
-/// When the environment turns recording off the section says so, and offers
-/// nothing to turn on.
+/// When the environment turns recording off the section says which variable
+/// did, and offers nothing to turn on.
 #[gpui_kit::test]
 async fn the_environment_wins(cx: &mut TestAppContext) {
-    let backend = me();
-    backend.script(|script| {
-        script.telemetry_off_by_the_environment();
-    });
-    let app = at_the_diagnostic_data(cx, backend).await;
-    app.until(cx, |window, _| {
-        window
-            .find("settings-diagnostics-level-label-note")
-            .label()
-            .is_some_and(|note| note.contains("SNOB_TELEMETRY"))
-    })
-    .await;
-    app.in_window(cx, |window, _| {
-        assert!(window.try_find("settings-diagnostics-turn-on").is_none());
-    });
+    for (source, variable) in [
+        (OffSource::DoNotTrack, "DO_NOT_TRACK"),
+        (OffSource::SnobTelemetry, "SNOB_TELEMETRY"),
+        (OffSource::Ci, "Off by CI"),
+    ] {
+        let backend = me();
+        backend.script(|script| {
+            script.telemetry_off_by_the_environment(source);
+        });
+        let app = at_the_diagnostic_data(cx, backend).await;
+        app.until(cx, |window, _| {
+            window
+                .find("settings-diagnostics-level-label-note")
+                .label()
+                .is_some_and(|note| note.contains(variable))
+        })
+        .await;
+        app.in_window(cx, |window, _| {
+            assert!(window.try_find("settings-diagnostics-turn-on").is_none());
+        });
+    }
 }
 
 /// The notice's "Settings" pressed by the keys: the notice is gone when the
