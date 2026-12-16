@@ -350,6 +350,10 @@ with what the app shows instead:
   opens, so elsewhere, on CI's runners of 4 threads and with `--in-order`, they run one
   after another. In order, the walks after `logic` drive the app as its `cargo test` linked
   it last, not as the test build did.
+- **A scenario or a screen that fails** leaves its picture and its logs in `failures/` under
+  `--out`, which CI keeps: the app's, and the browser owner's beside it
+  (`<name>.browser-owner.log`) when one ran. A wait that ran out on "Checking with
+  Instagram" is explained by the second.
 - **`--through-the-browser`** sends the requests to `--instagram` through the headless
   browser's tab, which `/reels/` needs against `testing/fake-ig`.
 

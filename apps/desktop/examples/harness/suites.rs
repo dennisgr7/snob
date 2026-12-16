@@ -267,11 +267,7 @@ async fn run_scenario(suite: &'static str, lab: &Lab, out: &Path, scenario: &Sce
                     .pictures
                     .push(("when it failed".to_string(), picture));
             }
-            let log = failures.join(format!("{}.log", slug(scenario.name)));
-            if std::fs::create_dir_all(&failures).is_ok() && std::fs::write(&log, app.log()).is_ok()
-            {
-                outcome.log = Some(log);
-            }
+            outcome.log = app.keep_logs(&failures, &slug(scenario.name));
         }
     }
     let _ = stage.close().await;
@@ -2113,10 +2109,7 @@ async fn not_reached(
                 .pictures
                 .push(("where it was instead".to_string(), picture));
         }
-        let log = failures.join(format!("{suite}-{screen}.log"));
-        if std::fs::create_dir_all(&failures).is_ok() && std::fs::write(&log, app.log()).is_ok() {
-            outcome.log = Some(log);
-        }
+        outcome.log = app.keep_logs(&failures, &format!("{suite}-{screen}"));
     }
     outcome
 }

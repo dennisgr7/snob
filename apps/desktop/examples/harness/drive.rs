@@ -332,6 +332,20 @@ impl Driven {
             .collect()
     }
 
+    /// Its logs as files in `folder`, for a failure: its own as `name`.log,
+    /// handed back, and beside it what the owner of the browsers wrote, when
+    /// one ran. A request that waited on a browser says why only there.
+    pub fn keep_logs(&self, folder: &Path, name: &str) -> Option<PathBuf> {
+        std::fs::create_dir_all(folder).ok()?;
+        let _ = std::fs::copy(
+            self.paths.data_dir().join("browser-owner.log"),
+            folder.join(format!("{name}.browser-owner.log")),
+        );
+        let log = folder.join(format!("{name}.log"));
+        std::fs::write(&log, self.log()).ok()?;
+        Some(log)
+    }
+
     /// Closes the app and waits for it to be gone.
     pub async fn quit(mut self) -> anyhow::Result<()> {
         // It may hang up before it answers: either is the app closing.
