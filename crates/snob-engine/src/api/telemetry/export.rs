@@ -7,8 +7,7 @@ use std::io::Write as _;
 use std::path::PathBuf;
 
 use serde::Serialize;
-use snob_core::doc::Document as _;
-use snob_core::doc::telemetry::Exported;
+use snob_core::doc::telemetry::{Exported, as_file};
 use snob_core::telemetry::{Depth, Event, OfferAnswer};
 
 use crate::api::{Cx, Fronts, Offer, Run, Sends, Spec, UseCase, WhenHeld, Who};
@@ -62,8 +61,7 @@ impl UseCase for Export {
                 telemetry::flush(telemetry::FINISH_WAIT);
                 let export = telemetry::read::export(&paths, request.depth)?;
                 let events = export.summary.events;
-                let mut text = serde_json::to_string_pretty(&export.to_json())?;
-                text.push('\n');
+                let text = as_file(&export)?;
                 let (path, mut file) = match request.into {
                     Place::File(path) => {
                         let file = files::create_new(&path)?;

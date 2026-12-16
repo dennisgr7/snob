@@ -589,7 +589,7 @@ shows it, `snob telemetry off` stops it and `snob telemetry forget` removes it;
 `SNOB_TELEMETRY=0` or `DO_NOT_TRACK=1` stop it too, and it records nothing where `CI`
 is set, unless `SNOB_TELEMETRY=1`. When something fails,
 `snob telemetry export` writes it to a file you can read and, if you want, hand over
-with your report.
+with your report; `snob telemetry export --preview` prints that file without writing it.
 
 ## License
 

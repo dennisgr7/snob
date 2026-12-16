@@ -75,6 +75,7 @@ closed! {
         McpGrantChange = "mcp_grant_change",
         AppSettings = "app_settings",
         PostViewer = "post_viewer",
+        TelemetryExportPreview = "telemetry_export_preview",
     }
 }
 
@@ -270,6 +271,7 @@ closed! {
         NoInteractive = "no_interactive",
         DryRun = "dry_run",
         Download = "download",
+        Preview = "preview",
     }
 }
 

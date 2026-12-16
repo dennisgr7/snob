@@ -64,6 +64,7 @@ Case
   mcp_grant_change
   app_settings
   post_viewer
+  telemetry_export_preview
 Op
   profile_page
   hover_card
@@ -234,6 +235,7 @@ CliFlag
   no_interactive
   dry_run
   download
+  preview
 McpTool
   snob_status
   snob_automations

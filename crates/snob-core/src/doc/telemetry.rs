@@ -1,9 +1,10 @@
 //! What snob recorded of its own use, as a person sees and switches it
 //! (docs/engine.md, "Telemetry"): whether it records and why not, how much is
 //! kept, the export waiting to be offered ([`Telemetry`]), the newest
-//! events ([`Recorded`]), the file a person hands over ([`Export`]) and where
-//! it was written ([`Exported`]). **No agent is handed any of it**: the use
-//! cases that answer these are offered on no MCP tool.
+//! events ([`Recorded`]), the file a person hands over ([`Export`]), its
+//! text ([`as_file`]) and where it was written ([`Exported`]). **No agent is
+//! handed any of it**: the use cases that answer these are offered on no MCP
+//! tool.
 
 use serde::Serialize;
 
@@ -124,6 +125,14 @@ impl Document for Export {
     fn to_json(&self) -> serde_json::Value {
         json(self)
     }
+}
+
+/// `export` as its file holds it, byte for byte: pretty, with one newline at
+/// the end. The export writes it and the preview prints it.
+pub fn as_file(export: &Export) -> serde_json::Result<String> {
+    let mut text = serde_json::to_string_pretty(&export.to_json())?;
+    text.push('\n');
+    Ok(text)
 }
 
 /// An export written: at what depth, how many events it covers, its size,

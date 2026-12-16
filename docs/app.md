@@ -291,6 +291,9 @@ with what the app shows instead:
   opens the stories and highlights of the profile shown. `snob stories` reads the tray.
 - **Nothing agents did is listed**: `snob status --agents` and `snob_status` say what each
   did today, and which agent a grant checked it was.
+- **No export previewed**: the list of events draws every line it holds (200 at most) and
+  a `full` export is megabytes; "Export…" writes the file where the person chooses, and
+  `snob telemetry export --preview` prints it.
 - **No capture listed and nobody named who came or went**: Home says how many moved of
   each list since the scan before; `snob snapshots`, `snob changes` and their MCP tools
   list the captures and name who.
