@@ -436,7 +436,7 @@ settings-update-fetching = Descargando la versión nueva…
 settings-update-fetching-percent = Descargando la versión nueva… { $percent } %
 settings-update-staged = La versión nueva está lista. Se instala cuando snob vuelva a arrancar.
 settings-update-not-fetched = No se pudo descargar la versión nueva.
-settings-update-elsewhere = Hay una versión nueva. Actualiza snob desde donde lo instalaste.
+settings-update-elsewhere = Hay una versión nueva.
 settings-update-keywords = actualizar actualización versión nueva descargar instalar reiniciar
 settings-about = Acerca de
 about-description = Un cliente nativo de Instagram para el escritorio.
@@ -556,7 +556,7 @@ notify-expired-title = Tu sesión ha caducado
 notify-expired-body = Vuelve a iniciar sesión como { $account } para seguir usando snob.
 notify-expired-body-unnamed = Vuelve a iniciar sesión para seguir usando snob.
 notify-update-title = Hay una versión nueva de snob
-notify-update-body = Actualízala como la instalaste.
+notify-update-body = Actualiza snob para tenerla.
 notify-update-ready-body = Se instala la próxima vez que se abra snob.
 notify-client-asking-title = { $agent ->
     [grok] Grok quiere acceder a snob

@@ -10,7 +10,9 @@
 //!
 //! **A person's press asks GitHub whatever the automatic updates are**
 //! ([`look`]), and a newer version is said even where the app does not
-//! install it; the day's own [`check`] asks nothing with them off.
+//! install it; the day's own [`check`] asks nothing with them off. In a
+//! copy snob replaces itself whose `auto` stops short of applying, what
+//! that check finds is offered for a press to fetch ([`Offer::OnAsk`]).
 //!
 //! **What the app fetches and applies on its own is what `--auto apply`
 //! allows; a person's press goes further for one version**: in a copy snob
@@ -43,6 +45,9 @@ pub enum Offer {
     Nothing,
     /// One is out, and the app fetches it and starts again into it.
     Ready,
+    /// One is out, and the app fetches it when the person asks: a copy snob
+    /// replaces itself whose automatic updates stop short of applying.
+    OnAsk,
     /// One is out, and it is put in place another way: the package manager,
     /// a command the person types, or the person.
     Elsewhere,
@@ -57,6 +62,7 @@ fn offer(applies: Applies, auto: Auto) -> Offer {
     match (applies, auto) {
         (_, Auto::Off) | (Applies::Never, _) => Offer::Nothing,
         (Applies::Itself, Auto::Apply) => Offer::Ready,
+        (Applies::Itself, _) => Offer::OnAsk,
         _ => Offer::Elsewhere,
     }
 }
@@ -291,7 +297,7 @@ mod tests {
     fn only_a_copy_snob_replaces_itself_and_may_apply_is_fetched_by_the_app_unasked() {
         assert_eq!(offer(Applies::Itself, Auto::Apply), Offer::Ready);
         for auto in [Auto::Notify, Auto::Download] {
-            assert_eq!(offer(Applies::Itself, auto), Offer::Elsewhere);
+            assert_eq!(offer(Applies::Itself, auto), Offer::OnAsk);
         }
         for applies in [Applies::Manager, Applies::ByHand] {
             assert_eq!(offer(applies, Auto::Apply), Offer::Elsewhere);

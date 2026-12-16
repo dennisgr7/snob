@@ -139,9 +139,11 @@ the start what failed or was left waiting while the app was closed.
   the start is, written down as asked for (`asked` in `update.json`), and the button then
   starts the app again into it; the setting is left as it was, and a version
   `--auto download` fetched with no press, or a later one, is not applied at the start.
-  **A copy a package manager owns, the `.deb`, Snob.app, one snob does not recognize, or
-  one with no `snob` beside it is told to update from where it was installed and offered
-  no install.** The update is still no use case of the engine: the app calls
+  With the automatic updates set to notify or download, what the check at the start finds
+  in such a copy is offered for a press the same way (`Offer::OnAsk`). **A copy a package
+  manager owns, the `.deb`, Snob.app, one snob does not recognize, or one with no `snob`
+  beside it is told only that a newer version is out, and offered no install**: how it
+  was installed is no concern of the person reading the row. The update is still no use case of the engine: the app calls
   `platform::update::app` itself.
 - **The settings' rows are drawn in frames of their own** (`screens::settings::apart`),
   and the settings are built before the frame, not inside it: a debug build keeps every
