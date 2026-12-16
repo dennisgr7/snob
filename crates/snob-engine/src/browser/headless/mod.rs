@@ -219,10 +219,12 @@ pub(crate) async fn release_own(pk: Option<Pk>) {
 /// the last half minute — and hands back what each held, for
 /// [`write_back::keep`] to store.
 pub(crate) async fn close_own() -> Vec<write_back::Rotated> {
-    match HEADLESS.get() {
+    let held = match HEADLESS.get() {
         Some(headless) => headless.close().await,
         None => Vec::new(),
-    }
+    };
+    identity::probes_closed().await;
+    held
 }
 
 /// What each browser this process runs itself holds, as [`close_own`] hands
@@ -528,6 +530,9 @@ impl Headless {
                 let mut slot = account.live.lock().await;
                 account.close(&mut slot).await;
             }
+        }
+        if pk.is_none() {
+            identity::probes_closed().await;
         }
     }
 

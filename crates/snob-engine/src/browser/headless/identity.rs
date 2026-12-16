@@ -10,6 +10,12 @@ use super::COMMAND_TIMEOUT;
 use super::launch::attach_to_a_tab;
 use super::tab::{evaluate, navigate_tab};
 use crate::browser::cdp::Cdp;
+use crate::platform::system::sync::lock;
+
+/// The probes that have answered and whose browser is still closing
+/// ([`probes_closed`]).
+static CLOSING: std::sync::Mutex<Vec<tokio::task::JoinHandle<()>>> =
+    std::sync::Mutex::new(Vec::new());
 
 /// What this browser says about the machine: the brands, the architecture, the
 /// bitness, the operating system's version — the client hints a page can ask
@@ -107,7 +113,21 @@ impl KnownHints {
     }
 }
 
-async fn ask_without_the_flag(
+/// Waits for the browser of every probe that has answered to close and its
+/// profile to go: before this process ends, which would leave the profile
+/// behind.
+pub(super) async fn probes_closed() {
+    let closing = std::mem::take(&mut *lock(&CLOSING));
+    for probe in closing {
+        let _ = probe.await;
+    }
+}
+
+/// **The answer does not wait for the browser to close**: nobody starts
+/// another on its profile, and whoever asked is signing in. On a Windows 11
+/// machine with every processor busy, it answered in 1 to 2 s and took 5 to
+/// 10 s to close, in six starts of six (December 2026).
+pub(super) async fn ask_without_the_flag(
     browser: &crate::browser::Browser,
     paths: &AppPaths,
 ) -> Result<Value> {
@@ -115,21 +135,30 @@ async fn ask_without_the_flag(
     /// half-way included.
     struct Throwaway(std::path::PathBuf);
 
+    impl Throwaway {
+        /// Removes it off the runtime's workers, and waits until it is gone.
+        async fn gone(mut self) {
+            let dir = std::mem::take(&mut self.0);
+            let _ = tokio::task::spawn_blocking(move || remove(&dir)).await;
+        }
+    }
+
     impl Drop for Throwaway {
         fn drop(&mut self) {
-            if crate::store::fs_security::remove_tree(&self.0).is_ok() {
+            let dir = std::mem::take(&mut self.0);
+            if dir.as_os_str().is_empty() || crate::store::fs_security::remove_tree(&dir).is_ok() {
                 return;
             }
-            let dir = std::mem::take(&mut self.0);
-            let remove = move || {
-                if let Err(e) = crate::store::fs_security::remove_tree_patiently(&dir) {
-                    tracing::debug!(error = %e, "could not remove the probe's profile");
-                }
-            };
             match tokio::runtime::Handle::try_current() {
-                Ok(runtime) => drop(runtime.spawn_blocking(remove)),
-                Err(_) => remove(),
+                Ok(runtime) => drop(runtime.spawn_blocking(move || remove(&dir))),
+                Err(_) => remove(&dir),
             }
+        }
+    }
+
+    fn remove(dir: &std::path::Path) {
+        if let Err(e) = crate::store::fs_security::remove_tree_patiently(dir) {
+            tracing::debug!(error = %e, "could not remove the probe's profile");
         }
     }
 
@@ -152,7 +181,13 @@ async fn ask_without_the_flag(
         Ok(tab) => probe_platform(&cdp, &tab.session).await,
         Err(e) => Err(e),
     };
-    cdp.close().await;
+    let closing = tokio::spawn(async move {
+        cdp.close().await;
+        dir.gone().await;
+    });
+    let mut probes = lock(&CLOSING);
+    probes.retain(|probe| !probe.is_finished());
+    probes.push(closing);
     found
 }
 
