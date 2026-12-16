@@ -72,6 +72,7 @@ use crate::state::prefs::Prefs;
 mod app;
 mod auth;
 mod automations;
+mod feed;
 mod mcp;
 mod playing;
 mod posts;
@@ -118,6 +119,10 @@ pub struct EngineBackend {
     /// Whether what is kept is said the same on every run, for pictures.
     #[cfg(feature = "testing")]
     fixed_storage: bool,
+    /// Whether Home's tray and feed are answered with the invented ones of
+    /// `feed::invented`.
+    #[cfg(feature = "testing")]
+    feed_fixtures: bool,
 }
 
 impl EngineBackend {
@@ -168,6 +173,8 @@ impl EngineBackend {
             listed: None,
             #[cfg(feature = "testing")]
             fixed_storage: false,
+            #[cfg(feature = "testing")]
+            feed_fixtures: false,
         }
     }
 
@@ -212,6 +219,16 @@ impl EngineBackend {
     #[must_use]
     pub fn fixing_storage(mut self) -> Self {
         self.fixed_storage = true;
+        self
+    }
+
+    /// Answers Home's tray and feed with the invented ones of
+    /// `feed::invented`, which the engine cannot read yet: **nothing of them
+    /// is sent**, and a like or a copy of one is still refused.
+    #[cfg(feature = "testing")]
+    #[must_use]
+    pub fn feed_fixtures(mut self) -> Self {
+        self.feed_fixtures = true;
         self
     }
 

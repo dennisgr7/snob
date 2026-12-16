@@ -23,6 +23,7 @@ use crate::state::profile::{Side, Tab};
 
 mod auth;
 mod automations;
+mod feed;
 mod mcp;
 pub mod posts;
 mod profile;
@@ -129,6 +130,14 @@ pub enum Asked {
         window: bool,
     },
     PrepareShutdown,
+    /// Home's stories tray.
+    StoriesTray,
+    /// A page of Home's feed, by its number: the first is 1.
+    HomeFeed(u32),
+    /// A like of a post of the feed, by its code, or its undo.
+    LikeFeedPost(String, bool),
+    /// A copy of a post of the feed kept, by its code.
+    SaveFeedPost(String),
 }
 
 type Held = Box<dyn FnOnce() + Send>;
@@ -306,6 +315,8 @@ struct State {
     offer_shown: bool,
     /// A new value each time an offer is raised.
     offers: tokio::sync::watch::Sender<u64>,
+    /// What Home's tray and feed answer.
+    feed: feed::FeedScript,
 }
 
 impl State {
@@ -439,6 +450,7 @@ impl Scripted {
             offer: None,
             offer_shown: false,
             offers: tokio::sync::watch::Sender::new(0),
+            feed: feed::FeedScript::default(),
         })))
     }
 
@@ -522,6 +534,7 @@ impl Scripted {
                     | Asked::ForgetHistory(_)
                     | Asked::List(..)
                     | Asked::MoreTiles(..)
+                    | Asked::HomeFeed(2..)
                     | Asked::Pictures(_)
                     | Asked::ScanCost(_)
                     | Asked::StartScan(_)

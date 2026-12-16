@@ -46,6 +46,7 @@ pub use snob_engine::automation::AutomationRun as Run;
 pub use snob_engine::automation::automations::Next;
 
 pub mod engine;
+pub mod feed;
 pub mod posts;
 pub mod reels;
 #[cfg(feature = "testing")]
@@ -758,6 +759,7 @@ pub trait Backend:
     + PostsBackend
     + McpBackend
     + TelemetryBackend
+    + feed::FeedBackend
 {
 }
 
@@ -771,7 +773,8 @@ impl<
         + StoriesBackend
         + PostsBackend
         + McpBackend
-        + TelemetryBackend,
+        + TelemetryBackend
+        + feed::FeedBackend,
 > Backend for T
 {
 }
