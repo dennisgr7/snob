@@ -6,7 +6,7 @@
 
 use std::time::{Duration, UNIX_EPOCH};
 
-use crate::common::{App, disabled, focused, open, open_with};
+use crate::common::{App, disabled, focused, open, open_on, open_with};
 use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
 use gpui_kit::{
     AppContext as _, Role, ScrollDelta, TestAppContext, VisualTestContext, point, px, size,
@@ -18,6 +18,7 @@ use snob_desktop::state::flow::{Screen, Update};
 use snob_desktop::state::prefs::{Appearance, ThemeChoice};
 use snob_desktop::state::rest::QUIET_FOR;
 use snob_desktop::state::status::Status;
+use snob_desktop::system::simulated::Simulated;
 use snob_desktop::system::{Event, Notice, Settings};
 use snob_desktop::theme::motion::PICTURE_ARRIVES;
 use snob_desktop::theme::tokens::Scheme;
@@ -1509,12 +1510,100 @@ async fn a_window_opened_starts_the_accounts_browser_once(cx: &mut TestAppContex
     let backend = Scripted::with(vec![account(42, "me", true)]);
     let app = open(cx, backend.clone());
     app.until_screen(cx, |screen| *screen == Screen::Home).await;
+    cx.run_until_parked();
     assert_eq!(backend.browser_starts(), 1, "started as the window opens");
+    assert!(engine_is_up(&app, cx), "its browser answered");
 
     app.system.say(woke());
     cx.run_until_parked();
     assert_eq!(backend.session_checks(), 2);
     assert_eq!(backend.browser_starts(), 1, "a later check starts nothing");
+}
+
+/// A window opened offline.
+async fn opened_offline(cx: &mut TestAppContext, backend: Scripted) -> App {
+    let system = Simulated::new(Settings::default());
+    system.say(Event::Online(false));
+    let app = open_on(cx, backend, system);
+    app.until_screen(cx, |screen| *screen == Screen::Home).await;
+    cx.run_until_parked();
+    assert_eq!(app.backend.session_checks(), 0, "nothing is sent offline");
+    app
+}
+
+async fn switch_to(app: &App, cx: &mut TestAppContext, pk: u64) {
+    app.click(cx, "account");
+    app.click(cx, "menu-switch");
+    app.in_window(cx, |window, cx| window.click(("menu-account", 0usize), cx));
+    let shell = app.shell.clone();
+    app.until(cx, move |_, cx| {
+        shell
+            .read(cx)
+            .active()
+            .is_some_and(|active| active.named.pk == pk.into())
+    })
+    .await;
+}
+
+/// The opening's start is the account's the window opened as: an account
+/// switched to, or one switched back to, offline, is checked as any other
+/// once there is a network, and loads nothing more.
+#[gpui_kit::test]
+async fn an_account_switched_to_before_the_network_starts_no_browser(cx: &mut TestAppContext) {
+    let app = opened_offline(cx, two_accounts()).await;
+    switch_to(&app, cx, 9001).await;
+    switch_to(&app, cx, 42).await;
+
+    app.system.say(Event::Online(true));
+    cx.run_until_parked();
+    assert_eq!(app.backend.session_checks(), 1, "asked once it is back");
+    assert_eq!(app.backend.browser_starts(), 0, "and as a later check");
+}
+
+/// Signed out and signed in again as the same account, from the command
+/// line, before there is a network: no longer the window's opening.
+#[gpui_kit::test]
+async fn an_account_signed_out_before_the_network_starts_no_browser(cx: &mut TestAppContext) {
+    let app = opened_offline(cx, Scripted::with(vec![account(42, "me", true)])).await;
+    app.click(cx, "account");
+    app.click(cx, "menu-sign-out");
+    app.click(cx, "sign-out-confirm");
+    app.until_screen(cx, |screen| {
+        matches!(screen, Screen::Start { back: false, .. })
+    })
+    .await;
+
+    app.backend.script(|script| {
+        script.accounts(vec![account(42, "me", true)]);
+    });
+    VisualTestContext::from_window(app.window, cx).deactivate_window();
+    app.in_window(cx, |window, _| window.activate_window());
+    app.until_screen(cx, |screen| *screen == Screen::Home).await;
+
+    app.system.say(Event::Online(true));
+    cx.run_until_parked();
+    assert_eq!(app.backend.session_checks(), 1, "asked once it is back");
+    assert_eq!(app.backend.browser_starts(), 0, "and as a later check");
+}
+
+fn engine_is_up(app: &App, cx: &mut TestAppContext) -> bool {
+    app.shell.read_with(cx, |shell, _| shell.engine_is_up())
+}
+
+/// A pause, a browser that did not start or no network on the way: the
+/// opening's check is answered all the same, by no browser, and the band
+/// says the engine is being prepared at the first read.
+#[gpui_kit::test]
+async fn a_browser_that_did_not_answer_the_opening_is_not_up(cx: &mut TestAppContext) {
+    let backend = Scripted::with(vec![account(42, "me", true)]);
+    backend.script(|script| {
+        script.browser_answers(false);
+    });
+    let app = open(cx, backend.clone());
+    app.until_screen(cx, |screen| *screen == Screen::Home).await;
+    cx.run_until_parked();
+    assert_eq!(backend.browser_starts(), 1, "asked as the window opens");
+    assert!(!engine_is_up(&app, cx), "nothing answered from a browser");
 }
 
 #[gpui_kit::test]

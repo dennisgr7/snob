@@ -20,7 +20,9 @@ use snob_engine::session::app::{OpenConfig, Viewer};
 
 use super::{EngineBackend, accounts_here, paused, signed_in};
 use crate::backend::reels::Reels as _;
-use crate::backend::{Account, Answer, AuthBackend, Browsers, Loaded, SessionCheck, SignIn};
+use crate::backend::{
+    Account, Answer, AuthBackend, Browsers, Loaded, SessionCheck, SessionChecked, SignIn,
+};
 use crate::state::flow::{Found, Method, Named};
 use crate::state::prefs::{Prefs, Resume, checked_within_a_day};
 
@@ -367,23 +369,27 @@ impl AuthBackend for EngineBackend {
         })
     }
 
-    fn expired_session(&self, check: SessionCheck) -> Answer<Option<Named>> {
+    fn expired_session(&self, check: SessionCheck) -> Answer<SessionChecked> {
         let (paths, engine) = (self.paths.clone(), self.engine.clone());
         self.runtime.run(move || async move {
-            let registry = account::load_registry(&paths).ok()?;
-            let pk = registry.active?;
+            let Some(registry) = account::load_registry(&paths).ok() else {
+                return SessionChecked::NoBrowserAnswer;
+            };
+            let Some(pk) = registry.active else {
+                return SessionChecked::NoBrowserAnswer;
+            };
             let account = paths.account(pk);
             let now = snob_core::clock::now();
+            let through_a_browser = snob_engine::foundations::ig::a_client_would_use_a_page();
             // Without a browser there is none to start, and the check is a
             // request of its own: the day's, as ever.
-            let starts_the_browser = check == SessionCheck::Opening
-                && snob_engine::foundations::ig::a_client_would_use_a_page();
+            let starts_the_browser = check == SessionCheck::Opening && through_a_browser;
             if !account.anybody_signed_in()
                 || (!starts_the_browser && Prefs::load(&paths).checked_lately(pk, now))
                 // Nothing is sent in a pause, this included.
                 || paused(&paths, pk).is_some()
             {
-                return None;
+                return SessionChecked::NoBrowserAnswer;
             }
             let named = || Named {
                 pk,
@@ -395,7 +401,7 @@ impl AuthBackend for EngineBackend {
             let found_dead = || {
                 tracing::info!("the session no longer works");
                 Prefs::change(&paths, |prefs| prefs.expired = Some(pk));
-                Some(named())
+                SessionChecked::Expired(named())
             };
             let whoami = |offline| {
                 engine.run::<api::accounts::Whoami>(
@@ -405,7 +411,7 @@ impl AuthBackend for EngineBackend {
             };
             let unknown = |e: &api::Failure| {
                 tracing::debug!(error = %e.error(), "the session could not be asked about");
-                None
+                SessionChecked::NoBrowserAnswer
             };
             // What is stored first, sending nothing: a session Instagram took
             // less than a day ago, at a login or a check on any front, is not
@@ -416,12 +422,14 @@ impl AuthBackend for EngineBackend {
                 Ok(stored) if stored.doc.not_checked == Some(NotChecked::NoSession) => {
                     return found_dead();
                 }
-                Ok(stored) if stored.doc.not_checked == Some(NotChecked::SignedOut) => return None,
+                Ok(stored) if stored.doc.not_checked == Some(NotChecked::SignedOut) => {
+                    return SessionChecked::NoBrowserAnswer;
+                }
                 Ok(stored)
                     if !starts_the_browser
                         && checked_within_a_day(stored.doc.validated_at, now) =>
                 {
-                    return None;
+                    return SessionChecked::NoBrowserAnswer;
                 }
                 Ok(_) => {}
                 Err(e) => return unknown(&e),
@@ -451,12 +459,17 @@ impl AuthBackend for EngineBackend {
                             tracing::debug!(error = %e.error(), "the account was not looked at again");
                         }
                     }
-                    None
+                    if through_a_browser {
+                        SessionChecked::BrowserAnswered
+                    } else {
+                        SessionChecked::NoBrowserAnswer
+                    }
                 }
                 Ok(checked) if checked.outcome() == Outcome::NoSession => found_dead(),
-                // A push-back, a cooldown, no network, anything else: not
-                // known, and asked again another time.
-                Ok(_) => None,
+                // A push-back, a cooldown, no network, a browser that did
+                // not start, anything else: not known, and asked again
+                // another time.
+                Ok(_) => SessionChecked::NoBrowserAnswer,
                 Err(e) => unknown(&e),
             }
         })
