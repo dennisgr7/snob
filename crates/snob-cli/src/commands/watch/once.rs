@@ -191,7 +191,11 @@ async fn by_id(
     };
     if args.delivery.webhook.is_some()
         || !args.delivery.header.is_empty()
-        || args.delivery.sign_with.is_some()
+        || args
+            .delivery
+            .sign_with
+            .as_ref()
+            .is_some_and(|key| key.secret().is_some())
     {
         ui::warn(
             "an automation sends to its own webhook, so --webhook, --header and --sign-with do \

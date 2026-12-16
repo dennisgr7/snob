@@ -9,7 +9,7 @@ use snob_engine::local::paths::{AccountPaths, AppPaths};
 use snob_engine::local::secrets::SecretStore;
 use snob_engine::local::watch_config::WatchConfig;
 
-use crate::cli::WatchCheckArgs;
+use crate::cli::{SigningKey, WatchCheckArgs};
 
 use super::run::{CliObserver, Printing};
 
@@ -21,7 +21,7 @@ pub(super) async fn preflight(
     account: Option<&AccountPaths>,
 ) -> Result<CheckReport> {
     let options = PreflightOptions {
-        sign_with: args.sign_with.clone(),
+        sign_with: args.sign_with.as_ref().and_then(SigningKey::secret),
         no_webhook: args.no_webhook,
     };
     let outcome = preflight::preflight(

@@ -551,6 +551,46 @@ async fn a_change_reaches_the_receiver_signed_and_only_once() {
     );
 }
 
+/// `SNOB_SIGNING_KEY` left empty is no key, which is what a container's or a
+/// unit's file holds when nobody filled it in: the run reports unsigned
+/// rather than refusing to start. A key too short is still refused, and says
+/// what to put there.
+#[tokio::test]
+async fn an_empty_signing_key_reports_unsigned_and_a_short_one_is_refused() {
+    let tmp = tempfile::tempdir().unwrap();
+    let n8n = receiver(200).await;
+    let instagram = fake_instagram(3, 2).await;
+    log_in(tmp.path(), &instagram);
+    configure_webhook(tmp.path(), &n8n);
+
+    let out = snob_with(
+        tmp.path(),
+        Some(&instagram),
+        &[("SNOB_SIGNING_KEY", "")],
+        &["watch", "check", "--json"],
+    );
+    assert!(out.status.success(), "{}", stderr(&out));
+    let sent = posted(&n8n).await;
+    assert_eq!(sent.len(), 1, "the probe posts its preflight");
+    assert!(
+        !sent[0].headers.contains_key("x-snob-signature"),
+        "no key, no signature"
+    );
+
+    let out = snob_with(
+        tmp.path(),
+        Some(&instagram),
+        &[("SNOB_SIGNING_KEY", "short")],
+        &["watch", "check"],
+    );
+    assert_eq!(out.status.code(), Some(2), "{}", stderr(&out));
+    assert!(
+        stderr(&out).contains("at least 32 characters"),
+        "{}",
+        stderr(&out)
+    );
+}
+
 /// Two stored captures are compared with nothing sent: who left, and who
 /// changed their name, which is no departure and arrival.
 #[tokio::test]
