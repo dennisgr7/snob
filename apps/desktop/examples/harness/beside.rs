@@ -59,7 +59,8 @@ pub fn by_default(hidden: bool) -> bool {
 pub const CHAINED: [&str; 3] = ["logic", "behavior", "privacy"];
 
 /// The groups of `suites` that run beside each other: the [`CHAINED`]
-/// ones asked, then each walk asked, as they were.
+/// ones asked, then each walk asked, as they were. A walk asked twice, as
+/// in `quick visual`, runs once: two of it would share its root.
 pub fn groups(suites: &[&'static str]) -> Vec<Vec<&'static str>> {
     let chained: Vec<&'static str> = CHAINED
         .into_iter()
@@ -67,8 +68,11 @@ pub fn groups(suites: &[&'static str]) -> Vec<Vec<&'static str>> {
         .collect();
     let walks = suites
         .iter()
-        .filter(|suite| SUITES.contains(suite) && !CHAINED.contains(suite))
-        .map(|suite| vec![*suite]);
+        .enumerate()
+        .filter(|(at, suite)| {
+            SUITES.contains(suite) && !CHAINED.contains(suite) && !suites[..*at].contains(suite)
+        })
+        .map(|(_, suite)| vec![*suite]);
     (!chained.is_empty())
         .then_some(chained)
         .into_iter()
@@ -289,6 +293,14 @@ mod tests {
         assert_eq!(
             groups(&["visual", "logic"]),
             vec![vec!["logic"], vec!["visual"]]
+        );
+    }
+
+    #[test]
+    fn a_walk_asked_twice_runs_in_one_harness() {
+        assert_eq!(
+            groups(&["logic", "visual", "accessibility", "visual"]),
+            vec![vec!["logic"], vec!["visual"], vec!["accessibility"]]
         );
     }
 
