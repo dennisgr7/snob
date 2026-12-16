@@ -834,15 +834,15 @@ async fn a_scan_in_a_job(stage: &mut Stage<'_>) -> anyhow::Result<()> {
         read,
         "list pages asked for a set",
     )?;
-    // Home lists it first, under the own account, from what is stored.
+    // Home's summary says it as its last scan, from what is stored.
     app.click("rail-home").await?;
     let seen = app
         .until("the scan on Home", |seen| {
             label(seen, "home-scan#0").is_ok_and(|said| said.contains("Last scan"))
         })
         .await?;
-    expect(node(&seen, "home-yours").is_ok(), || {
-        "the own scan is not under the own account".to_string()
+    expect(node(&seen, "home-last-scan").is_ok(), || {
+        "the own scan is not Home's last scan".to_string()
     })?;
     expect(
         label(&seen, "home-scan#0").is_ok_and(|said| said.contains("fans")),

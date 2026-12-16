@@ -390,7 +390,7 @@ const STDERR_LINES: usize = 40;
 
 /// The screens a picture is taken of and an audit made of, and how each is
 /// reached from the screen before it.
-const SCREENS: [&str; 90] = [
+const SCREENS: [&str; 91] = [
     "start",
     "paste",
     "failed",
@@ -481,6 +481,7 @@ const SCREENS: [&str; 90] = [
     "reels-no-ffmpeg",
     "reels-no-ffmpeg-es",
     "reels-loading",
+    "home-feed",
 ];
 
 /// The screens that are audited and never pictured: what they say is a path of
@@ -1853,6 +1854,27 @@ async fn reach(stage: &mut Stage<'_>, screen: &str) -> anyhow::Result<()> {
             })
             .await?;
         }
+        "home-feed" => {
+            // Home with its stories, not seen first, its feed, and the
+            // summary beside them with the scans stored; under the small
+            // window and twice the text the summary stands above the feed.
+            // The engine cannot read the tray and the feed yet: the app's
+            // invented ones stand in for them.
+            stage.close().await?;
+            let start = Start {
+                feed_fixtures: true,
+                ..stage.start.clone()
+            };
+            let app = stage.open_with(start).await?;
+            app.until_screen("home").await?;
+            app.until("the feed beside the summary", |seen| {
+                node(seen, "home-story#0").is_ok()
+                    && node(seen, "home-feed-post#3").is_ok()
+                    && label(seen, "home-scan#0").is_ok_and(|said| said.contains("Last scan"))
+            })
+            .await?;
+            pictures_settled(stage).await;
+        }
         other => bail!("no screen is called {other}"),
     }
     // Whatever moves has come to rest.
@@ -2955,6 +2977,7 @@ fn no_test_mode_in_a_release() -> Outcome {
         "--fixed-now",
         "--hidden-window",
         "--still-reels",
+        "--feed-fixtures",
         "--through-the-browser",
         "desktop-control",
         "--sandbox-root",
