@@ -8,7 +8,7 @@
 use std::path::PathBuf;
 
 use snob_core::EpochMs;
-use snob_core::doc::telemetry::{Done, Exported, Keeps, Kept, OffBy, Recorded, Telemetry};
+use snob_core::doc::telemetry::{Done, Exported, Keeps, Kept, OffSource, Recorded, Telemetry};
 use snob_core::telemetry::summary::KindCount;
 use snob_core::telemetry::{Depth, Event, OfferAfter, Record};
 
@@ -22,9 +22,10 @@ impl Script<'_> {
         self
     }
 
-    /// From now on the environment turns recording off.
-    pub fn telemetry_off_by_the_environment(&mut self) -> &mut Self {
-        self.0.telemetry_env_off = true;
+    /// From now on `source`, a variable in the environment, turns recording
+    /// off.
+    pub fn telemetry_off_by_the_environment(&mut self, source: OffSource) -> &mut Self {
+        self.0.telemetry_env_off = Some(source);
         self
     }
 
@@ -71,15 +72,13 @@ impl Scripted {
 /// The setting and what is kept, as the engine says them.
 fn told(state: &State, done: Done) -> Telemetry {
     let events = state.recorded.len() as u64;
+    let off_source = state
+        .telemetry_env_off
+        .or((!state.telemetry_on).then_some(OffSource::Setting));
     Telemetry {
-        enabled: state.telemetry_on && !state.telemetry_env_off,
-        off_by: if state.telemetry_env_off {
-            Some(OffBy::Environment)
-        } else if state.telemetry_on {
-            None
-        } else {
-            Some(OffBy::Setting)
-        },
+        enabled: off_source.is_none(),
+        off_by: off_source.map(OffSource::off_by),
+        off_source,
         kept: Kept {
             events,
             bytes: events * 250,
@@ -98,7 +97,7 @@ fn told(state: &State, done: Done) -> Telemetry {
 impl TelemetryBackend for Scripted {
     fn record(&self, event: Event) {
         let mut state = self.state();
-        if state.telemetry_on && !state.telemetry_env_off {
+        if state.telemetry_on && state.telemetry_env_off.is_none() {
             state.recorded.push(event);
         }
     }
@@ -179,7 +178,7 @@ impl TelemetryBackend for Scripted {
 
     fn notice_due(&self) -> Answer<bool> {
         self.answer(Asked::NoticeDue, |state| {
-            state.notice_due && state.telemetry_on && !state.telemetry_env_off
+            state.notice_due && state.telemetry_on && state.telemetry_env_off.is_none()
         })
     }
 

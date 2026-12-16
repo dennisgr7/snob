@@ -5,9 +5,12 @@
 //!
 //! **One test function, and a file of its own**: the recorder is the
 //! process's, and the walk needs the `testing` seam that points every
-//! client at the fake.
+//! client at the fake. Where the environment turns recording off, it runs
+//! again where it does not.
 
 #![cfg(feature = "testing")]
+
+mod common;
 
 use snob_core::Pk;
 use snob_core::model::ListKind;
@@ -68,8 +71,9 @@ fn what_the_world_says(world: &World, address: &str) -> Vec<String> {
 
 #[tokio::test]
 async fn a_walk_is_recorded_by_its_calls_and_their_structure_and_nothing_it_read() {
-    if telemetry::setting::off_by_env() {
-        eprintln!("skipped: SNOB_TELEMETRY=0 or DO_NOT_TRACK=1 turns it off here");
+    if !common::records_or_ran_again(
+        "a_walk_is_recorded_by_its_calls_and_their_structure_and_nothing_it_read",
+    ) {
         return;
     }
     let (world, address) = served();

@@ -1505,7 +1505,9 @@ mcp-allow-wrong = Ese no es el código de esta petición. Revisa la página de t
 mcp-allow-confirm = Permitir
 
 ## Lo que snob registra de su uso: la sección de ajustes, el aviso.
-telemetry-off-env = Desactivados mientras SNOB_TELEMETRY=0 o DO_NOT_TRACK=1 estén definidas donde se inicia snob.
+telemetry-off-do-not-track = Desactivados por DO_NOT_TRACK, definida donde se inicia snob.
+telemetry-off-snob-telemetry = Desactivados por SNOB_TELEMETRY, definida donde se inicia snob.
+telemetry-off-ci = Desactivados por CI, definida donde se inicia snob; con SNOB_TELEMETRY=1 se guardan también ahí.
 telemetry-reading = Leyendo los datos de diagnóstico…
 telemetry-unread = No se han podido leer los datos de diagnóstico.
 telemetry-exported = Escrito en { $file }.
