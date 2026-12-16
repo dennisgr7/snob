@@ -21,6 +21,8 @@ services:
     # container has none. Left empty, the reports go out unsigned.
     environment:
       SNOB_SIGNING_KEY: ${SNOB_SIGNING_KEY:-}
+    # Or a folder of the host, `./snob:/data`: snob runs as whoever owns it,
+    # or as PUID and PGID under `environment` when they are set.
     volumes:
       - snob-data:/data
     # `snob watch status` exits 1, and the container turns unhealthy, when
