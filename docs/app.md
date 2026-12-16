@@ -129,11 +129,15 @@ the start what failed or was left waiting while the app was closed.
   (`update::version::written`), and the person's own check (`look_for_update`,
   `update::app::look`) says three things apart: nothing newer is out, nobody answered,
   this copy asks for no update. **It asks GitHub whatever the automatic updates are**,
-  and says "up to date" only when GitHub names nothing newer. A version it finds is
-  fetched as one found at the start is, and the button then starts the app again into
-  it. **A copy a package manager owns, one snob does not recognize, one with no `snob`
-  beside it, or one whose automatic updates are off is told to update from where it was
-  installed and offered no install.** The update is still no use case of the engine: the app calls
+  and says "up to date" only when GitHub names nothing newer. **In a copy snob replaces
+  itself (the install script's, the Windows installer's) the press is consent to the
+  version it found, whatever the automatic updates are**: it is fetched as one found at
+  the start is, written down as asked for (`asked` in `update.json`), and the button then
+  starts the app again into it; the setting is left as it was, and a version
+  `--auto download` fetched with no press, or a later one, is not applied at the start.
+  **A copy a package manager owns, the `.deb`, Snob.app, one snob does not recognize, or
+  one with no `snob` beside it is told to update from where it was installed and offered
+  no install.** The update is still no use case of the engine: the app calls
   `platform::update::app` itself.
 - **The settings' rows are drawn in frames of their own** (`screens::settings::apart`),
   and the settings are built before the frame, not inside it: a debug build keeps every

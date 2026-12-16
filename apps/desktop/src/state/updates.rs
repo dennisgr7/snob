@@ -15,10 +15,12 @@ use super::flow::Update;
 pub enum Looked {
     /// No newer version is out.
     Current,
-    /// One is out, and the app replaces itself with it.
+    /// One is out, and the app replaces itself with it, whatever the
+    /// automatic updates are: the press is consent to that version, and
+    /// leaves the setting as it was.
     Ready,
     /// One is out, and the app does not install it: a package manager or
-    /// the person puts it in place, or automatic updates are off.
+    /// the person puts it in place.
     ByItsManager,
     /// Nobody answered: no network, or a failure the log holds.
     Unreached,
