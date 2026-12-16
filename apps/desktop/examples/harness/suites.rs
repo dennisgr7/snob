@@ -2976,6 +2976,46 @@ fn window_mode(hidden: bool) -> &'static str {
     }
 }
 
+/// Starts the installed browser once, with no window and on a profile thrown
+/// away, and says how long it took to answer.
+///
+/// **The first start on a machine is the machine's, not snob's**: on CI's
+/// new runners it took 7.3 s on Linux where the next took 0.5 s, and on
+/// Windows it had not answered after 30 s where the next took 2.9 s
+/// (December 2026). A step is given 30 s, so the first scenario to sign in
+/// through the browser failed.
+async fn browser_started_once() -> String {
+    use snob_engine::browser::{self, cdp};
+
+    let Some(found) = browser::detect() else {
+        return "No browser is installed to start once before the suites.".to_string();
+    };
+    let since = Instant::now();
+    // Each is given up on after the engine's own 30 s.
+    let mut said = String::new();
+    for attempt in 1..=4 {
+        let started = async {
+            let profile = tempfile::tempdir()?;
+            let launched =
+                cdp::launch_headless(&found, profile.path(), &["--headless=new".to_string()])?;
+            let cancel = snob_engine::api::CancelToken::default();
+            cdp::Cdp::connect(launched, &cancel).await?.close().await;
+            anyhow::Ok(())
+        };
+        match started.await {
+            Ok(()) => {
+                return format!(
+                    "{} started once before the suites, at try {attempt}, in {:.1} s.",
+                    found.name,
+                    since.elapsed().as_secs_f32()
+                );
+            }
+            Err(e) => said = format!("{e:#}"),
+        }
+    }
+    format!("{} did not start before the suites: {said}", found.name)
+}
+
 /// Runs what was asked, prints what was found, writes the report, and
 /// answers whether everything passed. A worker (`--worker`) runs what the
 /// run that started it asked of it, on the test build that run built, and
@@ -3020,6 +3060,9 @@ pub async fn run(asked: Asked) -> anyhow::Result<bool> {
         report::lead_by_the_suite();
     } else {
         println!("The app's windows are {window}.");
+    }
+    if !worker && asked.suites.iter().any(|suite| *suite != "logic") {
+        println!("{}", browser_started_once().await);
     }
 
     let groups = if asked.side_by_side && !worker {

@@ -38,6 +38,7 @@ pub(super) async fn machine_hints(
             Some(values)
         }
         Err(e) => {
+            reached("the browser asked about the machine did not say");
             tracing::debug!(error = %e, "could not ask the browser about the machine");
             None
         }

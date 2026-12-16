@@ -360,6 +360,9 @@ with what the app shows instead:
   Instagram" is explained by the second: it says when each step of a browser's start was
   reached. `owner-logs/` keeps the same log of every scenario that started a browser,
   passed or not, to compare with.
+- **The installed browser is started once before the suites**, outside any step's time
+  (`browser_started_once` in `suites.rs`): the first start on a new CI runner can take
+  longer than the 30 s a step is given. The run says how long it took.
 - **`--through-the-browser`** sends the requests to `--instagram` through the headless
   browser's tab, which `/reels/` needs against `testing/fake-ig`.
 
