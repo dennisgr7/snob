@@ -28,7 +28,7 @@ use tokio::sync::watch;
 use super::look::{Backdrop, Look};
 use super::parts;
 use super::{frame, screens};
-use crate::backend::{Account, Backend, Loaded, SessionCheck, SignIn};
+use crate::backend::{Account, Backend, Loaded, SessionCheck, SessionChecked, SignIn};
 use crate::state::automations::Introduced;
 use crate::state::commands::{self, Command};
 use crate::state::flow::{
@@ -1766,21 +1766,22 @@ impl Shell {
         };
         let checking = self.backend.expired_session(check);
         cx.spawn_in(window, async move |this, cx| {
-            let Ok(expired) = checking.await else {
+            let Ok(checked) = checking.await else {
                 return;
             };
-            this.update_in(cx, |this, window, cx| match expired {
-                Some(account) => this.session_expired(account, window, cx),
-                None => {
-                    if check == SessionCheck::Opening {
-                        // The browser is up: the band does not say it is
-                        // being prepared at the first read.
-                        this.engine_answered(cx);
+            this.update_in(cx, |this, window, cx| {
+                match checked {
+                    SessionChecked::Expired(account) => {
+                        return this.session_expired(account, window, cx);
                     }
-                    // A check that went out kept what the account's tab said
-                    // of it, a new picture included: read from the files.
-                    this.look_again(window, cx);
+                    // The band does not say the browser is being prepared
+                    // at the first read.
+                    SessionChecked::BrowserAnswered => this.engine_answered(cx),
+                    SessionChecked::NoBrowserAnswer => {}
                 }
+                // A check that went out kept what the account's tab said of
+                // it, a new picture included: read from the files.
+                this.look_again(window, cx);
             })
             .ok();
         })
@@ -2452,7 +2453,7 @@ impl Shell {
     }
 
     /// Whether the engine's browser answered lately enough to be up still.
-    pub(crate) fn engine_is_up(&self) -> bool {
+    pub fn engine_is_up(&self) -> bool {
         self.engine_answered
             .is_some_and(|at| at.elapsed() < snob_engine::browser::IDLE)
     }

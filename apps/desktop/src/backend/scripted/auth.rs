@@ -10,7 +10,7 @@ use snob_engine::api::CancelToken;
 use super::{Asked, Script, Scripted, State};
 use crate::backend::reels::Reels as _;
 use crate::backend::{
-    Account, Answer, AuthBackend, Browsers, Loaded, SessionCheck, SignIn, answered,
+    Account, Answer, AuthBackend, Browsers, Loaded, SessionCheck, SessionChecked, SignIn, answered,
 };
 use crate::state::flow::{Found, Method, Named};
 
@@ -76,6 +76,14 @@ impl Script<'_> {
     /// The next check of the session finds this account's dead.
     pub fn session_dies(&mut self, account: Named) -> &mut Self {
         self.0.dies = Some(account);
+        self
+    }
+
+    /// Whether the browser a window's opening starts answers its check from
+    /// now on: it does unless told otherwise, and a later check never
+    /// reaches it.
+    pub fn browser_answers(&mut self, answers: bool) -> &mut Self {
+        self.0.browser_answers = answers;
         self
     }
 
@@ -195,17 +203,20 @@ impl AuthBackend for Scripted {
 
     // Not among what was asked: a view may ask it at any time, and a test
     // counts it apart (`session_checks`).
-    fn expired_session(&self, check: SessionCheck) -> Answer<Option<Named>> {
+    fn expired_session(&self, check: SessionCheck) -> Answer<SessionChecked> {
         let mut state = self.state();
         state.session_checks += 1;
         if check == SessionCheck::Opening {
             state.browser_starts += 1;
         }
-        let dead = state.dies.take();
-        if dead.is_some() {
-            state.expired = dead.clone();
-        }
-        answered(dead)
+        answered(if let Some(dead) = state.dies.take() {
+            state.expired = Some(dead.clone());
+            SessionChecked::Expired(dead)
+        } else if check == SessionCheck::Opening && state.browser_answers {
+            SessionChecked::BrowserAnswered
+        } else {
+            SessionChecked::NoBrowserAnswer
+        })
     }
 
     fn remember_method(&self, method: Option<Method>) {

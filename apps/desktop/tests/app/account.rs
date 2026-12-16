@@ -1486,12 +1486,34 @@ async fn a_window_opened_starts_the_accounts_browser_once(cx: &mut TestAppContex
     let backend = Scripted::with(vec![account(42, "me", true)]);
     let app = open(cx, backend.clone());
     app.until_screen(cx, |screen| *screen == Screen::Home).await;
+    cx.run_until_parked();
     assert_eq!(backend.browser_starts(), 1, "started as the window opens");
+    assert!(engine_is_up(&app, cx), "its browser answered");
 
     app.system.say(woke());
     cx.run_until_parked();
     assert_eq!(backend.session_checks(), 2);
     assert_eq!(backend.browser_starts(), 1, "a later check starts nothing");
+}
+
+fn engine_is_up(app: &App, cx: &mut TestAppContext) -> bool {
+    app.shell.read_with(cx, |shell, _| shell.engine_is_up())
+}
+
+/// A pause, a browser that did not start or no network on the way: the
+/// opening's check is answered all the same, by no browser, and the band
+/// says the engine is being prepared at the first read.
+#[gpui_kit::test]
+async fn a_browser_that_did_not_answer_the_opening_is_not_up(cx: &mut TestAppContext) {
+    let backend = Scripted::with(vec![account(42, "me", true)]);
+    backend.script(|script| {
+        script.browser_answers(false);
+    });
+    let app = open(cx, backend.clone());
+    app.until_screen(cx, |screen| *screen == Screen::Home).await;
+    cx.run_until_parked();
+    assert_eq!(backend.browser_starts(), 1, "asked as the window opens");
+    assert!(!engine_is_up(&app, cx), "nothing answered from a browser");
 }
 
 #[gpui_kit::test]
