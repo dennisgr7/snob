@@ -3,8 +3,15 @@
 snob carries or follows the work of the projects below, and thanks them. Where
 something of theirs is kept in this repository, the folder that holds it says
 what it is, where it came from and under which license; this page only points
-there. The licenses of the Rust crates snob is built from are not listed here.
+there. Of the Rust crates snob is built from, only those a person meets in the
+desktop app are named here; `Cargo.lock` names them all.
 
+- **[GPUI](https://www.gpui.rs/)** by Zed Industries: what draws the desktop
+  app, under the Apache License 2.0, through
+  **[GPUI Kit](https://github.com/longbridge/gpui-kit)** by Longbridge, whose
+  components the app's controls are built on, under the Apache License 2.0.
+- **[SQLite](https://www.sqlite.org/)**: the database inside snob, which keeps
+  the lists and their history, in the public domain.
 - **[lobe-icons](https://github.com/lobehub/lobe-icons)** by LobeHub: the marks
   of the apps the desktop app connects snob to, under the MIT License
   ([`apps/desktop/assets/icons/README.md`](apps/desktop/assets/icons/README.md)).

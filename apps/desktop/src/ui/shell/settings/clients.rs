@@ -262,18 +262,10 @@ impl super::Shell {
             return;
         }
         act!(cx, self.backend, AppAction::OpenClientAsking);
-        let section = crate::state::settings::Section::Mcp;
         if let Some(page) = &self.settings {
-            page.update(cx, |page, cx| {
-                page.bring = Some(section);
-                page.read_grants(cx);
-            });
-            cx.notify();
-            return;
+            page.update(cx, |page, cx| page.read_grants(cx));
         }
-        self.menu = None;
-        self.bring_settings = Some(section);
-        self.happened(crate::state::flow::Event::OpenSettings, window, cx);
+        self.show_settings(Some(crate::state::settings::Section::Mcp), window, cx);
     }
 
     /// What the app heard of the clients changed, for the settings when

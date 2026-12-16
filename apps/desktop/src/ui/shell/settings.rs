@@ -1,15 +1,18 @@
-//! Settings screen state and actions on [`SettingsPage`]: search,
-//! language picker, the categories beside the list, theme and language
-//! selection, the
-//! agents' section, the diagnostic data's (its level, its folder, the log's
-//! detailed switch, the export and the report, through the engine's
-//! `api::telemetry`, and forgetting it, from the storage's line of it), and
-//! cache/history storage actions.
+//! The settings' state and actions on [`SettingsPage`]: search, the
+//! section chosen among the categories, language picker, theme and
+//! language selection, the agents' section, the diagnostic data's (its
+//! level, its folder, the log's detailed switch, the export and the report,
+//! through the engine's `api::telemetry`, and forgetting it, from the
+//! storage's line of it), and cache/history storage actions.
+//!
+//! **The settings are no screen**: they open over the one shown, which
+//! stays as it was under them, and what plays there is paused
+//! (`Shell::show_settings`). The page lives while they are open, and
+//! closing them hands focus back to what had it.
 //!
 //! Clearing cache or deleting history runs on in the engine even if the
-//! person leaves [`Screen::Settings`](crate::state::flow::Screen::Settings)
-//! before it finishes (`Shell::storage_work` and `Shell::storage_done`), so
-//! reopening Settings shows it running or done.
+//! person closes the settings before it finishes (`Shell::storage_work` and
+//! `Shell::storage_done`), so opening them again shows it running or done.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -31,6 +34,7 @@ use crate::backend::{
     Backend, Cleared, Forgotten, McpChange, McpClient, McpClientConfig, McpSettings, Storage,
 };
 use crate::state::prefs::{Appearance, ThemeChoice};
+use crate::state::settings::Section;
 use crate::ui::input::act;
 use crate::ui::look::Look;
 use crate::ui::screens;
@@ -159,15 +163,31 @@ pub(crate) struct Forgetting {
     pub from: Option<FocusHandle>,
 }
 
-/// The settings while they are shown: what is typed in their search, where
-/// their list is scrolled, and whether the languages are listed. Goes with
-/// the screen.
+/// The settings while they are open: the section chosen, what is typed in
+/// their search, where their pane is scrolled, and whether the languages
+/// are listed.
 pub(crate) struct SettingsPage {
     backend: Arc<dyn Backend>,
     system: Rc<dyn crate::system::System>,
     shell: WeakEntity<Shell>,
+    /// The section shown while nothing is typed.
+    pub section: Section,
+    /// What keeps focus inside the settings, and the pane's title, where
+    /// focus starts.
+    pub focus: FocusHandle,
+    pub title: FocusHandle,
+    /// What had focus when they opened, where it goes back.
+    pub from: Option<FocusHandle>,
+    /// The way back from a page of a section's, where focus goes as the
+    /// page opens: the row that opened it is drawn no more.
+    pub back: FocusHandle,
+    /// The row that opens the acknowledgments, where focus goes back.
+    pub thanks: FocusHandle,
     pub search: Entity<InputState>,
     pub scroll: ScrollHandle,
+    /// Whether the pane is scrolled past its title, which then shows over
+    /// what scrolls.
+    pub scrolled: bool,
     pub choosing_language: bool,
     /// The language field, where focus goes back when its list closes, and
     /// where it was last drawn, which the list is put under.
@@ -209,7 +229,7 @@ pub(crate) struct SettingsPage {
     pub public_input: Entity<InputState>,
     /// The one section a search last narrowed the page to: recorded as the
     /// screen gone to when it changes.
-    pub searched: Option<crate::state::settings::Section>,
+    pub searched: Option<Section>,
     /// Whether snob records and how much it keeps, once read; `Some(None)`
     /// when it could not be.
     pub telemetry: Option<Option<crate::backend::Telemetry>>,
@@ -220,13 +240,6 @@ pub(crate) struct SettingsPage {
     pub telemetry_said: Option<TelemetrySaid>,
     /// The newest events, while they are shown.
     pub recorded: Option<RecordedView>,
-    /// The section to bring into sight at the next frame.
-    pub bring: Option<crate::state::settings::Section>,
-    /// The section last brought, marked among the categories while the list
-    /// stays where bringing it left it, by how far that is once drawn: one
-    /// a short end of the list cannot bring to the top is still the one
-    /// marked.
-    pub brought: Option<(crate::state::settings::Section, Option<f32>)>,
     /// Whether the app starts with the system, once read.
     pub starts_with_system: Option<bool>,
     /// Whether the system took the last change of it: `Some(false)` says
@@ -239,16 +252,18 @@ pub(crate) struct SettingsPage {
 }
 
 impl SettingsPage {
-    /// Creates the settings page state: nothing typed, at the top, and starts
-    /// measuring what is kept on disk.
+    /// Creates the settings page state: at `section`, nothing typed, at the
+    /// top, and starts measuring what is kept on disk.
     pub(crate) fn new(
         backend: Arc<dyn Backend>,
         system: Rc<dyn crate::system::System>,
         shell: WeakEntity<Shell>,
+        section: Section,
+        from: Option<FocusHandle>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let placeholder = Look::now(cx).tr("settings-search");
+        let placeholder = Look::now(cx).tr("settings-search-placeholder");
         let search = cx.new(|cx| InputState::new(window, cx).placeholder(placeholder));
         let scroll = ScrollHandle::new();
         let listen_input =
@@ -260,7 +275,7 @@ impl SettingsPage {
             if let InputEvent::Change = event {
                 // What is found is read from the top.
                 page.scroll.set_offset(point(px(0.), px(0.)));
-                page.brought = None;
+                page.scrolled = false;
                 cx.notify();
             }
         });
@@ -268,8 +283,15 @@ impl SettingsPage {
             backend,
             system,
             shell,
+            section,
+            focus: cx.focus_handle(),
+            title: cx.focus_handle(),
+            from,
+            back: cx.focus_handle(),
+            thanks: cx.focus_handle(),
             search,
             scroll,
+            scrolled: false,
             choosing_language: false,
             language_field: cx.focus_handle(),
             language_bounds: Rc::default(),
@@ -296,8 +318,6 @@ impl SettingsPage {
             depth: Depth::Stats,
             telemetry_said: None,
             recorded: None,
-            bring: None,
-            brought: None,
             starts_with_system: None,
             start_said: None,
             keeps_in_tray: None,
@@ -803,15 +823,6 @@ impl SettingsPage {
         cx.notify();
     }
 
-    /// Whether a dialog of the settings is over them.
-    pub(crate) fn asks(&self) -> bool {
-        self.forgetting.is_some()
-            || self.recorded.is_some()
-            || self.connecting.is_some()
-            || self.key_question.is_some()
-            || self.allow_question.is_some()
-    }
-
     /// Closes the dialog over the settings, as its answer that changes
     /// nothing does: whether one was open.
     pub(crate) fn dismiss_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
@@ -1163,9 +1174,14 @@ impl SettingsPage {
             &look,
             cx,
         );
-        let now = Look::now(cx).clone();
-        window.set_window_title(&now.tr("window-title"));
-        let placeholder = now.tr("settings-search");
+        window.set_window_title(&Look::now(cx).tr("window-title"));
+        self.say_the_search_again(window, cx);
+    }
+
+    /// The search's placeholder in the language the app speaks now: the
+    /// field keeps the words it was made with.
+    pub(crate) fn say_the_search_again(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let placeholder = Look::now(cx).tr("settings-search-placeholder");
         self.search.update(cx, |search, cx| {
             search.set_placeholder(placeholder, window, cx);
         });
@@ -1198,19 +1214,57 @@ impl SettingsPage {
         cx.notify();
     }
 
-    /// A category pressed: its section brought to the top of the list.
+    /// A category pressed: its section shown, whole and from its top, in
+    /// place of what a search found.
     pub(crate) fn go_to_section(
         &mut self,
-        section: crate::state::settings::Section,
+        section: Section,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         act!(cx, self.backend, AppAction::GoToSettingsSection);
+        self.show_section(section, window, cx);
+    }
+
+    /// Shows `section`, as its category pressed does. Into a page, focus
+    /// goes to its way back, and out of it to the row that opened it: what
+    /// had focus is drawn no more.
+    pub(crate) fn show_section(
+        &mut self,
+        section: Section,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.backend.record(snob_core::telemetry::Event::Screen {
             screen: crate::state::telemetry::section(section),
         });
+        if crate::state::settings::opened_from(section).is_some() {
+            window.focus(&self.back, cx);
+        } else if crate::state::settings::opened_from(self.section) == Some(section) {
+            window.focus(&self.thanks, cx);
+        }
         self.close_the_languages(cx);
-        self.bring = Some(section);
+        self.section = section;
+        self.searched = None;
+        self.search
+            .update(cx, |search, cx| search.set_value("", window, cx));
+        self.scroll.set_offset(point(px(0.), px(0.)));
+        self.scrolled = false;
         cx.notify();
+    }
+
+    /// The button of the row of updates (`Shell::press_the_update`).
+    pub(crate) fn press_the_update(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.shell
+            .update(cx, |shell, cx| shell.press_the_update(window, cx))
+            .ok();
+    }
+
+    /// Hands the person's browser `url`: snob's repository, its developer
+    /// or a project it carries.
+    pub(crate) fn open_about(&mut self, url: &str, cx: &mut Context<Self>) {
+        act!(cx, self.backend, AppAction::OpenAboutLink);
+        self.system.open_url(url, cx);
     }
 
     /// The languages stop being listed, as a press outside them does: focus
@@ -1245,23 +1299,109 @@ impl SettingsPage {
 }
 
 impl Shell {
-    /// Enters the Settings screen, creating a fresh [`SettingsPage`] entity.
-    pub(super) fn enter_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let backend = Arc::clone(&self.backend);
-        let system = Rc::clone(&self.system);
-        let shell = cx.entity().downgrade();
-        let page = cx.new(|cx| SettingsPage::new(backend, system, shell, window, cx));
-        if let Some(section) = self.bring_settings.take() {
-            page.update(cx, |page, _| page.bring = Some(section));
+    /// Opens the settings over the screen shown, at `section` or at their
+    /// first one; already open, shows `section`. **What plays under them
+    /// is paused, and nothing plays again by itself**: the screen is not
+    /// left, and is as it was when they close. Not over a question, and
+    /// not over a screen on its way out, whose going drops them.
+    pub(super) fn show_settings(
+        &mut self,
+        section: Option<Section>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(page) = self.settings.clone() {
+            if let Some(section) = section {
+                page.update(cx, |page, cx| page.show_section(section, window, cx));
+            }
+            return;
+        }
+        if self.signing_out.is_some()
+            || self.leaving.is_some()
+            || self.offer_is_asked(cx)
+            || self.start_offer_is_asked(cx)
+            || self.automations_ask(cx)
+        {
+            return;
+        }
+        self.close_the_palette(window, cx);
+        // Opened from the account's menu, focus goes back to its button.
+        let from = match self.menu.take() {
+            Some(_) => Some(self.account_button.clone()),
+            None => window.focused(cx),
+        };
+        self.pause_reels(crate::state::reels::PauseCause::Covered, cx);
+        self.pause_stories(window, cx);
+        self.pause_post(window, cx);
+        tracing::info!("the settings opened");
+        self.backend.record(snob_core::telemetry::Event::Flow {
+            event: crate::state::telemetry::OPEN_SETTINGS,
+        });
+        self.backend.record(snob_core::telemetry::Event::Screen {
+            screen: crate::state::telemetry::SETTINGS,
+        });
+        if let Some(section) = section {
             self.backend.record(snob_core::telemetry::Event::Screen {
                 screen: crate::state::telemetry::section(section),
             });
         }
+        let backend = Arc::clone(&self.backend);
+        let system = Rc::clone(&self.system);
+        let shell = cx.entity().downgrade();
+        let at = section.unwrap_or(crate::state::settings::SECTIONS[0]);
+        let page = cx.new(|cx| SettingsPage::new(backend, system, shell, at, from, window, cx));
+        let title = page.read(cx).title.clone();
+        window.focus(&title, cx);
         self._settings_obs = Some(cx.observe(&page, |_, _, cx| cx.notify()));
         self.settings = Some(page);
+        cx.notify();
     }
 
-    /// Leaves the Settings screen, dropping its [`SettingsPage`] entity.
+    /// Closes the settings, focus back to what had it when they opened.
+    pub(crate) fn close_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(page) = self.settings.take() else {
+            return;
+        };
+        self._settings_obs = None;
+        act!(cx, self.backend, AppAction::CloseSettings);
+        let from = page.read(cx).from.clone();
+        window.focus(from.as_ref().unwrap_or(&self.title), cx);
+        cx.notify();
+    }
+
+    /// Escape while the settings are open: their dialog first, then the
+    /// languages listed, then the settings themselves. Whether they were.
+    pub(super) fn dismiss_in_the_settings(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(page) = self.settings.clone() else {
+            return false;
+        };
+        let inside = page.update(cx, |page, cx| {
+            if page.dismiss_dialog(window, cx) {
+                return true;
+            }
+            if page.choosing_language {
+                page.toggle_the_languages(window, cx);
+                return true;
+            }
+            // A page of a section's goes back to the section.
+            if let Some(from) = crate::state::settings::opened_from(page.section) {
+                page.show_section(from, window, cx);
+                return true;
+            }
+            false
+        });
+        if !inside {
+            self.close_settings(window, cx);
+        }
+        true
+    }
+
+    /// Drops the settings where the screen under them goes: the screen
+    /// that comes in takes focus.
     pub(super) fn leave_settings(&mut self) {
         self.settings = None;
         self._settings_obs = None;

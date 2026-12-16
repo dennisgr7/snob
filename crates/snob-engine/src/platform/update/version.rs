@@ -26,6 +26,12 @@ impl Version {
     }
 }
 
+/// This build's version as it is written, a pre-release's included: what a
+/// front shows as the version an update is compared with.
+pub fn written() -> &'static str {
+    env!("CARGO_PKG_VERSION")
+}
+
 impl fmt::Display for Version {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "{}.{}.{}", self.0, self.1, self.2)

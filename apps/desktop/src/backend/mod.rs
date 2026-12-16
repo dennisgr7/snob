@@ -31,6 +31,7 @@ use tokio::sync::{mpsc, oneshot, watch};
 use crate::state::flow::{Found, Method, Named, Update};
 use crate::state::prefs::{Appearance, Placement};
 use crate::state::profile::{Side, Tab};
+use crate::state::updates::Looked;
 
 pub use snob_core::automation::{Automation, Problem};
 pub use snob_core::doc::automations::{Going as RunGoing, Kept, KeptKind, Library};
@@ -95,6 +96,36 @@ pub struct Loaded {
     /// The engine's development flags, read again: which sections are
     /// offered (`Flow::follow_flags`).
     pub flags: Flags,
+}
+
+/// When the session of the account in use is asked about.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SessionCheck {
+    /// The person just opened the window: the account's browser is started
+    /// now, behind what is shown, rather than at the first profile, list or
+    /// reel, which then waited some seconds for it. **The document the
+    /// browser loads to be ready is the check**, so where requests leave
+    /// from a browser it is asked at every opening and costs Instagram what
+    /// the first read would have: its home page, once, and nothing when the
+    /// browser is still up. Left alone, the browser closes as any other
+    /// (`snob_engine::browser::IDLE`).
+    Opening,
+    /// Any other time, the app left open: once a day at most.
+    Later,
+}
+
+/// What a check of the session found.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SessionChecked {
+    /// Instagram no longer takes the session of this account.
+    Expired(Named),
+    /// Instagram took it, asked through the account's browser: that browser
+    /// is up.
+    BrowserAnswered,
+    /// No browser answered: nothing was sent (a pause, nobody signed in, a
+    /// session found to work lately), it was sent without a browser, or it
+    /// could not be asked about, the browser not starting included.
+    NoBrowserAnswer,
 }
 
 /// The browsers a pasted session can be said to come from.
@@ -202,11 +233,12 @@ pub trait AuthBackend: Send + Sync + 'static {
     /// Read from its budget; nothing is sent.
     fn paused_until(&self) -> Answer<Option<Epoch>>;
 
-    /// The account in use, when Instagram no longer takes its session.
-    /// **Asked of Instagram once a day at most, and never during a pause**:
-    /// `None` is a session that works, one found to work lately, or one
-    /// that could not be asked about.
-    fn expired_session(&self) -> Answer<Option<Named>>;
+    /// Whether Instagram still takes the session of the account in use.
+    /// **Asked of Instagram once a day at most, and never during a pause**.
+    /// **At the window's opening it also starts the account's browser**
+    /// ([`SessionCheck::Opening`]), which is up only when the answer says
+    /// it answered.
+    fn expired_session(&self, check: SessionCheck) -> Answer<SessionChecked>;
 
     /// Remembers the method chosen before a restart for an update, or with
     /// `None` forgets it.
@@ -535,10 +567,23 @@ pub trait StorageBackend: Send + Sync + 'static {
     /// Whether a newer version is out.
     fn check_for_update(&self) -> Answer<Update>;
 
+    /// Asks again, for the person who pressed for it, whether a newer
+    /// version is out: GitHub is asked even with automatic updates off.
+    /// A copy snob replaces itself is offered the install whatever they are
+    /// ([`Looked::Ready`]), the press being consent to that version alone;
+    /// a version any other copy does not install is still said
+    /// ([`Looked::ByItsManager`]). A check nobody answered and a copy that
+    /// asks for none are told apart.
+    fn look_for_update(&self) -> Answer<Looked>;
+
     /// Fetches the newer version, saying how far it has come as a whole
     /// number from 0 to 100 when the size is known, and answers whether it
     /// is ready to restart into.
     fn fetch_update(&self, progress: watch::Sender<Option<u8>>) -> Answer<bool>;
+
+    /// This copy's version, as snob's releases are numbered: the one a
+    /// newer version is compared with.
+    fn version(&self) -> String;
 
     /// The log's switch for the detailed level: until when it is on.
     fn detailed_until(&self) -> Option<Epoch>;

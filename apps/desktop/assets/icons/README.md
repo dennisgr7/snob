@@ -35,3 +35,23 @@ to name the app a person connects snob to.
 | `client-meta.svg` | `08eab3156b57d5754830e72eb74e06912099a5df6fa0ad5c0f97793463a85f61` |
 | `client-openai.svg` | `1df4568917a46f5624b0dff2094c11d18c225e63a5e99a6edd79901213581aba` |
 | `lobe-icons-LICENSE.txt` | `add9d7531d1b21646317a8958e38fc727506fa39d24bdecb44154d943c82753a` |
+
+## GitHub's mark
+
+`github.svg` is GitHub's Invertocat, from the logos GitHub hands out at
+[brand.github.com](https://brand.github.com/foundations/logo)
+(`GitHub_Logos.zip`, `SVG/GitHub_Invertocat_Black_Clearspace.svg`, fetched on
+2026-12-14): the file's `viewBox` and its one path, with the fill and the
+size dropped so the app paints it. The file carries the clear space the mark
+asks for around itself, so it is drawn whole and nothing is put inside its
+box.
+
+GitHub allows the mark as a button that links to a profile or a project on
+GitHub, which is its only use here (the settings' About section), and asks
+that it is never altered: **it is painted black or white and no other
+color**, never the accent, and never stretched, outlined or combined with
+another drawing. The mark is GitHub's trademark.
+
+| File | SHA-256 |
+|---|---|
+| `github.svg` | `04867641b02cad24d63703aea9c40b88dae6c384b3e18bb29d1c9223672d03ce` |

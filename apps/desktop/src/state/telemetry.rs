@@ -38,12 +38,18 @@ pub fn screen(screen: &Screen) -> recorded::Screen {
         Screen::Search => recorded::Screen::Search,
         Screen::Reels => recorded::Screen::Reels,
         Screen::Automations => recorded::Screen::Automations,
-        Screen::Settings => recorded::Screen::Settings,
         Screen::Profile(_) => recorded::Screen::Profile,
         Screen::People { .. } => recorded::Screen::People,
         Screen::Scan { .. } => recorded::Screen::Scan,
     }
 }
+
+/// The settings, which open over a screen and are none of the flow's.
+pub const SETTINGS: recorded::Screen = recorded::Screen::Settings;
+
+/// Their opening, as the step of the flow it was while they were a screen:
+/// the recorded series goes on under the same token.
+pub const OPEN_SETTINGS: FlowEvent = FlowEvent::OpenSettings;
 
 /// A section of the settings, as the screen it is gone to.
 pub fn section(section: Section) -> recorded::Screen {
@@ -52,6 +58,8 @@ pub fn section(section: Section) -> recorded::Screen {
         Section::Storage => recorded::Screen::SettingsStorage,
         Section::Mcp => recorded::Screen::SettingsMcp,
         Section::Diagnostics => recorded::Screen::SettingsTelemetry,
+        Section::About => recorded::Screen::SettingsAbout,
+        Section::Thanks => recorded::Screen::SettingsThanks,
     }
 }
 
@@ -71,7 +79,6 @@ pub fn flow(event: &Event) -> FlowEvent {
         Event::Back => FlowEvent::Back,
         Event::Welcomed => FlowEvent::Welcomed,
         Event::Go(_) => FlowEvent::Go,
-        Event::OpenSettings => FlowEvent::OpenSettings,
         Event::AddAccount => FlowEvent::AddAccount,
         Event::SignedOut { .. } => FlowEvent::SignedOut,
         Event::Expired(_) => FlowEvent::Expired,

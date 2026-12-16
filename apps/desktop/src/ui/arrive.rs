@@ -4,7 +4,8 @@
 //! GPUI moves no box, so only the glass under what it holds grows), the
 //! veil behind a dialog darkening with it. Once the dialog is gone its veil
 //! lifts over a moment ([`lifting`]) where it would be gone in one frame,
-//! and its glass, with nothing on it, fades and sinks over a shorter one.
+//! and its glass, with nothing on it but its frost, fades and sinks over a
+//! shorter one.
 //! A menu closes at once.
 //!
 //! **Drawn at rest exactly as it was without any of this**: once arrived,
@@ -14,11 +15,13 @@
 //! still (the harness's) would catch it half-way.
 
 use std::cell::RefCell;
+use std::sync::Arc;
 use std::time::Instant;
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, Bounds, Div, ElementId, Hsla, Pixels, ViewElement, Window, div, px,
+    AnyElement, App, Bounds, Div, ElementId, Hsla, Pixels, RenderImage, ViewElement, Window,
+    canvas, div, px,
 };
 
 use super::look::{Look, color_at};
@@ -171,7 +174,8 @@ impl Arrival {
         self.grown
     }
 
-    fn arrived(self) -> bool {
+    /// Whether it is in its place, whole.
+    pub fn arrived(self) -> bool {
         self.shown >= 1.0 && self.off == 0.0 && self.grown == 0.0
     }
 
@@ -201,6 +205,8 @@ struct Open {
     veil: Option<Hsla>,
     /// Its glass as last drawn, and where.
     glass: Option<(Bounds<Pixels>, Glass)>,
+    /// The frost on its glass as last painted.
+    frost: Option<Arc<RenderImage>>,
     /// Whether the frame being built drew it.
     drawn: bool,
 }
@@ -208,8 +214,7 @@ struct Open {
 /// A veil whose dialog is gone.
 struct Lifting {
     window: u64,
-    color: Hsla,
-    glass: Option<(Bounds<Pixels>, Glass)>,
+    gone: Gone,
     since: Instant,
 }
 
@@ -237,6 +242,7 @@ fn came(window: u64, key: &'static str, now: Instant) -> Instant {
                     came: now,
                     veil: None,
                     glass: None,
+                    frost: None,
                     drawn: true,
                 });
                 now
@@ -270,8 +276,25 @@ pub fn noted(key: &'static str, bounds: Bounds<Pixels>, glass: Glass, window: &W
     });
 }
 
-/// A dialog gone: its veil, and its glass where it was drawn.
-type Gone = (Hsla, Option<(Bounds<Pixels>, Glass)>);
+/// Notes the frost painted on the glass of the dialog `key`, for its trace.
+pub fn frosted(key: &'static str, frost: Option<Arc<RenderImage>>, window: &Window) {
+    let id = window.window_handle().window_id().as_u64();
+    OPEN.with_borrow_mut(|open| {
+        if let Some(dialog) = open
+            .iter_mut()
+            .find(|dialog| dialog.window == id && dialog.key == key)
+        {
+            dialog.frost = frost;
+        }
+    });
+}
+
+/// A dialog gone: its veil, and its glass where it was drawn, frosted.
+struct Gone {
+    veil: Hsla,
+    glass: Option<(Bounds<Pixels>, Glass)>,
+    frost: Option<Arc<RenderImage>>,
+}
 
 /// What the dialogs of `window` that the frame being built did not draw
 /// leave, forgotten once said; the others are to be drawn again next frame.
@@ -282,7 +305,11 @@ fn gone(window: u64) -> Vec<Gone> {
             if dialog.window != window || std::mem::take(&mut dialog.drawn) {
                 return true;
             }
-            gone.extend(dialog.veil.map(|veil| (veil, dialog.glass)));
+            gone.extend(dialog.veil.map(|veil| Gone {
+                veil,
+                glass: dialog.glass,
+                frost: dialog.frost.take(),
+            }));
             false
         });
         gone
@@ -304,8 +331,8 @@ fn ghost_left(elapsed: std::time::Duration) -> Option<f32> {
 }
 
 /// The glass of a dialog gone, `left` of it: sinking and drawing in, with
-/// nothing on it.
-fn ghost(bounds: Bounds<Pixels>, g: &Glass, left: f32) -> Div {
+/// nothing on it but its frost.
+fn ghost(bounds: Bounds<Pixels>, g: &Glass, frost: Option<Arc<RenderImage>>, left: f32) -> Div {
     let gone = GHOST_SINKS * (1.0 - left);
     let mut shadows = super::parts::glass::shadows(g);
     for shadow in &mut shadows {
@@ -322,6 +349,18 @@ fn ghost(bounds: Bounds<Pixels>, g: &Glass, left: f32) -> Div {
         .border_color(color_at(g.edge, g.edge_alpha * left))
         .bg(color_at(g.fill, g.alpha * left))
         .shadow(shadows)
+        .children(super::parts::glass::sheen(g).map(|sheen| sheen.opacity(left)))
+        .children(frost.map(|frost| {
+            div().absolute().inset_0().opacity(left).child(
+                canvas(
+                    |_, _, _| {},
+                    move |bounds, (), window, _| {
+                        super::glow::paint_frost(bounds, frost, window);
+                    },
+                )
+                .size_full(),
+            )
+        }))
 }
 
 /// The veils of dialogs that are gone, lifting, each with its dialog's
@@ -334,10 +373,9 @@ pub fn lifting(look: &Look, window: &mut Window) -> Vec<Div> {
     let now = Instant::now();
     let drawn = LIFTING.with_borrow_mut(|lifting| {
         if !look.settings.reduce_motion {
-            lifting.extend(gone.into_iter().map(|(color, glass)| Lifting {
+            lifting.extend(gone.into_iter().map(|gone| Lifting {
                 window: id,
-                color,
-                glass,
+                gone,
                 since: now,
             }));
         }
@@ -349,14 +387,15 @@ pub fn lifting(look: &Look, window: &mut Window) -> Vec<Div> {
             let since = now - veil.since;
             match left(since) {
                 Some(left) => {
-                    let glass = veil.glass.and_then(|(bounds, g)| {
-                        ghost_left(since).map(|left| ghost(bounds, &g, left))
+                    let glass = veil.gone.glass.and_then(|(bounds, g)| {
+                        ghost_left(since)
+                            .map(|left| ghost(bounds, &g, veil.gone.frost.clone(), left))
                     });
                     drawn.push(
                         div()
                             .absolute()
                             .inset_0()
-                            .bg(veil.color.opacity(left))
+                            .bg(veil.gone.veil.opacity(left))
                             .children(glass),
                     );
                     true
@@ -441,7 +480,10 @@ mod tests {
             dialog.glass = Some((bounds, glass));
         });
         assert!(gone(73).is_empty(), "drawn this frame");
-        assert_eq!(gone(73), vec![(veil, Some((bounds, glass)))]);
+        let left = gone(73);
+        assert_eq!(left.len(), 1);
+        assert_eq!((left[0].veil, left[0].glass), (veil, Some((bounds, glass))));
+        assert!(left[0].frost.is_none(), "none was painted");
         assert_eq!(ghost_left(Duration::ZERO), Some(1.0));
         let half = ghost_left(motion::MODAL_EXIT / 2).unwrap();
         assert!(half > 0.0 && half < 0.5, "{half}");
@@ -468,7 +510,14 @@ mod tests {
         assert!(gone(71).is_empty(), "drawn this frame");
         assert_eq!(came(71, "one", later), first, "still the same arrival");
         assert!(gone(71).is_empty(), "and drawn again the next");
-        assert_eq!(gone(71), vec![(veil, None)], "not drawn: gone");
+        let left = gone(71);
+        assert_eq!(
+            left.iter()
+                .map(|gone| (gone.veil, gone.glass))
+                .collect::<Vec<_>>(),
+            vec![(veil, None)],
+            "not drawn: gone"
+        );
         assert!(gone(71).is_empty(), "said once");
         assert_eq!(
             came(71, "one", later),

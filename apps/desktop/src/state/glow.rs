@@ -9,11 +9,14 @@
 //! ([`tempered`]), checked over the whole color cube in this file's tests.
 //! **Nothing appears at once**: what a picture shows is continuous in where
 //! it is, and comes in from the band's own color.
+//!
+//! The glass of a dialog takes the same colors of the pictures under it
+//! (`frost`), tempered so every word on it reads ([`Tone::glass`]).
 
 use std::sync::OnceLock;
 
 use super::profile::Rect;
-use crate::theme::tokens::{Palette, Rgb, Scheme};
+use crate::theme::tokens::{Glass, Palette, Rgb, Scheme};
 
 /// How far a glow spreads past what makes it, in logical pixels: the sigma
 /// of the blur each of its colors is drawn with, a little under the band's
@@ -47,7 +50,8 @@ pub const BRAND_FROM_GLOW: f64 = 1.9;
 /// holds those hues near 2.1:1 and leaves the others as vivid.
 pub const BRAND_APART: f32 = 0.25;
 
-/// How much more vivid than the picture a glow is, before it is tempered.
+/// How much more vivid than the picture the band's glow is, before it is
+/// tempered.
 const SATURATED: f32 = 1.3;
 
 /// The most blurred rectangles the band draws in a frame: two rows of the
@@ -152,9 +156,26 @@ pub fn cells(bgra: &[u8], wide: u32, tall: u32, boxed: (f32, f32), fit: Fit) -> 
 pub struct Tone {
     pub dark: bool,
     pub frame: Rgb,
+    /// The words nearest the frame in light: the faintest that has to read.
     pub words: Rgb,
-    pub brand: Rgb,
+    /// The band's brand, held apart from what glows in the light theme.
+    pub brand: Option<Rgb>,
     pub glow: f32,
+    /// How much more vivid than the picture a glow is, before it is
+    /// tempered.
+    pub vivid: f32,
+    /// A row chosen over the glow: the words on it and what it lays.
+    pub chosen: Option<Chosen>,
+    /// How far over the floor the words are kept.
+    pub margin: f32,
+}
+
+/// A row chosen on the glass, over what glows: `words` on `wash` at `much`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Chosen {
+    pub words: Rgb,
+    pub wash: Rgb,
+    pub much: f32,
 }
 
 impl Tone {
@@ -166,8 +187,66 @@ impl Tone {
             dark,
             frame: palette.frame,
             words: palette.secondary,
-            brand: palette.accent,
+            brand: Some(palette.accent),
             glow: if dark { GLOW_DARK } else { GLOW_LIGHT },
+            vivid: SATURATED,
+            chosen: None,
+            // A hair: the table is in f32, the guideline in f64.
+            margin: 0.01,
+        }
+    }
+
+    /// The tone of `glass` in `palette`, what floats over the screen
+    /// (`frost`): every text color on it reads, a chosen row's too, over
+    /// whichever end of its fill they read least on.
+    pub fn glass(palette: &Palette, glass: &Glass, scheme: Scheme) -> Self {
+        let dark = scheme == Scheme::Dark;
+        // The lightest of them where the glass is light, the darkest where
+        // it is dark.
+        let nearest = |colors: &[Rgb]| {
+            let key = |color: &Rgb| luminance(light(*color));
+            let mut colors = colors.iter().copied();
+            let first = colors.next().expect("a color");
+            colors.fold(first, |one, other| {
+                if (key(&other) > key(&one)) != dark {
+                    other
+                } else {
+                    one
+                }
+            })
+        };
+        let words = [
+            palette.text,
+            palette.secondary,
+            palette.emphasis,
+            palette.error,
+        ];
+        // The end of the fill nearest the words: the darker of a light
+        // glass, the lighter of a dark one.
+        let (fill, sheen) = (luminance(light(glass.fill)), luminance(light(glass.sheen)));
+        Self {
+            dark,
+            frame: if (sheen > fill) == dark {
+                glass.sheen
+            } else {
+                glass.fill
+            },
+            words: nearest(&words),
+            brand: None,
+            glow: glass.frost,
+            // As the screen around it shows the pictures: the glass lies
+            // over the same veil.
+            vivid: 1.0,
+            chosen: Some(Chosen {
+                words: nearest(&[palette.text, palette.secondary]),
+                wash: palette.text,
+                much: glass.wash,
+            }),
+            // The sampler draws two texels side by side into each other,
+            // and light is no straight line between them: a mix of two
+            // that each read dipped 0.01 under the floor where 0.01 was
+            // all they kept (the test below).
+            margin: 0.1,
         }
     }
 }
@@ -225,23 +304,29 @@ fn apart(one: Rgb, other: Rgb) -> f32 {
     ((one[0] - other[0]).powi(2) + (one[1] - other[1]).powi(2) + (one[2] - other[2]).powi(2)).sqrt()
 }
 
-/// Whether the band's words, and in the light theme its brand, read on
-/// `over`.
+/// Whether the words read on `over`, and the brand in the light theme, and
+/// a chosen row's words on it washed.
 fn reads(over: Rgb, tone: &Tone) -> bool {
     let under = luminance(light(over));
     let words = ratio(luminance(light(tone.words)), under);
-    // A hair over the floor: the table is in f32, the guideline in f64.
-    words >= WORDS_FROM_GLOW as f32 + 0.01
-        && (tone.dark
-            || (ratio(luminance(light(tone.brand)), under) >= BRAND_FROM_GLOW as f32 + 0.01
-                && apart(tone.brand, over) >= BRAND_APART))
+    let floor = WORDS_FROM_GLOW as f32 + tone.margin;
+    words >= floor
+        && tone.brand.is_none_or(|brand| {
+            tone.dark
+                || (ratio(luminance(light(brand)), under) >= BRAND_FROM_GLOW as f32 + 0.01
+                    && apart(brand, over) >= BRAND_APART)
+        })
+        && tone.chosen.is_none_or(|chosen| {
+            let washed = mix(over, chosen.wash, chosen.much);
+            ratio(luminance(light(chosen.words)), luminance(light(washed))) >= floor
+        })
 }
 
 /// `color` more vivid, then as near itself as the band's words allow: toward
 /// black in the dark theme, toward white in the light one.
 pub fn tempered(color: Rgb, tone: &Tone) -> Rgb {
     let mean = (f32::from(color.0) + f32::from(color.1) + f32::from(color.2)) / 3.0;
-    let vivid = |c: u8| (mean + (f32::from(c) - mean) * SATURATED).clamp(0.0, 255.0) as u8;
+    let vivid = |c: u8| (mean + (f32::from(c) - mean) * tone.vivid).clamp(0.0, 255.0) as u8;
     let color = Rgb(vivid(color.0), vivid(color.1), vivid(color.2));
     // In the light theme at every share of the glow a picture is shown
     // with: light is not a straight line between two colors, and what the
@@ -351,7 +436,7 @@ pub fn seen(cut: Rect, band: Rect) -> Rect {
 }
 
 /// The part of `place` inside `seen`, when there is any.
-fn inside(place: Rect, seen: Rect) -> Option<Rect> {
+pub fn inside(place: Rect, seen: Rect) -> Option<Rect> {
     let (left, top) = (place.x.max(seen.x), place.y.max(seen.y));
     let right = (place.x + place.w).min(seen.x + seen.w);
     let bottom = (place.y + place.h).min(seen.y + seen.h);
@@ -689,8 +774,9 @@ mod tests {
                             let said = format!("{tone:?} {r} {g} {b} at {much}: {over:?}");
                             assert!(contrast(tone.words, over) >= WORDS_FROM_GLOW, "{said}");
                             if !tone.dark {
-                                assert!(contrast(tone.brand, over) >= BRAND_FROM_GLOW, "{said}");
-                                assert!(apart(tone.brand, over) >= BRAND_APART - 0.005, "{said}");
+                                let brand = tone.brand.unwrap();
+                                assert!(contrast(brand, over) >= BRAND_FROM_GLOW, "{said}");
+                                assert!(apart(brand, over) >= BRAND_APART - 0.005, "{said}");
                             }
                         }
                     }
@@ -699,18 +785,92 @@ mod tests {
         }
     }
 
+    /// What the glass shows of a picture under it at `much` of itself, at
+    /// the end of its fill `end`.
+    fn frosted(color: Rgb, much: f32, end: Rgb, tone: &Tone) -> Rgb {
+        mix(end, color, tone.glow * much)
+    }
+
+    #[test]
+    fn every_word_on_the_glass_reads_over_any_light_it_shows() {
+        use crate::theme::tokens::over;
+        for scheme in [Scheme::Light, Scheme::Dark] {
+            let (p, g) = (Palette::of(scheme, false), Glass::of(scheme));
+            let tone = Tone::glass(&p, &g, scheme);
+            let best_of =
+                |one: Rgb, other: Rgb, on: Rgb| contrast(one, on).max(contrast(other, on));
+            let holds = |on: Rgb, said: &str| {
+                let washed = over(p.text, g.wash, on);
+                for (what, words, on) in [
+                    ("text", p.text, on),
+                    ("secondary", p.secondary, on),
+                    ("emphasis", p.emphasis, on),
+                    ("an error", p.error, on),
+                    ("text on a chosen row", p.text, washed),
+                    ("secondary on a chosen row", p.secondary, washed),
+                ] {
+                    let ratio = contrast(words, on);
+                    assert!(ratio >= WORDS_FROM_GLOW, "{said}: {what} {ratio:.2}");
+                }
+                for (what, ratio) in [
+                    ("the focus ring", best_of(p.accent, p.focus_inner, on)),
+                    ("a primary button", best_of(p.accent, p.on_accent, on)),
+                ] {
+                    assert!(ratio >= 3.0, "{said}: {what} {ratio:.2}");
+                }
+            };
+            let step = |by: usize| (0..=255).step_by(by).map(|value| value as u8);
+            let mut some = Vec::new();
+            for r in step(15) {
+                for gr in step(15) {
+                    for b in step(15) {
+                        let color = tempered(Rgb(r, gr, b), &tone);
+                        if r % 51 == 0 && gr % 51 == 0 && b % 51 == 0 {
+                            some.push(color);
+                        }
+                        for end in [g.fill, g.sheen] {
+                            for much in [1.0, 0.7, 0.45, 0.2] {
+                                let on = frosted(color, much, end, &tone);
+                                holds(on, &format!("{scheme:?} {r} {gr} {b} at {much}: {on:?}"));
+                            }
+                        }
+                    }
+                }
+            }
+            // Two lights side by side, which the blur and the sampler draw
+            // into each other.
+            for one in &some {
+                for other in &some {
+                    let between = mix(*one, *other, 0.5);
+                    for end in [g.fill, g.sheen] {
+                        let on = frosted(between, 1.0, end, &tone);
+                        holds(on, &format!("{scheme:?} {one:?} and {other:?}: {on:?}"));
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_glass_keeps_a_picture_s_hue() {
+        let scheme = Scheme::Light;
+        let tone = Tone::glass(&Palette::of(scheme, false), &Glass::of(scheme), scheme);
+        let blue = tempered(Rgb(30, 90, 230), &tone);
+        assert!(blue.2 > blue.0 && blue.2 > blue.1, "{blue:?}");
+        let [dark, _] = [Scheme::Dark, Scheme::Light]
+            .map(|scheme| Tone::glass(&Palette::of(scheme, false), &Glass::of(scheme), scheme));
+        let red = tempered(Rgb(220, 40, 40), &dark);
+        assert!(red.0 > 2 * red.1.max(red.2), "{red:?}");
+    }
+
     #[test]
     fn the_brand_is_told_from_a_pink_picture_in_the_light_theme() {
         let [_, light] = tones();
-        assert!(apart(light.brand, light.frame) > BRAND_APART);
-        for pink in [
-            light.brand,
-            Rgb(255, 0, 128),
-            Rgb(255, 0, 255),
-            Rgb(230, 30, 40),
-        ] {
+        let brand = light.brand.unwrap();
+        assert!(apart(brand, light.frame) > BRAND_APART);
+        for pink in [brand, Rgb(255, 0, 128), Rgb(255, 0, 255), Rgb(230, 30, 40)] {
             let over = shown(pink, 1.0, &light);
-            assert!(contrast(light.brand, over) >= 2.05, "{pink:?}: {over:?}");
+            assert!(contrast(brand, over) >= 2.05, "{pink:?}: {over:?}");
             assert_ne!(over, light.frame, "and it still glows");
         }
         // Another hue keeps more of itself: it is the pinks that are held.

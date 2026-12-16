@@ -401,13 +401,19 @@ impl ScanTracker {
     ) {
         self.starting = None;
         let look = Look::now(cx).clone();
-        if started.is_err() && std::mem::take(&mut self.stop_takes_focus) {
+        // Under the settings, focus stays in them.
+        let covered = self
+            .shell
+            .read_with(cx, |shell, _| shell.settings_open())
+            .unwrap_or(false);
+        let takes_focus = std::mem::take(&mut self.stop_takes_focus) && !covered;
+        if started.is_err() && takes_focus {
             window.focus(&self.focus.button, cx);
         }
         match started {
             Ok(scanning) => {
                 tracing::info!("the scan's job started");
-                if std::mem::take(&mut self.stop_takes_focus) {
+                if takes_focus {
                     window.focus(&self.focus.stop, cx);
                 }
                 let mut said = look.tr("scan-starting");
@@ -439,6 +445,12 @@ impl ScanTracker {
                     .update(cx, |shell, cx| {
                         shell.announce(said, cx);
                         shell.release_the_claims(owner.pk, cx);
+                        // Why is said in the scan's details, which the
+                        // page's one line has no room for: opened for
+                        // somebody who just said yes and sees no scan.
+                        if matches!(&shell.shown, Screen::Profile(who) if who.pk == owner.pk) {
+                            shell.open_the_scan_details(window, cx);
+                        }
                         (
                             shell.active().map(|account| account.named.pk),
                             shell.shown == Screen::Home,

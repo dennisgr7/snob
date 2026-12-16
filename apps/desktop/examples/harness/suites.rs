@@ -89,6 +89,13 @@ fn test_build() -> anyhow::Result<PathBuf> {
     if !built.success() {
         bail!("the test build of the app does not build");
     }
+    let exe = test_build_built()?;
+    snob_beside(&exe)?;
+    Ok(exe)
+}
+
+/// The app's test build where [`test_build`] puts it, built already.
+fn test_build_built() -> anyhow::Result<PathBuf> {
     let here = std::env::current_exe()?;
     let profile = here
         .parent()
@@ -98,7 +105,6 @@ fn test_build() -> anyhow::Result<PathBuf> {
     if !exe.is_file() {
         bail!("no app at {}", exe.display());
     }
-    snob_beside(&exe)?;
     Ok(exe)
 }
 
@@ -142,39 +148,37 @@ fn snob_beside(exe: &Path) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// The longest path the app's sockets under a scenario's root may take:
-/// a Unix socket's is at most 107 bytes on Linux and 103 on macOS.
-#[cfg(any(unix, test))]
-const MOST_SOCKET_PATH: usize = 100;
+/// The longest path under a scenario's root may be: a Unix socket's is at
+/// most 107 bytes on Linux and 103 on macOS, and Windows makes no directory
+/// private whose path is 260 characters or more.
+const MOST_PATH: usize = if cfg!(windows) { 259 } else { 100 };
 
-/// The longest of those sockets, under the root.
-#[cfg(any(unix, test))]
-const SOCKET_IN_A_ROOT: &str = "data/desktop-control.sock";
+/// The longest path under the root that [`MOST_PATH`] holds for: what a
+/// scan's job keeps on Windows, and the app's control socket elsewhere (a
+/// pipe's name on Windows is not a path).
+const LONGEST_IN_A_ROOT: &str = if cfg!(windows) {
+    "data/accounts/9001/jobs/j01M9Y2VPT1P2RFWA5HDKWJ2D1V/supervisor.log"
+} else {
+    "data/desktop-control.sock"
+};
 
-/// A scenario's root: `<out>/roots/<its name>`, absolute on Unix, **its
-/// name cut short and told apart by a hash where the app's control socket
-/// under it would be too long a path to listen at** (`root_name`; a pipe's
-/// name on Windows is not a path).
+/// A scenario's root: `<out>/roots/<its name>`, absolute, **its name cut
+/// short and told apart by a hash where [`LONGEST_IN_A_ROOT`] under it
+/// would pass [`MOST_PATH`]** ([`root_name`]): a checkout in a deep
+/// directory would otherwise fail the scenarios with the longest names.
 fn root_of(out: &Path, name: &str) -> PathBuf {
     let roots = out.join("roots");
-    #[cfg(unix)]
-    {
-        let roots = std::path::absolute(&roots).unwrap_or(roots);
-        let name = root_name(roots.as_os_str().len(), name);
-        roots.join(name)
-    }
-    #[cfg(not(unix))]
-    roots.join(slug(name))
+    let roots = std::path::absolute(&roots).unwrap_or(roots);
+    let name = root_name(roots.as_os_str().len(), name);
+    roots.join(name)
 }
 
 /// The name of a scenario's root in a directory `roots_len` bytes long:
-/// its slug, or, where `<roots>/<slug>/` and `SOCKET_IN_A_ROOT` would pass
-/// `MOST_SOCKET_PATH`, the slug cut to what fits beside a hash of the whole
-/// name, or the hash alone.
-#[cfg(any(unix, test))]
+/// its slug, or, where that is too long for [`root_of`], the slug cut to
+/// what fits beside a hash of the whole name, or the hash alone.
 fn root_name(roots_len: usize, name: &str) -> String {
     let full = slug(name);
-    let room = MOST_SOCKET_PATH.saturating_sub(roots_len + 2 + SOCKET_IN_A_ROOT.len());
+    let room = MOST_PATH.saturating_sub(roots_len + 2 + LONGEST_IN_A_ROOT.len());
     if full.len() <= room {
         return full;
     }
@@ -386,7 +390,7 @@ const STDERR_LINES: usize = 40;
 
 /// The screens a picture is taken of and an audit made of, and how each is
 /// reached from the screen before it.
-const SCREENS: [&str; 82] = [
+const SCREENS: [&str; 90] = [
     "start",
     "paste",
     "failed",
@@ -407,9 +411,13 @@ const SCREENS: [&str; 82] = [
     "settings-mcp-advanced",
     "settings-mcp-clients",
     "settings-mcp-allow",
+    "settings-diagnostics",
     "settings-storage",
     "settings-accounts",
     "settings-forget",
+    "settings-about",
+    "settings-thanks",
+    "settings-es",
     "automations",
     "automations-list",
     "automations-editor",
@@ -439,9 +447,11 @@ const SCREENS: [&str; 82] = [
     "people-filters-narrowed",
     "scan-question",
     "profile-scanning",
+    "scan-details-going",
     "profile-scan-resting",
     "profile-scan-day",
     "profile-scanned",
+    "scan-details",
     "scan-question-theirs",
     "people-incomplete",
     "home-scans",
@@ -458,6 +468,8 @@ const SCREENS: [&str; 82] = [
     "post-people",
     "post-tags",
     "profile-reels",
+    "scan-details-reels",
+    "settings-reels",
     "post-reel",
     "reels-paused",
     "reels",
@@ -482,6 +494,102 @@ const SETTINGS_KEYS: &str = if cfg!(target_os = "macos") {
 } else {
     "ctrl-,"
 };
+
+/// Which outcomes of a run were asked for: those whose name, lowercased,
+/// holds one of the filter words, and every one when it gave none.
+struct Wanted<'a>(&'a [String]);
+
+impl Wanted<'_> {
+    fn everything(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    fn has(&self, name: &str) -> bool {
+        let name = name.to_lowercase();
+        self.everything() || self.0.iter().any(|word| name.contains(word.as_str()))
+    }
+}
+
+/// The name of the picture of `screen` in `look`.
+fn picture_name(screen: &str, look: Looks) -> String {
+    format!("{screen}.{}", look.name)
+}
+
+/// The looks a screen is audited in, besides the keyboard's walk.
+const AUDITED: [Looks; 3] = [USUAL, LOOKS[4], LOOKS[5]];
+
+/// The name of the audit of `screen` in `look`.
+fn audit_name(screen: &str, look: Looks) -> String {
+    format!("{screen}, {}", look.name)
+}
+
+/// The name of the keyboard's walk over `screen`.
+fn walk_name(screen: &str) -> String {
+    format!("{screen}, with Tab alone")
+}
+
+/// The names of the pictures taken of `screen`.
+fn pictures_of(screen: &str) -> Vec<String> {
+    if NOT_PICTURED.contains(&screen) {
+        return Vec::new();
+    }
+    LOOKS
+        .iter()
+        .map(|look| picture_name(screen, *look))
+        .collect()
+}
+
+/// The names of the checks of `screen` in the accessibility suite.
+fn audits_of(screen: &str) -> Vec<String> {
+    let audits = AUDITED.iter().map(|look| audit_name(screen, *look));
+    audits.chain([walk_name(screen)]).collect()
+}
+
+/// Every name a filter word can select in `suite`.
+fn named_in(suite: &str) -> Vec<String> {
+    match suite {
+        "behavior" => scenarios::all()
+            .iter()
+            .map(|scenario| scenario.name.to_string())
+            .collect(),
+        "visual" => SCREENS.iter().flat_map(|s| pictures_of(s)).collect(),
+        "accessibility" => SCREENS.iter().flat_map(|s| audits_of(s)).collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// Why a run's filter words are of no use, when one of them names no
+/// scenario, picture or audit of any suite that runs: a typo must not pass,
+/// beside words that name something either.
+fn names_nothing(suites: &[&str], filters: &[String]) -> Option<String> {
+    let named: Vec<String> = suites.iter().flat_map(|suite| named_in(suite)).collect();
+    let stray: Vec<&String> = filters
+        .iter()
+        .filter(|word| {
+            !named
+                .iter()
+                .any(|name| Wanted(std::slice::from_ref(*word)).has(name))
+        })
+        .collect();
+    (!stray.is_empty()).then(|| {
+        format!(
+            "{stray:?} names no scenario, picture or audit of {}",
+            suites.join(", ")
+        )
+    })
+}
+
+/// How many of [`SCREENS`] a walk reaches: up to the last one with an
+/// outcome wanted, which `names` lists for a screen.
+fn walk_to(wanted: &Wanted, names: fn(&str) -> Vec<String>) -> usize {
+    if wanted.everything() {
+        return SCREENS.len();
+    }
+    SCREENS
+        .iter()
+        .rposition(|screen| names(screen).iter().any(|name| wanted.has(name)))
+        .map_or(0, |last| last + 1)
+}
 
 /// Takes the app from one of [`SCREENS`] to the next.
 async fn reach(stage: &mut Stage<'_>, screen: &str) -> anyhow::Result<()> {
@@ -543,25 +651,29 @@ async fn reach(stage: &mut Stage<'_>, screen: &str) -> anyhow::Result<()> {
             let app = stage.app()?;
             app.press("escape").await?;
             app.press(SETTINGS_KEYS).await?;
-            app.until_screen("settings").await?;
+            app.until_settings().await?;
         }
         "settings-languages" => {
             stage.app()?.click("settings-language").await?;
         }
         "settings-search" => {
+            // The palette closes, and the settings open again over Home.
             let app = stage.app()?;
             app.press("escape").await?;
+            app.press(SETTINGS_KEYS).await?;
+            app.until_settings().await?;
             app.click("settings-search").await?;
             app.type_in("cach").await?;
         }
         "settings-mcp" => {
-            // Come again, nothing typed, and turned down to the agents'.
+            // A section's name shows it whole, nothing typed any more.
             let app = stage.app()?;
-            app.click("rail-home").await?;
-            app.until_screen("home").await?;
-            app.press(SETTINGS_KEYS).await?;
-            app.until_screen("settings").await?;
-            turned_to(app, "settings-list", "settings-mcp", "settings-search").await?;
+            app.until("the storage found", |seen| {
+                shown(seen, "settings-category-storage")
+            })
+            .await?;
+            app.click("settings-category-storage").await?;
+            to_the_section(app, "settings-mcp").await?;
         }
         "settings-mcp-connect" => {
             let app = stage.app()?;
@@ -588,59 +700,38 @@ async fn reach(stage: &mut Stage<'_>, screen: &str) -> anyhow::Result<()> {
             })
             .await?;
             // Brought up first: the allowed clients above leave it under the fold.
-            turned_to(
-                app,
-                "settings-list",
-                "settings-mcp-permissions",
-                "settings-search",
-            )
-            .await?;
+            settings_turned_to(app, "settings-mcp-permissions", 1.0).await?;
             app.click("settings-mcp-permissions").await?;
             app.until("the permissions", |seen| shown(seen, "settings-mcp-expose"))
                 .await?;
         }
         "settings-mcp-exposed" => {
             let app = stage.app()?;
+            // Brought back first: a walk with Tab leaves the rows turned.
+            settings_turned_to(app, "settings-mcp-permissions", 1.0).await?;
             app.click("settings-mcp-expose").await?;
             app.until("the accounts", |seen| shown(seen, "settings-mcp-account-0"))
                 .await?;
-            turned_to(
-                app,
-                "settings-list",
-                "settings-mcp-permissions",
-                "settings-search",
-            )
-            .await?;
+            settings_turned_to(app, "settings-mcp-permissions", 1.0).await?;
         }
         "settings-mcp-advanced" => {
             let app = stage.app()?;
+            settings_turned_to(app, "settings-mcp-advanced", 1.0).await?;
             app.click("settings-mcp-advanced").await?;
             app.until("the advanced", |seen| shown(seen, "settings-mcp-copy-key"))
                 .await?;
-            turned_to(
-                app,
-                "settings-list",
-                "settings-mcp-advanced",
-                "settings-search",
-            )
-            .await?;
+            settings_turned_to(app, "settings-mcp-advanced", 1.0).await?;
         }
         // Steps of their own, boxed: every arm's locals are on one frame in a
         // debug build, which the main thread's stack no longer holds.
         "settings-mcp-clients" => Box::pin(a_client_asking(stage)).await?,
         "settings-mcp-allow" => Box::pin(allowing_a_client(stage)).await?,
-        "settings-storage" => {
+        "settings-diagnostics" => {
             Box::pin(no_client_allowed(stage)).await?;
-            let app = stage.app()?;
-            for fold in ["settings-mcp-advanced", "settings-mcp-permissions"] {
-                turned_to(app, "settings-list", fold, "settings-search").await?;
-                app.click(fold).await?;
-            }
-            app.until("the folds closed", |seen| {
-                !shown(seen, "settings-mcp-expose") && !shown(seen, "settings-mcp-copy-key")
-            })
-            .await?;
-            turned_to(app, "settings-list", "settings-storage", "settings-search").await?;
+            to_the_section(stage.app()?, "settings-diagnostics").await?;
+        }
+        "settings-storage" => {
+            to_the_section(stage.app()?, "settings-storage").await?;
         }
         "settings-accounts" => {
             // Turned down to the end: the accounts and what they hold.
@@ -653,13 +744,40 @@ async fn reach(stage: &mut Stage<'_>, screen: &str) -> anyhow::Result<()> {
                 snob_desktop::control::Pointing::Wheel(2000.0),
             )
             .await?;
-            tokio::time::sleep(Duration::from_millis(2300)).await;
+            settled(app).await?;
         }
         "settings-forget" => {
             stage.app()?.click("settings-forget-all").await?;
         }
+        "settings-about" => {
+            let app = stage.app()?;
+            app.press("escape").await?;
+            app.until("the question closed", |seen| !shown(seen, "forget"))
+                .await?;
+            to_the_section(app, "settings-about").await?;
+        }
+        "settings-thanks" => {
+            // A page of About's, reached from its row.
+            let app = stage.app()?;
+            to_the_section(app, "settings-about").await?;
+            app.click("settings-thanks-open").await?;
+            app.until("the acknowledgments", |seen| shown(seen, "settings-thanks"))
+                .await?;
+        }
+        "settings-es" => {
+            // The system's language, which the app follows: the words in
+            // Spanish are the longer ones.
+            let app = stage.app()?;
+            app.say(Said::Locale("es".into())).await?;
+            app.until("the words in Spanish", |seen| seen.language == "es")
+                .await?;
+            to_the_section(app, "settings-app").await?;
+        }
         "automations" => {
             let app = stage.app()?;
+            app.say(Said::Locale("en".into())).await?;
+            app.until("the words in English", |seen| seen.language == "en")
+                .await?;
             app.press("escape").await?;
             app.click("rail-automations").await?;
             app.until_screen("automations").await?;
@@ -986,8 +1104,8 @@ async fn reach(stage: &mut Stage<'_>, screen: &str) -> anyhow::Result<()> {
         "people-filters" => {
             // The own profile, its following read: with its followers
             // read a few minutes before, a pair of one moment, so its
-            // counters open the scan's sets, read from what is stored. The
-            // filters open beside the rows, on the fans.
+            // scan's details open the scan's sets, read from what is
+            // stored. The filters open beside the rows, on the fans.
             let app = stage.app()?;
             app.click("account").await?;
             app.click("menu-profile").await?;
@@ -999,13 +1117,12 @@ async fn reach(stage: &mut Stage<'_>, screen: &str) -> anyhow::Result<()> {
             app.click("band-back").await?;
             app.until("the own profile read", scenarios::profile_read)
                 .await?;
-            // The scan stored is read after the page is: its counters open
+            // The scan stored is read after the page is: its details open
             // its sets once its crossings show.
-            app.until("the pair's crossings", |seen| {
-                node(seen, "profile-friends").is_ok()
-            })
-            .await?;
-            app.click("profile-followers").await?;
+            scenarios::open_scan_details(app).await?;
+            app.until("the pair's crossings", scenarios::crossings_offered)
+                .await?;
+            app.click("scan-details-followers").await?;
             app.until("the scan's followers", scenarios::results_shown)
                 .await?;
             app.click("people-filters").await?;
@@ -1032,10 +1149,8 @@ async fn reach(stage: &mut Stage<'_>, screen: &str) -> anyhow::Result<()> {
             // scan's question, its cost read and nothing sent.
             let app = stage.app()?;
             app.click("band-back").await?;
-            app.until("the own profile read", |seen| {
-                scenarios::profile_read(seen) && node(seen, "profile-friends").is_ok()
-            })
-            .await?;
+            app.until("the own profile read", scenarios::profile_read)
+                .await?;
             app.click("profile-scan").await?;
             app.until("the scan's question", |seen| {
                 node(seen, "scan-question-confirm").is_ok()
@@ -1060,13 +1175,29 @@ async fn reach(stage: &mut Stage<'_>, screen: &str) -> anyhow::Result<()> {
             app.until("the scan going", |seen| {
                 scenarios::profile_read(seen)
                     && node(seen, "profile-scan-stop").is_ok()
-                    && label(seen, "profile-scan-said")
-                        .is_ok_and(|said| said.starts_with("Reading the followers"))
+                    && scenarios::scan_says(seen, |said| said.starts_with("Reading the followers"))
+            })
+            .await?;
+        }
+        "scan-details-going" => {
+            // Its details while it goes: where it is, its bar, the counts
+            // of a scan not ended opening nothing, and its Stop.
+            let app = stage.app()?;
+            scenarios::open_scan_details(app).await?;
+            app.until("the scan's bar", |seen| {
+                node(seen, "profile-scan-bar").is_ok()
             })
             .await?;
         }
         "profile-scan-resting" => {
-            // The seeded scan rests between two sittings, ten minutes.
+            // Its details closed; the seeded scan rests between two
+            // sittings, ten minutes.
+            let app = stage.app()?;
+            app.press("escape").await?;
+            app.until("the details gone", |seen| {
+                node(seen, "scan-details").is_err()
+            })
+            .await?;
             let now = scan_clock(stage);
             say_in_the_seeded_scan(serde_json::json!({
                 "at": now * 1_000, "event": "page", "page": 1,
@@ -1075,7 +1206,7 @@ async fn reach(stage: &mut Stage<'_>, screen: &str) -> anyhow::Result<()> {
             }))?;
             let app = stage.app()?;
             app.until("the scan resting", |seen| {
-                label(seen, "profile-scan-said").is_ok_and(|said| said.starts_with("Resting"))
+                scenarios::scan_says(seen, |said| said.starts_with("Resting"))
             })
             .await?;
         }
@@ -1088,37 +1219,56 @@ async fn reach(stage: &mut Stage<'_>, screen: &str) -> anyhow::Result<()> {
             }))?;
             let app = stage.app()?;
             app.until("the scan waiting for the day", |seen| {
-                label(seen, "profile-scan-said")
-                    .is_ok_and(|said| said.starts_with("Waiting for the day"))
+                scenarios::scan_says(seen, |said| said.starts_with("Waiting for the day"))
             })
             .await?;
         }
         "profile-scanned" => {
-            // Its job ended whole: the line says when the lists were read,
-            // and every count opens the scan's sets.
+            // Its job ended whole: the page's line is as it was before the
+            // scan, and nothing under it has moved.
             end_the_seeded_scan()?;
             let app = stage.app()?;
             app.until("the scan ended", |seen| {
                 node(seen, "profile-scan-stop").is_err()
-                    && label(seen, "profile-scan-said")
-                        .is_ok_and(|said| said.starts_with("Last scan"))
+                    && scenarios::scan_says(seen, |said| said.starts_with("Last scan"))
             })
             .await?;
         }
+        "scan-details" => {
+            // Its details: when the lists were read, and every count a row
+            // that opens the scan's sets.
+            let app = stage.app()?;
+            scenarios::open_scan_details(app).await?;
+            app.until("the scan's crossings", scenarios::crossings_offered)
+                .await?;
+        }
         "scan-question-theirs" => {
             // Another account's profile, opened from the own scan's
-            // following: its scan's question, which asks its consent first,
-            // its cost read and nothing sent.
+            // following in its details: its scan's question, which asks its
+            // consent first, its cost read and nothing sent.
             let app = stage.app()?;
-            app.click("profile-following").await?;
+            app.click("scan-details-following").await?;
             // Its own title, not only a scan's rows: those of the set opened
             // before may still be shown for a moment.
-            app.until("the scan's following", |seen| {
-                scenarios::results_shown(seen)
-                    && label(seen, "title").is_ok_and(|title| title.starts_with("Accounts "))
-            })
-            .await?;
-            app.click("person#0").await?;
+            // The one account by its name, not the first row: the rows come
+            // in another order from one run to the next.
+            let theirs = |seen: &Answer| {
+                (0..40).map(|at| format!("person#{at}")).find(|row| {
+                    label(seen, row).is_ok_and(|said| {
+                        said.strip_prefix("Open the profile of @me")
+                            .is_some_and(|rest| !rest.starts_with(char::is_alphanumeric))
+                    })
+                })
+            };
+            let seen = app
+                .until("the scan's following", |seen| {
+                    scenarios::results_shown(seen)
+                        && label(seen, "title").is_ok_and(|title| title.starts_with("Accounts "))
+                        && theirs(seen).is_some()
+                })
+                .await?;
+            let row = theirs(&seen).context("their row")?;
+            app.click(&row).await?;
             app.until_screen("profile").await?;
             app.until("their profile read", scenarios::profile_read)
                 .await?;
@@ -1163,10 +1313,12 @@ async fn reach(stage: &mut Stage<'_>, screen: &str) -> anyhow::Result<()> {
             app.click("scan-question-confirm").await?;
             app.until("the scan cut short", |seen| {
                 node(seen, "profile-scan-stop").is_err()
-                    && label(seen, "profile-scan-said")
-                        .is_ok_and(|said| said.contains("only part of the following"))
+                    && scenarios::scan_says(seen, |said| {
+                        said.contains("only part of the following")
+                    })
             })
             .await?;
+            scenarios::open_scan_details(app).await?;
             app.click("profile-fans").await?;
             app.until("the fans, a later read short", |seen| {
                 seen.screen == "scan"
@@ -1235,8 +1387,12 @@ async fn reach(stage: &mut Stage<'_>, screen: &str) -> anyhow::Result<()> {
         }
         "palette" => {
             let app = stage.app()?;
-            // The languages' list, open on the screen before, closes first.
+            // The languages' list, open on the screen before, closes first,
+            // then the settings: nothing opens over them.
             app.press("escape").await?;
+            app.press("escape").await?;
+            app.until("the settings closed", |seen| !seen.settings)
+                .await?;
             app.press(if cfg!(target_os = "macos") {
                 "cmd-k"
             } else {
@@ -1467,9 +1623,34 @@ async fn reach(stage: &mut Stage<'_>, screen: &str) -> anyhow::Result<()> {
             pictures_settled(stage).await;
             pointer_away(stage.app()?).await?;
         }
-        "post-reel" => {
-            // A reel of the tab opened, held at its first frame.
+        "scan-details-reels" => {
+            // The scan's details over the tab's tiles: what floats over the
+            // pictures shows them through its glass as light.
+            scenarios::open_scan_details(stage.app()?).await?;
+            pointer_away(stage.app()?).await?;
+        }
+        "settings-reels" => {
+            // The details closed; the settings over the tab's tiles, a
+            // section turned until its name is in the strip: the card and
+            // the strip are one glass, lit by the pictures under them.
             let app = stage.app()?;
+            app.press("escape").await?;
+            app.until("the details closed", |seen| {
+                node(seen, "scan-details").is_err()
+            })
+            .await?;
+            app.press(SETTINGS_KEYS).await?;
+            app.until_settings().await?;
+            to_the_section(app, "settings-mcp").await?;
+            pointer_away(app).await?;
+        }
+        "post-reel" => {
+            // The settings closed; a reel of the tab opened, held at its
+            // first frame.
+            let app = stage.app()?;
+            app.press("escape").await?;
+            app.until("the settings closed", |seen| !seen.settings)
+                .await?;
             app.click("profile-tile#1").await?;
             app.until("the reel held", |seen| {
                 post_shown(seen) && label(seen, "post-play-pause").is_ok_and(|said| said == "Play")
@@ -1491,6 +1672,11 @@ async fn reach(stage: &mut Stage<'_>, screen: &str) -> anyhow::Result<()> {
             };
             let app = stage.open_with(start).await?;
             app.until_screen("home").await?;
+            // The window's opening starts the browser, and the band says the
+            // engine is being prepared only when Reels is pressed before it
+            // is up: pressed after, every run takes the same pictures.
+            app.until("the engine's browser up", |seen| seen.engine_up)
+                .await?;
             app.click("rail-reels").await?;
             app.until_screen("reels").await?;
             app.until("reels loading", |seen| {
@@ -1524,12 +1710,15 @@ async fn reach(stage: &mut Stage<'_>, screen: &str) -> anyhow::Result<()> {
         "reels" => {
             // Playing state: clicking play/pause removes the play glyph regardless
             // of where Tab left focus; --fixed-now keeps the progress bar at 0 for
-            // pixel-stable pictures.
+            // pixel-stable pictures. A frame played follows the one held while
+            // paused, which is decoded apart and drawn a shade off it.
             let app = stage.app()?;
+            let held = app.look().await?.presented;
             app.click("reels-play-pause").await?;
             app.until("first reel playing", |seen| {
                 node(seen, "reels-paused-glyph").is_err()
                     && label(seen, "reels-play-pause").is_ok_and(|l| l == "Pause")
+                    && seen.presented > held
             })
             .await?;
         }
@@ -1698,13 +1887,7 @@ async fn a_client_asking(stage: &mut Stage<'_>) -> anyhow::Result<()> {
         shown(seen, "settings-mcp-asking-0")
     })
     .await?;
-    turned_to(
-        app,
-        "settings-list",
-        "settings-mcp-grants-label",
-        "settings-search",
-    )
-    .await
+    settings_turned_to(app, "settings-mcp-grants-label", 1.0).await
 }
 
 /// Allow… asks for the code the client's page shows.
@@ -1730,12 +1913,15 @@ async fn no_client_allowed(stage: &mut Stage<'_>) -> anyhow::Result<()> {
 }
 
 /// A client of Grok's asking to be allowed, as `snob mcp --listen --oauth`
-/// keeps one: its code goes to grok.com.
+/// keeps one: its code goes to grok.com. **Asked an hour ahead**: the
+/// engine forgets an ask after `ANSWER_WITHIN` of the real clock, and on a
+/// slow runner the walk reaches `settings-reels`, which shows it again,
+/// later than that.
 fn seed_a_client_asking(root: &Path) -> anyhow::Result<()> {
     use snob_engine::agents::mcp_server::oauth::{Ask, Oauth, Redirect};
     let paths = snob_engine::local::paths::AppPaths::rooted_at(root);
     let oauth = Oauth::at(&paths);
-    let now = snob_core::clock::now_ms();
+    let now = snob_core::clock::EpochMs::new(snob_core::clock::now_ms().get() + 3_600_000);
     let sends_to = "https://grok.com/oauth/callback";
     let client = oauth
         .register(&[sends_to.to_string()], now)?
@@ -1989,24 +2175,43 @@ const LOOKS: [Looks; 7] = [
     },
 ];
 
+/// The system set up as `looks` says and the window made its size, once the
+/// app is drawn with them: what the system says and a resize reach the
+/// window as tasks of their own, after the request that said them is
+/// answered.
 async fn look_like(app: &mut Driven, looks: Looks) -> anyhow::Result<Answer> {
     app.say(Said::Dark(looks.dark)).await?;
     app.say(Said::MoreContrast(looks.contrast)).await?;
     app.say(Said::TextScale(looks.text_scale)).await?;
     let (width, height) = looks.window;
     app.resize(width, height).await?;
-    tokio::time::sleep(Duration::from_millis(150)).await;
-    app.look().await
+    app.until(&format!("the {} look", looks.name), |seen| {
+        wears(seen, looks)
+    })
+    .await
 }
 
-/// The window once three frames in a row are drawn alike. What a view fits
-/// to the size it was last drawn at, as the editor's canvas is, comes a
-/// frame and a task later than a resize: so each look draws a frame first
-/// (`draw`), and the task a frame starts has run on the window's thread
-/// before the next request, which waits behind it, is answered. Three alike
-/// are then a window that no longer moves, whatever the machine's load,
-/// where looks alone could be three of a window not drawn again yet.
-/// Something that keeps moving is taken as it is after `SETTLE_AT_MOST`.
+/// Whether the window is drawn as `looks` says, at its size.
+fn wears(seen: &Answer, looks: Looks) -> bool {
+    let (width, height) = looks.window;
+    seen.dark == looks.dark
+        && seen.more_contrast == looks.contrast
+        && seen.text_scale == looks.text_scale
+        && (seen.window[0] - width).abs() < 0.5
+        && (seen.window[1] - height).abs() < 0.5
+}
+
+/// The window once three frames in a row are drawn alike and the last asks
+/// for no other. What a view fits to the size it was last drawn at, as the
+/// editor's canvas is, comes a frame and a task later than a resize: so
+/// each look draws a frame first (`draw`), and the task a frame starts has
+/// run on the window's thread before the next request, which waits behind
+/// it, is answered. Three alike are then a window that no longer moves,
+/// whatever the machine's load, where looks alone could be three of a
+/// window not drawn again yet; and what comes in, goes or fades asks for
+/// frames until it is done ([`Answer::moving`]), where its place does not
+/// change. Something that keeps moving is taken as it is after
+/// `SETTLE_AT_MOST`.
 async fn settled(app: &mut Driven) -> anyhow::Result<Answer> {
     const SETTLE_AT_MOST: Duration = Duration::from_secs(3);
     let alike = |one: &Answer, other: &Answer| {
@@ -2026,7 +2231,7 @@ async fn settled(app: &mut Driven) -> anyhow::Result<Answer> {
         let again = app.draw().await?;
         same = if alike(&seen, &again) { same + 1 } else { 0 };
         seen = again;
-        if same == 2 || since.elapsed() > SETTLE_AT_MOST {
+        if (same >= 2 && !seen.moving) || since.elapsed() > SETTLE_AT_MOST {
             return Ok(seen);
         }
     }
@@ -2040,6 +2245,8 @@ fn shown(seen: &Answer, id: &str) -> bool {
 /// How far the profile is turned under the band, and a list of people in
 /// its own box, at the usual text.
 const PROFILE_TURN: f32 = 240.0;
+/// Past where a section's name goes into the strip over its rows.
+const SETTINGS_TURN: f32 = 120.0;
 const PEOPLE_TURN: f32 = 300.0;
 
 /// A list turned to a part of it, turned again in each look: its scroll is
@@ -2047,22 +2254,14 @@ const PEOPLE_TURN: f32 = 300.0;
 /// on another part. Nothing for any other screen.
 async fn turned_for(app: &mut Driven, screen: &str, looks: Looks) -> anyhow::Result<()> {
     let (over, by) = match screen {
-        "settings-mcp"
-        | "settings-mcp-permissions"
-        | "settings-mcp-advanced"
-        | "settings-storage" => {
-            return turned_to(app, "settings-list", screen, "settings-search").await;
+        "settings-mcp-permissions" | "settings-mcp-advanced" => {
+            return settings_turned_to(app, screen, looks.text_scale).await;
         }
         "settings-mcp-exposed" => {
-            return turned_to(
-                app,
-                "settings-list",
-                "settings-mcp-permissions",
-                "settings-search",
-            )
-            .await;
+            return settings_turned_to(app, "settings-mcp-permissions", looks.text_scale).await;
         }
         "settings-accounts" => ("settings-list", 100_000.0),
+        "settings-reels" => ("settings-list", SETTINGS_TURN * looks.text_scale),
         "profile-scrolled" => ("panel", PROFILE_TURN * looks.text_scale),
         "people-scrolled" => ("people-list", PEOPLE_TURN * looks.text_scale),
         "profile-hover" => return hovered(app, "profile-tile#0").await,
@@ -2070,7 +2269,8 @@ async fn turned_for(app: &mut Driven, screen: &str, looks: Looks) -> anyhow::Res
             panel_turned_to(app, "post-comments", 1.0).await?;
             return pointer_away(app).await;
         }
-        "post" | "post-carousel" | "post-people" | "post-tags" | "profile-reels" | "post-reel" => {
+        "post" | "post-carousel" | "post-people" | "post-tags" | "profile-reels"
+        | "scan-details-reels" | "post-reel" => {
             return pointer_away(app).await;
         }
         _ => return Ok(()),
@@ -2079,7 +2279,7 @@ async fn turned_for(app: &mut Driven, screen: &str, looks: Looks) -> anyhow::Res
 }
 
 /// The pointer over `id`, the page turned first from its top just far
-/// enough to bring it whole into the window.
+/// enough to bring it whole into the window, once what it shows has come in.
 async fn hovered(app: &mut Driven, id: &str) -> anyhow::Result<()> {
     use snob_desktop::control::Pointing;
     let seen = app.look().await?;
@@ -2101,9 +2301,7 @@ async fn hovered(app: &mut Driven, id: &str) -> anyhow::Result<()> {
     let (left, top, width, height) = crate::scenarios::bounds(&seen, id)?;
     app.point(left + width / 2.0, top + height / 2.0, Pointing::Move)
         .await?;
-    // The scrollbar a turn showed fades out first.
-    tokio::time::sleep(Duration::from_millis(2300)).await;
-    Ok(())
+    settled(app).await.map(drop)
 }
 
 /// Where what lies under the band starts.
@@ -2112,9 +2310,8 @@ fn frame_top(seen: &Answer) -> f32 {
 }
 
 /// The post's panel turned from its top until the top of `to` is `past`
-/// its own top (under it when negative), once the scrollbar the turn
-/// showed has gone again. A section's top line, a pixel past it, never
-/// doubles the header's.
+/// its own top (under it when negative), once the window rests. A
+/// section's top line, a pixel past it, never doubles the header's.
 async fn panel_turned_to(app: &mut Driven, to: &str, past: f32) -> anyhow::Result<()> {
     use snob_desktop::control::Pointing;
     let seen = app.look().await?;
@@ -2125,8 +2322,7 @@ async fn panel_turned_to(app: &mut Driven, to: &str, past: f32) -> anyhow::Resul
     let (_, at, _, _) = crate::scenarios::bounds(&seen, to)?;
     let (_, from, _, _) = crate::scenarios::bounds(&seen, "post-panel-scroll")?;
     app.point(x, y, Pointing::Wheel(at - from + past)).await?;
-    tokio::time::sleep(Duration::from_millis(2300)).await;
-    Ok(())
+    settled(app).await.map(drop)
 }
 
 /// The pointer moved off what a picture shows, to the window's bottom left
@@ -2149,34 +2345,43 @@ fn post_shown(seen: &Answer) -> bool {
         && node(seen, "post-loading").is_err()
 }
 
-/// What `over` holds, turned from its top down until the heading `to` is
-/// just under `under`, which stays over its top, once the scrollbar the
-/// turn showed has gone again: where a section starts depends on the text's
-/// size and on what is kept.
-async fn turned_to(app: &mut Driven, over: &str, to: &str, under: &str) -> anyhow::Result<()> {
+/// How far under what stays over a list a heading turned to is left.
+const UNDER_WHAT_STAYS: f32 = 24.0;
+
+/// The settings' section whose title is `heading`, shown by its name in
+/// the column: `settings-mcp` by `settings-category-mcp`.
+async fn to_the_section(app: &mut Driven, heading: &str) -> anyhow::Result<()> {
+    let category = heading.replacen("settings-", "settings-category-", 1);
+    app.click(&category).await?;
+    app.until("the section", |seen| shown(seen, heading))
+        .await?;
+    Ok(())
+}
+
+/// The settings' rows turned from their top down until `to` is just under
+/// what stays over them, once the window rests: the strip their X is in
+/// beside the sections, or the one a section turned shows its name in where
+/// they are over the rows (36 at the usual text, `STRIP_STACKED` in
+/// `ui::screens::settings`). Where a row starts depends on the text's size
+/// and on what is kept.
+async fn settings_turned_to(app: &mut Driven, to: &str, text_scale: f32) -> anyhow::Result<()> {
     let seen = app.look().await?;
-    let (left, top, width, height) = crate::scenarios::bounds(&seen, over)?;
+    let (left, top, width, height) = crate::scenarios::bounds(&seen, "settings-list")?;
     let (x, y) = (left + width / 2.0, top + height / 2.0);
     app.point(x, y, snob_desktop::control::Pointing::Wheel(-100_000.0))
         .await?;
     let seen = app.look().await?;
     let (_, at, _, _) = crate::scenarios::bounds(&seen, to)?;
-    let (_, stays, _, tall) = crate::scenarios::bounds(&seen, under)?;
-    let clear = stays + tall + UNDER_WHAT_STAYS;
+    let (_, stays, _, tall) = crate::scenarios::bounds(&seen, "settings-close")?;
+    let clear = (stays + tall).max(top + 36.0 * text_scale) + UNDER_WHAT_STAYS;
     app.point(x, y, snob_desktop::control::Pointing::Wheel(at - clear))
         .await?;
-    // A picture taken while the scrollbar fades would never be the same
-    // twice.
-    tokio::time::sleep(Duration::from_millis(2300)).await;
-    Ok(())
+    settled(app).await.map(drop)
 }
 
-/// How far under what stays over a list a heading turned to is left.
-const UNDER_WHAT_STAYS: f32 = 24.0;
-
-/// What `over` holds, turned from its top down by `by`, once the scrollbar
-/// the turn showed has gone again. The wheel is over its middle, or low in
-/// the window where it reaches further down than the window.
+/// What `over` holds, turned from its top down by `by`, once the window
+/// rests. The wheel is over its middle, or low in the window where it
+/// reaches further down than the window.
 async fn turned(app: &mut Driven, over: &str, by: f32) -> anyhow::Result<()> {
     let seen = app.look().await?;
     let (left, top, width, height) = crate::scenarios::bounds(&seen, over)?;
@@ -2189,8 +2394,7 @@ async fn turned(app: &mut Driven, over: &str, by: f32) -> anyhow::Result<()> {
         app.point(x, y, snob_desktop::control::Pointing::Wheel(by))
             .await?;
     }
-    tokio::time::sleep(Duration::from_millis(2300)).await;
-    Ok(())
+    settled(app).await.map(drop)
 }
 
 /// The screens a reel's video, or a post's, is drawn on.
@@ -2231,8 +2435,45 @@ fn approved_dir() -> PathBuf {
         .join(std::env::consts::OS)
 }
 
-/// A picture of every screen in every look, against the approved ones.
+/// The screens whose glass is lit by the pictures under it, which a filtered
+/// run drives through every look, pictured or not, even when none of their
+/// pictures is wanted: a post opened later over the same pictures draws
+/// their light as these looks left it. Measured: without them
+/// `post-reel.large-window` differs from a whole run's by 20 pixels at the
+/// video's seam, and either screen's seven looks are enough, none of their
+/// subsets (2026-12-15).
+///
+/// A screen with a picture wanted is driven through all its looks as well,
+/// those not wanted being no more than not pictured: stopped after
+/// `post-reel.small-window`, `reels-comments.text-200` later differs from a
+/// whole run's in 1,573 pixels, none by more than the tolerance.
+const LIGHT_FROM_PICTURES: [&str; 2] = ["scan-details-reels", "settings-reels"];
+
+/// Gives a video the time to take the size a look gave it, on the screens
+/// it is drawn on.
+async fn video_resized(screen: &str, look: Looks) {
+    if REEL_SHOWN.contains(&screen) && resized(look) {
+        tokio::time::sleep(VIDEO_RESIZED_WITHIN).await;
+    }
+}
+
+/// `screen` in `look`, ready to be pictured.
+async fn posed(app: &mut Driven, screen: &str, look: Looks) -> anyhow::Result<()> {
+    look_like(app, look).await?;
+    settled(app).await?;
+    turned_for(app, screen, look).await
+}
+
+/// A picture of every screen in every look, against the approved ones: of
+/// those the filter words name, when there are any, with every screen up to
+/// the last of them reached as ever. A screen with a picture wanted goes
+/// through all its looks, the others only not pictured.
 async fn visual(lab: &Lab, asked: &Asked) -> Vec<Outcome> {
+    let wanted = Wanted(&asked.filters);
+    let walk = walk_to(&wanted, pictures_of);
+    if walk == 0 {
+        return Vec::new();
+    }
     let mut outcomes = Vec::new();
     // The pictures show reels as nobody has liked them, whatever the
     // behavior suite liked in the same world before.
@@ -2250,7 +2491,8 @@ async fn visual(lab: &Lab, asked: &Asked) -> Vec<Outcome> {
         }
     };
     let shots = asked.out.join("shots");
-    for screen in SCREENS {
+    for screen in &SCREENS[..walk] {
+        let screen = *screen;
         let since = Instant::now();
         if let Err(e) = reach(&mut stage, screen).await {
             let failed = Outcome::of("visual", screen, since).failed(format!("{e:#}"));
@@ -2260,20 +2502,27 @@ async fn visual(lab: &Lab, asked: &Asked) -> Vec<Outcome> {
         if NOT_PICTURED.contains(&screen) {
             continue;
         }
+        let driven = LIGHT_FROM_PICTURES.contains(&screen)
+            || LOOKS
+                .iter()
+                .any(|look| wanted.has(&picture_name(screen, *look)));
         for look in LOOKS {
+            let name = picture_name(screen, look);
+            if !wanted.has(&name) {
+                if driven && let Ok(app) = stage.app() {
+                    let _ = posed(app, screen, look).await;
+                    video_resized(screen, look).await;
+                }
+                continue;
+            }
             let since = Instant::now();
-            let name = format!("{screen}.{}", look.name);
             let taken = shots.join(format!("{name}.png"));
             let outcome = Outcome::of("visual", &name, since);
             let pictured = async {
                 let app = stage.app()?;
-                look_like(app, look).await?;
-                settled(app).await?;
-                turned_for(app, screen, look).await?;
+                posed(app, screen, look).await?;
                 app.capture_as(&taken, POINTED.contains(&screen)).await?;
-                if REEL_SHOWN.contains(&screen) && resized(look) {
-                    tokio::time::sleep(VIDEO_RESIZED_WITHIN).await;
-                }
+                video_resized(screen, look).await;
                 anyhow::Ok(())
             }
             .await;
@@ -2285,7 +2534,10 @@ async fn visual(lab: &Lab, asked: &Asked) -> Vec<Outcome> {
             });
         }
         if let Ok(app) = stage.app() {
+            // What fits itself to the window's size does so a frame and a
+            // task after it changes: the next screen starts from it at rest.
             let _ = look_like(app, USUAL).await;
+            let _ = settled(app).await;
         }
     }
     lab.world.hold_clips(None);
@@ -2316,11 +2568,13 @@ fn acted_on(role: Option<&str>) -> bool {
 /// while it is open, and nothing under it. A list of suggestions or a
 /// select's options is no such thing: **the arrows walk them, not Tab**,
 /// and Tab leaves the field they hang from, which closes them.
-const OVER: [&str; 20] = [
+const OVER: [&str; 23] = [
     "account-menu",
     "sign-out",
     "palette",
+    "settings",
     "forget",
+    "mcp-allow-question",
     "photo-viewer",
     "profile-menu",
     "profile-about",
@@ -2328,6 +2582,7 @@ const OVER: [&str; 20] = [
     "people-filters-panel",
     "list-question",
     "scan-question",
+    "scan-details",
     "step-dialog",
     "node-menu",
     "automation-menu",
@@ -2482,8 +2737,15 @@ const UNDER_A_HEADING: [&str; 6] = [
 ];
 
 /// Every screen audited, at the default size, at twice the text and in the
-/// smallest window; and every control reached with Tab alone.
+/// smallest window; and every control reached with Tab alone: those the
+/// filter words name, when there are any, with every screen up to the last
+/// of them reached as ever.
 async fn accessibility(lab: &Lab, asked: &Asked) -> Vec<Outcome> {
+    let wanted = Wanted(&asked.filters);
+    let walk = walk_to(&wanted, audits_of);
+    if walk == 0 {
+        return Vec::new();
+    }
     let mut outcomes = Vec::new();
     let start = Start {
         reduce_motion: true,
@@ -2497,7 +2759,8 @@ async fn accessibility(lab: &Lab, asked: &Asked) -> Vec<Outcome> {
             ];
         }
     };
-    for screen in SCREENS {
+    for screen in &SCREENS[..walk] {
+        let screen = *screen;
         let since = Instant::now();
         if let Err(e) = reach(&mut stage, screen).await {
             let failed = Outcome::of("accessibility", screen, since).failed(format!("{e:#}"));
@@ -2505,9 +2768,13 @@ async fn accessibility(lab: &Lab, asked: &Asked) -> Vec<Outcome> {
                 .push(not_reached(&mut stage, &asked.out, "accessibility", screen, failed).await);
             break;
         }
-        for look in [USUAL, LOOKS[4], LOOKS[5]] {
+        for look in AUDITED {
+            let name = audit_name(screen, look);
+            if !wanted.has(&name) {
+                continue;
+            }
             let since = Instant::now();
-            let outcome = Outcome::of("accessibility", format!("{screen}, {}", look.name), since);
+            let outcome = Outcome::of("accessibility", name, since);
             let audited = async {
                 let app = stage.app()?;
                 look_like(app, look).await?;
@@ -2522,11 +2789,16 @@ async fn accessibility(lab: &Lab, asked: &Asked) -> Vec<Outcome> {
             });
         }
         // The keyboard alone: Tab comes to every control of the screen.
+        let name = walk_name(screen);
+        if !wanted.has(&name) {
+            continue;
+        }
         let since = Instant::now();
-        let outcome = Outcome::of("accessibility", format!("{screen}, with Tab alone"), since);
+        let outcome = Outcome::of("accessibility", name, since);
         let walked = async {
             let app = stage.app()?;
-            let seen = look_like(app, USUAL).await?;
+            look_like(app, USUAL).await?;
+            let seen = settled(app).await?;
             // By where each is, as well as its id: two text fields have the
             // toolkit's id for their line of text.
             let mut wanted: Vec<Vec<String>> = seen
@@ -2550,20 +2822,32 @@ async fn accessibility(lab: &Lab, asked: &Asked) -> Vec<Outcome> {
                     )
             });
             if over {
-                // Of two, one open inside the other, the inner one holds Tab.
+                // Of two, one open inside the other, the inner one holds
+                // Tab; of two side by side it is what the settings ask,
+                // which lies over them. The nodes come in no order.
                 let open: Vec<&str> = seen
                     .nodes
                     .iter()
                     .filter(|node| node.visible && OVER.contains(&node.id.as_str()))
                     .map(|node| node.id.as_str())
                     .collect();
-                let inner = seen.nodes.iter().find(|node| {
-                    open.contains(&node.id.as_str())
-                        && node
-                            .inside
-                            .iter()
-                            .any(|above| open.contains(&above.as_str()))
-                });
+                let inner = seen
+                    .nodes
+                    .iter()
+                    .find(|node| {
+                        open.contains(&node.id.as_str())
+                            && node
+                                .inside
+                                .iter()
+                                .any(|above| open.contains(&above.as_str()))
+                    })
+                    .or_else(|| {
+                        seen.nodes.iter().find(|node| {
+                            open.len() > 1
+                                && node.id != "settings"
+                                && open.contains(&node.id.as_str())
+                        })
+                    });
                 wanted.retain(|path| {
                     path.iter().any(|above| match inner {
                         Some(inner) => *above == inner.id,
@@ -2696,11 +2980,24 @@ fn window_mode(hidden: bool) -> &'static str {
 }
 
 /// Runs what was asked, prints what was found, writes the report, and
-/// answers whether everything passed.
+/// answers whether everything passed. A worker (`--worker`) runs what the
+/// run that started it asked of it, on the test build that run built, and
+/// writes what it found for that run instead of a report.
 pub async fn run(asked: Asked) -> anyhow::Result<bool> {
     let since = Instant::now();
+    let worker = asked.worker.is_some();
+    if !asked.demo
+        && !worker
+        && let Some(why) = names_nothing(&asked.suites, &asked.filters)
+    {
+        bail!(why);
+    }
     std::fs::create_dir_all(&asked.out)?;
-    let exe = test_build()?;
+    let exe = match &asked.app {
+        Some(app) if worker => app.clone(),
+        _ if worker => test_build_built()?,
+        _ => test_build()?,
+    };
     let world = if asked.demo {
         World::for_the_website()
     } else {
@@ -2719,20 +3016,52 @@ pub async fn run(asked: Asked) -> anyhow::Result<bool> {
     if asked.demo {
         return demo(&lab, &asked).await.map(|()| true);
     }
-    let watch = crate::watch::Watch::start(lab.hidden);
+    // The run that started a worker watches it, in its job.
+    let watch = crate::watch::Watch::start(lab.hidden && !worker);
     let window = window_mode(lab.hidden);
-    println!("The app's windows are {window}.");
+    if worker {
+        report::lead_by_the_suite();
+    } else {
+        println!("The app's windows are {window}.");
+    }
 
-    let matches = |scenario: &Scenario| {
-        asked.filters.is_empty()
-            || asked
-                .filters
-                .iter()
-                .any(|filter| scenario.name.to_lowercase().contains(filter))
+    let groups = if asked.side_by_side && !worker {
+        crate::beside::groups(&asked.suites)
+    } else {
+        Vec::new()
     };
+    let mut found_beside = Vec::new();
+    if groups.len() > 1 {
+        report::lead_by_the_suite();
+        let named: Vec<String> = groups.iter().map(|group| group.join(" then ")).collect();
+        println!("\n== side by side: {} ==", named.join(", "));
+        found_beside = crate::beside::run(&groups, &asked, &lab.exe);
+    }
+
+    let wanted = Wanted(&asked.filters);
+    let matches = |scenario: &Scenario| wanted.has(scenario.name);
     let mut outcomes = Vec::new();
     for suite in &asked.suites {
-        println!("\n== {suite} ==");
+        if groups.len() > 1 && crate::beside::SUITES.contains(suite) {
+            let (mut found, others): (Vec<Outcome>, Vec<Outcome>) =
+                std::mem::take(&mut found_beside)
+                    .into_iter()
+                    .partition(|outcome| outcome.suite == *suite);
+            found_beside = others;
+            if *suite == "privacy" {
+                // No app runs while the release build takes the test
+                // build's place.
+                println!("\n== privacy, alone ==");
+                let outcome = no_test_mode_in_a_release();
+                report::line(&outcome);
+                found.push(outcome);
+            }
+            outcomes.extend(found);
+            continue;
+        }
+        if !worker {
+            println!("\n== {suite} ==");
+        }
         let found = match *suite {
             "logic" => logic(),
             "behavior" => {
@@ -2754,7 +3083,11 @@ pub async fn run(asked: Asked) -> anyhow::Result<bool> {
                 {
                     found.push(run_scenario("privacy", &lab, &asked.out, scenario).await);
                 }
-                found.push(no_test_mode_in_a_release());
+                // A worker's run looks into the release build once no app
+                // of any worker runs.
+                if !worker {
+                    found.push(no_test_mode_in_a_release());
+                }
                 found
             }
             "performance" => {
@@ -2786,6 +3119,10 @@ pub async fn run(asked: Asked) -> anyhow::Result<bool> {
         outcomes.push(outcome);
     }
 
+    if let Some(said_to) = &asked.worker {
+        crate::beside::write(said_to, &outcomes)?;
+        return Ok(outcomes.iter().all(|outcome| outcome.passed));
+    }
     let page = report::write(&asked.out, &outcomes, window)?;
     let failed = outcomes.iter().filter(|outcome| !outcome.passed).count();
     println!(
@@ -3088,22 +3425,25 @@ async fn watch_reels(lab: &Lab, asked: &Asked, unrecorded: bool) -> anyhow::Resu
 mod tests {
     use super::*;
 
-    /// The control socket's path under a root named `name` in `roots_len`.
-    fn socket_path_len(roots_len: usize, name: &str) -> usize {
-        roots_len + 1 + name.len() + 1 + SOCKET_IN_A_ROOT.len()
+    /// How long a directory is that leaves a root's name `room` bytes.
+    fn roots_leaving(room: usize) -> usize {
+        MOST_PATH - LONGEST_IN_A_ROOT.len() - 2 - room
     }
 
     #[test]
-    fn a_root_whose_socket_fits_keeps_its_name_whole() {
-        assert_eq!(root_name(20, "Sign in, then out"), "sign-in-then-out");
+    fn a_root_whose_longest_path_fits_keeps_its_name_whole() {
+        assert_eq!(
+            root_name(roots_leaving(17), "Sign in, then out"),
+            "sign-in-then-out"
+        );
     }
 
     #[test]
-    fn a_root_whose_socket_would_not_fit_is_cut_to_the_budget_and_hashed() {
+    fn a_root_whose_longest_path_would_not_fit_is_cut_to_the_budget_and_hashed() {
         let long = "The profile page scanned in the small window, then resting";
-        let roots_len = 40;
+        let roots_len = roots_leaving(33);
         let short = root_name(roots_len, long);
-        assert_eq!(socket_path_len(roots_len, &short), MOST_SOCKET_PATH);
+        assert_eq!(short.len(), 33, "{short}");
         assert!(short.starts_with("the-profile-page"), "{short}");
         assert_eq!(short, root_name(roots_len, long), "the same name every run");
         let other = root_name(roots_len, &format!("{long}, again"));
@@ -3112,8 +3452,191 @@ mod tests {
 
     #[test]
     fn a_root_with_no_room_for_a_cut_is_its_hash_alone() {
-        let name = root_name(64, "Any scenario at all");
+        let name = root_name(MOST_PATH, "Any scenario at all");
         assert_eq!(name.len(), 8, "{name}");
         assert!(name.chars().all(|c| c.is_ascii_hexdigit()), "{name}");
+    }
+
+    #[test]
+    fn a_look_is_worn_once_every_setting_and_the_size_are_the_ones_asked() {
+        let look = LOOKS[3];
+        let worn = Answer {
+            dark: true,
+            more_contrast: true,
+            text_scale: 1.0,
+            window: [1100.0, 760.0],
+            ..Answer::default()
+        };
+        assert!(wears(&worn, look));
+        for before in [
+            Answer {
+                dark: false,
+                ..worn.clone()
+            },
+            Answer {
+                more_contrast: false,
+                ..worn.clone()
+            },
+            Answer {
+                text_scale: 2.0,
+                ..worn.clone()
+            },
+            Answer {
+                window: [800.0, 760.0],
+                ..worn.clone()
+            },
+            Answer {
+                window: [1100.0, 600.0],
+                ..worn.clone()
+            },
+        ] {
+            assert!(!wears(&before, look), "{before:?}");
+        }
+    }
+
+    fn words(words: &[&str]) -> Vec<String> {
+        words.iter().map(|word| word.to_string()).collect()
+    }
+
+    fn wanted_of(filters: &[&str], names: Vec<String>) -> Vec<String> {
+        let filters = words(filters);
+        let wanted = Wanted(&filters);
+        names.into_iter().filter(|name| wanted.has(name)).collect()
+    }
+
+    fn at(screen: &str) -> usize {
+        SCREENS.iter().position(|one| *one == screen).unwrap()
+    }
+
+    #[test]
+    fn with_no_filter_word_every_outcome_is_wanted_and_every_screen_reached() {
+        let nothing = words(&[]);
+        let wanted = Wanted(&nothing);
+        assert!(wanted.has("anything at all"));
+        assert_eq!(walk_to(&wanted, pictures_of), SCREENS.len());
+        assert_eq!(walk_to(&wanted, audits_of), SCREENS.len());
+    }
+
+    #[test]
+    fn a_screen_names_all_its_pictures_and_all_its_audits() {
+        let pictures = wanted_of(&["post-comments"], named_in("visual"));
+        assert_eq!(pictures, pictures_of("post-comments"));
+        assert_eq!(pictures.len(), LOOKS.len());
+        let audits = wanted_of(&["post-comments"], named_in("accessibility"));
+        assert_eq!(audits, audits_of("post-comments"));
+        assert_eq!(audits.len(), AUDITED.len() + 1);
+    }
+
+    #[test]
+    fn a_screen_and_a_look_joined_name_the_picture_and_what_its_name_holds() {
+        let one = wanted_of(&["post-comments.text-200"], named_in("visual"));
+        assert_eq!(one, ["post-comments.text-200"]);
+        let two = wanted_of(&["post-comments.dark"], named_in("visual"));
+        assert_eq!(two, ["post-comments.dark", "post-comments.dark-contrast"]);
+    }
+
+    #[test]
+    fn a_word_that_is_part_of_several_screens_names_each_of_them() {
+        let pictures = wanted_of(&["settings-mcp"], named_in("visual"));
+        let screens: std::collections::BTreeSet<&str> = pictures
+            .iter()
+            .filter_map(|name| name.split('.').next())
+            .collect();
+        assert!(screens.contains("settings-mcp-permissions"));
+        assert!(
+            screens
+                .iter()
+                .all(|screen| screen.starts_with("settings-mcp"))
+        );
+        assert!(!screens.contains("settings"));
+    }
+
+    #[test]
+    fn a_word_is_matched_against_names_in_any_case_and_a_scenario_by_the_same_rule() {
+        let found = wanted_of(&["first start"], named_in("behavior"));
+        assert_eq!(found, ["first start with nobody signed in"]);
+        let wanted = Wanted(&[]);
+        assert!(wanted.has("Any Name"));
+        let filters = words(&["sign in"]);
+        assert!(Wanted(&filters).has("Sign In With A Pasted Session ID"));
+    }
+
+    #[test]
+    fn the_keyboards_walk_of_every_screen_is_named_by_tab() {
+        let walks = wanted_of(&["tab alone"], named_in("accessibility"));
+        assert_eq!(walks.len(), SCREENS.len());
+        assert!(walks.iter().all(|name| name.ends_with(", with Tab alone")));
+        assert!(wanted_of(&["tab alone"], named_in("visual")).is_empty());
+    }
+
+    #[test]
+    fn a_walk_stops_at_the_last_screen_with_something_wanted() {
+        let filters = words(&["post-comments", "profile-split"]);
+        let wanted = Wanted(&filters);
+        assert_eq!(walk_to(&wanted, pictures_of), at("post-comments") + 1);
+        assert_eq!(walk_to(&wanted, audits_of), at("post-comments") + 1);
+        let filters = words(&["profile-split"]);
+        assert_eq!(
+            walk_to(&Wanted(&filters), pictures_of),
+            at("profile-split") + 1
+        );
+    }
+
+    #[test]
+    fn a_screen_nothing_is_pictured_of_ends_no_walk_of_pictures_but_ends_one_of_audits() {
+        let filters = words(&["settings-mcp-advanced"]);
+        let wanted = Wanted(&filters);
+        assert_eq!(walk_to(&wanted, pictures_of), 0);
+        assert_eq!(walk_to(&wanted, audits_of), at("settings-mcp-advanced") + 1);
+    }
+
+    #[test]
+    fn the_screens_driven_for_their_light_are_screens_that_are_pictured() {
+        for screen in LIGHT_FROM_PICTURES {
+            assert!(SCREENS.contains(&screen), "{screen}");
+            assert_eq!(pictures_of(screen).len(), LOOKS.len(), "{screen}");
+        }
+    }
+
+    #[test]
+    fn a_word_that_names_nothing_of_a_suite_walks_none_of_its_screens() {
+        let filters = words(&["a-scenario-only"]);
+        assert_eq!(walk_to(&Wanted(&filters), pictures_of), 0);
+        assert_eq!(walk_to(&Wanted(&filters), audits_of), 0);
+    }
+
+    #[test]
+    fn a_word_no_suite_that_runs_names_is_a_failure_that_says_which() {
+        let typo = words(&["no-such-screen"]);
+        let said = names_nothing(&["visual"], &typo).unwrap();
+        assert!(
+            said.contains("no-such-screen") && said.contains("visual"),
+            "{said}"
+        );
+        assert!(names_nothing(&["behavior", "visual", "accessibility"], &typo).is_some());
+        let beside = words(&["post-comments", "no-such-screen"]);
+        let said = names_nothing(&["visual"], &beside).unwrap();
+        assert!(
+            said.contains("no-such-screen") && !said.contains("post-comments"),
+            "{said}"
+        );
+    }
+
+    #[test]
+    fn a_word_one_of_the_suites_that_run_names_is_no_failure() {
+        let screen = words(&["post-comments"]);
+        assert!(names_nothing(&["visual"], &screen).is_none());
+        assert!(names_nothing(&["accessibility", "logic"], &screen).is_none());
+        let scenario = words(&["first start"]);
+        assert!(names_nothing(&["behavior", "visual"], &scenario).is_none());
+        assert!(names_nothing(&["visual"], &scenario).is_some());
+        let look = words(&["post-comments.dark"]);
+        assert!(names_nothing(&["visual", "accessibility"], &look).is_none());
+    }
+
+    #[test]
+    fn no_filter_word_is_never_a_failure_and_a_suite_that_takes_none_names_nothing() {
+        assert!(names_nothing(&["logic"], &[]).is_none());
+        assert!(names_nothing(&["logic", "endurance"], &words(&["post"])).is_some());
     }
 }

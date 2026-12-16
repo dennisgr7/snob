@@ -254,6 +254,11 @@ impl Driven {
         .await
     }
 
+    /// Waits until the settings are open over the screen shown.
+    pub async fn until_settings(&mut self) -> anyhow::Result<Answer> {
+        self.until("the settings", |seen| seen.settings).await
+    }
+
     pub async fn click(&mut self, id: &str) -> anyhow::Result<Answer> {
         self.ask(Request::Click { id: id.to_string() }).await
     }

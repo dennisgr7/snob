@@ -225,22 +225,37 @@ impl Palette {
 }
 
 /// What floats over the screen (a dialog, a menu, the palette, a list of
-/// choices, a tip) is drawn on: a neutral fill that lets a little of what is
-/// under show, a hairline of light along its top, a soft edge and a large
-/// soft shadow. **No color of its own**: never the pink. Opaque, and the
-/// panel's own colors, where the frame is opaque ([`Glass::opaque`]). Every
-/// text color is held to AA on it over pure black and pure white, which is
-/// what sets its alpha: the lowest at which the error (light) and the
-/// secondary text on a chosen row (dark) still read.
+/// choices, a tip) is drawn on: frosted glass. A neutral fill so dense that
+/// nothing sharp under it reads, a dialog's and the palette's lit a little
+/// more at its top ([`Glass::sheen`]) and by the light of the pictures under
+/// it (`state::frost`), a hairline of light along its top, a soft edge and
+/// a large soft shadow. **No color of its own**: never the pink. Opaque, and
+/// the panel's own colors, where the frame is opaque ([`Glass::opaque`]).
+/// Every text color is held to AA on it over pure black and pure white, at
+/// either end of its fill, and over any light it shows (`state::glow`).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Glass {
     pub fill: Rgb,
+    /// The light laid over a dialog's fill: whole at its top, gone by its
+    /// foot. The fill itself where the glass is opaque.
+    pub sheen: Rgb,
     /// The fill of a dialog or the palette, over the veil that dims the
-    /// screen.
+    /// screen. What shows through at 0.86 was the words under it, sharp
+    /// and dimmed: plain transparency. At 0.98 a black word on a white page
+    /// is a level or two of 255 from the fill, as a blur this wide would
+    /// leave it, and what shows of the screen is its pictures' light.
     pub alpha: f32,
     /// The fill of a menu, a list of choices or a tip, with no veil under
-    /// it: denser, so the words under it do not read through its own.
+    /// it: at 0.96 the words under a menu still read through it as a
+    /// ghost; at 0.99 they are under three levels from its fill.
     pub bare_alpha: f32,
+    /// How much of the light of a picture under it a dialog's glass takes,
+    /// where it is all under it: about what the veil leaves of it around
+    /// the glass (`frame::DIALOG_VEIL`) and a little under, a hint of the
+    /// pictures' light. At 0.35 and 0.45 the pictures read as showing
+    /// through it; at the band's share (0.55, 0.62) the glass was more
+    /// vivid than the screen around it. None where it is opaque.
+    pub frost: f32,
     /// The outline.
     pub edge: Rgb,
     pub edge_alpha: f32,
@@ -266,9 +281,11 @@ impl Glass {
     pub const fn of(scheme: Scheme) -> Self {
         match scheme {
             Scheme::Light => Self {
-                fill: WHITE,
-                alpha: 0.86,
-                bare_alpha: 0.96,
+                fill: Rgb::hex(0xf4f5f7),
+                sheen: WHITE,
+                alpha: 0.98,
+                bare_alpha: 0.99,
+                frost: 0.22,
                 edge: BLACK,
                 edge_alpha: 0.10,
                 light: WHITE,
@@ -281,8 +298,10 @@ impl Glass {
             },
             Scheme::Dark => Self {
                 fill: Rgb::hex(0x0b0d10),
-                alpha: 0.88,
-                bare_alpha: 0.96,
+                sheen: Rgb::hex(0x1a1c20),
+                alpha: 0.98,
+                bare_alpha: 0.99,
+                frost: 0.30,
                 edge: WHITE,
                 edge_alpha: 0.12,
                 light: WHITE,
@@ -300,8 +319,10 @@ impl Glass {
     pub const fn opaque(palette: &Palette) -> Self {
         Self {
             fill: palette.panel,
+            sheen: palette.panel,
             alpha: 1.0,
             bare_alpha: 1.0,
+            frost: 0.0,
             edge: palette.control_line,
             edge_alpha: 1.0,
             light: WHITE,
@@ -554,21 +575,22 @@ mod tests {
     fn every_text_reads_on_the_glass_over_anything() {
         for (name, p, g) in every_glass() {
             for (under_name, under) in under_the_glass(&p) {
-                let on = over(g.fill, g.alpha, under);
-                let washed = over(p.text, g.wash, on);
-                for (what, text, on) in [
-                    ("text", p.text, on),
-                    ("secondary text", p.secondary, on),
-                    ("emphasis", p.emphasis, on),
-                    ("an error", p.error, on),
-                    ("text on a chosen row", p.text, washed),
-                    ("secondary text on a chosen row", p.secondary, washed),
-                ] {
-                    let ratio = contrast(text, on);
-                    assert!(
-                        ratio >= TEXT,
-                        "{name} over {under_name}: {what} is {ratio:.2}:1"
-                    );
+                for on in [g.fill, g.sheen].map(|end| over(end, g.alpha, under)) {
+                    let washed = over(p.text, g.wash, on);
+                    for (what, text, on) in [
+                        ("text", p.text, on),
+                        ("secondary text", p.secondary, on),
+                        ("emphasis", p.emphasis, on),
+                        ("an error", p.error, on),
+                        ("text on a chosen row", p.text, washed),
+                        ("secondary text on a chosen row", p.secondary, washed),
+                    ] {
+                        let ratio = contrast(text, on);
+                        assert!(
+                            ratio >= TEXT,
+                            "{name} over {under_name}: {what} is {ratio:.2}:1"
+                        );
+                    }
                 }
             }
         }
@@ -578,16 +600,17 @@ mod tests {
     fn what_marks_a_control_stands_out_on_the_glass() {
         for (name, p, g) in every_glass() {
             for (under_name, under) in under_the_glass(&p) {
-                let on = over(g.fill, g.alpha, under);
-                for (what, mark) in [
-                    ("the focus ring", best_of(p.accent, p.focus_inner, on)),
-                    ("a primary button", best_of(p.accent, p.on_accent, on)),
-                ] {
-                    let ratio = contrast(mark, on);
-                    assert!(
-                        ratio >= MARK,
-                        "{name} over {under_name}: {what} is {ratio:.2}:1"
-                    );
+                for on in [g.fill, g.sheen].map(|end| over(end, g.alpha, under)) {
+                    for (what, mark) in [
+                        ("the focus ring", best_of(p.accent, p.focus_inner, on)),
+                        ("a primary button", best_of(p.accent, p.on_accent, on)),
+                    ] {
+                        let ratio = contrast(mark, on);
+                        assert!(
+                            ratio >= MARK,
+                            "{name} over {under_name}: {what} is {ratio:.2}:1"
+                        );
+                    }
                 }
             }
         }
@@ -600,9 +623,14 @@ mod tests {
     fn the_glass_has_no_color() {
         for scheme in [Scheme::Light, Scheme::Dark] {
             let g = Glass::of(scheme);
-            let Rgb(r, gr, b) = g.fill;
-            let spread = r.max(gr).max(b) - r.min(gr).min(b);
-            assert!(spread <= 8, "{scheme:?}: the fill leans to a color");
+            for Rgb(r, gr, b) in [g.fill, g.sheen] {
+                let spread = r.max(gr).max(b) - r.min(gr).min(b);
+                assert!(spread <= 8, "{scheme:?}: the fill leans to a color");
+            }
+            assert!(
+                g.sheen.luminance() > g.fill.luminance(),
+                "{scheme:?}: lit at its top"
+            );
             assert_ne!(g.fill, PINK);
             assert!(g.bare_alpha >= g.alpha, "{scheme:?}: a menu is no clearer");
             for neutral in [g.edge, g.light, g.shade] {
@@ -614,11 +642,33 @@ mod tests {
         }
     }
 
+    /// What a dialog's glass lets through of black words on a white page,
+    /// under its veil, and a menu's with none: a level or two of 255, which
+    /// no edge of a letter is seen by.
+    #[test]
+    fn nothing_sharp_reads_through_the_glass() {
+        for scheme in [Scheme::Light, Scheme::Dark] {
+            let (p, g) = (Palette::of(scheme, false), Glass::of(scheme));
+            let veiled = |under| over(p.frame, frame::DIALOG_VEIL, under);
+            for end in [g.fill, g.sheen] {
+                let (on_black, on_white) = (
+                    over(end, g.alpha, veiled(BLACK)),
+                    over(end, g.alpha, veiled(WHITE)),
+                );
+                assert!(on_white.0 - on_black.0 <= 2, "{scheme:?}: a dialog's");
+                let bare = over(end, g.bare_alpha, WHITE).0 - over(end, g.bare_alpha, BLACK).0;
+                assert!(bare <= 3, "{scheme:?}: a menu's lets {bare} through");
+            }
+        }
+    }
+
     #[test]
     fn the_opaque_glass_is_the_panel() {
         for (name, p) in every() {
             let g = Glass::opaque(&p);
             assert_eq!(g.fill, p.panel, "{name}");
+            assert_eq!(g.sheen, p.panel, "{name}");
+            assert_eq!(g.frost, 0.0, "{name}: no light shows through it");
             assert_eq!(g.alpha, 1.0, "{name}");
             assert_eq!(g.bare_alpha, 1.0, "{name}");
             assert_eq!(g.edge, p.control_line, "{name}");

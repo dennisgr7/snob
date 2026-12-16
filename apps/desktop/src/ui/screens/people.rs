@@ -373,7 +373,8 @@ pub fn render(
         detach: Some(detach),
         filters,
     };
-    let stays = crate::ui::scroll::stays("people-heading", window, cx);
+    let stays = crate::ui::scroll::stays("people-heading", window, cx)
+        .at_the_panel_top(shell.panel_top_corners(cx));
     body(&list, acts, &shell.title, stays, &look, window, cx)
         .relative()
         .top(px(phase.rise))

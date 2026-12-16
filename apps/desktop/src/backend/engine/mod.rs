@@ -204,9 +204,9 @@ impl EngineBackend {
     }
 
     /// Says the same sizes on every run, whatever is on disk, the same
-    /// moment for when every list was read, one version of snob in the MCP
-    /// settings, and as many events recorded since one moment, so a picture
-    /// of them is the same on every machine.
+    /// moment for when every list was read, one version of snob, and as many
+    /// events recorded since one moment, so a picture of them is the same on
+    /// every machine and after every release.
     /// **Only what is shown**: clearing the cache still removes it.
     #[cfg(feature = "testing")]
     #[must_use]
@@ -215,7 +215,7 @@ impl EngineBackend {
         self
     }
 
-    /// The version of snob the MCP settings say with `fixing_storage`.
+    /// The version of snob the settings say with `fixing_storage`.
     fn fixed_version(&self) -> Option<&'static str> {
         #[cfg(feature = "testing")]
         if self.fixed_storage {

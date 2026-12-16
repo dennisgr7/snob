@@ -28,7 +28,7 @@ use tokio::sync::watch;
 use super::look::{Backdrop, Look};
 use super::parts;
 use super::{frame, screens};
-use crate::backend::{Account, Backend, Loaded, SignIn};
+use crate::backend::{Account, Backend, Loaded, SessionCheck, SessionChecked, SignIn};
 use crate::state::automations::Introduced;
 use crate::state::commands::{self, Command};
 use crate::state::flow::{
@@ -39,6 +39,7 @@ use crate::state::frames::FrameMeter;
 use crate::state::paste::{self, Field};
 use crate::state::rest::{self, Rest};
 use crate::state::status::{self, Band, Status};
+use crate::state::updates::{Fetch, Looked, Press, Stand, Updates};
 use crate::system::{self, System};
 use crate::theme::motion;
 use crate::ui::input::act;
@@ -59,7 +60,7 @@ pub(crate) use pages::{
 pub use pages::{PeopleList, Results, moving};
 pub(crate) use post::{PostPage, column_of, paused_words, placed};
 pub(crate) use reels::ReelsPage;
-pub(crate) use scanning::not_started_words;
+pub(crate) use scanning::{ScanRow, not_started_words};
 pub(crate) use settings::{ClientsSaid, Done, KeyAsk, McpSaid, SettingsPage, TelemetrySaid};
 pub(crate) use stories::{StoriesPage, card_place, column_in, place_of, stage};
 
@@ -182,7 +183,6 @@ fn name(screen: &Screen) -> &'static str {
         Screen::Search => "search",
         Screen::Reels => "reels",
         Screen::Automations => "automations",
-        Screen::Settings => "settings",
         Screen::Profile(_) => "profile",
         Screen::People { .. } => "people",
         Screen::Scan { .. } => "scan",
@@ -206,7 +206,6 @@ fn event_name(event: &Event) -> &'static str {
         Event::Back => "back",
         Event::Welcomed => "welcomed",
         Event::Go(_) => "go",
-        Event::OpenSettings => "open_settings",
         Event::AddAccount => "add_account",
         Event::SignedOut { .. } => "signed_out",
         Event::Expired(_) => "session_expired",
@@ -260,8 +259,6 @@ pub struct Shell {
     pub(crate) crash: Option<String>,
     /// Whether the notice of what snob records is still to be read here.
     pub(crate) telemetry_notice: bool,
-    /// The section of the settings to bring into sight when they open.
-    bring_settings: Option<crate::state::settings::Section>,
     /// The export offered after a failure or a crash, while it is.
     pub(crate) export_offer: Option<recorded::OfferAfter>,
     /// What keeps focus inside the question offering it, and the answer
@@ -283,6 +280,7 @@ pub struct Shell {
     /// Whether the offers raised in this process are listened to.
     watching_offers: bool,
     pub(crate) paste: Option<PasteForm>,
+    /// The settings, while they are open over the screen shown.
     pub(crate) settings: Option<Entity<settings::SettingsPage>>,
     _settings_obs: Option<Subscription>,
     /// What is being cleared or deleted, for one account or with `None` for
@@ -369,9 +367,16 @@ pub struct Shell {
     /// Whether the startup update check was skipped because the system was
     /// offline and should run once when connectivity returns.
     update_check_deferred: bool,
-    /// Whether the newer version was asked for while signed in, to go in
-    /// place the next time the app starts: once.
-    fetching_for_the_next_start: bool,
+    /// The account the window opened signed in as, while its browser was
+    /// not started for it yet: the next check of its session starts it
+    /// (`SessionCheck::Opening`), the one made as the window opens, or the
+    /// first once there is a network. **Let go of when the account in use
+    /// changes or signs out**, so no load of Instagram follows a later
+    /// sign-in.
+    browser_to_start: Option<Pk>,
+    /// What the person's own check for a newer version answered, and how
+    /// far fetching one has come: what the settings' row says of it.
+    updates: Updates,
     /// Whether the window is currently visible (`system::Event::Visible`).
     window_visible: bool,
     /// What hears the keys typed, for how a control was reached.
@@ -554,7 +559,6 @@ impl Shell {
             notice: None,
             crash: None,
             telemetry_notice: false,
-            bring_settings: None,
             export_offer: None,
             offer_trap: cx.focus_handle(),
             offer_not_now: cx.focus_handle(),
@@ -610,7 +614,8 @@ impl Shell {
             _post_obs: None,
             post_visit: 0,
             update_check_deferred,
-            fetching_for_the_next_start: false,
+            browser_to_start: None,
+            updates: Updates::default(),
             window_visible: true,
             _keys: super::input::keys(cx),
         }
@@ -681,6 +686,17 @@ impl Shell {
             .saturating_duration_since(self.frame_since);
         let geometry = shape::geometry(self.frame.openness(elapsed));
         (geometry.left - geometry.right) / 2.0
+    }
+
+    /// The radii of the panel's top corners now, left and right, in logical
+    /// pixels.
+    pub(crate) fn panel_top_corners(&self, cx: &App) -> [f32; 2] {
+        let elapsed = cx
+            .background_executor()
+            .now()
+            .saturating_duration_since(self.frame_since);
+        let [left, right, ..] = shape::geometry(self.frame.openness(elapsed)).radii;
+        [left, right]
     }
 
     /// Starts reading and decoding each account's picture kept on disk, so
@@ -943,6 +959,11 @@ impl Shell {
         name(&self.shown)
     }
 
+    /// Whether the settings are open over the screen drawn.
+    pub fn settings_open(&self) -> bool {
+        self.settings.is_some()
+    }
+
     /// Every account signed in here, the one in use first.
     pub fn accounts(&self) -> &[Account] {
         &self.accounts
@@ -980,7 +1001,7 @@ impl Shell {
             self.close_the_menu(window, cx);
             return;
         }
-        if !self.has_a_menu() {
+        if !self.has_a_menu() || self.settings.is_some() {
             return;
         }
         act!(cx, self.backend, AppAction::OpenAccountMenu);
@@ -1059,22 +1080,19 @@ impl Shell {
             .is_none_or(|palette| palette.input.read(cx).value().trim().is_empty())
     }
 
-    /// Opens the command palette, or closes it. Not over the question
-    /// signing out asks, and not where there is nothing to offer.
+    /// Opens the command palette, or closes it. Not over the settings or
+    /// the question signing out asks, and not where there is nothing to
+    /// offer.
     pub(crate) fn toggle_the_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.palette.is_some() {
             self.close_the_palette(window, cx);
             return;
         }
         let settled = name(&self.shown) == name(self.flow.screen());
-        let asking = self
-            .settings
-            .as_ref()
-            .is_some_and(|page| page.read(cx).asks());
         if !settled
             || self.signing_out.is_some()
             || self.offer_is_asked(cx)
-            || asking
+            || self.settings.is_some()
             || self.automations_ask(cx)
             || self.a_page_overlay_is_open(cx)
             || commands::offered(self.flow.screen(), &[], self.flow.offered()).is_empty()
@@ -1190,6 +1208,9 @@ impl Shell {
             self.dismiss_export_offer(window, cx);
             return;
         }
+        if self.dismiss_in_the_settings(window, cx) {
+            return;
+        }
         if self.palette.is_none() && self.dismiss_a_page_overlay(window, cx) {
             return;
         }
@@ -1200,22 +1221,6 @@ impl Shell {
             self.close_the_palette(window, cx);
         } else if self.paste.as_ref().is_some_and(|form| form.choosing) {
             self.toggle_the_browsers(window, cx);
-        } else if self
-            .settings
-            .as_ref()
-            .is_some_and(|page| page.read(cx).asks())
-        {
-            if let Some(page) = self.settings.clone() {
-                page.update(cx, |page, cx| page.dismiss_dialog(window, cx));
-            }
-        } else if self
-            .settings
-            .as_ref()
-            .is_some_and(|page| page.read(cx).choosing_language)
-        {
-            if let Some(page) = self.settings.clone() {
-                page.update(cx, |page, cx| page.toggle_the_languages(window, cx));
-            }
         } else if self.signing_out.is_some() {
             self.keep_signed_in(window, cx);
         } else if self.menu.is_none() && self.automations_ask(cx) {
@@ -1260,6 +1265,7 @@ impl Shell {
     /// Makes `pk` the account in use.
     pub(crate) fn switch_to(&mut self, pk: Pk, window: &mut Window, cx: &mut Context<Self>) {
         act!(cx, self.backend, AppAction::SwitchAccount);
+        self.browser_to_start = None;
         self.close_the_menu(window, cx);
         self.forget_reading_on(cx);
         self.leave_reels(crate::state::reels::PauseCause::SwitchAccount, window, cx);
@@ -1312,14 +1318,7 @@ impl Shell {
             return;
         }
         act!(cx, self.backend, AppAction::OpenSettings);
-        self.menu = None;
-        if let Some(page) = &self.settings {
-            page.update(cx, |page, cx| {
-                page.report_copied = false;
-                cx.notify();
-            });
-        }
-        self.happened(Event::OpenSettings, window, cx);
+        self.show_settings(None, window, cx);
     }
 
     /// Asks before signing the account in use out.
@@ -1379,6 +1378,7 @@ impl Shell {
                     }
                 };
                 this.accounts = accounts;
+                this.browser_to_start = None;
                 this.quiet(Band::clear_pause, cx);
                 // Signing out stopped the account's jobs in the engine.
                 this.drop_the_scans(cx);
@@ -1399,8 +1399,7 @@ impl Shell {
     /// Whether the screen shown scrolls on its own, under a header that
     /// stays: the panel then holds still.
     pub(crate) fn scrolls_itself(&self) -> bool {
-        (self.settings.is_some() && self.shown == Screen::Settings)
-            || (self.automations.is_some() && self.shown == Screen::Automations)
+        (self.automations.is_some() && self.shown == Screen::Automations)
             || self.shown == Screen::Reels
             || self.a_page_scrolls_itself()
     }
@@ -1421,7 +1420,11 @@ impl Shell {
         self.crash = None;
         self.crash_open = false;
         self.backend.crash_shown();
-        window.focus(&self.title, cx);
+        let title = match &self.settings {
+            Some(page) => page.read(cx).title.clone(),
+            None => self.title.clone(),
+        };
+        window.focus(&title, cx);
         cx.notify();
     }
 
@@ -1456,9 +1459,14 @@ impl Shell {
         act!(cx, self.backend, AppAction::OpenTelemetrySettings);
         self.telemetry_notice = false;
         self.backend.notice_shown();
-        self.menu = None;
-        self.bring_settings = Some(crate::state::settings::Section::Diagnostics);
-        self.happened(Event::OpenSettings, window, cx);
+        // The notice's button is drawn no more: the settings hand focus
+        // back to the title.
+        window.focus(&self.title, cx);
+        self.show_settings(
+            Some(crate::state::settings::Section::Diagnostics),
+            window,
+            cx,
+        );
     }
 
     /// Asks for the export waiting to be offered here, and again each time
@@ -1493,10 +1501,7 @@ impl Shell {
             || self.menu.is_some()
             || self.signing_out.is_some()
             || self.paste.as_ref().is_some_and(|form| form.choosing)
-            || self.settings.as_ref().is_some_and(|page| {
-                let page = page.read(cx);
-                page.asks() || page.choosing_language
-            })
+            || self.settings.is_some()
             || self.automations_ask(cx)
             || self.a_page_overlay_is_open(cx)
     }
@@ -1657,8 +1662,11 @@ impl Shell {
         self.crash = loaded.crash;
         self.ask_for_the_notice(window, cx);
         self.watch_the_offers(window, cx);
-        let signed_in = matches!(loaded.found, Found::SignedIn(_));
-        if signed_in {
+        let signed_in = match &loaded.found {
+            Found::SignedIn(named) => Some(named.pk),
+            _ => None,
+        };
+        if signed_in.is_some() {
             self.read_the_pause(window, cx);
         }
         self.happened(
@@ -1669,7 +1677,8 @@ impl Shell {
             window,
             cx,
         );
-        if signed_in {
+        if signed_in.is_some() {
+            self.browser_to_start = signed_in;
             self.check_the_session(window, cx);
             self.find_the_scan(window, cx);
         }
@@ -1711,6 +1720,7 @@ impl Shell {
                 self.decode_the_pictures(cx);
                 if before != Some(now.pk) {
                     tracing::info!("the account in use was changed from outside the app");
+                    self.browser_to_start = None;
                     self.quiet(Band::clear_pause, cx);
                     self.read_the_pause(window, cx);
                     self.find_the_scan(window, cx);
@@ -1726,6 +1736,7 @@ impl Shell {
             (true, Found::Nobody) => {
                 tracing::info!("everybody was signed out from outside the app");
                 self.accounts = loaded.accounts;
+                self.browser_to_start = None;
                 (self.menu, self.signing_out, self.palette) = (None, None, None);
                 self.quiet(Band::clear_pause, cx);
                 self.drop_the_scans(cx);
@@ -1746,20 +1757,40 @@ impl Shell {
     /// Asks whether the session of the account in use still works, behind
     /// what is shown: the backend asks Instagram once a day at most, and
     /// here nothing is asked while the system says there is no network.
+    /// **The first check of a window just opened starts the account's
+    /// browser**, so what the person does next does not wait for it.
     fn check_the_session(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.is_signed_in() || self.system.online() == Some(false) {
             return;
         }
-        let checking = self.backend.expired_session();
+        let active = self.active().map(|account| account.named.pk);
+        let check = if self
+            .browser_to_start
+            .take()
+            .is_some_and(|pk| Some(pk) == active)
+        {
+            SessionCheck::Opening
+        } else {
+            SessionCheck::Later
+        };
+        let checking = self.backend.expired_session(check);
         cx.spawn_in(window, async move |this, cx| {
-            let Ok(expired) = checking.await else {
+            let Ok(checked) = checking.await else {
                 return;
             };
-            this.update_in(cx, |this, window, cx| match expired {
-                Some(account) => this.session_expired(account, window, cx),
-                // A check that went out kept what the account's tab said
-                // of it, a new picture included: read from the files.
-                None => this.look_again(window, cx),
+            this.update_in(cx, |this, window, cx| {
+                match checked {
+                    SessionChecked::Expired(account) => {
+                        return this.session_expired(account, window, cx);
+                    }
+                    // The band does not say the browser is being prepared
+                    // at the first read.
+                    SessionChecked::BrowserAnswered => this.engine_answered(cx),
+                    SessionChecked::NoBrowserAnswer => {}
+                }
+                // A check that went out kept what the account's tab said of
+                // it, a new picture included: read from the files.
+                this.look_again(window, cx);
             })
             .ok();
         })
@@ -1775,6 +1806,7 @@ impl Shell {
         self.leave_reels(crate::state::reels::PauseCause::SignOut, window, cx);
         self.leave_stories(window, cx);
         self.leave_post(window, cx);
+        self.browser_to_start = None;
         self.menu = None;
         self.signing_out = None;
         self.palette = None;
@@ -1811,9 +1843,10 @@ impl Shell {
         for effect in self.flow.on(event) {
             self.run(effect, window, cx);
         }
+        // Once, and again after one that failed.
         if self.flow.update() == Update::Ready
             && self.flow.screen().signed_in()
-            && !std::mem::replace(&mut self.fetching_for_the_next_start, true)
+            && matches!(self.updates.fetch, Fetch::Idle | Fetch::Failed)
         {
             self.fetch_for_the_next_start(window, cx);
         }
@@ -1881,14 +1914,32 @@ impl Shell {
     /// goes in place the next time the app starts, which the band and, with
     /// the window away, a notification say.
     fn fetch_for_the_next_start(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let (progress, _) = watch::channel(None);
+        let (progress, mut watched) = watch::channel(None);
         let fetching = self.backend.fetch_update(progress);
+        self.updates.fetch = Fetch::Going(None);
+        cx.notify();
+        cx.spawn_in(window, async move |this, cx| {
+            while watched.changed().await.is_ok() {
+                let percent = *watched.borrow_and_update();
+                let told = this.update(cx, |this, cx| {
+                    if matches!(this.updates.fetch, Fetch::Going(_)) {
+                        this.updates.fetch = Fetch::Going(percent);
+                        cx.notify();
+                    }
+                });
+                if told.is_err() {
+                    return;
+                }
+            }
+        })
+        .detach();
         cx.spawn_in(window, async move |this, cx| {
             let ready = fetching.await.unwrap_or(false);
             this.update_in(cx, |this, window, cx| {
                 tracing::info!(ready, "the update was fetched for the next start");
+                this.updates.fetch = if ready { Fetch::Staged } else { Fetch::Failed };
+                this.say_the_update(cx);
                 if !ready {
-                    this.fetching_for_the_next_start = false;
                     return;
                 }
                 this.say(Status::UpdateAvailable, cx);
@@ -1901,6 +1952,65 @@ impl Shell {
                     );
                     this.system.notify(notification, cx);
                 }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// What the settings' row of updates says now.
+    pub(crate) fn update_stand(&self) -> Stand {
+        self.updates.stand(self.flow.update())
+    }
+
+    /// Tells a screen reader what the settings' row of updates says, while
+    /// the settings are open: the row changes under whoever pressed it.
+    fn say_the_update(&mut self, cx: &mut Context<Self>) {
+        if self.settings.is_some() {
+            let look = Look::now(cx).clone();
+            let said = screens::settings::update_words(self.update_stand(), &look);
+            self.announce(said, cx);
+        }
+        cx.notify();
+    }
+
+    /// The button of the settings' row of updates: looks for a newer
+    /// version, fetches the one out, or starts the app again into the one
+    /// fetched.
+    pub(crate) fn press_the_update(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        match self.update_stand().press() {
+            Some(Press::Check) => self.look_for_an_update(window, cx),
+            Some(Press::Fetch) => {
+                act!(cx, self.backend, AppAction::FetchUpdate);
+                self.fetch_for_the_next_start(window, cx);
+            }
+            Some(Press::Restart) => {
+                act!(cx, self.backend, AppAction::RestartToUpdate);
+                tracing::info!("restarting into the update");
+                self.system.restart(cx);
+            }
+            None => {}
+        }
+    }
+
+    /// Asks whether a newer version is out because the person asked: what
+    /// answers is said in the row, and what it found goes on as a check at
+    /// the start does.
+    fn look_for_an_update(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        act!(cx, self.backend, AppAction::CheckForUpdate);
+        self.updates.asking = true;
+        cx.notify();
+        let looking = self.backend.look_for_update();
+        cx.spawn_in(window, async move |this, cx| {
+            let looked = looking.await.unwrap_or(Looked::Unreached);
+            this.update_in(cx, |this, window, cx| {
+                tracing::info!(?looked, "the update check the person asked for answered");
+                this.updates.asking = false;
+                this.updates.looked = Some(looked);
+                if let Some(update) = looked.known() {
+                    this.happened(Event::Checked(update), window, cx);
+                }
+                this.say_the_update(cx);
             })
             .ok();
         })
@@ -2153,6 +2263,7 @@ impl Shell {
         match outcome {
             Some(SignIn::Done(account)) => {
                 self.renewing = None;
+                self.browser_to_start = None;
                 let named = account.named.clone();
                 for other in &mut self.accounts {
                     other.active = false;
@@ -2238,10 +2349,7 @@ impl Shell {
             Screen::Paste => Some(self.paste_form(window, cx)),
             _ => None,
         };
-        match self.shown {
-            Screen::Settings => self.enter_settings(window, cx),
-            _ => self.leave_settings(),
-        }
+        self.leave_settings();
         match self.shown {
             Screen::Automations => self.enter_automations(window, cx),
             _ => self.leave_automations(),
@@ -2425,12 +2533,15 @@ impl Shell {
     /// the engine is being prepared** when nothing was answered for as long
     /// as the browser stays open idle, so it is likely starting again.
     pub(crate) fn engine_asked(&mut self, cx: &mut Context<Self>) {
-        if self
-            .engine_answered
-            .is_none_or(|at| at.elapsed() >= snob_engine::browser::IDLE)
-        {
+        if !self.engine_is_up() {
             self.say(Status::Starting, cx);
         }
+    }
+
+    /// Whether the engine's browser answered lately enough to be up still.
+    pub fn engine_is_up(&self) -> bool {
+        self.engine_answered
+            .is_some_and(|at| at.elapsed() < snob_engine::browser::IDLE)
     }
 
     /// A read that went through the engine's browser was answered: the
@@ -2520,6 +2631,10 @@ impl Shell {
                 self.stories_reduce_motion_changed(settings.reduce_motion, cx);
                 self.post_reduce_motion_changed(settings.reduce_motion, cx);
                 super::look::wear(Look::chosen(settings, chosen, testing), cx);
+                // The system's language may be another now.
+                if let Some(page) = self.settings.clone() {
+                    page.update(cx, |page, cx| page.say_the_search_again(window, cx));
+                }
             }
             system::Event::Sleeping => {
                 tracing::info!("the system is going to sleep");
@@ -2733,8 +2848,14 @@ impl Render for Shell {
         self.judge_the_rest(window, cx);
         self.see_the_pictures(window, cx);
         let phase = self.phase(window, cx);
-        self.glow.begin(Look::now(cx), phase.presence);
+        self.glow.begin(Look::now(cx), phase.presence, window);
         let screen: AnyElement = screens::render(self, phase, window, cx);
-        frame::render(self, screen, window, cx)
+        // Built here, as the screen is, and not inside the frame: their
+        // rows are the deepest thing the app draws, and the frame's own
+        // locals under them are more than the main thread's stack holds in
+        // a debug build.
+        let look = Look::now(cx).clone();
+        let settings = screens::settings::modal(self, &look, window, cx);
+        frame::render(self, screen, settings, window, cx)
     }
 }

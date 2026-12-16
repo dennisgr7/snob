@@ -387,14 +387,14 @@ pub fn this_binary() -> Method {
 }
 
 /// Whether the binary at `real` is a build in a Cargo `target` directory:
-/// `target/debug/snob`, `target/release/snob`, and the same under a target
-/// triple.
+/// `target/debug/snob`, `target/release/snob`, the app's `target/try`
+/// (`apps/desktop/Cargo.toml`), and the same under a target triple.
 pub(crate) fn a_build(real: &Path) -> bool {
     let names: Vec<_> = real.components().collect();
     let builds = |i: usize| {
         names
             .get(i)
-            .is_some_and(|c| c.as_os_str() == "debug" || c.as_os_str() == "release")
+            .is_some_and(|c| matches!(c.as_os_str().to_str(), Some("debug" | "release" | "try")))
     };
     (0..names.len()).any(|i| names[i].as_os_str() == "target" && (builds(i + 1) || builds(i + 2)))
 }
@@ -437,6 +437,7 @@ mod tests {
             "/home/me/snob-cli/target/debug/snob",
             "/home/me/snob-cli/target/release/snob",
             "/home/me/snob-cli/target/x86_64-unknown-linux-musl/release/snob",
+            "/home/me/snob/apps/desktop/target/try/snob-desktop",
         ] {
             // Even where its directory is writable, which it always is.
             machine

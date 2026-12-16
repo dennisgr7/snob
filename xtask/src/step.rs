@@ -1,9 +1,19 @@
 //! One command of a flow: what it is, how it reads when printed, and running
 //! a flow's commands in order until one fails.
+//!
+//! **One build may run beside a step** (`Step::beside`): the app's test build
+//! beside the workspace's, each in a target directory of its own. The step's
+//! output is shown as it comes and the build's held in a file until the step
+//! ends, then shown whole and followed to its end, so no two outputs mix. A
+//! step that fails stops the flow there, once the build beside it has ended;
+//! a build beside that fails is shown and the flow goes on, as its own step
+//! further on builds it again and fails where it would have alone.
 
 use std::env;
+use std::fs::File;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Command, ExitCode, Stdio};
+use std::process::{Child, Command, ExitCode, ExitStatus, Stdio};
 use std::time::{Duration, SystemTime};
 
 /// Where a command runs: the repository's workspace or the app's.
@@ -30,6 +40,9 @@ pub struct Step {
     pub under: Vec<&'static str>,
     pub program: Program,
     pub args: Vec<String>,
+    /// A build started with this step and run beside it, whose own step
+    /// comes later in the flow.
+    pub beside: Option<Box<Step>>,
 }
 
 impl Step {
@@ -41,6 +54,7 @@ impl Step {
             under: Vec::new(),
             program: Program::Cargo,
             args: args.iter().map(|arg| arg.as_ref().to_string()).collect(),
+            beside: None,
         }
     }
 
@@ -66,6 +80,12 @@ impl Step {
     #[must_use]
     pub fn under(mut self, wrapper: &[&'static str]) -> Self {
         self.under.extend(wrapper);
+        self
+    }
+
+    #[must_use]
+    pub fn beside(mut self, build: Step) -> Self {
+        self.beside = Some(Box::new(build));
         self
     }
 
@@ -130,6 +150,9 @@ pub fn run_all(root: &Path, steps: &[Step], print: bool) -> ExitCode {
     }
     for step in steps {
         println!("  {}", step.shown());
+        if let Some(build) = &step.beside {
+            println!("    {BESIDE} {}", build.shown());
+        }
     }
     if print {
         return ExitCode::SUCCESS;
@@ -138,12 +161,21 @@ pub fn run_all(root: &Path, steps: &[Step], print: bool) -> ExitCode {
     let total = steps.len();
     for (at, step) in steps.iter().enumerate() {
         println!("\n[{}/{total}] {}", at + 1, step.shown());
+        let beside = step
+            .beside
+            .as_deref()
+            .map(|build| Beside::start(root, build, scratch.as_deref(), at));
         let made = command_of(root, step, scratch.as_deref());
-        let code = match made.and_then(|mut command| {
+        let ran = made.and_then(|mut command| {
             command
                 .status()
                 .map_err(|e| format!("cannot start `{}`: {e}", step.shown()))
-        }) {
+        });
+        if let Some(beside) = beside {
+            let goes_on = ran.as_ref().is_ok_and(ExitStatus::success);
+            beside.finish(at, total, goes_on);
+        }
+        let code = match ran {
             Ok(status) => status.code(),
             Err(why) => {
                 eprintln!("xtask: {why}");
@@ -166,6 +198,95 @@ pub fn run_all(root: &Path, steps: &[Step], print: bool) -> ExitCode {
         println!("\nxtask: all {total} steps passed");
     }
     ExitCode::SUCCESS
+}
+
+/// How a build run beside a step is announced.
+const BESIDE: &str = "and beside it:";
+
+/// A build running beside a step, its output held in a file.
+struct Beside<'a> {
+    build: &'a Step,
+    running: Result<(Child, PathBuf), String>,
+}
+
+impl<'a> Beside<'a> {
+    fn start(root: &Path, build: &'a Step, scratch: Option<&Path>, at: usize) -> Self {
+        println!("    {BESIDE} {}", build.shown());
+        println!("    (its output is held until this step ends)");
+        let held = scratch
+            .map_or_else(env::temp_dir, Path::to_path_buf)
+            .join(format!("beside-{}-{}.log", std::process::id(), at + 1));
+        let running = (|| {
+            let out = File::create(&held).map_err(|e| format!("{}: {e}", held.display()))?;
+            let err = out
+                .try_clone()
+                .map_err(|e| format!("{}: {e}", held.display()))?;
+            let child = command_of(root, build, scratch)?
+                .stdin(Stdio::null())
+                .stdout(out)
+                .stderr(err)
+                .spawn()
+                .map_err(|e| format!("cannot start `{}`: {e}", build.shown()))?;
+            Ok((child, held.clone()))
+        })();
+        Beside { build, running }
+    }
+
+    /// Shows what the build held, follows it to its end, and says how it
+    /// ended: nothing stops for it. Whether the flow `goes_on` after the
+    /// step is the step's to say.
+    fn finish(self, at: usize, total: usize, goes_on: bool) {
+        let later = if goes_on {
+            "\nxtask: its own step further on builds it again"
+        } else {
+            ""
+        };
+        println!("\n[{}/{total}] {BESIDE} {}", at + 1, self.build.shown());
+        let ended = self.running.and_then(|(mut child, held)| {
+            let followed = follow(&mut child, &held);
+            if followed.is_err() {
+                let _ = child.wait();
+            }
+            let _ = std::fs::remove_file(&held);
+            followed
+        });
+        match ended {
+            Ok(status) if status.success() => {}
+            Ok(status) => {
+                let said = status
+                    .code()
+                    .map_or("no exit code".to_string(), |code| format!("exit {code}"));
+                eprintln!(
+                    "\nxtask: the build beside step {} of {total} failed ({said}): {}{later}",
+                    at + 1,
+                    self.build.shown()
+                );
+            }
+            Err(why) => eprintln!("\nxtask: {why}{later}"),
+        }
+    }
+}
+
+/// Prints what `child` wrote to `held` and goes on printing it until it
+/// exits.
+fn follow(child: &mut Child, held: &Path) -> Result<ExitStatus, String> {
+    let mut file = File::open(held).map_err(|e| format!("{}: {e}", held.display()))?;
+    let mut out = std::io::stdout();
+    let mut chunk = Vec::new();
+    loop {
+        let ended = child
+            .try_wait()
+            .map_err(|e| format!("waiting for a build: {e}"))?;
+        chunk.clear();
+        file.read_to_end(&mut chunk)
+            .map_err(|e| format!("{}: {e}", held.display()))?;
+        let _ = out.write_all(&chunk);
+        let _ = out.flush();
+        if let Some(status) = ended {
+            return Ok(status);
+        }
+        std::thread::sleep(Duration::from_millis(200));
+    }
 }
 
 /// Runs one step and answers what it printed, its errors left on the
@@ -410,6 +531,22 @@ mod tests {
         assert!(left_long_ago(now - Duration::from_secs(25 * 60 * 60), now));
         // A clock set back: not old.
         assert!(!left_long_ago(now + Duration::from_secs(60), now));
+    }
+
+    #[test]
+    fn a_build_beside_that_fails_stops_nothing_and_a_step_that_fails_stops_the_flow() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+        let passes = Step::bash(&["-c", "exit 0"]);
+        let beside_fails = passes
+            .clone()
+            .beside(Step::bash(&["-c", "echo held; exit 3"]));
+        assert_eq!(
+            run_all(root, &[beside_fails, passes.clone()], false),
+            ExitCode::SUCCESS
+        );
+        let fails = Step::bash(&["-c", "exit 4"]).beside(Step::bash(&["-c", "exit 0"]));
+        let after = Step::bash(&["-c", "exit 5"]);
+        assert_eq!(run_all(root, &[fails, after], false), ExitCode::from(4));
     }
 
     #[test]

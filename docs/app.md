@@ -6,6 +6,10 @@ No line of `ci.yml` builds `apps/desktop`, and `Formula/`, `bucket/` and WinGet 
 nothing of it. Keep `gpui-kit` pinned with `=`: GPUI is pre-1.0 and breaks between
 releases.
 
+To try the app by hand, `cargo try` in `apps/desktop` builds it into `target/try/` with
+thin LTO (`[profile.try]`), in some 40% of the time `--release` takes. It is never what
+ships: every release and check of one builds `--release`.
+
 The app's `Cargo.lock` holds a second GPUI, `gpui-fast`, that is never built: GPUI's
 test support names it as an optional dependency, and Cargo locks what a feature names
 whether or not it is enabled.
@@ -28,9 +32,21 @@ whether or not it is enabled.
 - **What is part of the screen is not glass**: the filters' sheet, a reel's comments, the
   editor's panels and the picture viewer's dark backdrop. Glass is for what floats over
   it.
+- **The glass is frosted, not see-through** (`ui::parts::glass`, `state::frost`): with no
+  blur to draw, a glass that let the screen through showed its words sharp and dimmed. Its
+  fill is dense enough that nothing sharp reads through it, and a dialog's, the settings'
+  and the palette's show the light of the pictures under them, blurred as the band shows
+  those under it, from the colors the band reads of them once. Only the pictures a view
+  registers for the band's glow (`Glow::under`: a profile's posts and highlights, the
+  reels) light it; under anything else it is the fill alone. Menus, lists of choices and
+  tips take the same fill and no frost: they are small, brief, and lie over what opened
+  them. The strip a section's name goes into over the settings' rows is the glass again,
+  its frost drawn once more cut to the strip (`glow::frost_again`), not a veil over them.
 - **Every dialog has one shape** (`ui::parts::dialog`), and its X does what Cancel does.
   The two offers have no X: each is answered before anything else, and an X would be a
-  "Not now" that does not say so.
+  "Not now" that does not say so. **The settings are laid on the same card**
+  (`dialog::Card`: the veil, the glass, the arrival, the role) with two panes in place of
+  a header, a body and answers, since they ask nothing.
 - **Keys are shown, bound and announced (`aria-keyshortcuts`) from one table**,
   `ui::keys`, so a shortcut shown is the one bound.
 - **The reel playing is never read for the band's glow** (`Picture::AsLit`): it is 52 px
@@ -87,9 +103,57 @@ the start what failed or was left waiting while the app was closed.
   so the yes would spend the day's accounts on a scan that shows nothing. `snob scan`, a
   job's `scan` and `snob_scan` walk it, their dry run says so, and what was read is
   served as cut short.
+- **A profile's lists are one line that keeps its height**: the two counts, the scan's
+  button or how far the scan is with its Stop, and "More details". What a scan crossed,
+  where it is and how it ended are in its details (`overlays::scan_details`), so nothing
+  under the line moves when a scan starts, goes or ends. The button of the details is
+  named with what the scan says of itself and marked when it ended short, and **a start
+  refused opens them**: the line has no room for why. Under the settings it opens
+  nothing and takes no focus: the line opens them once the settings close.
 
 ### Settings
 
+- **The settings are a window over the screen shown, not a screen**
+  (`Shell::show_settings`): the screen stays as it was under them, what plays there is
+  paused and never plays again by itself, and a screen that changes under them (a session
+  that expired) closes them. Escape closes what they ask first, then the languages, then
+  them, and the keys that go back do what Escape does; the X and a press outside close
+  them too, and focus goes back to what had it. The palette and the account's menu do not
+  open over them, and they do not open over a question or over a screen on its way out.
+- **What they ask opens over them**: each dialog of theirs is drawn after them with its
+  own veil and its own focus trap, and hands focus back into them.
+- **One section at a time, and a search across all of them** (`state::settings`): what a
+  search finds is listed under each section's name, whatever section was shown. Narrower
+  than `two_panes` holds, the sections are a row of drawings over the pane; the smallest
+  window still holds both panes at the default text size. The card grows with the app's
+  window, from 880 by 640 to 1080 by 800 (`settings::size`), so it is not a small card in
+  the middle of a maximized one.
+- **The row of updates says what the check at the start cannot** (`state::updates`): the
+  version it names is the engine's, the one a newer version is compared with
+  (`update::version::written`), and the person's own check (`look_for_update`,
+  `update::app::look`) says three things apart: nothing newer is out, nobody answered,
+  this copy asks for no update. **It asks GitHub whatever the automatic updates are**,
+  and says "up to date" only when GitHub names nothing newer. **In a copy snob replaces
+  itself (the install script's, the Windows installer's) the press is consent to the
+  version it found, whatever the automatic updates are**: it is fetched as one found at
+  the start is, written down as asked for (`asked` in `update.json`), and the button then
+  starts the app again into it; the setting is left as it was, and a version
+  `--auto download` fetched with no press, or a later one, is not applied at the start.
+  **A copy a package manager owns, the `.deb`, Snob.app, one snob does not recognize, or
+  one with no `snob` beside it is told to update from where it was installed and offered
+  no install.** The update is still no use case of the engine: the app calls
+  `platform::update::app` itself.
+- **The settings' rows are drawn in frames of their own** (`screens::settings::apart`),
+  and the settings are built before the frame, not inside it: a debug build keeps every
+  local of a function on the stack at once, one set per kind of row, and the main thread
+  of a Windows program has 1 MB.
+- **About and its acknowledgments ask GitHub for nothing**: the developer's picture is
+  built in (`assets/about`), and the marks hand an address to the person's browser, which
+  takes only the ones the app carries (`state::about::opens`). The acknowledgments are a
+  page of About's, with no category of their own (`settings::opened_from`): its last row
+  opens it, focus on its back button, and its back button or Escape goes back, focus on
+  that row; a search finds what it holds under About. The projects thanked are those of
+  `CREDITS.md` a person meets in the app; the last row leads to the whole file.
 - **Its own settings are the engine's** (`api::app::Settings`, docs/mcp.md,
   "Configuration"): the theme, the language, the notification area, starting with the
   system and how much the diagnostic data holds are read and changed through it, so
@@ -237,6 +301,15 @@ with what the app shows instead:
   Wayland compositor may mark the window as asking for attention instead of focusing it.
 - **The marks beside the browsers' names in the paste screen are the app's own plain
   drawings**, never the browsers' artwork.
+- **The account's browser starts when the window opens**, not at the first thing the
+  person opens: the window's first session check (`SessionCheck::Opening`) is asked
+  whatever the day's check said, and its one request, `api::accounts::Whoami`, loads the
+  home document in the account's tab, which the first read would have waited for. A
+  browser still up loads nothing again. Nothing starts where there is no window (a start
+  beside the clock), in a pause, with nobody signed in, or where no browser sends the
+  requests, which keeps the day's check; offline it waits for the network, for the
+  account the window opened as alone: one switched to, or signed in again, keeps the
+  day's check. Left alone the browser closes as before (`snob_engine::browser::IDLE`).
 - **An engine's sentence is never shown as it is written**, in English inside an app that
   may speak another: the backend answers why in a word of the app's (`RunRefused`,
   `NotKept`), the page says it in its own words, and the engine's sentence goes to the
@@ -257,6 +330,26 @@ with what the app shows instead:
   maximizing, Snap Layouts, or the login window of `start-browser`, which no scenario
   opens. `--window shown` runs them, and the nightly job runs `quick` shown once on
   Windows.
+- **A filter word** narrows the `visual` and `accessibility` suites as it narrows `behavior`:
+  `cargo harness visual post-comments` pictures that screen's seven looks, and the walk
+  still reaches every screen up to the last one named, as a whole run does. A screen with a
+  picture wanted goes through all its looks, pictured or not, and `LIGHT_FROM_PICTURES` in
+  `suites.rs` names the skipped screens that do too: what their looks leave drawn shows in
+  pictures taken later. What differs from a whole run's is a caret's blink and a spinner.
+  `--approve` leaves an approved picture alone when the new one is of its size and within
+  the tolerance of it, so a run writes only the pictures that changed.
+- **The suites that measure nothing run side by side** on Windows with the windows hidden,
+  on 8 threads or more (`examples/harness/beside.rs`): `logic` then `behavior` then
+  `privacy`'s scenarios in one harness, beside one for `visual` and one for `accessibility`,
+  each with its own fake Instagram, on a copy of the test build, since any cargo in the
+  app's target links the app there again. Logic's tests beside the scenarios slowed the
+  app's closing after a sign-in from 0.3 s to past the 10 s it is given. Privacy's look
+  into a release build, `performance` and `endurance` run alone after them, and the report
+  and the watch stay the run's. Each line starts with its suite's name. A shown window
+  takes the foreground from another, and Xvfb's window manager focuses each window as it
+  opens, so elsewhere, on CI's runners of 4 threads and with `--in-order`, they run one
+  after another. In order, the walks after `logic` drive the app as its `cargo test` linked
+  it last, not as the test build did.
 - **`--through-the-browser`** sends the requests to `--instagram` through the headless
   browser's tab, which `/reels/` needs against `testing/fake-ig`.
 

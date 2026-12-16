@@ -70,9 +70,7 @@ pub fn offered(screen: &Screen, others: &[Pk], sections: &[Place]) -> Vec<Comman
         .filter(|place| place.screen() != *screen)
         .map(Command::Go)
         .collect();
-    if *screen != Screen::Settings {
-        commands.push(Command::Settings);
-    }
+    commands.push(Command::Settings);
     commands.push(Command::AddAccount);
     commands.extend(others.iter().copied().map(Command::SwitchTo));
     commands.extend([
@@ -271,14 +269,13 @@ mod tests {
             ]
         );
         assert_eq!(
-            offered(&Screen::Settings, &[], SHIPPED)[..3],
+            offered(&Screen::Reels, &[], SHIPPED)[..3],
             [
                 Command::Go(Place::Home),
-                Command::Go(Place::Reels),
-                Command::Go(Place::Automations)
+                Command::Go(Place::Automations),
+                Command::Settings
             ]
         );
-        assert!(!offered(&Screen::Settings, &[], SHIPPED).contains(&Command::Settings));
         for on_the_way in [Screen::Splash, Screen::Browser, Screen::Paste] {
             assert!(offered(&on_the_way, &[other], &Place::ALL).is_empty());
         }
@@ -286,7 +283,7 @@ mod tests {
 
     #[test]
     fn search_is_offered_only_among_the_sections_offered() {
-        for screen in [Screen::Home, Screen::Reels, Screen::Settings] {
+        for screen in [Screen::Home, Screen::Reels, Screen::Automations] {
             let go = Command::Go(Place::Search);
             assert!(!offered(&screen, &[], SHIPPED).contains(&go), "{screen:?}");
             assert!(
@@ -437,7 +434,7 @@ mod tests {
     fn groups_are_listed_together_in_their_order() {
         let other = Pk::new(9001);
         for sections in [SHIPPED, &Place::ALL[..]] {
-            for screen in [Screen::Home, Screen::Reels, Screen::Settings] {
+            for screen in [Screen::Home, Screen::Reels, Screen::Automations] {
                 let groups: Vec<Group> = offered(&screen, &[other], sections)
                     .into_iter()
                     .map(Command::group)

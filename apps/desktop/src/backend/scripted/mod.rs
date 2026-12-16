@@ -49,6 +49,7 @@ pub enum Asked {
     SwitchTo(Pk),
     PausedUntil,
     CheckForUpdate,
+    LookForUpdate,
     FetchUpdate,
     SetDetailed(bool),
     RememberMethod(Option<Method>),
@@ -139,6 +140,8 @@ struct State {
     dies: Option<Named>,
     /// How many times the session was asked about.
     session_checks: usize,
+    browser_starts: usize,
+    browser_answers: bool,
     crash: Option<String>,
     /// The session ID a paste is expected to carry.
     session_id: String,
@@ -151,6 +154,10 @@ struct State {
     update: Update,
     /// The update checks left unanswered, kept so they stay that way.
     stalled: Option<Vec<oneshot::Sender<Update>>>,
+    /// What a check the person asks for answers, when not what `update` says.
+    looked: Option<crate::state::updates::Looked>,
+    /// The person's checks left unanswered with them.
+    stalled_looks: Vec<oneshot::Sender<crate::state::updates::Looked>>,
     /// The progress a fetch reports before it answers, and whether it ends
     /// ready.
     fetch: (Vec<Option<u8>>, bool),
@@ -339,6 +346,8 @@ impl Scripted {
             expired: None,
             dies: None,
             session_checks: 0,
+            browser_starts: 0,
+            browser_answers: true,
             crash: None,
             session_id: "42%3AAbCdEfGhIjKl%3A20".to_string(),
             browsers: Browsers {
@@ -350,6 +359,8 @@ impl Scripted {
             sign_out_fails: None,
             update: Update::None,
             stalled: None,
+            looked: None,
+            stalled_looks: Vec::new(),
             fetch: (vec![Some(0), Some(50), Some(100)], true),
             paused_until: None,
             detailed_until: None,

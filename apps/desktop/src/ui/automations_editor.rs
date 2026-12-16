@@ -1830,7 +1830,6 @@ impl Shell {
         let leaves = matches!(
             event,
             Event::Go(_)
-                | Event::OpenSettings
                 | Event::AddAccount
                 | Event::OpenProfile(_)
                 | Event::OpenList { .. }
