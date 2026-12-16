@@ -105,6 +105,10 @@ pub struct State {
     pub error: Option<Failure>,
     /// The version a person was last told about, so each is said once.
     pub told: Option<String>,
+    /// The version a person asked the app to install (`app::fetch`): put
+    /// in place at the app's next start whatever `auto` is, and no other
+    /// version. A file from before it reads as none asked for.
+    pub asked: Option<String>,
 }
 
 impl Default for State {
@@ -119,6 +123,7 @@ impl Default for State {
             applied: None,
             error: None,
             told: None,
+            asked: None,
         }
     }
 }
@@ -269,5 +274,22 @@ mod tests {
         let state = load(&files);
         assert_eq!(state.auto, Auto::Off);
         assert_eq!(state.latest, None);
+    }
+
+    /// A file written before a person could ask for a version holds a
+    /// staged one nobody asked for.
+    #[test]
+    fn an_older_file_reads_as_no_version_asked_for() {
+        let tmp = tempfile::tempdir().unwrap();
+        let files = Files::at(tmp.path());
+        std::fs::write(
+            files.state(),
+            r#"{"schema":1,"auto":"download","latest":"9.9.9","staged":{"version":"9.9.9","file":"/x/snob.new","sha256":"ab","at":7},"told":"9.9.9"}"#,
+        )
+        .unwrap();
+        let state = load(&files);
+        assert_eq!(state.auto, Auto::Download);
+        assert_eq!(state.staged.map(|s| s.version).as_deref(), Some("9.9.9"));
+        assert_eq!(state.asked, None);
     }
 }
