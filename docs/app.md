@@ -237,6 +237,15 @@ with what the app shows instead:
   Wayland compositor may mark the window as asking for attention instead of focusing it.
 - **The marks beside the browsers' names in the paste screen are the app's own plain
   drawings**, never the browsers' artwork.
+- **The account's browser starts when the window opens**, not at the first thing the
+  person opens: the window's first session check (`SessionCheck::Opening`) is asked
+  whatever the day's check said, and its one request, `api::accounts::Whoami`, loads the
+  home document in the account's tab, which the first read would have waited for. A
+  browser still up loads nothing again. Nothing starts where there is no window (a start
+  beside the clock), in a pause, with nobody signed in, or where no browser sends the
+  requests, which keeps the day's check; offline it waits for the network, for the
+  account the window opened as alone: one switched to, or signed in again, keeps the
+  day's check. Left alone the browser closes as before (`snob_engine::browser::IDLE`).
 - **An engine's sentence is never shown as it is written**, in English inside an app that
   may speak another: the backend answers why in a word of the app's (`RunRefused`,
   `NotKept`), the page says it in its own words, and the engine's sentence goes to the

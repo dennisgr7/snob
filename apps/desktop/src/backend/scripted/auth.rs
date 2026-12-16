@@ -9,7 +9,9 @@ use snob_engine::api::CancelToken;
 
 use super::{Asked, Script, Scripted, State};
 use crate::backend::reels::Reels as _;
-use crate::backend::{Account, Answer, AuthBackend, Browsers, Loaded, SignIn, answered};
+use crate::backend::{
+    Account, Answer, AuthBackend, Browsers, Loaded, SessionCheck, SessionChecked, SignIn, answered,
+};
 use crate::state::flow::{Found, Method, Named};
 
 /// What a sign-in that ended well leaves signed in.
@@ -28,6 +30,12 @@ impl Scripted {
     /// How many times the session was asked about.
     pub fn session_checks(&self) -> usize {
         self.state().session_checks
+    }
+
+    /// How many of those checks were a window's opening, which starts the
+    /// account's browser.
+    pub fn browser_starts(&self) -> usize {
+        self.state().browser_starts
     }
 
     /// The browser the last paste was said to come from.
@@ -68,6 +76,14 @@ impl Script<'_> {
     /// The next check of the session finds this account's dead.
     pub fn session_dies(&mut self, account: Named) -> &mut Self {
         self.0.dies = Some(account);
+        self
+    }
+
+    /// Whether the browser a window's opening starts answers its check from
+    /// now on: it does unless told otherwise, and a later check never
+    /// reaches it.
+    pub fn browser_answers(&mut self, answers: bool) -> &mut Self {
+        self.0.browser_answers = answers;
         self
     }
 
@@ -187,14 +203,20 @@ impl AuthBackend for Scripted {
 
     // Not among what was asked: a view may ask it at any time, and a test
     // counts it apart (`session_checks`).
-    fn expired_session(&self) -> Answer<Option<Named>> {
+    fn expired_session(&self, check: SessionCheck) -> Answer<SessionChecked> {
         let mut state = self.state();
         state.session_checks += 1;
-        let dead = state.dies.take();
-        if dead.is_some() {
-            state.expired = dead.clone();
+        if check == SessionCheck::Opening {
+            state.browser_starts += 1;
         }
-        answered(dead)
+        answered(if let Some(dead) = state.dies.take() {
+            state.expired = Some(dead.clone());
+            SessionChecked::Expired(dead)
+        } else if check == SessionCheck::Opening && state.browser_answers {
+            SessionChecked::BrowserAnswered
+        } else {
+            SessionChecked::NoBrowserAnswer
+        })
     }
 
     fn remember_method(&self, method: Option<Method>) {

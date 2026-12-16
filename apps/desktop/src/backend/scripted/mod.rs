@@ -139,6 +139,8 @@ struct State {
     dies: Option<Named>,
     /// How many times the session was asked about.
     session_checks: usize,
+    browser_starts: usize,
+    browser_answers: bool,
     crash: Option<String>,
     /// The session ID a paste is expected to carry.
     session_id: String,
@@ -339,6 +341,8 @@ impl Scripted {
             expired: None,
             dies: None,
             session_checks: 0,
+            browser_starts: 0,
+            browser_answers: true,
             crash: None,
             session_id: "42%3AAbCdEfGhIjKl%3A20".to_string(),
             browsers: Browsers {

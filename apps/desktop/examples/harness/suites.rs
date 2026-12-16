@@ -1491,6 +1491,11 @@ async fn reach(stage: &mut Stage<'_>, screen: &str) -> anyhow::Result<()> {
             };
             let app = stage.open_with(start).await?;
             app.until_screen("home").await?;
+            // The window's opening starts the browser, and the band says the
+            // engine is being prepared only when Reels is pressed before it
+            // is up: pressed after, every run takes the same pictures.
+            app.until("the engine's browser up", |seen| seen.engine_up)
+                .await?;
             app.click("rail-reels").await?;
             app.until_screen("reels").await?;
             app.until("reels loading", |seen| {

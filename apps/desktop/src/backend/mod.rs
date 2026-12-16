@@ -97,6 +97,36 @@ pub struct Loaded {
     pub flags: Flags,
 }
 
+/// When the session of the account in use is asked about.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SessionCheck {
+    /// The person just opened the window: the account's browser is started
+    /// now, behind what is shown, rather than at the first profile, list or
+    /// reel, which then waited some seconds for it. **The document the
+    /// browser loads to be ready is the check**, so where requests leave
+    /// from a browser it is asked at every opening and costs Instagram what
+    /// the first read would have: its home page, once, and nothing when the
+    /// browser is still up. Left alone, the browser closes as any other
+    /// (`snob_engine::browser::IDLE`).
+    Opening,
+    /// Any other time, the app left open: once a day at most.
+    Later,
+}
+
+/// What a check of the session found.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SessionChecked {
+    /// Instagram no longer takes the session of this account.
+    Expired(Named),
+    /// Instagram took it, asked through the account's browser: that browser
+    /// is up.
+    BrowserAnswered,
+    /// No browser answered: nothing was sent (a pause, nobody signed in, a
+    /// session found to work lately), it was sent without a browser, or it
+    /// could not be asked about, the browser not starting included.
+    NoBrowserAnswer,
+}
+
 /// The browsers a pasted session can be said to come from.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Browsers {
@@ -202,11 +232,12 @@ pub trait AuthBackend: Send + Sync + 'static {
     /// Read from its budget; nothing is sent.
     fn paused_until(&self) -> Answer<Option<Epoch>>;
 
-    /// The account in use, when Instagram no longer takes its session.
-    /// **Asked of Instagram once a day at most, and never during a pause**:
-    /// `None` is a session that works, one found to work lately, or one
-    /// that could not be asked about.
-    fn expired_session(&self) -> Answer<Option<Named>>;
+    /// Whether Instagram still takes the session of the account in use.
+    /// **Asked of Instagram once a day at most, and never during a pause**.
+    /// **At the window's opening it also starts the account's browser**
+    /// ([`SessionCheck::Opening`]), which is up only when the answer says
+    /// it answered.
+    fn expired_session(&self, check: SessionCheck) -> Answer<SessionChecked>;
 
     /// Remembers the method chosen before a restart for an update, or with
     /// `None` forgets it.
