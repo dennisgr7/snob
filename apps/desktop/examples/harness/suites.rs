@@ -1810,12 +1810,15 @@ async fn no_client_allowed(stage: &mut Stage<'_>) -> anyhow::Result<()> {
 }
 
 /// A client of Grok's asking to be allowed, as `snob mcp --listen --oauth`
-/// keeps one: its code goes to grok.com.
+/// keeps one: its code goes to grok.com. **Asked an hour ahead**: the
+/// engine forgets an ask after `ANSWER_WITHIN` of the real clock, and on a
+/// slow runner the walk reaches `settings-reels`, which shows it again,
+/// later than that.
 fn seed_a_client_asking(root: &Path) -> anyhow::Result<()> {
     use snob_engine::agents::mcp_server::oauth::{Ask, Oauth, Redirect};
     let paths = snob_engine::local::paths::AppPaths::rooted_at(root);
     let oauth = Oauth::at(&paths);
-    let now = snob_core::clock::now_ms();
+    let now = snob_core::clock::EpochMs::new(snob_core::clock::now_ms().get() + 3_600_000);
     let sends_to = "https://grok.com/oauth/callback";
     let client = oauth
         .register(&[sends_to.to_string()], now)?
