@@ -64,6 +64,8 @@ Case
   mcp_grant_change
   app_settings
   post_viewer
+  stories_tray
+  home_feed
 Op
   profile_page
   hover_card
@@ -220,6 +222,8 @@ CliCommand
   mcp_grants_deny
   mcp_grants_revoke
   app
+  tray
+  feed
 CliFlag
   json
   format
@@ -273,6 +277,8 @@ McpTool
   snob_config
   snob_config_change
   snob_login
+  snob_stories_tray
+  snob_home_feed
 McpArg
   account
   address

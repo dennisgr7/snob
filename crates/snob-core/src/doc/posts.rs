@@ -142,7 +142,10 @@ impl Described for Grid {
                                   posts: _,
                               }| {};
         object_with(
-            &[("username", string()), ("posts", nullable(array(post())))],
+            &[
+                ("username", string()),
+                ("posts", nullable(array(post_schema()))),
+            ],
             &[
                 ("tab", tokens(&["posts", "reels", "tagged", "reposts"])),
                 ("declared_posts", nullable(integer())),
@@ -167,7 +170,7 @@ impl Described for GridPost {
                                     username: _,
                                     post: _,
                                 }| {};
-        object(&[("username", string()), ("post", post())])
+        object(&[("username", string()), ("post", post_schema())])
     }
 }
 
@@ -189,7 +192,7 @@ impl Described for PostPage {
                                  }| {};
         object_with(
             &[
-                ("post", post()),
+                ("post", post_schema()),
                 (
                     "comments",
                     array(comment(array(comment(replies_of_a_reply())))),
@@ -245,7 +248,8 @@ fn comment(shown_replies: serde_json::Value) -> serde_json::Value {
 }
 
 /// A post or a reel (`model::post::Post`), in a grid with its `number`.
-fn post() -> serde_json::Value {
+/// A post's shape, as every document that holds one writes it.
+pub(super) fn post_schema() -> serde_json::Value {
     let _: fn(&Post) = |Post {
                             pk: _,
                             code: _,

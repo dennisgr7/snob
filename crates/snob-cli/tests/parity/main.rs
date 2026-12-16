@@ -10,6 +10,7 @@ mod autojobs;
 mod config;
 mod failures;
 mod flags;
+mod home;
 mod likers;
 mod lists;
 mod login;

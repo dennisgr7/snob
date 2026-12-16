@@ -690,6 +690,27 @@ pub enum Command {
     )]
     Likers(LikersArgs),
 
+    /// Show the accounts you follow that have stories up, as your home page's tray orders them
+    #[command(
+        after_help = "Read off your home page as the browser opens it: nothing is sent when it \
+                      was opened in the last minute, one request otherwise. Those with a story \
+                      you have not seen come first, as Instagram orders them. Reading the tray \
+                      does not mark any story as seen. snob has no way of doing that and a test \
+                      keeps it that way."
+    )]
+    Tray(HomeArgs),
+
+    /// Show the first page of your home feed
+    #[command(
+        after_help = "Read off your home page as the browser opens it: nothing is sent when it \
+                      was opened in the last minute, one request otherwise. Ads are left out \
+                      and counted; a post Instagram suggests from an account you do not follow \
+                      is marked \"suggested\". Only the first page, the one the home page \
+                      opens with, is read: snob does not read further pages yet."
+    )]
+    #[command(name = "feed")]
+    HomeFeed(HomeArgs),
+
     /// Download a picture or a video from Instagram's CDN by its address
     #[command(
         after_help = "For an address already known, such as one a listing's JSON gives: \
@@ -2891,6 +2912,13 @@ pub struct PostArgs {
 
     #[command(flatten)]
     pub video: VideoArgs,
+}
+
+/// `snob tray` and `snob feed`: nothing to choose, the home page is yours.
+#[derive(Args, Debug)]
+pub struct HomeArgs {
+    #[command(flatten)]
+    pub output: StatusOutputArgs,
 }
 
 #[derive(Args, Debug)]

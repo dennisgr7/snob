@@ -1,0 +1,30 @@
+---
+source: crates/snob-core/src/doc/home.rs
+expression: "serde_json::to_string_pretty(&stories_tray().to_json()).unwrap()"
+---
+{
+  "reels": [
+    {
+      "all_seen": false,
+      "close_friends": true,
+      "expiring_at": 1795376400,
+      "latest_at": 1795290000,
+      "muted": false,
+      "number": 1,
+      "picture": "https://cdn.example/someone.jpg",
+      "pk": "1000000001",
+      "username": "someone"
+    },
+    {
+      "all_seen": true,
+      "close_friends": null,
+      "expiring_at": null,
+      "latest_at": 1795280000,
+      "muted": null,
+      "number": 2,
+      "picture": null,
+      "pk": "1000000002",
+      "username": null
+    }
+  ]
+}
