@@ -1,5 +1,6 @@
-//! An account's page, its posts and their likers: the tools of this area that run as use cases.
+//! An account's page, its posts and their likers, and the home feed: the tools of this area that run as use cases.
 
+pub mod home_feed;
 pub mod likers;
 pub mod post;
 pub mod posts;
@@ -20,4 +21,5 @@ pub fn parse(
         .or_else(|| posts::parse(name, args, offer))
         .or_else(|| post::parse(name, args, offer))
         .or_else(|| likers::parse(name, args, offer))
+        .or_else(|| home_feed::parse(name, args, offer))
 }

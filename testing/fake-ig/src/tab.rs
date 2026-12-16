@@ -34,6 +34,9 @@ struct Document {
     load: u64,
     /// The path the tab is on.
     path: String,
+    /// When it was loaded, in milliseconds since the epoch, as the page's
+    /// `performance.timeOrigin` says it.
+    loaded_ms: u64,
     html: String,
     status: u16,
     values: PageValues,
@@ -109,6 +112,9 @@ impl TestTab {
         Document {
             load: self.loads.fetch_add(1, Ordering::SeqCst) + 1,
             path: path.to_string(),
+            loaded_ms: std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |since| since.as_millis() as u64),
             html: rendered.html,
             status: rendered.status,
             values,
@@ -169,6 +175,19 @@ impl TestTab {
             Ask::Tray => {
                 self.signed_in()?;
                 Ok(Told::Tray(self.on_document(|d| tray_ids(&d.html))))
+            }
+            Ask::Home => {
+                self.signed_in()?;
+                Ok(Told::Home(self.on_document(|d| {
+                    let from =
+                        |marker: &str| d.html.find(marker).map(|at| d.html[at..].to_string());
+                    snob_ig::web::Home {
+                        path: d.path.clone(),
+                        loaded_ms: Some(d.loaded_ms),
+                        tray: from(snob_ig::model::home::TRAY_MARKER),
+                        feed: from(snob_ig::model::home::FEED_MARKER),
+                    }
+                })))
             }
             Ask::Document { path } => {
                 *self.asked_document.lock().unwrap() = None;

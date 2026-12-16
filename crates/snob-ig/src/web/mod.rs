@@ -87,6 +87,7 @@ pub enum Told {
     Viewer(Viewer),
     /// `None` when the document holds no tray.
     Tray(Option<Vec<String>>),
+    Home(Home),
     /// A document's answer comes without its body.
     Pk {
         answer: PageResponse,
@@ -108,6 +109,21 @@ pub enum Told {
     },
     /// **The body is base64**; a file past the cap is `too_large`, with none.
     Asset(PageResponse),
+}
+
+/// What the tab's document preloads of the home page ([`Ask::Home`]).
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct Home {
+    /// The path the tab is at.
+    pub path: String,
+    /// When its document began loading, in milliseconds since the epoch
+    /// (`performance.timeOrigin`); `None` when it cannot be read.
+    pub loaded_ms: Option<u64>,
+    /// The text of the stories tray's preload from its marker
+    /// (`model::home::TRAY_MARKER`), `None` when it preloads none.
+    pub tray: Option<String>,
+    /// The same of the feed's first page (`model::home::FEED_MARKER`).
+    pub feed: Option<String>,
 }
 
 /// Why no request was built for a [`Call`]. Nothing was sent.
@@ -147,7 +163,12 @@ pub fn build_call(
     viewer_of(page, account)?;
     if matches!(
         call.ask,
-        Ask::Viewer | Ask::Tray | Ask::Document { .. } | Ask::Asset { .. } | Ask::SignedOut { .. }
+        Ask::Viewer
+            | Ask::Tray
+            | Ask::Home
+            | Ask::Document { .. }
+            | Ask::Asset { .. }
+            | Ask::SignedOut { .. }
     ) {
         return Err(Unbuilt::NotAllowed(ANSWERED_BY_THE_TAB.into()));
     }

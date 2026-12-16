@@ -13,6 +13,7 @@ pub mod error;
 pub mod estimate;
 pub mod flags;
 pub mod history;
+pub mod home;
 pub mod import;
 pub mod jobs;
 pub mod likers;
@@ -128,6 +129,7 @@ pub fn samples() -> Vec<Sample> {
         estimate::samples(),
         flags::samples(),
         history::samples(),
+        home::samples(),
         import::samples(),
         jobs::samples(),
         likers::samples(),

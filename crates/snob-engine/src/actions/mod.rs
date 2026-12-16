@@ -5,6 +5,7 @@
 pub mod fetch;
 pub mod highlights;
 pub mod history;
+pub mod home;
 pub mod import;
 pub mod lists;
 pub mod media;

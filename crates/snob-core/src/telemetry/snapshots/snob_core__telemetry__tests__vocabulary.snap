@@ -64,6 +64,8 @@ Case
   mcp_grant_change
   app_settings
   post_viewer
+  stories_tray
+  home_feed
 Op
   profile_page
   hover_card
@@ -114,6 +116,7 @@ Op
   graphql
   other
   signed_out_profile
+  home
 ErrorClass
   session_expired
   signed_out_here
@@ -219,6 +222,8 @@ CliCommand
   mcp_grants_deny
   mcp_grants_revoke
   app
+  tray
+  feed
 CliFlag
   json
   format
@@ -272,6 +277,8 @@ McpTool
   snob_config
   snob_config_change
   snob_login
+  snob_stories_tray
+  snob_home_feed
 McpArg
   account
   address
@@ -1070,3 +1077,10 @@ KEYS
   wearable_attribution_info
   attribution_title
   attribution_type
+  ranked_position
+  muted
+  has_besties_media
+  reel_type
+  explore_story
+  ad
+  seen

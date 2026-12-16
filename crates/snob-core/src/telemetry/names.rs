@@ -75,6 +75,8 @@ closed! {
         McpGrantChange = "mcp_grant_change",
         AppSettings = "app_settings",
         PostViewer = "post_viewer",
+        StoriesTray = "stories_tray",
+        HomeFeed = "home_feed",
     }
 }
 
@@ -133,6 +135,7 @@ closed! {
         Graphql = "graphql",
         Other = "other",
         SignedOutProfile = "signed_out_profile",
+        Home = "home",
     }
 }
 
@@ -250,6 +253,8 @@ closed! {
         McpGrantsDeny = "mcp_grants_deny",
         McpGrantsRevoke = "mcp_grants_revoke",
         App = "app",
+        Tray = "tray",
+        Feed = "feed",
     }
 }
 
@@ -313,6 +318,8 @@ closed! {
         Config = "snob_config",
         ConfigChange = "snob_config_change",
         Login = "snob_login",
+        StoriesTray = "snob_stories_tray",
+        HomeFeed = "snob_home_feed",
     }
 }
 

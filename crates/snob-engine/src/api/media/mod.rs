@@ -1,4 +1,5 @@
-//! Stories, highlights, profile pictures and files from the CDN, read and saved.
+//! Stories, the home page's stories tray, highlights, profile pictures and
+//! files from the CDN, read and saved.
 
 pub mod download_highlight_tray;
 pub mod download_highlights;
@@ -10,6 +11,7 @@ pub mod highlights;
 pub mod keep_story;
 pub mod pfp;
 pub mod stories;
+pub mod stories_tray;
 pub mod story_viewer;
 
 pub use download_highlight_tray::DownloadHighlightTray;
@@ -22,6 +24,7 @@ pub use highlights::Highlights;
 pub use keep_story::KeepStory;
 pub use pfp::Pfp;
 pub use stories::Stories;
+pub use stories_tray::StoriesTray;
 pub use story_viewer::StoryViewer;
 
 use std::path::Path;

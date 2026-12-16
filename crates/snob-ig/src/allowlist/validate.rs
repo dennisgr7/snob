@@ -431,7 +431,7 @@ pub fn profile_name(name: &str) -> bool {
 /// path, so a refused `Pk` does not print its name.
 pub fn refused_ask(ask: &Ask) -> Option<String> {
     match ask {
-        Ask::Viewer | Ask::Tray => None,
+        Ask::Viewer | Ask::Tray | Ask::Home => None,
         // The feed's calls go out as the reels tab's asks alone.
         Ask::Query { operation, .. } => {
             (operation.write().is_some() || operation.armed_only() || operation.preloaded_only())

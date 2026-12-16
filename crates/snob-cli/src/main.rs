@@ -193,6 +193,7 @@ fn wording_for(cli: &Cli) -> snob_cli::report::Wording {
             Format::Json
         ),
         Command::Whoami(args) => args.output.json,
+        Command::Tray(args) | Command::HomeFeed(args) => args.output.json,
         Command::Status(args) => args.output.json,
         Command::Account(AccountCommand::List(args)) => args.output.json,
         Command::Account(AccountCommand::Use(_)) | Command::Purge(_) => cli.stop_when_stdin_closes,
@@ -700,6 +701,14 @@ async fn dispatch(cli: Cli, store: SecretStore, paths: &AppPaths) -> anyhow::Res
         Command::Likers(args) => {
             let account = required()?;
             boxed(|| commands::likers::run(args, &account)).await
+        }
+        Command::Tray(args) => {
+            required()?;
+            boxed(|| commands::home::tray(args)).await
+        }
+        Command::HomeFeed(args) => {
+            required()?;
+            boxed(|| commands::home::feed(args)).await
         }
         Command::Follow(args) => {
             required()?;

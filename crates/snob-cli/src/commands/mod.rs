@@ -12,6 +12,7 @@ pub mod fetch;
 pub mod flags;
 pub mod follow;
 pub mod highlights;
+pub mod home;
 pub mod import;
 pub mod like;
 pub mod likers;

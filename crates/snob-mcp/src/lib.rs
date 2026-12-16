@@ -2217,8 +2217,8 @@ mod tests {
         use answer::document::{Addresses, Shape, document};
         use snob_core::doc::schema::accepts;
         use snob_core::doc::{
-            accounts, automations, jobs, likers, media, profile, purge, saved, sign_out, status,
-            whoami, writes,
+            accounts, automations, home, jobs, likers, media, profile, purge, saved, sign_out,
+            status, whoami, writes,
         };
 
         // Multi-shape use-case tools whose answers take more than one top-level
@@ -2312,6 +2312,12 @@ mod tests {
             ),
             ("snob_post_likers", whole(&likers::populated())),
             ("snob_post_likers", whole(&likers::hidden())),
+            ("snob_stories_tray", whole(&home::stories_tray())),
+            (
+                "snob_stories_tray",
+                whole(&home::StoriesTray { reels: Vec::new() }),
+            ),
+            ("snob_home_feed", whole(&home::home_feed())),
             ("snob_follow", whole(&writes::ran())),
             ("snob_unfollow", whole(&writes::already())),
             ("snob_follow", whole(&writes::as_stored())),
@@ -2565,12 +2571,13 @@ mod tests {
     };
 
     /// What the tools' descriptions cost an agent's context in every session,
-    /// with everything on offer: 25,064 bytes when measured (2026-12-11), of
+    /// with everything on offer: 25,728 bytes with the tray and the home feed
+    /// (2026-12-16); 25,064 when measured (2026-12-11), of
     /// which `snob_login` is 707 and the two configuration tools most of the
     /// rest; 24,317 before them (2026-12-04), from 28,748 before the mechanics
     /// of a call moved into its arguments' descriptions and what lies between
     /// the tools into the instructions.
-    const DESCRIBED_AT_MOST: usize = 25_100;
+    const DESCRIBED_AT_MOST: usize = 25_800;
 
     /// The most one description takes, and the most each of the four that
     /// were longest (2,978, 2,399, 2,117 and 1,604 bytes) takes now.

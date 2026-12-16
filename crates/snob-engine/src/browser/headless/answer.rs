@@ -66,6 +66,12 @@ pub(super) async fn answer_on(
                 .await
                 .map(Told::Tray)
         }
+        Ask::Home => {
+            signed_in(live, Tab::Account, session).await?;
+            tab::home(&live.cdp, &live.listened, &mut live.account)
+                .await
+                .map(Told::Home)
+        }
         Ask::Pk { name } => {
             signed_in(live, Tab::Account, session).await?;
             let route = format!("/{name}/");

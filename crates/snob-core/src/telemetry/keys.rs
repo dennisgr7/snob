@@ -279,6 +279,13 @@ pub const KEYS: &[&str] = &[
     "wearable_attribution_info",
     "attribution_title",
     "attribution_type",
+    "ranked_position",
+    "muted",
+    "has_besties_media",
+    "reel_type",
+    "explore_story",
+    "ad",
+    "seen",
 ];
 
 /// A key of an answer, by its place in [`KEYS`]: `Key(0)` is `unknown`.

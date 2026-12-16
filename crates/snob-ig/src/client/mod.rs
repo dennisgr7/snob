@@ -10,6 +10,7 @@
 mod ask;
 mod cdn;
 mod headers;
+mod home;
 mod media;
 pub mod page;
 mod posts;
@@ -24,6 +25,7 @@ pub(crate) mod harness;
 mod observed;
 
 pub use self::cdn::CdnClient;
+pub use self::home::{HOME_FRESH, HomePage};
 pub use self::posts::{PostsPage, ProfileTab};
 pub use self::read::Direction;
 pub use self::write::ReelDocument;

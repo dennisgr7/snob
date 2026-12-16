@@ -41,11 +41,11 @@ The use cases there are (`api::entries()`; a test holds this list to it):
   `accounts::{Accounts, Purge, SignIn, SignOut, Status, Storage, UseAccount, Whoami}`,
   `app::{Settings}`,
   `automations::{AutomationEdit, AutomationInspect, AutomationLibrary, AutomationStart, AutomationsDue, AutomationsList, WatchDiff, WatchStatus}`,
-  `content::{Likers, Post, PostViewer, Posts, Profile, ProfilePage}`,
+  `content::{HomeFeed, Likers, Post, PostViewer, Posts, Profile, ProfilePage}`,
   `flags::{FlagChange, Flags}`, `history::{Changes, Scans, Snapshots}`,
   `jobs::{JobCancel, JobList, JobShow, JobStart}`,
   `lists::{DryRun, ImportDyi, List, Scan, StoredList, StoredScan}`,
   `mcp::{ClientConfig, GrantChange, Grants, Key, KeyChange, Settings}`,
-  `media::{DownloadHighlightTray, DownloadHighlights, DownloadPost, DownloadPosts, DownloadStories, Fetch, Highlights, KeepStory, Pfp, Stories, StoryViewer}`,
+  `media::{DownloadHighlightTray, DownloadHighlights, DownloadPost, DownloadPosts, DownloadStories, Fetch, Highlights, KeepStory, Pfp, Stories, StoriesTray, StoryViewer}`,
   `telemetry::{Export, Recorded, Settings}`, `writes::{Card, Follow, Like}`.
   <!-- end of api::entries() -->

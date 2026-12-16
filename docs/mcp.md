@@ -28,6 +28,8 @@ the instructions.
   lists or a walk past the day's accounts need a yes; what is only read from storage
   (`mode: "stored"`, a page past the first, the stored list a cooldown serves) needs none.
 - **`snob watch library` is not offered either**: every result is a path on this computer.
+- **`snob_stories_tray` and `snob_home_feed` read the home page and take no argument**:
+  the home feed's first page alone, as `snob feed` (docs/instagram.md, "The home page").
 
 ## The yes
 
