@@ -13926,6 +13926,88 @@ fn an_export_is_one_json_file_of_the_contract() {
     assert_eq!(std::fs::read(&into).unwrap(), before);
 }
 
+/// The preview prints, byte for byte, the file the export would write, and
+/// writes nothing. Both run with recording off, so neither adds to what the
+/// other reads.
+#[test]
+fn a_preview_is_the_file_an_export_would_write() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().join("root");
+    let here = tmp.path().join("here");
+    std::fs::create_dir_all(&here).unwrap();
+    snob(&root, None, &["whoami", "--offline"]);
+    let quiet = [("SNOB_TELEMETRY", "0")];
+
+    for depth in ["stats", "failures", "full"] {
+        for preview in [&["--preview"][..], &["-o", "-"][..]] {
+            let mut args = vec!["telemetry", "export", "--depth", depth];
+            args.extend_from_slice(preview);
+            let out = command(&root, None)
+                .current_dir(&here)
+                .envs(quiet)
+                .args(&args)
+                .output()
+                .expect("the binary runs");
+            assert!(out.status.success(), "{args:?}: {}", stderr(&out));
+            let into = tmp.path().join(format!("{depth}.json"));
+            let _ = std::fs::remove_file(&into);
+            let written = snob_with(
+                &root,
+                None,
+                &quiet,
+                &[
+                    "telemetry",
+                    "export",
+                    "--depth",
+                    depth,
+                    "-o",
+                    into.to_str().unwrap(),
+                ],
+            );
+            assert!(written.status.success(), "{}", stderr(&written));
+            assert!(
+                out.stdout == std::fs::read(&into).unwrap(),
+                "{args:?}: the preview is not the file: {}",
+                stdout(&out)
+            );
+        }
+    }
+    assert_eq!(
+        std::fs::read_dir(&here).unwrap().count(),
+        0,
+        "a preview writes nothing"
+    );
+
+    let out = snob(
+        &root,
+        None,
+        &["telemetry", "export", "--preview", "-o", "x.json"],
+    );
+    assert_eq!(out.status.code(), Some(2), "{}", stderr(&out));
+
+    let out = snob(&root, None, &["telemetry", "export", "--preview"]);
+    assert!(out.status.success(), "{}", stderr(&out));
+    let events = recorded(&root);
+    assert!(
+        events
+            .iter()
+            .any(|record| record["event"]["kind"] == "use_case"
+                && record["event"]["case"] == "telemetry_export_preview"),
+        "the preview is recorded"
+    );
+    assert!(
+        events.iter().any(|record| record["event"]["kind"] == "cli"
+            && record["event"]["flags"] == serde_json::json!(["preview"])),
+        "and its flag"
+    );
+    assert!(
+        !events
+            .iter()
+            .any(|record| record["event"]["kind"] == "exported"),
+        "a preview is no export"
+    );
+}
+
 #[cfg(unix)]
 #[test]
 fn a_failure_suggests_an_export_on_a_terminal_only() {

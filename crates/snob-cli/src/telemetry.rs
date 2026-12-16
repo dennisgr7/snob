@@ -18,7 +18,7 @@ use crate::report::Wording;
 
 /// The flags worth counting, by clap's id for each, and what each counts as.
 /// `path` and `output` are both `-o`.
-const FLAGS: [(&str, CliFlag); 15] = [
+const FLAGS: [(&str, CliFlag); 16] = [
     ("json", CliFlag::Json),
     ("format", CliFlag::Format),
     ("output", CliFlag::Output),
@@ -34,6 +34,7 @@ const FLAGS: [(&str, CliFlag); 15] = [
     ("no_interactive", CliFlag::NoInteractive),
     ("dry_run", CliFlag::DryRun),
     ("download", CliFlag::Download),
+    ("preview", CliFlag::Preview),
 ];
 
 /// What a command line was: its command, and the flags of [`FLAGS`] typed

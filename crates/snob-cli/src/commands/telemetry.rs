@@ -1,7 +1,8 @@
 //! `snob telemetry`: what snob records of its own use, seen, turned on or
 //! off, or forgotten (`api::telemetry::Settings`), its newest events
 //! (`api::telemetry::Recorded`), and written to a file
-//! (`api::telemetry::Export`). This file prints what came back.
+//! (`api::telemetry::Export`) or printed as it would be written
+//! (`api::telemetry::Preview`). This file prints what came back.
 
 use anyhow::Result;
 use snob_core::doc::telemetry::{Done, OffSource, Recorded, Telemetry};
@@ -43,9 +44,21 @@ pub async fn run(args: TelemetryArgs) -> Result<Outcome> {
 }
 
 /// Writes the file: where `-o` says, else into the current directory under
-/// a name of snob's own.
+/// a name of snob's own. `--preview` or `-o -` prints it instead.
 async fn run_export(args: TelemetryExportArgs) -> Result<Outcome> {
     use api::telemetry::export::{Place, Request};
+    if args.preview || args.output.as_deref() == Some(std::path::Path::new("-")) {
+        let export = crate::case::run::<api::telemetry::Preview>(
+            api::telemetry::preview::Request {
+                depth: args.depth.into(),
+            },
+            None,
+        )
+        .await?;
+        let text = snob_core::doc::telemetry::as_file(&export)?;
+        crate::ui::say!("{}", text.strip_suffix('\n').unwrap_or(&text));
+        return Ok(Outcome::Ok);
+    }
     let into = match args.output {
         Some(file) => Place::File(file),
         None => Place::Folder(std::env::current_dir()?),
