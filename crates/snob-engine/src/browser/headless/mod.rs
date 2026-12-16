@@ -219,10 +219,12 @@ pub(crate) async fn release_own(pk: Option<Pk>) {
 /// the last half minute — and hands back what each held, for
 /// [`write_back::keep`] to store.
 pub(crate) async fn close_own() -> Vec<write_back::Rotated> {
-    match HEADLESS.get() {
+    let held = match HEADLESS.get() {
         Some(headless) => headless.close().await,
         None => Vec::new(),
-    }
+    };
+    identity::probes_closed().await;
+    held
 }
 
 /// What each browser this process runs itself holds, as [`close_own`] hands
@@ -529,6 +531,9 @@ impl Headless {
                 account.close(&mut slot).await;
             }
         }
+        if pk.is_none() {
+            identity::probes_closed().await;
+        }
     }
 
     /// Closes the open browsers `due` says to, never one answering a request,
@@ -754,6 +759,7 @@ impl Headless {
             // The site the listener counts, when it is not Instagram's own.
             *lock(&live.listened.site) = host_of(&origin);
             navigate(&live.cdp, &live.account.tab, &format!("{origin}/")).await?;
+            launch::reached("the site loaded");
             // What the first load handed this profile, for the live check:
             // device cookies are never made up, only kept and noted.
             if let (Ok(jar), Some(host)) = (live.cdp.cookies().await, host_of(&origin)) {

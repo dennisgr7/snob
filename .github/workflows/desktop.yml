@@ -212,6 +212,7 @@ jobs:
             apps/desktop/target/harness/report.html
             apps/desktop/target/harness/shots
             apps/desktop/target/harness/failures
+            apps/desktop/target/harness/owner-logs
           if-no-files-found: ignore
 
   harness-single:
@@ -298,6 +299,7 @@ jobs:
             apps/desktop/target/harness/performance-history.jsonl
             apps/desktop/target/harness/shots
             apps/desktop/target/harness/failures
+            apps/desktop/target/harness/owner-logs
             apps/desktop/target/harness-shown/report.html
             apps/desktop/target/harness-shown/failures
           if-no-files-found: ignore
