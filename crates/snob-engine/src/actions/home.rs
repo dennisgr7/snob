@@ -20,6 +20,7 @@
 use anyhow::Result;
 use snob_core::Epoch;
 use snob_core::doc::home as doc;
+use snob_core::model::printable;
 use snob_core::outcome::Outcome;
 use snob_ig::client::HomePart;
 use snob_ig::error::IgError;
@@ -137,7 +138,10 @@ pub fn tray_document(tray: &[TrayReel]) -> doc::StoriesTray {
                 doc::TrayReel {
                     number: index + 1,
                     pk: reel.id.to_string(),
-                    username: user.and_then(|u| u.username.clone()),
+                    username: user
+                        .and_then(|u| u.username.as_deref())
+                        .map(printable)
+                        .filter(|name| !name.trim().is_empty()),
                     all_seen: reel.all_seen(),
                     latest_at: reel.latest_reel_media.map(Epoch::new),
                     expiring_at: reel.expiring_at.map(Epoch::new),
@@ -192,10 +196,17 @@ mod tests {
         let tray = tray_of(
             r#"[{"id":"7","seen":0,"latest_reel_media":9,"expiring_at":99,"has_besties_media":true,
                  "muted":false,"user":{"username":"a","profile_pic_url":"https://cdn.test/a.jpg"}},
-                {"id":"8","seen":9,"latest_reel_media":9}]"#,
+                {"id":"8","seen":9,"latest_reel_media":9},
+                {"id":"9","seen":0,"latest_reel_media":9,"user":{"username":" \u200b"}},
+                {"id":"10","seen":0,"latest_reel_media":9,"user":{"username":"b\u001b[2Jc"}}]"#,
         );
         let document = tray_document(&tray);
-        assert_eq!(document.reels.len(), 2);
+        assert_eq!(document.reels.len(), 4);
+        assert_eq!(
+            document.reels[2].username, None,
+            "a name with nothing to print"
+        );
+        assert_eq!(document.reels[3].username.as_deref(), Some("b[2Jc"));
         let first = &document.reels[0];
         assert_eq!((first.number, first.pk.as_str()), (1, "7"));
         assert_eq!(first.username.as_deref(), Some("a"));

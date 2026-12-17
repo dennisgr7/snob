@@ -528,7 +528,7 @@ const BASE_SAID: &str = " Prefer stored answers (mode \"stored\") and dry runs w
                          on a yes is recorded where the person sees it. \
                          A list comes back a page at a time: next_offset, when it is not \
                          null, is the offset to call again with, the other arguments the same, \
-                         which sends nothing and asks nothing. One with complete: false is not \
+                         which sends and asks nothing. One with complete: false is not \
                          the whole list, and one served from storage says when it was stored: \
                          say so when you present it. A walk may stop at a limit on its wait for \
                          the request budget, keeping what it read: the next call continues it. \
@@ -547,7 +547,8 @@ const BASE_SAID: &str = " Prefer stored answers (mode \"stored\") and dry runs w
                          moved between two and snob_scans lists the stored scans, sending \
                          nothing. To follow an account's posts over days, keep the codes you \
                          have seen and hand the newest few to snob_posts as until. Ask for \
-                         pictures to see what was posted: they come back as images. Reading a \
+                         pictures to see what was posted: they come back as images. snob_stories \
+                         takes a tray entry's username, not its pk. Reading a \
                          post, a story or a highlight never tells its owner you looked. \
                          Signing in is the person's: snob_login starts it and they do it, \
                          in snob's own browser. Never ask for a password, a code or a \
@@ -2571,13 +2572,14 @@ mod tests {
     };
 
     /// What the tools' descriptions cost an agent's context in every session,
-    /// with everything on offer: 25,728 bytes with the tray and the home feed
-    /// (2026-12-16); 25,064 when measured (2026-12-11), of
+    /// with everything on offer: 26,031 bytes once the tray and snob_stories
+    /// say how one leads to the other (2026-12-17); 25,728 with the tray and
+    /// the home feed (2026-12-16); 25,064 when measured (2026-12-11), of
     /// which `snob_login` is 707 and the two configuration tools most of the
     /// rest; 24,317 before them (2026-12-04), from 28,748 before the mechanics
     /// of a call moved into its arguments' descriptions and what lies between
     /// the tools into the instructions.
-    const DESCRIBED_AT_MOST: usize = 25_800;
+    const DESCRIBED_AT_MOST: usize = 26_100;
 
     /// The most one description takes, and the most each of the four that
     /// were longest (2,978, 2,399, 2,117 and 1,604 bytes) takes now.

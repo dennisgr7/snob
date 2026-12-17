@@ -74,7 +74,8 @@ for the account: only on the person's own request.
 
 - Down a pipe a command prints instead of opening a view, and the default format is
   JSON. `--format json|ndjson|csv|xlsx|md|table` and `-o <file>` for a list or a
-  document; `--json` for `snob status`, `snob whoami`, `snob account list` and the writes.
+  document; `--json` for `snob status`, `snob whoami`, `snob account list`, `snob tray`,
+  `snob feed` and the writes.
 - A failure is also one JSON object on the last line of standard error, with a `reason`.
 - Exit codes: 0 worked, 1 failed, 2 bad command line (running it again unchanged will not
   help), 3 no session (the person runs `snob login`), 4 Instagram wants the account
@@ -99,6 +100,8 @@ for the account: only on the person's own request.
 | A profile and its picture | `snob profile <account>`, `snob pfp <account>` |
 | Posts, one post or reel, its comments | `snob posts <account>`, `snob post <link>` |
 | Stories and highlights | `snob stories <account>`, `snob highlights <account>` |
+| Who has stories up | `snob tray --json`, then `snob stories <username>` with an entry's `username`; one whose `username` is null cannot be opened that way, and its `pk` is not a name |
+| The home feed | `snob feed --json`; `--pages` reads further, `--after <next>` reads on |
 | The accounts signed in here | `snob account list --json` |
 | The automations | `snob watch automations` |
 

@@ -53,12 +53,11 @@ fn tray_lines(tray: &StoriesTray) -> String {
         .join("\n")
 }
 
-/// `1. @someone  new  close friends  Dec 3, 14:05`.
+/// `1. @someone  new  close friends  Dec 3 at 14:05`; an account the tray
+/// did not name is `(no name)`, never its pk, which `snob stories` does not
+/// take.
 fn tray_line(reel: &TrayReel) -> String {
-    let name = match &reel.username {
-        Some(name) => format!("@{}", printable(name)),
-        None => reel.pk.clone(),
-    };
+    let name = named(reel.username.as_deref());
     let mut parts = vec![
         format!("{}. {name}", reel.number),
         if reel.all_seen { "seen" } else { "new" }.to_string(),
@@ -83,15 +82,15 @@ fn feed_lines(feed: &HomeFeed) -> String {
         .join("\n")
 }
 
-/// `1. @owner  photo  Dec 3, 14:05  https://www.instagram.com/p/CODE/`,
+/// `1. @owner  photo  Dec 3 at 14:05  https://www.instagram.com/p/CODE/`,
 /// with `suggested` before the address for a suggestion.
 fn feed_line(entry: &FeedPost) -> String {
     let post = &entry.post;
     let mut parts = vec![
         format!(
-            "{}. @{}",
+            "{}. {}",
             post.number.unwrap_or_default(),
-            printable(&post.owner)
+            named(Some(&post.owner))
         ),
         post.kind.clone(),
         sentences::stored_on(snob_core::Epoch::new(post.taken_at)),
@@ -101,6 +100,14 @@ fn feed_line(entry: &FeedPost) -> String {
     }
     parts.push(post.url.clone());
     parts.join("  ")
+}
+
+/// `@name`, or `(no name)` when there is none to print.
+fn named(name: Option<&str>) -> String {
+    match name.map(printable) {
+        Some(name) if !name.trim().is_empty() => format!("@{name}"),
+        _ => "(no name)".into(),
+    }
 }
 
 /// What standard error says under the pages: how many were read, what was
@@ -143,7 +150,7 @@ mod tests {
             "{first}"
         );
         let second = lines.next().unwrap();
-        assert!(second.starts_with("2. 1000000002  seen  "), "{second}");
+        assert!(second.starts_with("2. (no name)  seen  "), "{second}");
     }
 
     #[test]
