@@ -52,6 +52,19 @@ fn worth_rediscovering(error: &IgError) -> bool {
     }
 }
 
+/// Whether `answer` is a repost of `post` under `root`: the note made, by
+/// the post's bare pk (`media_id`), as both reposts of the recording of
+/// 2026-12-17 were answered.
+fn reposted(answer: &serde_json::Value, root: &str, post: MediaPk) -> bool {
+    answer
+        .get("data")
+        .and_then(|data| data.get(root))
+        .and_then(|note| note.get("media_id"))
+        .and_then(serde_json::Value::as_str)
+        .and_then(|id| id.parse::<u64>().ok())
+        == Some(post.get())
+}
+
 /// Whether `answer` is about `post` under `root`: its `media.id`, which may
 /// carry the owner (`<pk>_<owner pk>`), as a save's did (the recording of
 /// 2026-12-17).
@@ -448,15 +461,18 @@ impl IgClient {
             .ok_or_else(|| IgError::Decode("a like's answer that says nothing of its reel".into()))
     }
 
-    /// A post's like, its save or their undoing (`mutation`), asked of the
-    /// home tab on `/`, naming `post`, which the home feed must have served
-    /// there: **the tab adds the tracking token it served with it**, and
-    /// refuses a post it did not serve with nothing sent. Whether the post
-    /// is liked (a like and its undo) or saved (a save and its undo) now,
-    /// as the answer says. **A write**: refused without a CSRF token, not
-    /// abandoned once in flight. **Paid as the person's pace**, and sent
-    /// **once, under its recorded number alone**: one that is refused says
-    /// so, and a person presses again.
+    /// A post's like, its save, its repost or their undoing (`mutation`),
+    /// asked of the home tab on `/`, naming `post`, which the home feed must
+    /// have served there: **the tab adds the tracking token it served with
+    /// it**, and refuses a post it did not serve with nothing sent. Whether
+    /// the post is liked (a like and its undo), saved (a save and its undo)
+    /// or reposted (a repost and its undo) now, as the answer says. **A
+    /// write**: refused without a CSRF token, not abandoned once in flight.
+    /// **Paid as the person's pace**, but for a repost, which pays the write
+    /// bucket and is refused when it would wait for it longer than a press
+    /// may (`IgError::WaitTooLong`); and sent **once, under its recorded
+    /// number alone**: one that is refused says so, and a person presses
+    /// again.
     pub async fn post_from_the_page(
         &self,
         mutation: graphql::Mutation,
@@ -486,6 +502,8 @@ impl IgClient {
             }
             graphql::Mutation::SavePost => echoes(&answer, root, post).then_some(true),
             graphql::Mutation::UnsavePost => echoes(&answer, root, post).then_some(false),
+            graphql::Mutation::Repost => reposted(&answer, root, post).then_some(true),
+            graphql::Mutation::UndoRepost => echoes(&answer, root, post).then_some(false),
             graphql::Mutation::Follow
             | graphql::Mutation::Unfollow
             | graphql::Mutation::LikeReel

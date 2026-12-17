@@ -25,10 +25,10 @@
 //! is a race this file loses.
 //!
 //! What actually holds the line is in `snob-ig`: `IgClient::post` takes a
-//! `graphql::Mutation` rather than a path, and that enum has eight variants
-//! carrying the four writes (a follow, an unfollow, a like of a reel or a
-//! post, a post's save, and their undoes), whose absence of a wildcard arm
-//! makes a ninth a compile error. This
+//! `graphql::Mutation` rather than a path, and that enum has ten variants
+//! carrying the five writes (a follow, an unfollow, a like of a reel or a
+//! post, a post's save, a post's repost, and their undoes), whose absence of
+//! a wildcard arm makes an eleventh a compile error. This
 //! file catches
 //! the earlier mistake — a helper, a constant, a URL written before the request
 //! exists — which is the case its own planted-call test is about. Both are

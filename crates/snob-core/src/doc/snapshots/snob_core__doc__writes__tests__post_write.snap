@@ -10,6 +10,7 @@ expression: "serde_json::to_string_pretty(&post_liked().to_json()).unwrap()"
   "post": {
     "pk": "3466375131966345764"
   },
+  "reposted": null,
   "saved": null,
   "viewer": {
     "pk": 7,

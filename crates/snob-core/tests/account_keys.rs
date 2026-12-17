@@ -124,14 +124,14 @@ const HOLDS: [(&str, usize, &str); 36] = [
     ),
     (
         "apps/desktop/src/ui/screens/feed.rs",
-        2,
-        "Home's feed by its posts' codes: each one's heart and bookmark, as drawn",
+        3,
+        "Home's feed by its posts' codes: each one's heart, repost and bookmark, as drawn",
     ),
     (
         "apps/desktop/src/ui/shell/home.rs",
-        5,
-        "Home's feed by its posts' codes: each one's heart and bookmark, the copies being kept, \
-         each one's focus",
+        6,
+        "Home's feed by its posts' codes: each one's heart, repost and bookmark, the copies being \
+         kept, each one's focus",
     ),
     (
         "apps/desktop/src/ui/shell/pages.rs",

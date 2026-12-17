@@ -1349,7 +1349,7 @@ mod tests {
         assert!(!printed.contains("token:"), "{printed}");
     }
 
-    /// A post's like, save and their undoes go out from the home page under
+    /// A post's like, save, repost and their undoes go out from the home page under
     /// the home feed's route, with the page's actor, the document's count
     /// and, for a like and its undo, the token the feed served the post
     /// with; with no token, a like is not built and no count is taken.
@@ -1390,6 +1390,8 @@ mod tests {
             Mutation::SavePost,
             Mutation::UnlikePost,
             Mutation::UnsavePost,
+            Mutation::Repost,
+            Mutation::UndoRepost,
         ] {
             let call = home(ask(mutation));
             assert_eq!(call.ask.tab(), Tab::Home);
@@ -1414,7 +1416,7 @@ mod tests {
             assert!(crate::allowlist::refused_from(Tab::Account, &request, &found).is_some());
             built.push(super::super::test_support::variables_of(&request));
         }
-        assert_eq!(app.mutations_count(), counted + 4);
+        assert_eq!(app.mutations_count(), counted + 6);
         assert!(
             built[0].contains(r#""client_mutation_id":"1","container_module":"feed_timeline""#),
             "{}",
@@ -1431,6 +1433,18 @@ mod tests {
             built[1]
         );
         assert!(!built[1].contains("invented-token"), "{}", built[1]);
+        assert!(
+            built[4].ends_with(
+                r#""client_mutation_id":"5","audience":7,"media_id":"3100000000000000011","note_style":13,"text":""}}"#
+            ),
+            "{}",
+            built[4]
+        );
+        assert!(
+            built[5].ends_with(r#""client_mutation_id":"6","media_id":"3100000000000000011"}}"#),
+            "{}",
+            built[5]
+        );
     }
 
     /// What is built is what the page lets out.

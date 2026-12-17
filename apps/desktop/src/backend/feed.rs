@@ -9,7 +9,8 @@
 //! [`FeedUnread::NotYet`]. The scripted backend, and a test build told
 //! `--feed-fixtures`, answer the invented ones of [`invented`].
 //!
-//! **Nothing here marks a story as seen**, and a like or a save is sent only
+//! **Nothing here marks a story as seen**, and a like, a save or a repost is
+//! sent only
 //! from a person's press, one at a time a post
 //! (`snob_engine::actions::writes::like::HeartState`).
 //! As elsewhere, a view hands back a [`Cursor`] it was handed and never makes
@@ -91,6 +92,9 @@ pub enum FeedUnread {
     NoSession,
     /// Instagram asked for a pause, until then when it said.
     Paused(Option<Epoch>),
+    /// A repost would wait for Instagram's pace until then, so it was not
+    /// sent: a press is never held for it.
+    Later(Epoch),
     /// Anything else, under the code it was logged as.
     Failed(String),
 }
@@ -129,6 +133,18 @@ pub trait FeedBackend: Send + Sync + 'static {
     /// `wanted` false takes it out of the saved, as `viewer`: **only on a
     /// person's press**, and the answer is whether the post is saved after.
     fn save_feed_post(
+        &self,
+        code: String,
+        wanted: bool,
+        viewer: Pk,
+    ) -> Answer<Result<bool, FeedUnread>>;
+
+    /// Reposts the post `code` of the feed to `viewer`'s followers, or with
+    /// `wanted` false takes the repost back: **only on a person's press**,
+    /// once they said yes to the question a repost asks, and the answer is
+    /// whether the repost stands after. A repost Instagram's pace would
+    /// hold is refused at once ([`FeedUnread::Later`]).
+    fn repost_feed_post(
         &self,
         code: String,
         wanted: bool,

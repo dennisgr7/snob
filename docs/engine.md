@@ -43,10 +43,11 @@ that kind goes in this list in the same change:
   own on `accounts::login`, which draws each step and takes a pasted session too.
 - **MCP never offers `import dyi`**: its argument is a path, and an agent never names a
   file.
-- **A post's like and save, and their undoes, are the app's home feed's** until a like of
-  a post opened by its address is recorded: each is sent for a post the feed served, with
-  the token it was served with, which only snob's browser keeps
-  (`api::writes::{LikePost, SavePost}`).
+- **A post's like, save and repost, and their undoes, are the app's home feed's** until
+  a like of a post opened by its address is recorded: each is sent for a post the feed
+  served, with the token it was served with, which only snob's browser keeps
+  (`api::writes::{LikePost, SavePost, Repost}`). A repost publishes to the person's
+  followers, so it waits for a repost from a link besides.
 - **MCP never offers `update`**: it replaces the binary the server runs, which then
   refuses every call (`upgraded`); `snob_status` says whether one is waiting.
 

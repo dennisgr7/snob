@@ -143,6 +143,8 @@ pub fn op_of_operation(operation: Operation) -> Op {
         Operation::UnlikePost => Op::UnlikePost,
         Operation::SavePost => Op::SavePost,
         Operation::UnsavePost => Op::UnsavePost,
+        Operation::Repost => Op::Repost,
+        Operation::UndoRepost => Op::UndoRepost,
     }
 }
 

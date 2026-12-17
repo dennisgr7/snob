@@ -1083,9 +1083,9 @@ fn post_variables(write: Operation, counted: u32) -> String {
     .expect("a post's write")
 }
 
-/// **A post's like, save and their undoes go out from the home tab alone**,
-/// under the home feed's route, in their recorded form; the app's own is
-/// refused under any number, and one shaped otherwise is refused.
+/// **A post's like, save, repost and their undoes go out from the home tab
+/// alone**, under the home feed's route, in their recorded form; the app's
+/// own is refused under any number, and one shaped otherwise is refused.
 #[test]
 fn a_posts_write_goes_out_from_the_home_tab_alone() {
     let found = Rediscovered::default();
@@ -1095,6 +1095,8 @@ fn a_posts_write_goes_out_from_the_home_tab_alone() {
         Operation::UnlikePost,
         Operation::SavePost,
         Operation::UnsavePost,
+        Operation::Repost,
+        Operation::UndoRepost,
     ] {
         let variables = post_variables(write, 3);
         let sent = like_sent(write, write.doc_id(), feed, &variables);

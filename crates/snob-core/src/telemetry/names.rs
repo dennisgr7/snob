@@ -80,6 +80,7 @@ closed! {
         TelemetryExportPreview = "telemetry_export_preview",
         LikePost = "like_post",
         SavePost = "save_post",
+        Repost = "repost",
     }
 }
 
@@ -144,6 +145,8 @@ closed! {
         UnlikePost = "unlike_post",
         SavePost = "save_post",
         UnsavePost = "unsave_post",
+        Repost = "repost",
+        UndoRepost = "undo_repost",
     }
 }
 

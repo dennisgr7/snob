@@ -2,7 +2,8 @@
 //! `--json` object of `snob follow` and `snob like`, and what an agent is
 //! handed for `snob_follow` and `snob_like`. **A like names a reel alone**,
 //! its pk as text, as a post's is. And a post of the home feed's like, its
-//! save and their undoing ([`PostWritten`]), which the desktop app makes.
+//! save, its repost and their undoing ([`PostWritten`]), which the desktop
+//! app makes.
 
 use serde::Serialize;
 
@@ -251,7 +252,7 @@ impl Document for Liked {
     }
 }
 
-/// A post's write: its like, its save, or their undoing.
+/// A post's write: its like, its save, its repost, or their undoing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PostVerb {
@@ -259,6 +260,8 @@ pub enum PostVerb {
     Unlike,
     Save,
     Unsave,
+    Repost,
+    UndoRepost,
 }
 
 impl PostVerb {
@@ -269,6 +272,8 @@ impl PostVerb {
             Self::Unlike => "unlike",
             Self::Save => "save",
             Self::Unsave => "unsave",
+            Self::Repost => "repost",
+            Self::UndoRepost => "undo_repost",
         }
     }
 }
@@ -281,6 +286,9 @@ pub enum PostOutcome {
     Unliked,
     Saved,
     Unsaved,
+    Reposted,
+    /// A repost taken back.
+    Unreposted,
     /// Instagram took the write and said the post stands as it was.
     Unchanged,
 }
@@ -293,6 +301,8 @@ impl PostOutcome {
             Self::Unliked => "unliked",
             Self::Saved => "saved",
             Self::Unsaved => "unsaved",
+            Self::Reposted => "reposted",
+            Self::Unreposted => "unreposted",
             Self::Unchanged => "unchanged",
         }
     }
@@ -309,7 +319,7 @@ pub struct PostRef {
     pub pk: String,
 }
 
-/// A post's like, its save or their undoing, as it came out.
+/// A post's like, its save, its repost or their undoing, as it came out.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct PostWritten {
     pub action: PostVerb,
@@ -322,6 +332,9 @@ pub struct PostWritten {
     /// Whether the post is saved now, as Instagram's answer to a save or
     /// its undo said; `null` after a like.
     pub saved: Option<bool>,
+    /// Whether the person's repost of the post stands now, as Instagram's
+    /// answer to a repost or its undo said; `null` after a like or a save.
+    pub reposted: Option<bool>,
     pub viewer: ViewerRef,
 }
 
@@ -342,26 +355,52 @@ impl Described for PostWritten {
                                        changed: _,
                                        liked: _,
                                        saved: _,
+                                       reposted: _,
                                        viewer: _,
                                    }| {};
         use PostOutcome as P;
         let _: fn(P) = |outcome| match outcome {
-            P::Liked | P::Unliked | P::Saved | P::Unsaved | P::Unchanged => {}
+            P::Liked
+            | P::Unliked
+            | P::Saved
+            | P::Unsaved
+            | P::Reposted
+            | P::Unreposted
+            | P::Unchanged => {}
         };
         use PostVerb as V;
         let _: fn(V) = |verb| match verb {
-            V::Like | V::Unlike | V::Save | V::Unsave => {}
+            V::Like | V::Unlike | V::Save | V::Unsave | V::Repost | V::UndoRepost => {}
         };
         object(&[
-            ("action", tokens(&[V::Like, V::Unlike, V::Save, V::Unsave])),
+            (
+                "action",
+                tokens(&[
+                    V::Like,
+                    V::Unlike,
+                    V::Save,
+                    V::Unsave,
+                    V::Repost,
+                    V::UndoRepost,
+                ]),
+            ),
             ("post", object(&[("pk", string())])),
             (
                 "outcome",
-                tokens(&[P::Liked, P::Unliked, P::Saved, P::Unsaved, P::Unchanged]),
+                tokens(&[
+                    P::Liked,
+                    P::Unliked,
+                    P::Saved,
+                    P::Unsaved,
+                    P::Reposted,
+                    P::Unreposted,
+                    P::Unchanged,
+                ]),
             ),
             ("changed", boolean()),
             ("liked", nullable(boolean())),
             ("saved", nullable(boolean())),
+            ("reposted", nullable(boolean())),
             ("viewer", schema::viewer()),
         ])
     }
@@ -586,6 +625,7 @@ pub fn post_liked() -> PostWritten {
         changed: true,
         liked: Some(true),
         saved: None,
+        reposted: None,
         viewer: viewer(),
     }
 }

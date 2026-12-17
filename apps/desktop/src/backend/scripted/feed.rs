@@ -26,10 +26,14 @@ pub(super) struct FeedScript {
     pub(super) like_refused: Option<FeedUnread>,
     /// Why a save is refused, when it is.
     pub(super) save_refused: Option<FeedUnread>,
+    /// Why a repost is refused, when it is.
+    pub(super) repost_refused: Option<FeedUnread>,
     /// The posts liked now, by their codes.
     pub(super) liked: Vec<String>,
     /// The posts saved now, by their codes.
     pub(super) saved: Vec<String>,
+    /// The posts reposted now, by their codes.
+    pub(super) reposted: Vec<String>,
 }
 
 /// A cursor of the feed: the page it leads to, past those of a tab.
@@ -64,6 +68,12 @@ impl Script<'_> {
     /// From now on a save of the feed is refused so.
     pub fn feed_saves_refused(&mut self, why: FeedUnread) -> &mut Self {
         self.0.feed.save_refused = Some(why);
+        self
+    }
+
+    /// From now on a repost of the feed is refused so.
+    pub fn feed_reposts_refused(&mut self, why: FeedUnread) -> &mut Self {
+        self.0.feed.repost_refused = Some(why);
         self
     }
 }
@@ -149,6 +159,27 @@ impl FeedBackend for Scripted {
             state.feed.saved.retain(|saved| *saved != code);
             if wanted {
                 state.feed.saved.push(code);
+            }
+            Ok(wanted)
+        })
+    }
+
+    fn repost_feed_post(
+        &self,
+        code: String,
+        wanted: bool,
+        viewer: Pk,
+    ) -> Answer<Result<bool, FeedUnread>> {
+        self.answer(Asked::RepostFeedPost(code.clone(), wanted), move |state| {
+            if state.viewer() != viewer {
+                return Err(FeedUnread::NoSession);
+            }
+            if let Some(why) = state.feed.repost_refused.clone() {
+                return Err(why);
+            }
+            state.feed.reposted.retain(|reposted| *reposted != code);
+            if wanted {
+                state.feed.reposted.push(code);
             }
             Ok(wanted)
         })

@@ -583,7 +583,12 @@ fn asked_half(mutation: snob_ig::graphql::Mutation, pk: u64) -> Option<String> {
     use snob_ig::graphql::Mutation;
     let input = match mutation {
         Mutation::LikePost => format!(r#""container_module":"feed_timeline","media_id":"{pk}""#),
-        Mutation::UnlikePost | Mutation::UnsavePost => format!(r#""media_id":"{pk}""#),
+        Mutation::UnlikePost | Mutation::UnsavePost | Mutation::UndoRepost => {
+            format!(r#""media_id":"{pk}""#)
+        }
+        Mutation::Repost => {
+            format!(r#""audience":7,"media_id":"{pk}","note_style":13,"text":"""#)
+        }
         Mutation::SavePost => format!(
             r#""container_module":"feed_timeline","inventory_source":null,"logging_info_token":null,"media_id":"{pk}","nav_chain":"PolarisFeedRoot:feedPage:1:via_cold_start""#
         ),
@@ -915,7 +920,9 @@ async fn replay_target(tab: &TestTab, server: &MockServer, target: Target) -> Sh
                 Operation::LikePost
                 | Operation::UnlikePost
                 | Operation::SavePost
-                | Operation::UnsavePost => {
+                | Operation::UnsavePost
+                | Operation::Repost
+                | Operation::UndoRepost => {
                     let mutation = op.write().expect("write mutation");
                     let told = tab
                         .ask(call_on(

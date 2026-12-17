@@ -16,7 +16,7 @@ Platform code compiles only on that OS's CI job. The engine's is under
 1. A release commit sets the version (subject `Snob CLI X.Y.Z`), in the workspace's
    `Cargo.toml` and in the plugin's three manifests (`plugins/snob`, docs/plugins.md,
    "Plugins"), which a test holds to it; `dev` goes to `main` by pull request. **1.0.0's commit also moves `packaging/render.sh`'s description to
-   the four writes**, in the `.deb`'s words: CI renders the released version's
+   the five writes**, in the `.deb`'s words: CI renders the released version's
    manifests and fails on any difference, and the ones released say two. The places that
    state what snob writes move together (docs/instagram.md, "Hard lines").
 2. A tag `vX.Y.Z` on `main` starts `release.yml`, which waits for a person to approve

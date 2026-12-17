@@ -66,6 +66,7 @@ pub(super) fn column(
             Presses {
                 hearts: home.hearts.clone(),
                 bookmarks: home.bookmarks.clone(),
+                reposts: home.reposts.clone(),
                 paused: home.paused(crate::ui::now::of(cx)),
             },
             home.keeping.clone(),
@@ -145,6 +146,11 @@ pub(super) fn column(
                         .unwrap_or_default(),
                     bookmark: presses
                         .bookmarks
+                        .get(&post.tile.code)
+                        .copied()
+                        .unwrap_or_default(),
+                    repost: presses
+                        .reposts
                         .get(&post.tile.code)
                         .copied()
                         .unwrap_or_default(),
@@ -273,15 +279,17 @@ fn stories(
 struct Presses {
     hearts: std::collections::HashMap<String, HeartState>,
     bookmarks: std::collections::HashMap<String, HeartState>,
+    reposts: std::collections::HashMap<String, HeartState>,
     paused: bool,
 }
 
-/// What a card's buttons show: its heart, its bookmark, whether Instagram
-/// asked for a pause, and whether its copy is being kept.
+/// What a card's buttons show: its heart, its bookmark, its repost,
+/// whether Instagram asked for a pause, and whether its copy is being kept.
 #[derive(Clone, Copy)]
 struct Pressed {
     heart: HeartState,
     bookmark: HeartState,
+    repost: HeartState,
     paused: bool,
     keeping: bool,
 }
@@ -468,6 +476,33 @@ fn card(
     .on_click(cx.listener(move |shell, _, window, cx| {
         shell.open_a_feed_post(&code, window, cx);
     }));
+    let reposted = pressed.repost.shows();
+    let code = post.tile.code.clone();
+    let repost_label = if pressed.paused {
+        look.tr("home-repost-paused")
+    } else {
+        look.tr(if reposted {
+            "home-post-unrepost"
+        } else {
+            "home-post-repost"
+        })
+    };
+    let repost = action(
+        ("home-post-repost", at),
+        repost_label,
+        assets::REPOST,
+        if reposted {
+            palette.accent
+        } else {
+            palette.text
+        },
+        !pressed.paused,
+        look,
+    )
+    .aria_toggled(toggled(reposted))
+    .on_click(cx.listener(move |shell, _, window, cx| {
+        shell.press_feed_post(FeedPress::Repost, code.clone(), window, cx);
+    }));
     let code = post.tile.code.clone();
     let save = action(
         ("home-post-save", at),
@@ -514,6 +549,7 @@ fn card(
                 .ml(sp(-8.))
                 .child(like)
                 .child(comments)
+                .child(repost)
                 .child(bookmark)
                 .child(save)
                 .children(likes.map(|likes| {
@@ -704,4 +740,61 @@ pub(super) fn read_on(
             cx,
         );
     });
+}
+
+/// The question a repost asks before anything is sent: whose post, and
+/// that the account's followers will see it. **Only a yes reposts**; focus
+/// starts on "Cancel".
+pub(crate) fn repost_question(
+    shell: &mut Shell,
+    look: &Look,
+    window: &Window,
+    cx: &mut Context<Shell>,
+) -> Option<gpui_kit::AnyElement> {
+    use crate::ui::parts::Kind;
+    use crate::ui::parts::dialog::{Dialog, paragraph};
+
+    let home = shell.home.read(cx);
+    let asking = home.repost_question.as_ref()?;
+    let (focus, cancel) = (asking.focus.clone(), asking.cancel.clone());
+    let title = look.tr_with("home-repost-title", &[("account", &handle(&asking.owner))]);
+    let body = look.tr("home-repost-body");
+    let answers = [
+        parts::button(
+            "home-repost-cancel",
+            look.tr("cancel"),
+            Kind::Secondary,
+            true,
+            look,
+        )
+        .track_focus(&cancel)
+        .on_click(cx.listener(|shell, _, window, cx| {
+            shell.keep_from_reposting(window, cx);
+        }))
+        .into_any_element(),
+        parts::button(
+            "home-repost-confirm",
+            look.tr("home-repost-confirm"),
+            Kind::Primary,
+            true,
+            look,
+        )
+        .on_click(cx.listener(|shell, _, window, cx| {
+            shell.repost_the_post(window, cx);
+        }))
+        .into_any_element(),
+    ];
+    Some(
+        Dialog::new("home-repost-question", title, &focus)
+            .alert(body.clone())
+            .drawing(assets::REPOST)
+            .body([paragraph("home-repost-body", body, look).into_any_element()])
+            .answers(answers)
+            .close(
+                None,
+                cx.listener(|shell, _, window, cx| shell.keep_from_reposting(window, cx)),
+            )
+            .outside(cx.listener(|shell, _, window, cx| shell.keep_from_reposting(window, cx)))
+            .render(look, window),
+    )
 }

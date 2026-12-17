@@ -139,6 +139,8 @@ pub enum Asked {
     /// A save of a post of the feed (Instagram's bookmark), by its code, or
     /// its undo.
     SaveFeedPost(String, bool),
+    /// A repost of a post of the feed, by its code, or its undo.
+    RepostFeedPost(String, bool),
     /// A copy of a post of the feed kept, by its code.
     KeepFeedPost(String),
 }

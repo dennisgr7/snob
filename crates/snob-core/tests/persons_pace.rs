@@ -9,8 +9,10 @@
 //! sibling guards do: the calls stand only where the section's asks are paid
 //! (`client/ask.rs`, in their arms) and before each file of a reel, played
 //! or saved (`snob-engine`'s `reels/fetch.rs` and `reels/save.rs`, once each
-//! exists), and a like of a reel or a post, or a post's save,
-//! never shares an arm or a function with the write bucket's wait.
+//! exists), and a like of a reel or a post, a post's save, or taking a
+//! repost back, never shares an arm or a function with the write bucket's
+//! wait. **A repost is never on it**: it publishes to the person's
+//! followers, and pays the write bucket.
 
 mod common;
 use common::{relative, repo_root, source_files};
@@ -32,11 +34,11 @@ const ASK: &str = "crates/snob-ig/src/client/ask.rs";
 const ARMS: [&str; 2] = ["Ask::Reels(", "Ask::Played"];
 
 /// The alternatives an arm paying with it may hold, the longest first: a
-/// like of a reel or a post, a post's save and their undoes, or a reel's
-/// like and its undo alone; `Ask::Write` of any.
+/// like of a reel or a post, a post's save and their undoes and a repost's
+/// undo, or a reel's like and its undo alone; `Ask::Write` of any.
 const PRESSES: [&str; 2] = [
     "Mutation::LikeReel | Mutation::UnlikeReel | Mutation::LikePost | Mutation::UnlikePost \
-     | Mutation::SavePost | Mutation::UnsavePost",
+     | Mutation::SavePost | Mutation::UnsavePost | Mutation::UndoRepost",
     "Mutation::LikeReel | Mutation::UnlikeReel",
 ];
 
@@ -49,20 +51,22 @@ const FETCHES: [&str; 2] = [
 ];
 
 /// What pays the write bucket, or waits for it before a write.
-const WRITE_PACE: [&str; 3] = [
+const WRITE_PACE: [&str; 4] = [
     ".clear_to_send_write(",
+    ".clear_to_send_pressed_write(",
     ".rested_for_a_write(",
     ".write_from_the_page(",
 ];
 
 /// The presses' mutations, by their variants.
-const LIKE: [&str; 6] = [
+const LIKE: [&str; 7] = [
     "LikeReel",
     "UnlikeReel",
     "LikePost",
     "UnlikePost",
     "SavePost",
     "UnsavePost",
+    "UndoRepost",
 ];
 
 #[test]
@@ -307,14 +311,15 @@ fn the_guard_sees_the_persons_pace_and_the_like_where_they_must_not_be() {
         "                    | Mutation::LikePost\n",
         "                    | Mutation::UnlikePost\n",
         "                    | Mutation::SavePost\n",
-        "                    | Mutation::UnsavePost,\n",
+        "                    | Mutation::UnsavePost\n",
+        "                    | Mutation::UndoRepost,\n",
         "                ..\n",
         "            } => self.pacer.clear_for_the_person().await?,\n",
     );
     assert!(misplaced_calls(ASK, presses).is_empty());
     let with_a_follow = presses.replace(
-        "Mutation::UnsavePost,",
-        "Mutation::UnsavePost | Mutation::Follow,",
+        "Mutation::UndoRepost,",
+        "Mutation::UndoRepost | Mutation::Follow,",
     );
     assert_eq!(misplaced_calls(ASK, &with_a_follow).len(), 1);
     let with_a_repost = presses.replace(
@@ -322,6 +327,14 @@ fn the_guard_sees_the_persons_pace_and_the_like_where_they_must_not_be() {
         "Mutation::SavePost | Mutation::Repost\n",
     );
     assert_eq!(misplaced_calls(ASK, &with_a_repost).len(), 1);
+    // A repost alone, its own arm, is never the person's pace.
+    let a_repost = concat!(
+        "            Ask::Write {\n",
+        "                mutation: Mutation::Repost,\n",
+        "                ..\n",
+        "            } => self.pacer.clear_for_the_person().await?,\n",
+    );
+    assert_eq!(misplaced_calls(ASK, a_repost).len(), 1);
     for widened in [
         concat!(
             "            Ask::Write { .. }\n",

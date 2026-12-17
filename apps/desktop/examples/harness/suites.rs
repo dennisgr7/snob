@@ -390,7 +390,7 @@ const STDERR_LINES: usize = 40;
 
 /// The screens a picture is taken of and an audit made of, and how each is
 /// reached from the screen before it.
-const SCREENS: [&str; 92] = [
+const SCREENS: [&str; 93] = [
     "start",
     "paste",
     "failed",
@@ -483,6 +483,7 @@ const SCREENS: [&str; 92] = [
     "reels-loading",
     "home-feed",
     "home-feed-pressed",
+    "repost-question",
 ];
 
 /// The screens that are audited and never pictured: what they say is a path of
@@ -1889,6 +1890,18 @@ async fn reach(stage: &mut Stage<'_>, screen: &str) -> anyhow::Result<()> {
                 label(seen, "home-post-like#0").is_ok_and(|said| said == "Unlike")
                     && label(seen, "home-post-bookmark#0")
                         .is_ok_and(|said| said == "Remove from saved")
+            })
+            .await?;
+        }
+        "repost-question" => {
+            // The first post's repost pressed: the question it asks before
+            // anything is sent, focus on "Cancel".
+            let app = stage.app()?;
+            hovered(app, "home-post-repost#0").await?;
+            app.click("home-post-repost#0").await?;
+            pointer_away(app).await?;
+            app.until("the question a repost asks", |seen| {
+                shown(seen, "home-repost-question")
             })
             .await?;
         }

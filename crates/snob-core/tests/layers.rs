@@ -512,7 +512,7 @@ const ENGINE_MAY_NAME: [(&str, &[&str]); 15] = [
 /// automations', an automation is a front's and its use cases', and so is
 /// the Reels section's feed, the app's alone
 /// ([`the_feed_and_the_report_are_the_apps_alone`]), a reel's like, a
-/// post's like and save, and a follow or an unfollow.
+/// post's like, save and repost, and a follow or an unfollow.
 const ENGINE_NAMED_ONLY_BY: [(&str, &[&str]); 9] = [
     // Everything a front calls: nothing in the engine stands on it.
     ("api", &[]),
@@ -523,7 +523,7 @@ const ENGINE_NAMED_ONLY_BY: [(&str, &[&str]); 9] = [
     ("reels", &[]),
     // A reel's like: no schedule, monitor or automation ever likes.
     ("actions::writes::like", &["api"]),
-    // A post's like and save, pressed in the home feed: the same.
+    // A post's like, save and repost, pressed in the home feed: the same.
     ("actions::writes::post", &["api"]),
     // A follow or an unfollow: no schedule, monitor or automation ever
     // follows. The likes and the save share its gate (`write_gate`,

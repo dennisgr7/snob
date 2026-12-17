@@ -10,9 +10,11 @@
 //! story viewer's, and a video's shows none, the document naming no cover.
 //! Suggestions are left out: the feed shows the accounts followed.
 //!
-//! A post's like and save are `api::writes::{LikePost, SavePost}`, **on a
-//! person's press alone**, the post named by the pk its code spells: the
-//! engine sends them for a post its home feed served and refuses any other.
+//! A post's like, save and repost are `api::writes::{LikePost, SavePost,
+//! Repost}`, **on a person's press alone**, the post named by the pk its
+//! code spells: the engine sends them for a post its home feed served and
+//! refuses any other. A repost the write bucket would hold is refused at
+//! once, and said as when it could go ([`FeedUnread::Later`]).
 //! **No post's files kept from the app**: that answers
 //! [`FeedUnread::NotYet`] at once, sending nothing.
 //!
@@ -42,6 +44,11 @@ use crate::state::flow::Named;
 
 /// The engine's failure, in the feed's words.
 fn unread_of(paths: &AppPaths, viewer: Pk, failure: &api::Failure) -> FeedUnread {
+    if failure.doc.reason == Some(snob_core::doc::error::Reason::BudgetWait)
+        && let Some(at) = failure.doc.retry_at
+    {
+        return FeedUnread::Later(at);
+    }
     match said_as(paths, viewer, &failure.doc, failure.error()) {
         Unread::NoSession => FeedUnread::NoSession,
         Unread::Paused(until) => FeedUnread::Paused(until),
@@ -190,7 +197,8 @@ async fn fetched(
 
 impl EngineBackend {
     /// A person's press on the post `code`: `verb` sent through its use
-    /// case, and the answer is whether the post is liked or saved after.
+    /// case, and the answer is whether the post is liked, saved or reposted
+    /// after.
     fn write_feed_post(
         &self,
         code: String,
@@ -201,7 +209,10 @@ impl EngineBackend {
         // asked, and nothing is sent.
         #[cfg(feature = "testing")]
         if self.feed_fixtures {
-            return answered(Ok(matches!(verb, PostVerb::Like | PostVerb::Save)));
+            return answered(Ok(matches!(
+                verb,
+                PostVerb::Like | PostVerb::Save | PostVerb::Repost
+            )));
         }
         let Some(pk) = snob_engine::foundations::shortcode::pk_of(&code) else {
             return answered(Err(FeedUnread::Failed(String::new())));
@@ -210,7 +221,7 @@ impl EngineBackend {
         let (engine, paths) = (self.engine.clone(), self.paths.clone());
         self.runtime.run(move || async move {
             let call = Call::quiet(Who::Pk(viewer)).with_yes(Yes::Person);
-            let wanted = matches!(verb, PostVerb::Like | PostVerb::Save);
+            let wanted = matches!(verb, PostVerb::Like | PostVerb::Save | PostVerb::Repost);
             let written: Result<PostWritten, api::Failure> = match verb {
                 PostVerb::Like | PostVerb::Unlike => {
                     let request = api::writes::like_post::Request { verb, post };
@@ -220,12 +231,17 @@ impl EngineBackend {
                     let request = api::writes::save_post::Request { verb, post };
                     engine.run::<api::writes::SavePost>(call, request).await
                 }
+                PostVerb::Repost | PostVerb::UndoRepost => {
+                    let request = api::writes::repost::Request { verb, post };
+                    engine.run::<api::writes::Repost>(call, request).await
+                }
             };
             match written {
                 Ok(done) => {
                     let said = match verb {
                         PostVerb::Like | PostVerb::Unlike => done.liked,
                         PostVerb::Save | PostVerb::Unsave => done.saved,
+                        PostVerb::Repost | PostVerb::UndoRepost => done.reposted,
                     };
                     Ok(said.unwrap_or(if done.changed { wanted } else { !wanted }))
                 }
@@ -366,6 +382,20 @@ impl FeedBackend for EngineBackend {
             PostVerb::Save
         } else {
             PostVerb::Unsave
+        };
+        self.write_feed_post(code, verb, viewer)
+    }
+
+    fn repost_feed_post(
+        &self,
+        code: String,
+        wanted: bool,
+        viewer: Pk,
+    ) -> Answer<Result<bool, FeedUnread>> {
+        let verb = if wanted {
+            PostVerb::Repost
+        } else {
+            PostVerb::UndoRepost
         };
         self.write_feed_post(code, verb, viewer)
     }

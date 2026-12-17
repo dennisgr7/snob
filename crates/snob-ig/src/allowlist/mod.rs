@@ -27,7 +27,8 @@
 //!   ([`like_variables_hold`]), under the reels feed's route, from a reel's
 //!   address; the tab may load a reel's document (`/reels/<code>/`) for it
 //!   ([`document_of`]).
-//! - **A post's like, its save and their undoing are the home tab's alone**,
+//! - **A post's like, its save, its repost and their undoing are the home
+//!   tab's alone**,
 //!   in their recorded forms ([`post_variables_hold`]), under the home
 //!   feed's route, under their recorded numbers alone.
 //! - **The reels feed is the reels tab's alone** ([`Tab::Reels`]): its

@@ -4,11 +4,12 @@
 
 Each is held by the code named, in `crates/snob-core/tests/` unless a path says otherwise.
 
-- **Four writes, ever: follow, unfollow, a like of a reel or of a post of the home feed,
-  and a post's save, a like and a save each with taking it back.**
-  `snob_ig::graphql::Mutation` has eight variants and `client/write.rs` is the only file
-  that writes. A like or a save goes out only on a person's act, never from an automation,
-  the monitor, a webhook or a schedule (`writes.rs`).
+- **Five writes, ever: follow, unfollow, a like of a reel or of a post of the home feed,
+  a post's save, and a post's repost to the person's followers, a like, a save and a
+  repost each with taking it back.** `snob_ig::graphql::Mutation` has ten variants and
+  `client/write.rs` is the only file that writes. A like, a save or a repost goes out only
+  on a person's act, never from an automation, the monitor, a webhook or a schedule
+  (`writes.rs`).
 - **Nothing marks anything as seen but a reel the app's Reels viewer showed**
   (`no_seen.rs`).
 - **The user's own browser is never touched**, its cookie store included
@@ -51,8 +52,12 @@ HTTP/2 settings and header order are never imitated.
 
 The numbers are in `snob_ig::pace` and `snob_core::budget`, each with its source,
 pinned by `the_default_pace_is_the_documented_one` and
-`the_budget_numbers_are_the_documented_ones`. The Reels section, a reel's like, and a
-post's like and save from the home feed are paced by the person alone (`Pacer::clear_for_the_person`, `persons_pace.rs`).
+`the_budget_numbers_are_the_documented_ones`. The Reels section, a reel's like, a
+post's like and save from the home feed, and taking a repost back are paced by the person
+alone (`Pacer::clear_for_the_person`, `persons_pace.rs`). A repost publishes, so it pays the
+write bucket as a follow does; one the bucket would hold longer than half a minute is
+refused at once, saying when, with nothing sent or charged
+(`Pacer::clear_to_send_pressed_write`).
 
 `--max-wait` refuses a wait for the budget before anything is charged; it never cuts a
 sitting's rest. No test pins the second half.
@@ -76,8 +81,8 @@ hold it, with `consent_confinement.rs`.
 regime. A follow, an unfollow, a reel's like and its undo take one account or one reel per
 invocation on every front, with no flag that batches. MCP's write tools are held to one
 target; nothing holds the command line's `follow`, `unfollow`, `like` and `unlike`. A
-post's like and save, and their undoes, take one post the home feed served, from snob's
-browser's home tab alone, at the person's pace: the token the feed served the post with
+post's like, save and repost, and their undoes, take one post the home feed served, from
+snob's browser's home tab alone, at the person's pace but for a repost's: the token the feed served the post with
 stays in the engine (`headless::live`), and a post it did not serve is refused with
 nothing sent.
 

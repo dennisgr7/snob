@@ -119,5 +119,7 @@ pub(super) fn question(verb: Verb, post: MediaPk) -> String {
         Verb::Unlike => format!("Take back your like of the post {post} on Instagram?"),
         Verb::Save => format!("Save the post {post} on Instagram?"),
         Verb::Unsave => format!("Take the post {post} out of your saved on Instagram?"),
+        Verb::Repost => format!("Repost the post {post} on Instagram? Your followers will see it."),
+        Verb::UndoRepost => format!("Take back your repost of the post {post} on Instagram?"),
     }
 }

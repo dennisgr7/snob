@@ -79,14 +79,19 @@ whether or not it is enabled.
   under the stories', a video's has none, and Instagram's suggested posts are left out.
   A refusal or a pause is said, with its end, and nothing is retried. The testing
   build's `--feed-fixtures` answers with `backend::feed::invented`, which the harness's
-  `home-feed` pictures, and `home-feed-pressed` with its first post liked and saved.
-- **A like or a save goes out only from a press of a post's heart or bookmark**
-  (`api::writes::{LikePost, SavePost}`), one at a time a post
+  `home-feed` pictures, `home-feed-pressed` with its first post liked and saved, and
+  `repost-question` with the question its repost asks.
+- **A like, a save or a repost goes out only from a press of a post's heart, bookmark or
+  repost** (`api::writes::{LikePost, SavePost, Repost}`), one at a time a post
   (`actions::writes::like::HeartState`, the one state machine of the app's presses):
   presses while one is in flight come to what was pressed last, sent once it answers. Each
   changes at the press and goes back, with one quiet line, if Instagram refuses; a pause
-  leaves both unavailable until it ends. **The bookmark knows only this run's presses**:
-  no read says whether a post is saved, so it starts unpressed whatever was done before.
+  leaves all three unavailable until it ends. **A repost asks first**, "Repost @name's
+  post? Your followers will see it.", and only its yes sends it; taking it back asks
+  nothing. A repost Instagram's pace would hold longer than half a minute goes back at
+  once, saying when the next can go. **The bookmark and the repost know only this run's
+  presses**: no read says whether a post is saved or reposted, so both start unpressed
+  whatever was done before.
   The download keeps nothing yet, and says so.
 - **The last scan's card names nobody**: it says how many came and went, as Home did, with
   no faces. **No line of AI agents or downloads today**: the app reads neither; the

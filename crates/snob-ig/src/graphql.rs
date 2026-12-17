@@ -1,7 +1,7 @@
 //! The writes, which the web serves through Relay only, and what a mutation
-//! is built from: **eight variants carry them** (a follow, an unfollow, a
-//! reel's like and its undo, and a post's like, its undo, its save and its
-//! undo), **and there is no ninth**.
+//! is built from: **ten variants carry them** (a follow, an unfollow, a
+//! reel's like and its undo, and a post's like, its undo, its save, its
+//! undo, its repost and its undo), **and there is no eleventh**.
 //!
 //! The August 2026 capture of the real web client showed the Follow button
 //! sending `POST /api/graphql` with `fb_api_req_friendly_name:
@@ -17,8 +17,8 @@
 //! of [`mutation_body`], and none of the app's telemetry, which would describe
 //! a browsing session that did not happen. **A like goes from the browser
 //! alone**: a reel's from the reels tab, under the reels feed's route
-//! ([`CLIPS_ROUTE`]), a post's and its save from the home tab, under the home
-//! feed's ([`crate::web::FEED_ROUTE`]).
+//! ([`CLIPS_ROUTE`]), a post's, its save and its repost from the home tab,
+//! under the home feed's ([`crate::web::FEED_ROUTE`]).
 
 use snob_core::Pk;
 use snob_core::secret::Secret;
@@ -46,7 +46,8 @@ pub struct PageTokens {
 
 /// The writes snob makes, by the mutation each goes out as: a follow, an
 /// unfollow, a reel's like and its undo (the web's generic media like), and
-/// a post of the home feed's like, its undo, its save and its undo.
+/// a post of the home feed's like, its undo, its save, its undo, its repost
+/// to the person's followers and its undo.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Mutation {
     Follow,
@@ -57,12 +58,14 @@ pub enum Mutation {
     UnlikePost,
     SavePost,
     UnsavePost,
+    Repost,
+    UndoRepost,
 }
 
 impl Mutation {
     /// Every write this program can make, as a value a test can read. The
     /// matches below have no wildcard arm on purpose.
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 10] = [
         Self::Follow,
         Self::Unfollow,
         Self::LikeReel,
@@ -71,6 +74,8 @@ impl Mutation {
         Self::UnlikePost,
         Self::SavePost,
         Self::UnsavePost,
+        Self::Repost,
+        Self::UndoRepost,
     ];
 
     /// Where the write goes: on the mutation, never at the call site.
@@ -83,7 +88,9 @@ impl Mutation {
             | Self::LikePost
             | Self::UnlikePost
             | Self::SavePost
-            | Self::UnsavePost => "/api/graphql",
+            | Self::UnsavePost
+            | Self::Repost
+            | Self::UndoRepost => "/api/graphql",
         }
     }
 
@@ -100,20 +107,25 @@ impl Mutation {
             Self::UnlikeReel | Self::UnlikePost => "usePolarisLikeMediaXIGUnlikeMutation",
             Self::SavePost => "usePolarisSaveMediaSaveMutation",
             Self::UnsavePost => "usePolarisSaveMediaUnsaveMutation",
+            Self::Repost => "usePolarisCreateMediaRepostMutation",
+            Self::UndoRepost => "usePolarisDeleteMediaRepostByMediaIDMutation",
         }
     }
 
     /// The `__crn` it is sent under: a profile's for a follow and an
     /// unfollow, the reels feed's for a reel's like and its undo (the
-    /// recording of 2026-11-22), the home feed's for a post's four (the
+    /// recording of 2026-11-22), the home feed's for a post's six (the
     /// recording of 2026-12-17).
     pub fn route(self) -> &'static str {
         match self {
             Self::Follow | Self::Unfollow => PROFILE_ROUTE,
             Self::LikeReel | Self::UnlikeReel => CLIPS_ROUTE,
-            Self::LikePost | Self::UnlikePost | Self::SavePost | Self::UnsavePost => {
-                crate::web::FEED_ROUTE
-            }
+            Self::LikePost
+            | Self::UnlikePost
+            | Self::SavePost
+            | Self::UnsavePost
+            | Self::Repost
+            | Self::UndoRepost => crate::web::FEED_ROUTE,
         }
     }
 
@@ -123,7 +135,12 @@ impl Mutation {
         match self {
             Self::Follow | Self::Unfollow => false,
             Self::LikeReel | Self::UnlikeReel => true,
-            Self::LikePost | Self::UnlikePost | Self::SavePost | Self::UnsavePost => false,
+            Self::LikePost
+            | Self::UnlikePost
+            | Self::SavePost
+            | Self::UnsavePost
+            | Self::Repost
+            | Self::UndoRepost => false,
         }
     }
 
@@ -131,7 +148,12 @@ impl Mutation {
     pub fn of_a_post(self) -> bool {
         match self {
             Self::Follow | Self::Unfollow | Self::LikeReel | Self::UnlikeReel => false,
-            Self::LikePost | Self::UnlikePost | Self::SavePost | Self::UnsavePost => true,
+            Self::LikePost
+            | Self::UnlikePost
+            | Self::SavePost
+            | Self::UnsavePost
+            | Self::Repost
+            | Self::UndoRepost => true,
         }
     }
 
@@ -143,19 +165,24 @@ impl Mutation {
 
     /// Whether a refused number is looked for again
     /// ([`crate::client::IgClient::doc_id_for`]): a follow's and a reel's
-    /// like's. **A post's four go under their recorded numbers alone**: a
+    /// like's. **A post's six go under their recorded numbers alone**: a
     /// second attempt is a second press nobody made, so one that fails says
     /// so and the person presses again.
     pub fn rediscovered(self) -> bool {
         match self {
             Self::Follow | Self::Unfollow | Self::LikeReel | Self::UnlikeReel => true,
-            Self::LikePost | Self::UnlikePost | Self::SavePost | Self::UnsavePost => false,
+            Self::LikePost
+            | Self::UnlikePost
+            | Self::SavePost
+            | Self::UnsavePost
+            | Self::Repost
+            | Self::UndoRepost => false,
         }
     }
 
     /// The identifier as captured on 21 August 2026 (Chrome 151, `POST
     /// /api/graphql`), the like's and its undo's on 22 November 2026: a
-    /// seed. A post's four as recorded on 17 December 2026, the only number
+    /// seed. A post's six as recorded on 17 December 2026, the only number
     /// each goes under ([`Mutation::rediscovered`]).
     ///
     /// Discovering it on the way in is not buildable: the mutation lives in a
@@ -173,6 +200,8 @@ impl Mutation {
             Self::UnlikePost => "29985658267787028",
             Self::SavePost => "27365486596441074",
             Self::UnsavePost => "27371251859134880",
+            Self::Repost => "27933176649688558",
+            Self::UndoRepost => "40277763751837685",
         }
     }
 }
@@ -185,7 +214,8 @@ pub enum Target<'a> {
     /// The reel a like or its undo is made to, as a clips answer or a reel's
     /// document served it.
     Reel(&'a LikedReel),
-    /// The post of the home feed a like, a save or their undo is made to:
+    /// The post of the home feed a like, a save, a repost or their undo is
+    /// made to:
     /// its pk alone, the home tab adding what it served with it.
     Post(MediaPk),
 }
@@ -329,7 +359,12 @@ pub(crate) fn variables(mutation: Mutation, target: Target<'_>) -> Option<String
             reel.token(),
         )),
         (
-            Mutation::LikePost | Mutation::UnlikePost | Mutation::SavePost | Mutation::UnsavePost,
+            Mutation::LikePost
+            | Mutation::UnlikePost
+            | Mutation::SavePost
+            | Mutation::UnsavePost
+            | Mutation::Repost
+            | Mutation::UndoRepost,
             Target::Post(pk),
         ) => post_input(mutation, None, &pk.get().to_string(), None),
         _ => None,
@@ -421,10 +456,17 @@ pub fn post_with_the_actor(
 const POSTED_FROM: &str = "feed_timeline";
 const FEED_NAV_CHAIN: &str = "PolarisFeedRoot:feedPage:1:via_cold_start";
 
+/// A repost's audience and style, as both reposts of the recording of
+/// 2026-12-17 sent them: what they mean is the web's, and is not read.
+const REPOST_AUDIENCE: u8 = 7;
+const REPOST_STYLE: u8 = 13;
+
 /// A post's write's `variables`, compact, as the recording of 2026-12-17
 /// sent each: a like and its undo with `include_hidden_likes_string_variant`
 /// before `input`, the like alone naming its container; a save with its
-/// container, two nulls and its path; an unsave with the post alone.
+/// container, two nulls and its path; an unsave with the post alone; a
+/// repost with its audience, the post, its style and no text, as the web's
+/// repost without a note sent it; its undo with the post alone.
 /// `actor` and `token` are the tab's to add: the asked half has neither,
 /// and a whole like or unlike has both (`None` otherwise).
 pub(crate) fn post_input(
@@ -468,6 +510,20 @@ pub(crate) fn post_input(
                 fields.push(r#""logging_info_token":null"#.to_string());
                 fields.push(media);
                 fields.push(format!(r#""nav_chain":{}"#, text(FEED_NAV_CHAIN)));
+            } else {
+                fields.push(media);
+            }
+            Some(format!(r#"{{"input":{{{}}}}}"#, fields.join(",")))
+        }
+        Mutation::Repost | Mutation::UndoRepost => {
+            if token.is_some() {
+                return None;
+            }
+            if mutation == Mutation::Repost {
+                fields.push(format!(r#""audience":{REPOST_AUDIENCE}"#));
+                fields.push(media);
+                fields.push(format!(r#""note_style":{REPOST_STYLE}"#));
+                fields.push(r#""text":"""#.to_string());
             } else {
                 fields.push(media);
             }
@@ -576,8 +632,8 @@ mod tests {
     /// like's are built from pieces: `crates/snob-core/tests/no_seen.rs`
     /// lets them stand on their one line above alone.
     #[test]
-    fn the_only_mutations_are_the_eight_that_carry_the_writes() {
-        assert_eq!(Mutation::ALL.len(), 8);
+    fn the_only_mutations_are_the_ten_that_carry_the_writes() {
+        assert_eq!(Mutation::ALL.len(), 10);
         let like = |verb: &str| format!("usePolarisLikeMedia{}{verb}Mutation", "XIG");
         assert_eq!(
             Mutation::ALL.map(|mutation| mutation.friendly_name().to_string()),
@@ -590,6 +646,8 @@ mod tests {
                 like("Unlike"),
                 "usePolarisSaveMediaSaveMutation".to_string(),
                 "usePolarisSaveMediaUnsaveMutation".to_string(),
+                "usePolarisCreateMediaRepostMutation".to_string(),
+                "usePolarisDeleteMediaRepostByMediaIDMutation".to_string(),
             ],
         );
         let feed = crate::web::FEED_ROUTE;
@@ -603,20 +661,28 @@ mod tests {
                 feed,
                 feed,
                 feed,
+                feed,
+                feed,
                 feed
             ]
         );
         assert_eq!(
             Mutation::ALL.map(Mutation::of_a_reel),
-            [false, false, true, true, false, false, false, false]
+            [
+                false, false, true, true, false, false, false, false, false, false
+            ]
         );
         assert_eq!(
             Mutation::ALL.map(Mutation::of_a_post),
-            [false, false, false, false, true, true, true, true]
+            [
+                false, false, false, false, true, true, true, true, true, true
+            ]
         );
         assert_eq!(
             Mutation::ALL.map(Mutation::rediscovered),
-            [true, true, true, true, false, false, false, false]
+            [
+                true, true, true, true, false, false, false, false, false, false
+            ]
         );
         for mutation in Mutation::ALL {
             assert_eq!(mutation.path(), "/api/graphql");

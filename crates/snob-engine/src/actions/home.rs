@@ -342,6 +342,19 @@ pub(crate) mod tests {
         std::sync::Arc<snob_fake_ig::tab::TestTab>,
         wiremock::MockServer,
     ) {
+        on_the_fake_paid(world, snob_ig::pace::Pacer::unlimited()).await
+    }
+
+    /// As [`on_the_fake`], paid with `pacer`.
+    #[cfg(feature = "testing")]
+    pub(crate) async fn on_the_fake_paid(
+        world: &snob_fake_ig::world::World,
+        pacer: snob_ig::pace::Pacer,
+    ) -> (
+        Acting,
+        std::sync::Arc<snob_fake_ig::tab::TestTab>,
+        wiremock::MockServer,
+    ) {
         use snob_core::session::{Session, SessionOrigin};
         use snob_fake_ig::world::ME;
         use std::sync::Arc;
@@ -355,7 +368,7 @@ pub(crate) mod tests {
         )
         .unwrap();
         let tab = Arc::new(snob_fake_ig::tab::TestTab::new(world, &session));
-        let client = snob_ig::client::IgClient::new(session, snob_ig::pace::Pacer::unlimited())
+        let client = snob_ig::client::IgClient::new(session, pacer)
             .unwrap()
             .with_base_url(server.uri().parse().unwrap())
             .with_page(tab.clone());

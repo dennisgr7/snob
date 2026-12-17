@@ -54,7 +54,8 @@ pub enum Ask {
     /// an unfollow right after the [`Ask::Document`] of the profile it is
     /// made from; a reel's like or its undo from the reels tab, at the reel's
     /// address, on the document that served it (a reel's document, or the
-    /// feed's); a post's like, its save or their undoing from the home tab,
+    /// feed's); a post's like, its save, its repost or their undoing from the
+    /// home tab,
     /// on `/`, naming a post the home feed served there.
     Write {
         mutation: Mutation,

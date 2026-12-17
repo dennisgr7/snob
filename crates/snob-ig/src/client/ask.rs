@@ -3,9 +3,9 @@
 //! A command names what it wants with a [`web::Ask`]; the process holding the
 //! browser builds the request from the page's values, and the client never
 //! sees a token. **The ask decides what is paid, never the caller**: what the
-//! tab answers from its document costs nothing, a follow or an unfollow pays
-//! the write bucket, a reel's like the person's pace, a write is not
-//! abandoned in flight, and everything else is one read.
+//! tab answers from its document costs nothing, a follow, an unfollow and a
+//! repost pay the write bucket, a reel's like the person's pace, a write is
+//! not abandoned in flight, and everything else is one read.
 
 use std::collections::HashMap;
 
@@ -26,6 +26,11 @@ use crate::web::{Ask, Call, ReelsAsk, Told};
 use super::IgClient;
 use super::page::PageResponse;
 use super::transport::{Answer, MAX_BODY_BYTES, REQUEST_TIMEOUT};
+
+/// The longest a repost a person pressed may wait for the write bucket
+/// before it is refused at once, saying when it could go: a press is never
+/// held for the quarter of an hour a spent bucket owes.
+pub(crate) const PRESSED_WRITE_WAIT: std::time::Duration = std::time::Duration::from_secs(30);
 
 impl IgClient {
     /// Asks the tab for `ask`, made from `referrer`, a path such as
@@ -69,8 +74,9 @@ impl IgClient {
             }
             // A reel's like and its undo are the person's, pressed in the
             // Reels section or typed, and a post's like, its save and their
-            // undoing pressed in the home feed: the person's pace, no write
-            // bucket ("Talking to Instagram", "Pace").
+            // undoing pressed in the home feed, and taking a repost back:
+            // the person's pace, no write bucket ("Talking to Instagram",
+            // "Pace").
             Ask::Write {
                 mutation:
                     Mutation::LikeReel
@@ -78,9 +84,20 @@ impl IgClient {
                     | Mutation::LikePost
                     | Mutation::UnlikePost
                     | Mutation::SavePost
-                    | Mutation::UnsavePost,
+                    | Mutation::UnsavePost
+                    | Mutation::UndoRepost,
                 ..
             } => self.pacer.clear_for_the_person().await?,
+            // A repost publishes to the person's followers: the write
+            // bucket, but a press is never held for it.
+            Ask::Write {
+                mutation: Mutation::Repost,
+                ..
+            } => {
+                self.pacer
+                    .clear_to_send_pressed_write(PRESSED_WRITE_WAIT)
+                    .await?
+            }
             Ask::Write { .. } => self.pacer.clear_to_send_write().await?,
             // The Reels section, its play reports included, is paced by the
             // person alone ("Talking to Instagram", "Pace"): a cooldown

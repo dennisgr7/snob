@@ -2874,6 +2874,8 @@ impl Shell {
             self.close_the_scan_details(window, cx);
         } else if self.pages.asking.is_some() {
             self.keep_the_list_closed(window, cx);
+        } else if self.home.read(cx).repost_question.is_some() {
+            self.keep_from_reposting(window, cx);
         } else if self.pages.popup.is_some() {
             self.close_the_popup(window, cx);
         } else if let Some(list) = self.people_list().filter(|_| self.menu.is_none()) {
@@ -2891,6 +2893,7 @@ impl Shell {
             || self.stories.is_some()
             || self.post.is_some()
             || self.pages.asking.is_some()
+            || self.home.read(cx).repost_question.is_some()
             || self.scans.read(cx).asking.is_some()
             || self.pages.popup.is_some()
             || self.pages.about.is_some()

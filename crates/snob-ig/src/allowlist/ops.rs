@@ -87,13 +87,17 @@ pub enum Operation {
     UnlikePost,
     SavePost,
     UnsavePost,
+    /// A post's repost to the person's followers and its undo, from the
+    /// home tab: snob's own alone, the app's refused under any number.
+    Repost,
+    UndoRepost,
     /// The home feed's next page, after the cursor the page before handed
     /// out, from the home page: snob's own alone ([`Operation::never_the_apps`]).
     HomeFeedPage,
 }
 
 impl Operation {
-    pub const ALL: [Self; 35] = [
+    pub const ALL: [Self; 37] = [
         Self::ProfilePage,
         Self::HoverCard,
         Self::HighlightsTray,
@@ -129,6 +133,8 @@ impl Operation {
         Self::UnlikePost,
         Self::SavePost,
         Self::UnsavePost,
+        Self::Repost,
+        Self::UndoRepost,
     ];
 
     /// The first operation named `name`. **A post's like and its undo are
@@ -180,6 +186,8 @@ impl Operation {
             Self::UnlikePost => Mutation::UnlikePost.friendly_name(),
             Self::SavePost => Mutation::SavePost.friendly_name(),
             Self::UnsavePost => Mutation::UnsavePost.friendly_name(),
+            Self::Repost => Mutation::Repost.friendly_name(),
+            Self::UndoRepost => Mutation::UndoRepost.friendly_name(),
             Self::HomeFeedPage => "PolarisFeedRootPaginationCachedQuery_subscribe",
         }
     }
@@ -248,6 +256,8 @@ impl Operation {
             Self::UnlikePost => Mutation::UnlikePost.seed_doc_id(),
             Self::SavePost => Mutation::SavePost.seed_doc_id(),
             Self::UnsavePost => Mutation::UnsavePost.seed_doc_id(),
+            Self::Repost => Mutation::Repost.seed_doc_id(),
+            Self::UndoRepost => Mutation::UndoRepost.seed_doc_id(),
             Self::HomeFeedPage => "41260003833613225",
         }
     }
@@ -318,6 +328,8 @@ impl Operation {
             Self::UnlikeReel | Self::UnlikePost => "xig_media_unlike",
             Self::SavePost => "xig_media_save",
             Self::UnsavePost => "xig_media_unsave",
+            Self::Repost => "xdt_create_media_note_v2",
+            Self::UndoRepost => "xig_delete_repost",
             Self::HomeFeedPage => "xdt_api__v1__feed__timeline__connection",
         }
     }
@@ -332,6 +344,8 @@ impl Operation {
             Self::UnlikePost => Some(Mutation::UnlikePost),
             Self::SavePost => Some(Mutation::SavePost),
             Self::UnsavePost => Some(Mutation::UnsavePost),
+            Self::Repost => Some(Mutation::Repost),
+            Self::UndoRepost => Some(Mutation::UndoRepost),
             _ => None,
         }
     }
@@ -401,6 +415,8 @@ impl Operation {
             Mutation::UnlikePost => Self::UnlikePost,
             Mutation::SavePost => Self::SavePost,
             Mutation::UnsavePost => Self::UnsavePost,
+            Mutation::Repost => Self::Repost,
+            Mutation::UndoRepost => Self::UndoRepost,
         }
     }
 
@@ -451,7 +467,7 @@ impl Operation {
             Self::Follow | Self::Unfollow => &["target_user_id"],
             Self::LikeReel | Self::UnlikeReel => &["input"],
             Self::LikePost | Self::UnlikePost => &["include_hidden_likes_string_variant", "input"],
-            Self::SavePost | Self::UnsavePost => &["input"],
+            Self::SavePost | Self::UnsavePost | Self::Repost | Self::UndoRepost => &["input"],
             Self::HomeFeedPage => &["after", "before", "data", "first", "last", "variant"],
         }
     }
@@ -1005,8 +1021,8 @@ mod tests {
                 "xdt_api__v1__feed__timeline__connection"
             )]
         );
-        // A post's four, from pieces as the like's are: the recording of
-        // 2026-12-17.
+        // A post's six, the like's and the save's from pieces as the reel
+        // like's are: the recording of 2026-12-17.
         let save = |verb: &str, number: [&str; 2], root: &str| {
             (
                 format!("usePolarisSaveMedia{verb}Mutation"),
@@ -1030,11 +1046,23 @@ mod tests {
                 like("Unlike", ["29985658", "267787028"], "unlike"),
                 save("Save", ["27365486", "596441074"], "save"),
                 save("Unsave", ["27371251", "859134880"], "unsave"),
+                (
+                    "usePolarisCreateMediaRepostMutation".to_string(),
+                    "27933176649688558".to_string(),
+                    "/api/graphql".to_string(),
+                    "xdt_create_media_note_v2".to_string()
+                ),
+                (
+                    "usePolarisDeleteMediaRepostByMediaIDMutation".to_string(),
+                    "40277763751837685".to_string(),
+                    "/api/graphql".to_string(),
+                    "xig_delete_repost".to_string()
+                ),
             ]
         );
         // Every read is a query, the grid's next page under the app's name
         // for a query's connection and the feed's under its name for a
-        // subscription to one, and the only writes are the eight mutations.
+        // subscription to one, and the only writes are the ten mutations.
         for operation in Operation::ALL {
             let name = operation.friendly_name();
             assert_eq!(

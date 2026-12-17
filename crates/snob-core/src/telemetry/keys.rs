@@ -291,6 +291,12 @@ pub const KEYS: &[&str] = &[
     "ad_id",
     "label",
     "hidden_likes_string_variant",
+    "xdt_create_media_note_v2",
+    "audience",
+    "note_style",
+    "viewer_has_liked",
+    "reactions",
+    "xig_delete_repost",
 ];
 
 /// A key of an answer, by its place in [`KEYS`]: `Key(0)` is `unknown`.

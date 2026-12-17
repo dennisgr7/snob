@@ -8,11 +8,13 @@
 //! shown for it, the feed after the tray since both are one page, and kept
 //! while the app runs: Home shown again sends nothing. **Nothing else here sends anything**: the profile is the cache's
 //! (`ProfileBackend::profile_kept`) and the automations are files, both read
-//! again each time Home is shown. **A like or a save goes out only from a
-//! press of its heart or its bookmark**, one at a time a post
-//! ([`HeartState`]), and nothing marks a story as seen: a story pressed opens
-//! the story viewer, a post its viewer. **The bookmark knows only this run's
-//! presses**: no read says whether a post is saved, so it starts unpressed.
+//! again each time Home is shown. **A like, a save or a repost goes out only
+//! from a press of its heart, its bookmark or its repost**, one at a time a
+//! post ([`HeartState`]), a repost once the person said yes to its question,
+//! and nothing marks a story as seen: a story pressed opens the story viewer,
+//! a post its viewer. **The bookmark and the repost know only this run's
+//! presses**: no read says whether a post is saved or reposted, so both start
+//! unpressed.
 
 use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
@@ -44,6 +46,21 @@ pub(crate) enum FeedPress {
     Heart,
     /// Its bookmark: a save, or its undo.
     Bookmark,
+    /// Its repost to the followers, once asked, or its undo.
+    Repost,
+}
+
+/// The question a repost asks before anything is sent: **only a yes
+/// reposts**.
+pub(crate) struct RepostQuestion {
+    /// The post, by its code.
+    pub code: String,
+    /// Whose post it is.
+    pub owner: Named,
+    pub focus: FocusHandle,
+    /// The answer focus starts on: the one that sends nothing.
+    pub cancel: FocusHandle,
+    pub from: Option<FocusHandle>,
 }
 
 /// What was read of the tray or the feed.
@@ -118,6 +135,10 @@ pub(crate) struct HomeFeed {
     pub hearts: HashMap<String, HeartState>,
     /// Each post's bookmark, as this run's presses left it.
     pub bookmarks: HashMap<String, HeartState>,
+    /// Each post's repost, as this run's presses left it.
+    pub reposts: HashMap<String, HeartState>,
+    /// The question a repost asks, while it is open.
+    pub repost_question: Option<RepostQuestion>,
     /// Until when Instagram asked for a pause, as a like's or a save's
     /// answer said: both are unavailable until then.
     pub paused_until: Option<Epoch>,
@@ -152,6 +173,8 @@ impl HomeFeed {
             asks: 0,
             hearts: HashMap::new(),
             bookmarks: HashMap::new(),
+            reposts: HashMap::new(),
+            repost_question: None,
             paused_until: None,
             keeping: HashSet::new(),
             profile: None,
@@ -635,15 +658,76 @@ impl HomeFeed {
         .detach();
     }
 
-    /// Whether a like and a save are unavailable at `now`: Instagram asked
-    /// for a pause that has not ended.
+    /// Whether a like, a save and a repost are unavailable at `now`:
+    /// Instagram asked for a pause that has not ended.
     pub(crate) fn paused(&self, now: Epoch) -> bool {
         self.paused_until.is_some_and(|until| until > now)
     }
 
-    /// A press of the heart or the bookmark of the post `code`: **the one
-    /// way a like or a save is sent**, one at a time a post and a press.
+    /// A press of the heart, the repost or the bookmark of the post `code`:
+    /// **the one way a like, a repost or a save is sent**, one at a time a
+    /// post and a press. A repost asks first ([`Self::repost_confirmed`]);
+    /// taking it back does not.
     pub(crate) fn press(
+        &mut self,
+        what: FeedPress,
+        code: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.of.is_none() || self.paused(crate::ui::now::of(cx)) {
+            return;
+        }
+        let reposting = what == FeedPress::Repost
+            && !self.reposts.get(&code).copied().unwrap_or_default().shows();
+        if reposting {
+            let Some(owner) = self
+                .feed
+                .read()
+                .and_then(|posts| posts.iter().find(|post| post.tile.code == code))
+                .map(|post| post.owner.clone())
+            else {
+                return;
+            };
+            let from = window.focused(cx);
+            let (focus, cancel) = (cx.focus_handle(), cx.focus_handle());
+            window.focus(&cancel, cx);
+            self.repost_question = Some(RepostQuestion {
+                code,
+                owner,
+                focus,
+                cancel,
+                from,
+            });
+            cx.notify();
+            return;
+        }
+        self.pressed(what, code, window, cx);
+    }
+
+    /// The answer to a repost's question was yes: it is sent.
+    pub(crate) fn repost_confirmed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(asked) = self.repost_question.take() else {
+            return;
+        };
+        if let Some(from) = &asked.from {
+            window.focus(from, cx);
+        }
+        self.pressed(FeedPress::Repost, asked.code, window, cx);
+    }
+
+    /// The answer to a repost's question was no: nothing is sent.
+    pub(crate) fn keep_from_reposting(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(asked) = self.repost_question.take() {
+            if let Some(from) = asked.from {
+                window.focus(&from, cx);
+            }
+            cx.notify();
+        }
+    }
+
+    /// A press that is sent, `what` of the post `code`.
+    fn pressed(
         &mut self,
         what: FeedPress,
         code: String,
@@ -670,6 +754,7 @@ impl HomeFeed {
         match what {
             FeedPress::Heart => &mut self.hearts,
             FeedPress::Bookmark => &mut self.bookmarks,
+            FeedPress::Repost => &mut self.reposts,
         }
     }
 
@@ -685,6 +770,7 @@ impl HomeFeed {
         let sending = match what {
             FeedPress::Heart => self.backend.like_feed_post(code.clone(), wanted, viewer),
             FeedPress::Bookmark => self.backend.save_feed_post(code.clone(), wanted, viewer),
+            FeedPress::Repost => self.backend.repost_feed_post(code.clone(), wanted, viewer),
         };
         cx.spawn_in(window, async move |this, cx| {
             let answer = sending
@@ -700,13 +786,17 @@ impl HomeFeed {
                     (FeedPress::Heart, Ok(false)) => look.tr("home-unliked"),
                     (FeedPress::Bookmark, Ok(true)) => look.tr("home-saved"),
                     (FeedPress::Bookmark, Ok(false)) => look.tr("home-unsaved"),
+                    (FeedPress::Repost, Ok(true)) => look.tr("home-reposted"),
+                    (FeedPress::Repost, Ok(false)) => look.tr("home-unreposted"),
                     (_, Err(FeedUnread::Paused(until))) => {
                         this.paused_until = *until;
                         unread_words(&FeedUnread::Paused(*until), &look)
                     }
                     (_, Err(FeedUnread::NoSession)) => look.tr("profile-no-session"),
+                    (_, Err(later @ FeedUnread::Later(_))) => unread_words(later, &look),
                     (FeedPress::Heart, Err(_)) => look.tr("home-like-failed"),
                     (FeedPress::Bookmark, Err(_)) => look.tr("home-save-failed"),
+                    (FeedPress::Repost, Err(_)) => look.tr("home-repost-failed"),
                 };
                 let state = this.presses(what).entry(code.clone()).or_default();
                 let next = state.answered(answer.as_ref().ok().copied().ok_or(()));
@@ -781,6 +871,10 @@ pub(crate) fn unread_words(why: &FeedUnread, look: &Look) -> String {
             )],
         ),
         FeedUnread::Paused(None) => look.tr("error-paused"),
+        FeedUnread::Later(at) => look.tr_with(
+            "home-repost-later",
+            &[("time", &crate::ui::screens::words::clock_words(*at, look))],
+        ),
         FeedUnread::NoSession => look.tr("profile-no-session"),
         FeedUnread::Failed(_) => look.tr("home-feed-failed"),
     }
@@ -801,7 +895,8 @@ impl Shell {
         self.home.update(cx, |home, cx| home.try_again(window, cx));
     }
 
-    /// A press of the heart or the bookmark of the feed's post `code`.
+    /// A press of the heart, the repost or the bookmark of the feed's post
+    /// `code`.
     pub(crate) fn press_feed_post(
         &mut self,
         what: FeedPress,
@@ -811,6 +906,19 @@ impl Shell {
     ) {
         self.home
             .update(cx, |home, cx| home.press(what, code, window, cx));
+    }
+
+    /// "Repost" in the question a repost asks: it is sent.
+    pub(crate) fn repost_the_post(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.home
+            .update(cx, |home, cx| home.repost_confirmed(window, cx));
+    }
+
+    /// "Cancel" in the question a repost asks, or it closed: nothing is
+    /// sent.
+    pub(crate) fn keep_from_reposting(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.home
+            .update(cx, |home, cx| home.keep_from_reposting(window, cx));
     }
 
     /// A press of the download of the feed's post `code`: its files kept in

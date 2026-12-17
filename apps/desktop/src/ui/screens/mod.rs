@@ -22,6 +22,7 @@ mod automations;
 mod comments;
 mod failed;
 mod feed;
+pub(crate) use feed::repost_question;
 mod home;
 mod paste;
 pub mod people;

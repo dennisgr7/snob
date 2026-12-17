@@ -521,6 +521,92 @@ async fn a_refused_like_or_save_goes_back(cx: &mut TestAppContext) {
     );
 }
 
+/// The reposts asked of the backend, each wanted or taken back.
+fn reposts_asked(backend: &Scripted) -> Vec<bool> {
+    backend
+        .asked()
+        .into_iter()
+        .filter_map(|asked| match asked {
+            Asked::RepostFeedPost(_, wanted) => Some(wanted),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Whether the question a repost asks is open.
+fn asks_to_repost(app: &App, cx: &mut TestAppContext) -> bool {
+    app.in_window(cx, |window, _| {
+        window.try_find("home-repost-question").is_some()
+    })
+}
+
+#[gpui_kit::test]
+async fn a_repost_asks_first_and_only_a_yes_sends_it(cx: &mut TestAppContext) {
+    let backend = me();
+    backend.script(|script| {
+        script.feed(None);
+    });
+    let app = feed_at(cx, backend.clone(), 1400., 1600.).await;
+    assert_eq!(label_of(&app, cx, "home-post-repost"), "Repost");
+
+    press_on(&app, cx, "home-post-repost");
+    cx.run_until_parked();
+    assert!(asks_to_repost(&app, cx));
+    app.in_window(cx, |window, cx| window.click("home-repost-cancel", cx));
+    cx.run_until_parked();
+    assert!(!asks_to_repost(&app, cx));
+    assert!(reposts_asked(&backend).is_empty(), "a no sends nothing");
+    assert_eq!(label_of(&app, cx, "home-post-repost"), "Repost");
+
+    press_on(&app, cx, "home-post-repost");
+    cx.run_until_parked();
+    app.in_window(cx, |window, cx| window.click("home-repost-confirm", cx));
+    app.until(cx, |window, _| {
+        window.find(("home-post-repost", 0usize)).label() == Some("Remove repost")
+    })
+    .await;
+    app.until(cx, |_, cx| app.shell.read(cx).announced == "Reposted")
+        .await;
+    assert_eq!(reposts_asked(&backend), [true]);
+
+    // Taking it back asks nothing.
+    press_on(&app, cx, "home-post-repost");
+    cx.run_until_parked();
+    assert!(!asks_to_repost(&app, cx));
+    app.until(cx, |window, _| {
+        window.find(("home-post-repost", 0usize)).label() == Some("Repost")
+    })
+    .await;
+    assert_eq!(reposts_asked(&backend), [true, false]);
+    assert_eq!(presses_asked(&backend), (vec![], vec![]), "nothing else");
+}
+
+#[gpui_kit::test]
+async fn a_repost_instagram_would_hold_goes_back_saying_when(cx: &mut TestAppContext) {
+    let backend = me();
+    backend.script(|script| {
+        script
+            .feed(None)
+            .feed_reposts_refused(FeedUnread::Later(Epoch::new(1_790_010_600)));
+    });
+    let app = feed_at(cx, backend.clone(), 1400., 1600.).await;
+
+    press_on(&app, cx, "home-post-repost");
+    cx.run_until_parked();
+    app.in_window(cx, |window, cx| window.click("home-repost-confirm", cx));
+    app.until(cx, |_, cx| {
+        app.shell
+            .read(cx)
+            .announced
+            .starts_with("Instagram's pace allows the next repost after")
+    })
+    .await;
+    assert_eq!(label_of(&app, cx, "home-post-repost"), "Repost");
+    assert_eq!(reposts_asked(&backend), [true], "asked once, never again");
+    // No pause: the heart still answers.
+    assert_eq!(label_of(&app, cx, "home-post-like"), "Like");
+}
+
 #[gpui_kit::test]
 async fn a_pause_leaves_the_heart_and_the_bookmark_unavailable(cx: &mut TestAppContext) {
     let backend = me();

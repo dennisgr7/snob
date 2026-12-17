@@ -101,6 +101,7 @@ pub fn entries() -> Vec<Entry> {
         Entry::of::<writes::Like>(),
         Entry::of::<writes::LikePost>(),
         Entry::of::<writes::SavePost>(),
+        Entry::of::<writes::Repost>(),
     ]
     .to_vec()
 }

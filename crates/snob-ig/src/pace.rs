@@ -571,6 +571,26 @@ impl Pacer {
         self.clear(true, true).await
     }
 
+    /// As [`Self::clear_to_send_write`] for a write a person pressed, which
+    /// is never held for the bucket: one that would wait longer than
+    /// `limit` is refused with [`IgError::WaitTooLong`], nothing charged
+    /// and the run's token left alone, as a refusal of this press alone.
+    /// Another process can still take a slot between the question and the
+    /// charge; that wait is slept through.
+    pub(crate) async fn clear_to_send_pressed_write(&self, limit: Duration) -> Result<(), IgError> {
+        if self.cancel.is_canceled() {
+            return Err(IgError::Canceled);
+        }
+        if let Some(until_ms) = self.cooldown_off_thread().await? {
+            return Err(IgError::InCooldown { until_ms });
+        }
+        let owed = self.off_thread(|budget| budget.write_wait()).await?;
+        if owed > limit {
+            return Err(IgError::WaitTooLong { wait: owed, limit });
+        }
+        self.clear_to_send_write().await
+    }
+
     /// Waits until a write would be sent without waiting, and spends nothing:
     /// a write from the browser pays that wait before its profile is loaded
     /// (`IgClient::write_from_the_page`). [`Self::clear_to_send_write`] still

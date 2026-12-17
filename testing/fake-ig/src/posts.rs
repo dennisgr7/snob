@@ -1,4 +1,4 @@
-//! A post of the home feed's like, its save and their undoing, as the fake
+//! A post of the home feed's like, its save, its repost and their undoing, as the fake
 //! judges, keeps and answers them: each body whole, as the web sent it from
 //! the home feed of a cold home page (the recording of 2026-12-17), written
 //! out here rather than taken from snob.
@@ -8,18 +8,22 @@ use std::collections::HashSet;
 use serde_json::{Value, json};
 use snob_ig::allowlist::Operation;
 
+/// The id of the note a repost makes, invented.
+const NOTE_ID: &str = "17900000000000001";
+
 /// The tracking token the fake's home feed serves with post `pk`.
 pub fn token_of(pk: u64) -> String {
     format!("fake-feed-{pk}")
 }
 
-/// What the fake keeps of a post's writes: each answered, the posts liked
-/// and saved, and whether one is pushed back on.
+/// What the fake keeps of a post's writes: each answered, the posts liked,
+/// saved and reposted, and whether one is pushed back on.
 #[derive(Debug, Default)]
 pub(crate) struct Posts {
     pub(crate) writes: Vec<PostWrite>,
     pub(crate) liked: HashSet<u64>,
     pub(crate) saved: HashSet<u64>,
+    pub(crate) reposted: HashSet<u64>,
     pub(crate) push_back: bool,
 }
 
@@ -45,7 +49,9 @@ pub struct PostWrite {
 /// first, then one `input` of `actor_id`, `client_mutation_id`, the like's
 /// `container_module` (`feed_timeline`), `media_id` and `tracking_token`;
 /// a save's `input` of the two ids, its container, two nulls, the post and
-/// its `nav_chain`; an unsave's of the two ids and the post. Compact, in
+/// its `nav_chain`; a repost's of the two ids, its audience, the post, its
+/// style and an empty text; an unsave's and a repost's undo's of the two
+/// ids and the post. Compact, in
 /// that order; the actor the viewer's `av`, the count digits from 1, the
 /// post one `is_a_post` knows and the token the one the feed served it
 /// with. `None` for any other operation.
@@ -101,6 +107,9 @@ pub(crate) fn post_wrong(
         Operation::SavePost => format!(
             r#"{{"input":{{{ids},"container_module":"feed_timeline","inventory_source":null,"logging_info_token":null,{media},"nav_chain":"PolarisFeedRoot:feedPage:1:via_cold_start"}}}}"#
         ),
+        Operation::Repost => {
+            format!(r#"{{"input":{{{ids},"audience":7,{media},"note_style":13,"text":""}}}}"#)
+        }
         _ => format!(r#"{{"input":{{{ids},{media}}}}}"#),
     };
     (variables != expected)
@@ -109,7 +118,8 @@ pub(crate) fn post_wrong(
 }
 
 impl Posts {
-    /// Writes a post's write down, and keeps the post liked or saved or not.
+    /// Writes a post's write down, and keeps the post liked, saved or
+    /// reposted or not.
     pub(crate) fn written(
         &mut self,
         operation: Operation,
@@ -137,6 +147,12 @@ impl Posts {
                 Operation::SavePost => {
                     self.saved.insert(pk);
                 }
+                Operation::Repost => {
+                    self.reposted.insert(pk);
+                }
+                Operation::UndoRepost => {
+                    self.reposted.remove(&pk);
+                }
                 _ => {
                     self.saved.remove(&pk);
                 }
@@ -155,7 +171,8 @@ impl Posts {
 
 /// A post's write's answer, as the web was answered (2026-12-17): the post
 /// by its id and its owner's, and for a like and its undo whether it is
-/// liked now.
+/// liked now; for a repost, the note it made, naming the post by its bare
+/// pk (the account and its picture left out: nothing reads them).
 pub(crate) fn answer(operation: Operation, variables: &Value, owner: u64) -> Value {
     let media = variables
         .get("input")
@@ -163,6 +180,20 @@ pub(crate) fn answer(operation: Operation, variables: &Value, owner: u64) -> Val
         .and_then(Value::as_str)
         .unwrap_or_default();
     let id = format!("{media}_{owner}");
+    if operation == Operation::Repost {
+        return json!({
+            "data": { operation.root_field(): {
+                "id": NOTE_ID,
+                "media_id": media,
+                "text": "",
+                "note_style": 13,
+                "audience": 7,
+                "viewer_has_liked": false,
+                "reactions": [],
+            } },
+            "extensions": { "is_final": true },
+        });
+    }
     let said = match operation {
         Operation::LikePost | Operation::UnlikePost => json!({
             "id": id,

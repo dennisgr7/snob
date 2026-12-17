@@ -10,10 +10,10 @@ lets AI agents use it under your rules, a monitor (`snob watch`) that reports
 what changed in an account on a schedule, and webhooks that carry those reports
 to your own server. It sends its requests from a Chrome, Edge, Brave or Chromium
 already on your machine, at a human pace, and the desktop app's Reels section
-at the pace you watch them. It only ever changes four things: `follow` and
+at the pace you watch them. It only ever changes five things: `follow` and
 `unfollow`, one account at a time and after asking, a reel's like, on your
-own press in the desktop app or with `snob like`, and a post's like and save,
-on your own press in the desktop app's home feed. It never marks a story as
+own press in the desktop app or with `snob like`, and a post's like, save and
+repost, on your own press in the desktop app's home feed, a repost after asking. It never marks a story as
 seen. The desktop app's Reels section tells Instagram which reels it showed,
 as instagram.com does; the command line never marks anything.
 

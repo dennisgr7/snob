@@ -622,8 +622,8 @@ impl World {
         self.state().clips.likes.clone()
     }
 
-    /// Every post's like, save and their undoing answered, snob's and the
-    /// app's, in order.
+    /// Every post's like, save, repost and their undoing answered, snob's
+    /// and the app's, in order.
     pub fn post_writes(&self) -> Vec<crate::posts::PostWrite> {
         self.state().posts.writes.clone()
     }
@@ -635,6 +635,11 @@ impl World {
             state.posts.liked.contains(&pk),
             state.posts.saved.contains(&pk),
         )
+    }
+
+    /// Whether the post of pk `pk` is reposted, as the fake keeps it.
+    pub fn is_reposted(&self, pk: u64) -> bool {
+        self.state().posts.reposted.contains(&pk)
     }
 
     /// Whether a post's write is answered with a throttle, once judged and
@@ -2368,7 +2373,9 @@ impl State {
             Operation::LikePost
             | Operation::UnlikePost
             | Operation::SavePost
-            | Operation::UnsavePost => crate::posts::answer(operation, variables, 0),
+            | Operation::UnsavePost
+            | Operation::Repost
+            | Operation::UndoRepost => crate::posts::answer(operation, variables, 0),
             // Refused before it is answered (`clips::route_wrong`).
             Operation::ClipsSeedMedia => json!({ "data": null }),
             Operation::ReelCommentsHeader
