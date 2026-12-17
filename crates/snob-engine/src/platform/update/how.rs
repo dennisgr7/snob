@@ -86,7 +86,7 @@ const WINGET_ID: &str = "dennisgr7.snob";
 /// Snob.app's `CFBundleIdentifier` (`packaging/macos/Info.plist`).
 const BUNDLE_ID: &str = "dev.dennisgr7.snob";
 /// The uninstaller Inno Setup leaves beside what it installed.
-const UNINSTALLER: &str = "unins000.exe";
+pub(crate) const UNINSTALLER: &str = "unins000.exe";
 
 impl Method {
     pub(crate) fn as_str(&self) -> &'static str {
