@@ -182,6 +182,8 @@ pub(super) async fn for_requests(
         reels: None,
         home: None,
         posts: super::live::ServedPosts::default(),
+        stories: super::live::ServedStories::default(),
+        home_moved: false,
         signed_out_held: false,
         signed_out_context: None,
     })

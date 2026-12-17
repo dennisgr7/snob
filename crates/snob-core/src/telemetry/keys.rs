@@ -297,6 +297,8 @@ pub const KEYS: &[&str] = &[
     "viewer_has_liked",
     "reactions",
     "xig_delete_repost",
+    "xig_send_story_like",
+    "xig_unsend_story_like",
 ];
 
 /// A key of an answer, by its place in [`KEYS`]: `Key(0)` is `unknown`.

@@ -1363,3 +1363,71 @@ fn only_facebook_and_the_pixels_are_named_by_host() {
         ]
     );
 }
+
+/// A story's like as the story viewer sends it, from the home tab.
+fn story_like_form(media_id: &str) -> String {
+    let like = Operation::LikeStory;
+    let variables = snob_ig::graphql::story_with_the_actor(
+        snob_ig::graphql::Mutation::LikeStory,
+        &format!(r#"{{"input":{{"media_id":"{media_id}"}}}}"#),
+        "17841400000000001",
+        1,
+    )
+    .expect("a story's like");
+    url::form_urlencoded::Serializer::new(String::new())
+        .extend_pairs([
+            ("av", "17841400000000001"),
+            ("fb_dtsg", "relay:token"),
+            ("__crn", snob_ig::web::STORIES_ROUTE),
+            ("fb_api_req_friendly_name", like.friendly_name()),
+            ("variables", variables.as_str()),
+            ("doc_id", like.doc_id()),
+        ])
+        .finish()
+}
+
+/// A story's like armed on the home tab goes on from the story's own
+/// address, which the browser says in its `Referer` or, when it does not,
+/// the request armed said; from any other page it fails.
+#[test]
+fn a_storys_like_armed_goes_on_only_from_the_storys_address() {
+    let like = Operation::LikeStory;
+    let story = "3200000000000000001";
+    let address = format!("{SITE}/stories/someone/{story}/");
+    let (mut request, bare) = posted_as(
+        like.path(),
+        Some(like.friendly_name()),
+        &story_like_form(story),
+    );
+    let referred = |referer: &str| {
+        let mut params = bare.clone();
+        params["request"]["headers"]["Referer"] = json!(referer);
+        params
+    };
+    let found = Rediscovered::default();
+    let armed = Arc::new(Armed::default());
+    let judged = |params: &Value| super::judge(params, &found, &armed);
+    request.referrer = address.clone();
+
+    let _expecting = armed.expect_from(&request, Tab::Home, None);
+    assert_eq!(
+        judged(&referred(&address)),
+        Paused::Continue,
+        "from its address"
+    );
+    let _expecting = armed.expect_from(&request, Tab::Home, None);
+    assert_eq!(judged(&bare), Paused::Continue, "its address as armed");
+    let _expecting = armed.expect_from(&request, Tab::Home, None);
+    assert!(
+        fails(&judged(&referred(&format!("{SITE}/")))),
+        "from the home page"
+    );
+    let _expecting = armed.expect_from(&request, Tab::Home, None);
+    let another = format!("{SITE}/stories/someone/3200000000000000002/");
+    assert!(fails(&judged(&referred(&another))), "from another story");
+    let _expecting = armed.expect_from(&request, Tab::Account, None);
+    assert!(
+        fails(&judged(&referred(&address))),
+        "from the account's tab"
+    );
+}

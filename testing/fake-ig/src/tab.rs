@@ -345,7 +345,8 @@ impl TestTab {
                     && snob_ig::web::reels_address(&call.referrer);
                 // The home tab is on `/` alone: a post's write is made from
                 // whichever home document it holds.
-                let post_write = tab == Tab::Home && call.ask.posted_to().is_some();
+                let post_write = tab == Tab::Home
+                    && (call.ask.posted_to().is_some() || call.ask.story_liked().is_some());
                 if !feed_like && !post_write && made_from != Some((load, call.referrer.clone())) {
                     return Err(PageError::NotReady(
                         "the profile this write is made from".into(),

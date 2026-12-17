@@ -406,6 +406,85 @@ impl Described for PostWritten {
     }
 }
 
+/// A story's like or its undo.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StoryVerb {
+    Like,
+    Unlike,
+}
+
+impl StoryVerb {
+    /// The word a program matches on, and the one in a sentence.
+    pub fn present(self) -> &'static str {
+        match self {
+            Self::Like => "like",
+            Self::Unlike => "unlike",
+        }
+    }
+}
+
+/// How a story's like ended, as a word a program can match on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StoryOutcome {
+    Liked,
+    Unliked,
+}
+
+/// The story a like was made to. Its pk is text, as a post's is.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct StoryRef {
+    pub pk: String,
+}
+
+/// A story's like or its undo, as it came out. Instagram's answer names
+/// nothing but itself: a like it took is a like made.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct StoryLiked {
+    pub action: StoryVerb,
+    pub story: StoryRef,
+    pub outcome: StoryOutcome,
+    /// Whether the story is liked now.
+    pub liked: bool,
+    pub viewer: ViewerRef,
+}
+
+impl Document for StoryLiked {
+    const NAME: &'static str = "story_like";
+    fn to_json(&self) -> serde_json::Value {
+        json(self)
+    }
+}
+
+impl Described for StoryLiked {
+    fn schema() -> serde_json::Value {
+        // As for `Followed`.
+        let _: fn(&StoryLiked) = |StoryLiked {
+                                      action: _,
+                                      story: StoryRef { pk: _ },
+                                      outcome: _,
+                                      liked: _,
+                                      viewer: _,
+                                  }| {};
+        use StoryOutcome as O;
+        let _: fn(O) = |outcome| match outcome {
+            O::Liked | O::Unliked => {}
+        };
+        use StoryVerb as V;
+        let _: fn(V) = |verb| match verb {
+            V::Like | V::Unlike => {}
+        };
+        object(&[
+            ("action", tokens(&[V::Like, V::Unlike])),
+            ("story", object(&[("pk", string())])),
+            ("outcome", tokens(&[O::Liked, O::Unliked])),
+            ("liked", boolean()),
+            ("viewer", schema::viewer()),
+        ])
+    }
+}
+
 impl Described for Followed {
     fn schema() -> serde_json::Value {
         // Every field and variant named: one added does not compile until
@@ -630,6 +709,20 @@ pub fn post_liked() -> PostWritten {
     }
 }
 
+/// A story of the home tray liked, which went.
+#[cfg(any(test, feature = "samples"))]
+pub fn story_liked() -> StoryLiked {
+    StoryLiked {
+        action: StoryVerb::Like,
+        story: StoryRef {
+            pk: "3200000000000000001".into(),
+        },
+        outcome: StoryOutcome::Liked,
+        liked: true,
+        viewer: viewer(),
+    }
+}
+
 #[cfg(any(test, feature = "samples"))]
 pub fn samples() -> Vec<super::Sample> {
     vec![
@@ -638,6 +731,7 @@ pub fn samples() -> Vec<super::Sample> {
         ("follow_as_stored", json(&as_stored())),
         (Liked::NAME, json(&liked())),
         (PostWritten::NAME, json(&post_liked())),
+        (StoryLiked::NAME, json(&story_liked())),
     ]
 }
 
@@ -666,6 +760,8 @@ mod tests {
                 Liked::schema()
             } else if name == PostWritten::NAME {
                 PostWritten::schema()
+            } else if name == StoryLiked::NAME {
+                StoryLiked::schema()
             } else {
                 Followed::schema()
             };
@@ -697,6 +793,14 @@ mod tests {
         for verb in [V::Like, V::Unlike, V::Save, V::Unsave] {
             assert_eq!(json(&verb), serde_json::json!(verb.present()));
         }
+    }
+
+    #[test]
+    fn a_storys_like_serializes_to_the_contract_shape() {
+        insta::assert_snapshot!(
+            "story_like",
+            serde_json::to_string_pretty(&story_liked().to_json()).unwrap()
+        );
     }
 
     /// A key is left out only of a follow that was not answered from the

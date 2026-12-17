@@ -127,8 +127,8 @@ impl Ask {
     /// Which tab asks it: the Reels section's calls, a reel's like and its
     /// undo, and a reel's document the reels tab; who the document was
     /// served to, what the home document preloads, the home document
-    /// itself, the feed's next page, a post's writes and the story gallery
-    /// over the home tray the home tab; everything else the account's. **Who the document
+    /// itself, the feed's next page, a post's writes, a story's like and its
+    /// undo and the story gallery over the home tray the home tab; everything else the account's. **Who the document
     /// was served to is read off whichever tab holds one** (the browser's
     /// owner decides): the home tab only when neither does.
     pub fn tab(&self) -> Tab {
@@ -136,6 +136,7 @@ impl Ask {
             Self::Reels(_) | Self::Played(_) => Tab::Reels,
             Self::Write { mutation, .. } if mutation.of_a_reel() => Tab::Reels,
             Self::Write { mutation, .. } if mutation.of_a_post() => Tab::Home,
+            Self::Write { mutation, .. } if mutation.of_a_story() => Tab::Home,
             Self::Document { path } if reels_address(path) => Tab::Reels,
             Self::Viewer | Self::Tray | Self::Home { .. } => Tab::Home,
             Self::Document { path } if path == "/" => Tab::Home,
@@ -156,6 +157,25 @@ impl Ask {
             return None;
         };
         if !mutation.of_a_post() {
+            return None;
+        }
+        let variables: serde_json::Value = serde_json::from_str(variables).ok()?;
+        let id = variables.get("input")?.get("media_id")?.as_str()?;
+        id.parse().ok().map(MediaPk::new)
+    }
+
+    /// The story a story's like or its undo names, from its asked half;
+    /// `None` for any other ask.
+    pub fn story_liked(&self) -> Option<MediaPk> {
+        let Self::Write {
+            mutation,
+            variables,
+            ..
+        } = self
+        else {
+            return None;
+        };
+        if !mutation.of_a_story() {
             return None;
         }
         let variables: serde_json::Value = serde_json::from_str(variables).ok()?;

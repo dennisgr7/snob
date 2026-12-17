@@ -971,6 +971,33 @@ async fn replay_target(tab: &TestTab, server: &MockServer, target: Target) -> Sh
                     );
                     doc
                 }
+                // From a story's own address, of a story the fake serves.
+                Operation::LikeStory | Operation::UnlikeStory => {
+                    let mutation = op.write().expect("write mutation");
+                    let story = "3000000000000000001";
+                    let doc = ask_json(
+                        tab,
+                        server,
+                        Ask::Write {
+                            mutation,
+                            variables: format!(r#"{{"input":{{"media_id":"{story}"}}}}"#),
+                            doc_id: op.doc_id().into(),
+                            route: mutation.route().into(),
+                        },
+                        &format!("/stories/someone/{story}/"),
+                        op.friendly_name(),
+                    )
+                    .await;
+                    assert!(
+                        doc.get("data")
+                            .and_then(|d| d.get(op.root_field()))
+                            .is_some(),
+                        "{}: missing `data.{}` in fake write answer",
+                        op.friendly_name(),
+                        op.root_field()
+                    );
+                    doc
+                }
                 Operation::Follow | Operation::Unfollow => {
                     let mutation = op.write().expect("write mutation");
                     tab.ask(call_on(

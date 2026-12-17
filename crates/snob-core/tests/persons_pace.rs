@@ -34,11 +34,12 @@ const ASK: &str = "crates/snob-ig/src/client/ask.rs";
 const ARMS: [&str; 2] = ["Ask::Reels(", "Ask::Played"];
 
 /// The alternatives an arm paying with it may hold, the longest first: a
-/// like of a reel or a post, a post's save and their undoes and a repost's
-/// undo, or a reel's like and its undo alone; `Ask::Write` of any.
+/// like of a reel, a post or a story, a post's save and their undoes and a
+/// repost's undo, or a reel's like and its undo alone; `Ask::Write` of any.
 const PRESSES: [&str; 2] = [
     "Mutation::LikeReel | Mutation::UnlikeReel | Mutation::LikePost | Mutation::UnlikePost \
-     | Mutation::SavePost | Mutation::UnsavePost | Mutation::UndoRepost",
+     | Mutation::SavePost | Mutation::UnsavePost | Mutation::UndoRepost | Mutation::LikeStory \
+     | Mutation::UnlikeStory",
     "Mutation::LikeReel | Mutation::UnlikeReel",
 ];
 
@@ -59,7 +60,7 @@ const WRITE_PACE: [&str; 4] = [
 ];
 
 /// The presses' mutations, by their variants.
-const LIKE: [&str; 7] = [
+const LIKE: [&str; 9] = [
     "LikeReel",
     "UnlikeReel",
     "LikePost",
@@ -67,6 +68,8 @@ const LIKE: [&str; 7] = [
     "SavePost",
     "UnsavePost",
     "UndoRepost",
+    "LikeStory",
+    "UnlikeStory",
 ];
 
 #[test]
@@ -312,14 +315,16 @@ fn the_guard_sees_the_persons_pace_and_the_like_where_they_must_not_be() {
         "                    | Mutation::UnlikePost\n",
         "                    | Mutation::SavePost\n",
         "                    | Mutation::UnsavePost\n",
-        "                    | Mutation::UndoRepost,\n",
+        "                    | Mutation::UndoRepost\n",
+        "                    | Mutation::LikeStory\n",
+        "                    | Mutation::UnlikeStory,\n",
         "                ..\n",
         "            } => self.pacer.clear_for_the_person().await?,\n",
     );
     assert!(misplaced_calls(ASK, presses).is_empty());
     let with_a_follow = presses.replace(
-        "Mutation::UndoRepost,",
-        "Mutation::UndoRepost | Mutation::Follow,",
+        "Mutation::UnlikeStory,",
+        "Mutation::UnlikeStory | Mutation::Follow,",
     );
     assert_eq!(misplaced_calls(ASK, &with_a_follow).len(), 1);
     let with_a_repost = presses.replace(

@@ -86,7 +86,12 @@ target; nothing holds the command line's `follow`, `unfollow`, `like` and `unlik
 post's like, save and repost, and their undoes, take one post the home feed served, from
 snob's browser's home tab alone, at the person's pace but for a repost's: the token the feed served the post with
 stays in the engine (`headless::live`), and a post it did not serve is refused with
-nothing sent.
+nothing sent. A story's like and its undo take one story the home tray's gallery served,
+from the home tab at the person's pace, sent from the story's own address
+(`/stories/<owner>/<story pk>/`, under the story viewer's route): the tab's own
+`pushState` moves it there, which sends nothing, and back to `/` before it is asked
+anything else. The like goes alone: the web sends the story's seen beside it, which snob
+never does (`no_seen.rs`).
 
 ### Identity is the pk
 

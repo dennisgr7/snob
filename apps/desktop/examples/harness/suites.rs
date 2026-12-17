@@ -390,7 +390,7 @@ const STDERR_LINES: usize = 40;
 
 /// The screens a picture is taken of and an audit made of, and how each is
 /// reached from the screen before it.
-const SCREENS: [&str; 95] = [
+const SCREENS: [&str; 96] = [
     "start",
     "paste",
     "failed",
@@ -486,6 +486,7 @@ const SCREENS: [&str; 95] = [
     "home-feed",
     "home-feed-pressed",
     "repost-question",
+    "stories-liked",
 ];
 
 /// The screens that are audited and never pictured: what they say is a path of
@@ -1942,6 +1943,34 @@ async fn reach(stage: &mut Stage<'_>, screen: &str) -> anyhow::Result<()> {
                         .is_ok_and(|said| said == "Remove from saved")
             })
             .await?;
+        }
+        "stories-liked" => {
+            // The first reel of Home's tray opened and its story liked: the
+            // heart filled, as the invented world answers the like.
+            stage.close().await?;
+            let start = Start {
+                still_reels: true,
+                through_the_browser: true,
+                ..stage.start.clone()
+            };
+            let app = stage.open_with(start).await?;
+            app.until_screen("home").await?;
+            app.until("the tray read", |seen| node(seen, "home-story#0").is_ok())
+                .await?;
+            app.click("home-story#0").await?;
+            app.until("the story held, its heart up", |seen| {
+                label(seen, "stories-like").is_ok_and(|said| said == "Like")
+                    && node(seen, "stories-waits").is_ok()
+            })
+            .await?;
+            hovered(app, "stories-like").await?;
+            app.click("stories-like").await?;
+            pointer_away(app).await?;
+            app.until("the story liked", |seen| {
+                label(seen, "stories-like").is_ok_and(|said| said == "Unlike")
+            })
+            .await?;
+            pictures_settled(stage).await;
         }
         "repost-question" => {
             // The first post's repost pressed: the question it asks before

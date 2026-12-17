@@ -13,7 +13,10 @@
 //! the app's own refused. **A reel's like is the reels tab's too**
 //! ([`a_like`]): from the feed's reel's address, or from a reel's own
 //! document the tab loaded for it ([`reels_document`]), which hands back
-//! the reel it preloads and never its HTML.
+//! the reel it preloads and never its HTML. **A story's like is the home
+//! tab's** ([`a_story_like`]): from the story's own address, which the tab's
+//! own `pushState` moves it to, and back to `/` before the tab is asked
+//! anything else.
 
 use serde_json::Value;
 use snob_core::Pk;
@@ -55,6 +58,10 @@ pub(super) async fn answer_on(
     session: &Session,
     call: &Call,
 ) -> Result<Told, PageError> {
+    let liking_a_story = matches!(&call.ask, Ask::Write { mutation, .. } if mutation.of_a_story());
+    if live.home_moved && call.ask.tab() == Tab::Home && !liking_a_story {
+        home_moved_to(live, "/").await?;
+    }
     match &call.ask {
         Ask::SignedOut { name } => super::signed_out::signed_out(live, call, name).await,
         Ask::Viewer => {
@@ -152,6 +159,17 @@ pub(super) async fn answer_on(
             asset(live, call, url).await.map(Told::Asset)
         }
         Ask::Write { .. } if call.ask.tab() == Tab::Reels => a_like(live, session, call).await,
+        Ask::Write { .. } if liking_a_story => a_story_like(live, session, call).await,
+        Ask::Query {
+            operation: Operation::ReelGallery | Operation::ReelGalleryPage,
+            ..
+        } => {
+            let answer = built_and_sent(live, session, call).await?;
+            if (200..300).contains(&answer.status) {
+                live.stories.took(&answer.body);
+            }
+            Ok(Told::Answer(answer))
+        }
         Ask::Query {
             operation: Operation::HomeFeedPage,
             ..
@@ -172,6 +190,30 @@ pub(super) async fn answer_on(
         Ask::Reels(asked) => section(live, session, call, asked).await,
         Ask::Played(_) => from_a_reel(live, session, call).await,
     }
+}
+
+/// Moves the home tab to `path` with its own `pushState`, which sends
+/// nothing, and says whether it is off `/` now.
+async fn home_moved_to(live: &mut Live, path: &str) -> Result<(), PageError> {
+    let home = live
+        .home
+        .as_mut()
+        .ok_or_else(|| PageError::NotReady("the home tab".into()))?;
+    let at = tab::push_state(&live.cdp, &live.listened, home, path).await?;
+    live.home_moved = at != "/";
+    Ok(())
+}
+
+/// A story's like or its undo, sent from the home tab at the story's own
+/// address, a story the tab's gallery served (`Live::build`), as the story
+/// viewer sends it.
+async fn a_story_like(live: &mut Live, session: &Session, call: &Call) -> Result<Told, PageError> {
+    if let Some(why) = live.stories.refused(call) {
+        tracing::error!(request = %why, "refused a call snob may not send");
+        return Err(PageError::NotAllowed(why));
+    }
+    home_moved_to(live, &call.referrer).await?;
+    built_and_sent(live, session, call).await.map(Told::Answer)
 }
 
 /// The reels tab's answer to one of the Reels section's calls, sent from

@@ -431,6 +431,33 @@ impl<'a> Context<'a> {
                 variables,
                 doc_id,
                 route,
+            } if mutation.of_a_story() => {
+                // As a post's, with no token: the story's pk alone.
+                let viewer = self.page.viewer.as_ref();
+                let actor = viewer.map(|viewer| viewer.fbid.as_str()).unwrap_or("");
+                let counted = self.app.mutations.saturating_add(1);
+                let Some(variables) =
+                    graphql::story_with_the_actor(*mutation, variables, actor, counted)
+                else {
+                    return Err(Unbuilt::NotAllowed(format!("POST {}", mutation.path())));
+                };
+                let built = self.relay(
+                    Operation::of_write(*mutation),
+                    &variables,
+                    Some(route),
+                    referrer,
+                    Some(doc_id),
+                );
+                if built.is_ok() {
+                    self.app.mutations = counted;
+                }
+                built
+            }
+            Ask::Write {
+                mutation,
+                variables,
+                doc_id,
+                route,
             } => self.relay(
                 Operation::of_write(*mutation),
                 variables,
@@ -858,6 +885,10 @@ const TAB_ROUTES: [(&str, &str); 3] = [
 ];
 
 pub const FEED_ROUTE: &str = "comet.igweb.PolarisFeedRoute";
+
+/// The `__crn` of the story viewer, which a story's like and its undo go
+/// under (the recording of 2026-12-17).
+pub const STORIES_ROUTE: &str = "comet.igweb.PolarisStoriesV3Route";
 
 #[cfg(test)]
 mod tests {
@@ -1447,6 +1478,59 @@ mod tests {
         );
     }
 
+    /// A story's like and its undo as the web sent them from the story
+    /// viewer: the story's pk with the page's actor and the document's
+    /// count, under the viewer's route, from the story's own address.
+    #[test]
+    fn a_storys_like_is_built_as_the_web_sends_it() {
+        use crate::client::page::Tab;
+        use crate::shortcode::MediaPk;
+
+        let (page, mut app) = (page(), app());
+        let story = MediaPk::new(3_200_000_000_000_000_001);
+        let address = format!("/stories/someone/{story}/");
+        let counted = app.mutations_count();
+        for (n, mutation) in [Mutation::LikeStory, Mutation::UnlikeStory]
+            .into_iter()
+            .enumerate()
+        {
+            let call = super::super::Call {
+                referrer: address.clone(),
+                ..call(Ask::Write {
+                    mutation,
+                    variables: crate::graphql::variables(
+                        mutation,
+                        crate::graphql::Target::Story(story),
+                    )
+                    .unwrap(),
+                    doc_id: mutation.seed_doc_id().into(),
+                    route: mutation.route().into(),
+                })
+            };
+            assert_eq!(call.ask.tab(), Tab::Home);
+            assert_eq!(call.ask.story_liked(), Some(story));
+            let request = build_call(&call, &page, &mut app, VIEWER, &Seen::default()).unwrap();
+            assert_eq!(
+                field_of(&request, "__crn").as_deref(),
+                Some(super::STORIES_ROUTE)
+            );
+            assert_eq!(request.referrer, format!("{ORIGIN}{address}"));
+            let found = Rediscovered::default();
+            assert_eq!(
+                crate::allowlist::refused_from(Tab::Home, &request, &found),
+                None
+            );
+            let variables = super::super::test_support::variables_of(&request);
+            assert!(
+                variables.ends_with(&format!(
+                    r#""client_mutation_id":"{}","media_id":"{story}"}}}}"#,
+                    counted + 1 + n as u32
+                )),
+                "{variables}"
+            );
+        }
+    }
+
     /// What is built is what the page lets out.
     #[test]
     fn every_call_built_here_passes_the_allowlist() {
@@ -1464,9 +1548,9 @@ mod tests {
         for operation in Operation::ALL.into_iter().filter(|op| {
             !op.never_the_apps()
                 && !op.preloaded_only()
-                && !op
-                    .write()
-                    .is_some_and(|write| write.of_a_reel() || write.of_a_post())
+                && !op.write().is_some_and(|write| {
+                    write.of_a_reel() || write.of_a_post() || write.of_a_story()
+                })
         }) {
             built.push(
                 context

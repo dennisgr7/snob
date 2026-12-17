@@ -17,6 +17,7 @@ use snob_engine::platform::system::sync;
 use tokio::sync::oneshot;
 
 use super::{Asked, Scripted};
+use crate::backend::feed::FeedUnread;
 use crate::backend::reels::{StillAudio, StillVideo, synthetic_meta};
 use crate::backend::stories::{
     Open, Opened, Saved, SavedAll, Shown, Song, Stories, StoriesError, StoryId, StoryItem,
@@ -48,6 +49,8 @@ pub enum StoriesAsked {
     Prepare(StoryId),
     Save(StoryId, PathBuf),
     SaveAll(Whole, PathBuf),
+    /// A story's like, or its undo (`false`).
+    Like(StoryId, bool),
     Close,
 }
 
@@ -90,6 +93,10 @@ struct State {
     held: Vec<Held>,
     asked: Vec<StoriesAsked>,
     prepared: HashMap<u64, ReelMeta>,
+    /// The account's stories liked, by their ids.
+    liked: HashSet<u64>,
+    /// Why a like is refused, when a test says.
+    like_refused: Option<FeedUnread>,
 }
 
 /// What a highlight nobody said otherwise of holds.
@@ -121,6 +128,8 @@ impl Default for State {
             held: Vec::new(),
             asked: Vec::new(),
             prepared: HashMap::new(),
+            liked: HashSet::new(),
+            like_refused: None,
         }
     }
 }
@@ -162,6 +171,7 @@ impl State {
                         Vec::new()
                     },
                     made_with: (at == 2).then(|| "Ray-Ban Meta glasses".to_string()),
+                    liked: (!id.starts_with("highlight:")).then(|| self.liked.contains(&number)),
                 };
                 self.items.insert(number, item.clone());
                 item
@@ -266,6 +276,12 @@ impl ScriptedStories {
     }
 
     /// Holds `open` and `more` answers until [`Self::release`].
+    /// Refuses every like with `why`, or none.
+    pub fn like_refused(&self, why: Option<FeedUnread>) -> &Self {
+        self.state().like_refused = why;
+        self
+    }
+
     pub fn hold_open(&self, hold: bool) -> &Self {
         self.state().holding_open = hold;
         self
@@ -529,6 +545,28 @@ impl Stories for ScriptedStories {
                 failed: 0,
             })
         })
+    }
+
+    fn like(&self, id: StoryId, wanted: bool) -> Answer<Result<bool, FeedUnread>> {
+        let mut s = self.state();
+        s.asked.push(StoriesAsked::Like(id, wanted));
+        if let Some(why) = s.like_refused.clone() {
+            return answered(Err(why));
+        }
+        let Some(item) = s
+            .items
+            .get_mut(&id.get())
+            .filter(|item| item.liked.is_some())
+        else {
+            return answered(Err(FeedUnread::Failed(String::new())));
+        };
+        item.liked = Some(wanted);
+        if wanted {
+            s.liked.insert(id.get());
+        } else {
+            s.liked.remove(&id.get());
+        }
+        answered(Ok(wanted))
     }
 
     fn close(&self) {

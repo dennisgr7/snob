@@ -44,6 +44,7 @@ pub enum KeyAction {
     ToggleMute,
     ToggleAdvance,
     OpenMenu,
+    ToggleLike,
 }
 
 /// The keyboard table of the story viewer. Escape closes it, as it closes
@@ -59,6 +60,7 @@ pub const KEYS: &[(&str, KeyAction)] = &[
     ("m", KeyAction::ToggleMute),
     ("a", KeyAction::ToggleAdvance),
     ("s", KeyAction::OpenMenu),
+    ("l", KeyAction::ToggleLike),
 ];
 
 /// Resolves a key name into a [`KeyAction`], ignoring auto-repeated held keys.
@@ -817,6 +819,7 @@ mod tests {
             reshared_from: None,
             mentions: Vec::new(),
             made_with: None,
+            liked: None,
         }
     }
 
@@ -864,7 +867,11 @@ mod tests {
             assert_eq!(key_action(key, true), None, "{key} held");
         }
         assert_eq!(key_action("escape", false), None, "the shell closes it");
-        assert_eq!(key_action("l", false), None, "nothing is liked here");
+        assert_eq!(
+            key_action("l", false),
+            Some(KeyAction::ToggleLike),
+            "the heart, where the viewer shows one"
+        );
     }
 
     #[test]

@@ -70,6 +70,7 @@ Case
   like_post
   save_post
   repost
+  like_story
 Op
   profile_page
   hover_card
@@ -128,6 +129,8 @@ Op
   unsave_post
   repost
   undo_repost
+  like_story
+  unlike_story
 ErrorClass
   session_expired
   signed_out_here
@@ -1111,3 +1114,5 @@ KEYS
   viewer_has_liked
   reactions
   xig_delete_repost
+  xig_send_story_like
+  xig_unsend_story_like

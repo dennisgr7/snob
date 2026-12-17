@@ -261,6 +261,10 @@ it, or to the cover of the highlight it shows by then, which takes focus.
   pauses it: no story goes by unseen.
 - **A video needs `ffmpeg`**, as a reel does; without it the viewer shows the video's
   cover and the command that installs it, and photos as ever.
+- **A story opened from Home's tray has a heart**, pressed or `l`: one like in flight at a
+  time, as a reel's, and nothing else is sent with it, no seen. A viewer opened from a
+  profile has none, nor has a highlight's item: only a story the tray's gallery served to
+  snob's home tab can be liked (`api::writes::LikeStory`).
 
 ### Posts and reels
 
@@ -346,7 +350,7 @@ with what the app shows instead:
   the likers.
 - **No post's files kept**: `snob post -d` saves a post's, `snob posts -d` a tab's, and
   `snob_post_download` one post's.
-- **No reply or reaction to a story**: the viewer opens the stories and highlights of the
+- **No reply to a story, and no reaction but a like**: the viewer opens the stories and highlights of the
   profile shown, and from Home's tray those of the account pressed. `snob stories` reads
   the tray.
 - **Nothing agents did is listed**: `snob status --agents` and `snob_status` say what each

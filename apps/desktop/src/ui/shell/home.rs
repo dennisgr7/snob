@@ -978,6 +978,7 @@ impl Shell {
             entry.picture,
             Vec::new(),
             Open::Stories,
+            true,
             (origin, back_to),
             window,
             cx,

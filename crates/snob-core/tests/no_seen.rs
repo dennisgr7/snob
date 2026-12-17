@@ -25,10 +25,10 @@
 //! is a race this file loses.
 //!
 //! What actually holds the line is in `snob-ig`: `IgClient::post` takes a
-//! `graphql::Mutation` rather than a path, and that enum has ten variants
-//! carrying the five writes (a follow, an unfollow, a like of a reel or a
-//! post, a post's save, a post's repost, and their undoes), whose absence of
-//! a wildcard arm makes an eleventh a compile error. This
+//! `graphql::Mutation` rather than a path, and that enum has twelve variants
+//! carrying the six writes (a follow, an unfollow, a like of a reel, a post
+//! or a story, a post's save, a post's repost, and their undoes), whose
+//! absence of a wildcard arm makes a thirteenth a compile error. This
 //! file catches
 //! the earlier mistake — a helper, a constant, a URL written before the request
 //! exists — which is the case its own planted-call test is about. Both are
@@ -62,8 +62,8 @@
 //!
 //! The desktop app's Reels section tells Instagram which reels it showed, as
 //! instagram.com does, a reel may be liked from it, the command line and
-//! MCP, and a post of the home feed liked and saved (docs/instagram.md,
-//! "Hard lines"). **Each such spelling has one opening: one
+//! MCP, a post of the home feed liked and saved, and a story of Home's tray
+//! liked (docs/instagram.md, "Hard lines"). **Each such spelling has one opening: one
 //! line of one file** ([`OPENINGS`]), a constant every other file names it
 //! through. Anywhere else, and twice in its own file, it fails as any other
 //! spelling does.
@@ -209,7 +209,11 @@ const THIS_FILE: &str = "crates/snob-core/tests/no_seen.rs";
 ///   save's and its undo's answers' roots, `allowlist::Operation::SavePost`'s
 ///   and `UnsavePost`'s (the like's are the reel's). Sent from the home tab
 ///   alone, for a post the feed served.
-const OPENINGS: [(&str, &str); 14] = [
+/// - A story's like and its undo, pressed in its viewer: their numbers,
+///   `graphql::Mutation::LikeStory`'s and `UnlikeStory`'s. Sent from the
+///   home tab alone, from the story's own address, for a story the tray's
+///   gallery served; never with the seen the web sends beside them.
+const OPENINGS: [(&str, &str); 16] = [
     ("crates/snob-ig/src/web/reels.rs", "seen_reels"),
     ("crates/snob-ig/src/web/play.rs", "unified_cvc"),
     (
@@ -230,6 +234,8 @@ const OPENINGS: [(&str, &str); 14] = [
     ("crates/snob-ig/src/graphql.rs", "27371251859134880"),
     ("crates/snob-ig/src/allowlist/ops.rs", "xig_media_save"),
     ("crates/snob-ig/src/allowlist/ops.rs", "xig_media_unsave"),
+    ("crates/snob-ig/src/graphql.rs", "26938887309082050"),
+    ("crates/snob-ig/src/graphql.rs", "26510485515280697"),
 ];
 
 /// The spellings no opening will ever let out: a story, a highlight or a

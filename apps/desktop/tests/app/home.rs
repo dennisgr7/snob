@@ -666,6 +666,67 @@ async fn a_story_of_the_tray_opens_the_story_viewer_and_a_post_its_viewer(cx: &m
     );
 }
 
+/// **A story opened from Home's tray is liked on a press of its heart or
+/// of `l`**, one like in flight at a time, and taken back the same way; a
+/// like refused says so and leaves the heart as it was.
+#[gpui_kit::test]
+async fn a_story_of_the_tray_is_liked_on_a_press_and_taken_back(cx: &mut TestAppContext) {
+    use snob_desktop::backend::scripted::stories::StoriesAsked;
+
+    let backend = me();
+    backend.script(|script| {
+        script.feed(None);
+    });
+    let stories = backend.stories_script();
+    let app = open(cx, backend.clone());
+    app.until_screen(cx, |screen| *screen == Screen::Home).await;
+    app.until(cx, |window, _| {
+        window.try_find(("home-story", 0usize)).is_some()
+    })
+    .await;
+    app.in_window(cx, |window, cx| window.click(("home-story", 0usize), cx));
+    app.until(cx, |window, _| window.try_find("stories-like").is_some())
+        .await;
+    let likes = || {
+        stories
+            .asked()
+            .into_iter()
+            .filter_map(|asked| match asked {
+                StoriesAsked::Like(_, wanted) => Some(wanted),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    let heart = |app: &App, cx: &mut TestAppContext| {
+        app.in_window(cx, |window, _| {
+            window.find("stories-like").label().map(str::to_string)
+        })
+    };
+    assert!(likes().is_empty(), "nothing is liked by opening it");
+    assert_eq!(heart(&app, cx).as_deref(), Some("Like"));
+
+    app.click(cx, "stories-like");
+    app.until(cx, |window, _| {
+        window.find("stories-like").label() == Some("Unlike")
+    })
+    .await;
+    cx.run_until_parked();
+    assert_eq!(likes(), [true]);
+    app.press(cx, "l");
+    app.until(cx, |window, _| {
+        window.find("stories-like").label() == Some("Like")
+    })
+    .await;
+    cx.run_until_parked();
+    assert_eq!(likes(), [true, false]);
+
+    stories.like_refused(Some(FeedUnread::Failed(String::new())));
+    app.click(cx, "stories-like");
+    cx.run_until_parked();
+    assert_eq!(likes(), [true, false, true]);
+    assert_eq!(heart(&app, cx).as_deref(), Some("Like"), "as it was");
+}
+
 #[gpui_kit::test]
 async fn the_feed_reads_its_next_page_near_its_end_says_when_one_failed_and_where_it_ends(
     cx: &mut TestAppContext,

@@ -94,10 +94,14 @@ pub enum Operation {
     /// The home feed's next page, after the cursor the page before handed
     /// out, from the home page: snob's own alone ([`Operation::never_the_apps`]).
     HomeFeedPage,
+    /// A story's like and its undo, from the home tab on the story's own
+    /// address: snob's own alone, the app's refused under any number.
+    LikeStory,
+    UnlikeStory,
 }
 
 impl Operation {
-    pub const ALL: [Self; 37] = [
+    pub const ALL: [Self; 39] = [
         Self::ProfilePage,
         Self::HoverCard,
         Self::HighlightsTray,
@@ -135,6 +139,8 @@ impl Operation {
         Self::UnsavePost,
         Self::Repost,
         Self::UndoRepost,
+        Self::LikeStory,
+        Self::UnlikeStory,
     ];
 
     /// The first operation named `name`. **A post's like and its undo are
@@ -188,6 +194,8 @@ impl Operation {
             Self::UnsavePost => Mutation::UnsavePost.friendly_name(),
             Self::Repost => Mutation::Repost.friendly_name(),
             Self::UndoRepost => Mutation::UndoRepost.friendly_name(),
+            Self::LikeStory => Mutation::LikeStory.friendly_name(),
+            Self::UnlikeStory => Mutation::UnlikeStory.friendly_name(),
             Self::HomeFeedPage => "PolarisFeedRootPaginationCachedQuery_subscribe",
         }
     }
@@ -258,6 +266,8 @@ impl Operation {
             Self::UnsavePost => Mutation::UnsavePost.seed_doc_id(),
             Self::Repost => Mutation::Repost.seed_doc_id(),
             Self::UndoRepost => Mutation::UndoRepost.seed_doc_id(),
+            Self::LikeStory => Mutation::LikeStory.seed_doc_id(),
+            Self::UnlikeStory => Mutation::UnlikeStory.seed_doc_id(),
             Self::HomeFeedPage => "41260003833613225",
         }
     }
@@ -330,6 +340,8 @@ impl Operation {
             Self::UnsavePost => "xig_media_unsave",
             Self::Repost => "xdt_create_media_note_v2",
             Self::UndoRepost => "xig_delete_repost",
+            Self::LikeStory => "xig_send_story_like",
+            Self::UnlikeStory => "xig_unsend_story_like",
             Self::HomeFeedPage => "xdt_api__v1__feed__timeline__connection",
         }
     }
@@ -346,6 +358,8 @@ impl Operation {
             Self::UnsavePost => Some(Mutation::UnsavePost),
             Self::Repost => Some(Mutation::Repost),
             Self::UndoRepost => Some(Mutation::UndoRepost),
+            Self::LikeStory => Some(Mutation::LikeStory),
+            Self::UnlikeStory => Some(Mutation::UnlikeStory),
             _ => None,
         }
     }
@@ -417,6 +431,8 @@ impl Operation {
             Mutation::UnsavePost => Self::UnsavePost,
             Mutation::Repost => Self::Repost,
             Mutation::UndoRepost => Self::UndoRepost,
+            Mutation::LikeStory => Self::LikeStory,
+            Mutation::UnlikeStory => Self::UnlikeStory,
         }
     }
 
@@ -467,7 +483,12 @@ impl Operation {
             Self::Follow | Self::Unfollow => &["target_user_id"],
             Self::LikeReel | Self::UnlikeReel => &["input"],
             Self::LikePost | Self::UnlikePost => &["include_hidden_likes_string_variant", "input"],
-            Self::SavePost | Self::UnsavePost | Self::Repost | Self::UndoRepost => &["input"],
+            Self::SavePost
+            | Self::UnsavePost
+            | Self::Repost
+            | Self::UndoRepost
+            | Self::LikeStory
+            | Self::UnlikeStory => &["input"],
             Self::HomeFeedPage => &["after", "before", "data", "first", "last", "variant"],
         }
     }
@@ -1058,11 +1079,23 @@ mod tests {
                     "/api/graphql".to_string(),
                     "xig_delete_repost".to_string()
                 ),
+                (
+                    "usePolarisStoriesV4LikeMutationLikeMutation".to_string(),
+                    ["26938887", "309082050"].concat(),
+                    "/api/graphql".to_string(),
+                    "xig_send_story_like".to_string()
+                ),
+                (
+                    "usePolarisStoriesV4LikeMutationUnlikeMutation".to_string(),
+                    ["26510485", "515280697"].concat(),
+                    "/api/graphql".to_string(),
+                    "xig_unsend_story_like".to_string()
+                ),
             ]
         );
         // Every read is a query, the grid's next page under the app's name
         // for a query's connection and the feed's under its name for a
-        // subscription to one, and the only writes are the ten mutations.
+        // subscription to one, and the only writes are the twelve mutations.
         for operation in Operation::ALL {
             let name = operation.friendly_name();
             assert_eq!(

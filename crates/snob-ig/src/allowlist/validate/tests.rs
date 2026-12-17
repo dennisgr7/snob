@@ -52,7 +52,7 @@ fn every_operation_of_the_registry_goes_out_on_its_own_endpoint() {
         // Held to their tab and their variables, below.
         let held = operation
             .write()
-            .is_some_and(|write| write.of_a_reel() || write.of_a_post());
+            .is_some_and(|write| write.of_a_reel() || write.of_a_post() || write.of_a_story());
         if operation.never_the_apps() || operation.preloaded_only() || held {
             continue;
         }
@@ -1158,6 +1158,92 @@ fn a_posts_write_goes_out_from_the_home_tab_alone() {
         &save.replace("feed_timeline", "reels_tab"),
         false
     ));
+}
+
+/// **A story's like and its undo go out from the home tab alone**, from
+/// the story's own address, under the story viewer's route, in their
+/// recorded form; the app's own is refused under any number, and one
+/// shaped otherwise, or from another page, is refused.
+#[test]
+fn a_storys_like_goes_out_from_its_own_address_on_the_home_tab_alone() {
+    let found = Rediscovered::default();
+    let route = crate::web::STORIES_ROUTE;
+    let story = "3200000000000000001";
+    let from = |write: Operation, route: &str, variables: &str, referrer: &str| {
+        let mut sent = like_sent(write, write.doc_id(), route, variables);
+        sent.referrer = format!("{BASE}{referrer}");
+        sent
+    };
+    let address = format!("/stories/someone/{story}/");
+    for write in [Operation::LikeStory, Operation::UnlikeStory] {
+        let mutation = write.write().expect("a write");
+        let variables = crate::graphql::story_input(Some(("17841400000000001", "3")), story);
+        let sent = from(write, route, &variables, &address);
+        assert_eq!(refused_from(Tab::Home, &sent, &found), None, "{write:?}");
+        for tab in [Tab::Account, Tab::Reels] {
+            assert!(
+                refused_from(tab, &sent, &found).is_some(),
+                "{write:?} from {tab:?}"
+            );
+        }
+        for tab in [Tab::Account, Tab::Reels, Tab::Home] {
+            assert!(
+                refused_app_from(tab, &sent, &found).is_some(),
+                "the app's {write:?} from {tab:?}"
+            );
+        }
+        for elsewhere in [crate::web::FEED_ROUTE, crate::graphql::CLIPS_ROUTE, ""] {
+            let sent = from(write, elsewhere, &variables, &address);
+            assert!(
+                refused_from(Tab::Home, &sent, &found).is_some(),
+                "{write:?} under {elsewhere:?}"
+            );
+        }
+        for page in [
+            "/".to_string(),
+            "/stories/someone/".to_string(),
+            "/stories/someone/3200000000000000002/".to_string(),
+            format!("/stories/some%20one/{story}/"),
+            format!("/stories/someone/{story}/?x=1"),
+        ] {
+            let sent = from(write, route, &variables, &page);
+            assert!(
+                refused_from(Tab::Home, &sent, &found).is_some(),
+                "{write:?} from {page}"
+            );
+        }
+        let other_number = like_sent(write, "1000000000000003", route, &variables);
+        assert!(refused_from(Tab::Home, &other_number, &found).is_some());
+        for changed in [
+            variables.replace(
+                r#""client_mutation_id":"3""#,
+                r#""client_mutation_id":"03""#,
+            ),
+            variables.replacen(r#"{"#, r#"{"extra":1,"#, 1),
+            format!("{variables} "),
+        ] {
+            let sent = from(write, route, &changed, &address);
+            assert!(
+                refused_from(Tab::Home, &sent, &found).is_some(),
+                "{write:?}: {changed}"
+            );
+        }
+        assert!(story_variables_hold(write, &variables, false));
+        assert!(!story_variables_hold(write, &variables, true));
+        let half = crate::graphql::story_input(None, story);
+        assert!(story_variables_hold(write, &half, true));
+        assert_eq!(
+            crate::graphql::story_with_the_actor(mutation, &half, "17841400000000001", 3),
+            Some(variables.clone())
+        );
+        assert!(!story_variables_hold(
+            Operation::LikePost,
+            &variables,
+            false
+        ));
+    }
+    assert_eq!(story_address(&address), Some(("someone", story)));
+    assert_eq!(story_address("/stories/someone/"), None);
 }
 
 /// A reel's own document is the reels tab's alone, as the address of a

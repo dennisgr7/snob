@@ -31,6 +31,10 @@
 //!   tab's alone**,
 //!   in their recorded forms ([`post_variables_hold`]), under the home
 //!   feed's route, under their recorded numbers alone.
+//! - **A story's like and its undo are the home tab's alone**, in their
+//!   recorded form ([`story_variables_hold`]), under the story viewer's
+//!   route, from the story's own address ([`story_address`]), under their
+//!   recorded numbers alone.
 //! - **The reels feed is the reels tab's alone** ([`Tab::Reels`]): its
 //!   container, its pages, the navigation to `/reels/` and the play report
 //!   are refused from the account's tab ([`refused_from`]), and go out only
@@ -52,5 +56,6 @@ pub use ops::{
 pub use validate::{
     clips_variables_hold, document, document_of, held_in_a_get, like_variables_hold, list_route,
     play_holds, post_variables_hold, profile_name, refused, refused_app, refused_app_from,
-    refused_ask, refused_asset, refused_direct, refused_from, refused_with,
+    refused_ask, refused_asset, refused_direct, refused_from, refused_with, story_address,
+    story_variables_hold,
 };

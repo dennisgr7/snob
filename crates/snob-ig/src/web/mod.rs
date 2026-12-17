@@ -36,7 +36,7 @@ pub use reels::{
     NextPage, ReelInfo, SEEN_REELS, clips_home, clips_home_variables, clips_page, reel_info,
     reels_address, reels_navigation,
 };
-pub use relay::{AppCalls, Context, FEED_ROUTE, SentToken, route_of};
+pub use relay::{AppCalls, Context, FEED_ROUTE, STORIES_ROUTE, SentToken, route_of};
 pub use signed_out::signed_out_verdict;
 pub use vars::{
     HOME_PAGE_FLAGS, gallery_variables, highlight_variables, home_page_after, home_page_variables,

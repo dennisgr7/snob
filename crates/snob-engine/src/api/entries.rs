@@ -100,6 +100,7 @@ pub fn entries() -> Vec<Entry> {
         Entry::of::<writes::Follow>(),
         Entry::of::<writes::Like>(),
         Entry::of::<writes::LikePost>(),
+        Entry::of::<writes::LikeStory>(),
         Entry::of::<writes::SavePost>(),
         Entry::of::<writes::Repost>(),
     ]

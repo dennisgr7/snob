@@ -13,7 +13,9 @@
 //!   the push-back was heard is paused by the browser after it.
 //! - **snob's own write goes on only as the request it armed** ([`Armed`]):
 //!   the first paused POST matching its address and form exactly, sent from
-//!   the frame it was armed on, spends it, and any other write fails. The
+//!   the frame it was armed on, spends it, and any other write fails. Its
+//!   page is the one its `Referer` says, or the armed request's where the
+//!   browser does not say: a story's like goes only from the story's own. The
 //!   Reels section's container, pages and navigation go out the same way,
 //!   held to the reels tab's rules (`Tab::Reels`), and the home feed's next
 //!   page from the account's tab; the app's own fail from either tab, under
@@ -203,6 +205,9 @@ struct Expected {
     url: String,
     form: String,
     tab: Tab,
+    /// The page it is sent from, for a paused request whose headers do not
+    /// say: a story's like is allowed only from the story's own address.
+    referrer: String,
     /// The main frame of the tab it is sent from, when known: a request
     /// paused from another frame, the other tab's above all, is not it.
     frame: Option<String>,
@@ -235,6 +240,7 @@ impl Armed {
                 url: request.url.clone(),
                 form: request.body.clone().unwrap_or_default(),
                 tab,
+                referrer: request.referrer.clone(),
                 frame: frame.map(str::to_string),
             },
         ));
@@ -244,10 +250,10 @@ impl Armed {
         }
     }
 
-    /// The tab of the request expected, when the POST to `url` with `form`
-    /// paused from `frame` is it, which it then spends: a second one like
-    /// it is not.
-    fn spend(&self, url: &str, form: Option<&str>, frame: Option<&str>) -> Option<Tab> {
+    /// The tab and the page of the request expected, when the POST to `url`
+    /// with `form` paused from `frame` is it, which it then spends: a second
+    /// one like it is not.
+    fn spend(&self, url: &str, form: Option<&str>, frame: Option<&str>) -> Option<(Tab, String)> {
         let mut armed = self.lock();
         let is_it = armed.expected.as_ref().is_some_and(|(_, expected)| {
             same_address(&expected.url, url)
@@ -260,7 +266,10 @@ impl Armed {
         if !is_it {
             return None;
         }
-        armed.expected.take().map(|(_, expected)| expected.tab)
+        armed
+            .expected
+            .take()
+            .map(|(_, expected)| (expected.tab, expected.referrer))
     }
 
     /// The state, whether or not a thread panicked holding it: the guard is
@@ -384,10 +393,13 @@ fn judge_post(
     if the_claim_call(parsed) && form.as_deref().is_some_and(claim_form) {
         return Paused::Continue;
     }
-    let sent = as_sent(request, Method::Post, form);
+    let mut sent = as_sent(request, Method::Post, form);
     // snob's own, held to the allowlist of the tab it was armed on, as
     // everything of snob's is.
-    if let Some(tab) = armed.spend(url, sent.body.as_deref(), frame) {
+    if let Some((tab, referrer)) = armed.spend(url, sent.body.as_deref(), frame) {
+        if sent.referrer.is_empty() {
+            sent.referrer = referrer;
+        }
         return match refused_from(tab, &sent, found) {
             None => Paused::Continue,
             Some(what) => Paused::Fail(what),
@@ -416,7 +428,7 @@ fn snobs_report(
 ) -> Option<Paused> {
     let url = request["url"].as_str().unwrap_or_default();
     let form = form_of(request).ok()?;
-    let tab = armed.spend(url, form.as_deref(), frame)?;
+    let (tab, _) = armed.spend(url, form.as_deref(), frame)?;
     let sent = as_sent(request, Method::Post, form);
     Some(match refused_from(tab, &sent, found) {
         None => Paused::Continue,
@@ -439,13 +451,22 @@ fn as_sent(request: &Value, method: Method, form: Option<String>) -> PageRequest
     PageRequest {
         method,
         url: request["url"].as_str().unwrap_or_default().to_string(),
+        referrer: referer_of(&headers),
         headers,
-        referrer: String::new(),
         body: form,
         navigate: false,
         cap: 0,
         timeout_ms: 0,
     }
+}
+
+/// The page a paused request says it was sent from, in its `Referer`.
+fn referer_of(headers: &[(String, String)]) -> String {
+    headers
+        .iter()
+        .find(|(name, _)| name.eq_ignore_ascii_case("referer"))
+        .map(|(_, value)| value.clone())
+        .unwrap_or_default()
 }
 
 /// The operation a refused Relay form says it is, for the log: a refusal read

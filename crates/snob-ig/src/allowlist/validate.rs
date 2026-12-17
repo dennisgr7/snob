@@ -29,6 +29,9 @@ fn posted(tab: Tab, request: &PageRequest, path: &str, found: &Rediscovered) -> 
             if of_a_post {
                 return tab == Tab::Home;
             }
+            if operation.write().is_some_and(Mutation::of_a_story) {
+                return tab == Tab::Home && story_referred(request);
+            }
             !(operation.armed_only() || of_a_reel) || tab == Tab::Reels
         }),
     }
@@ -264,6 +267,75 @@ pub fn post_variables_hold(operation: Operation, variables: &str, asked: bool) -
     rebuilt.is_some_and(|rebuilt| rebuilt == variables)
 }
 
+/// Whether `variables` are a story's like or its undo exactly as
+/// [`crate::graphql::story_input`] writes them: the asked half (`asked`),
+/// its story alone, or the whole the home tab sends, with the page's actor
+/// and a count from 1. **Rebuilt and compared whole.**
+pub fn story_variables_hold(operation: Operation, variables: &str, asked: bool) -> bool {
+    use serde_json::Value;
+
+    if !operation.write().is_some_and(Mutation::of_a_story) {
+        return false;
+    }
+    let Ok(Value::Object(fields)) = serde_json::from_str::<Value>(variables) else {
+        return false;
+    };
+    let Some(input) = fields.get("input").and_then(Value::as_object) else {
+        return false;
+    };
+    let text = |key: &str| input.get(key).and_then(Value::as_str);
+    let digits = |value: &str, most: usize| {
+        (1..=most).contains(&value.len()) && value.bytes().all(|b| b.is_ascii_digit())
+    };
+    let Some(media_id) = text("media_id").filter(|id| digits(id, 20)) else {
+        return false;
+    };
+    let rebuilt = if asked {
+        crate::graphql::story_input(None, media_id)
+    } else {
+        let (Some(actor), Some(counted)) = (text("actor_id"), text("client_mutation_id")) else {
+            return false;
+        };
+        if !(digits(actor, 20) && digits(counted, 10) && !counted.starts_with('0')) {
+            return false;
+        }
+        crate::graphql::story_input(Some((actor, counted)), media_id)
+    };
+    rebuilt == variables
+}
+
+/// Whether a story's like or its undo is made from its story's own address,
+/// `/stories/<owner>/<story pk>/`, the story the one its variables name.
+fn story_referred(request: &PageRequest) -> bool {
+    let Ok(url) = Url::parse(&request.referrer) else {
+        return false;
+    };
+    let Some(liked) = form_of(request)
+        .iter()
+        .find(|(name, _)| name == "variables")
+        .and_then(|(_, variables)| serde_json::from_str::<serde_json::Value>(variables).ok())
+        .and_then(|variables| {
+            variables
+                .get("input")?
+                .get("media_id")?
+                .as_str()
+                .map(str::to_string)
+        })
+    else {
+        return false;
+    };
+    story_address(url.path()).is_some_and(|(_, pk)| pk == liked) && url.query().is_none()
+}
+
+/// The owner and the story of a story's own address,
+/// `/stories/<owner>/<story pk>/`.
+pub fn story_address(path: &str) -> Option<(&str, &str)> {
+    let rest = path.strip_prefix("/stories/")?.strip_suffix('/')?;
+    let (owner, pk) = rest.split_once('/')?;
+    let pk_held = (1..=20).contains(&pk.len()) && pk.bytes().all(|b| b.is_ascii_digit());
+    (profile_name(owner) && pk_held).then_some((owner, pk))
+}
+
 /// Whether `list` is a list of reels shown as the app writes one: compact
 /// JSON, objects of one `id` each, the id a pk as text, none twice, at most
 /// [`MOST_SHOWN`], and at least one.
@@ -461,6 +533,11 @@ fn operation_holds(operation: Operation, form: &[(String, String)], found: &Redi
             field(form, "variables").is_some_and(|v| post_variables_hold(operation, v, false))
                 && field(form, "__crn") == Some(write.route())
         }
+        // Under the story viewer's route alone, as both were recorded.
+        Some(write) if write.of_a_story() => {
+            field(form, "variables").is_some_and(|v| story_variables_hold(operation, v, false))
+                && field(form, "__crn") == Some(write.route())
+        }
         Some(_) => true,
         // Exactly snob's, with the document's device id and no report of
         // what was shown.
@@ -530,7 +607,8 @@ pub fn refused_ask(ask: &Ask) -> Option<String> {
             let operation = Operation::of_write(*mutation);
             let held = route == mutation.route()
                 && (!mutation.of_a_reel() || like_variables_hold(operation, variables, true))
-                && (!mutation.of_a_post() || post_variables_hold(operation, variables, true));
+                && (!mutation.of_a_post() || post_variables_hold(operation, variables, true))
+                && (!mutation.of_a_story() || story_variables_hold(operation, variables, true));
             (!held).then(|| format!("POST {}", operation.path()))
         }
         // The host is [`refused_asset`]'s to judge, where the site is known.

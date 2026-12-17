@@ -8,7 +8,9 @@
 //! tab operations without swapping fields, and a call of the section's is
 //! built only from where the reels tab's own navigation moved it ([`Entered`]).
 //! **A third is the home page's**, in `home`, opened the first time the home
-//! page is asked for and kept on `/`.
+//! page is asked for and kept on `/`, moved by its own `pushState` to a
+//! story's address only to like it from there, and back before anything
+//! else is asked of it ([`Live::home_moved`]).
 //!
 //! **A page of the feed, a reel's comments and a play report name only reels
 //! snob's own pages served on the tab's document** ([`Served`]), a thread
@@ -78,6 +80,13 @@ pub(super) struct Live {
     /// until the browser closes: **the only posts a like, a save or their
     /// undoing may name**.
     pub(super) posts: ServedPosts,
+    /// The stories the home tab's gallery served, kept until the browser
+    /// closes: **the only stories a like or its undo may name**, from
+    /// their own address.
+    pub(super) stories: ServedStories,
+    /// Whether the home tab was moved off `/` to a story's address: then it
+    /// is moved back before anything else is asked of it.
+    pub(super) home_moved: bool,
     /// Whether Instagram refused a signed-out page: then none is loaded
     /// again while this browser runs (`signed_out`).
     pub(super) signed_out_held: bool,
@@ -315,6 +324,76 @@ impl ServedPosts {
         token.as_deref().map(Some).ok_or_else(|| {
             format!("a like of a post the feed served with nothing to send back: {again}")
         })
+    }
+}
+
+/// How many stories the home tab keeps as served, the newest: a tray of a
+/// hundred accounts with ten items each.
+pub(super) const STORIES_KEPT: usize = 1_000;
+
+/// The stories the home tab's gallery and its pages served, each with its
+/// owner's name, which its address carries: **the only stories a like may
+/// name**, sent from that address alone.
+#[derive(Debug, Default)]
+pub(super) struct ServedStories {
+    /// Oldest first, at most [`STORIES_KEPT`]; served again, a story is the
+    /// newest.
+    order: VecDeque<MediaPk>,
+    owners: HashMap<MediaPk, String>,
+}
+
+impl ServedStories {
+    /// Takes in a page of the gallery the home tab was served: the stories
+    /// of every account's reel, never a highlight's.
+    pub(super) fn took(&mut self, body: &str) {
+        let Ok(page) = serde_json::from_str::<snob_ig::model::web::ReelsPage>(body) else {
+            return;
+        };
+        for reel in page.reels() {
+            let owner = reel.user.as_ref().map(|user| user.username.clone());
+            let Some(owner) = owner.filter(|name| snob_ig::allowlist::profile_name(name)) else {
+                continue;
+            };
+            if reel
+                .id
+                .as_deref()
+                .is_some_and(|id| id.starts_with("highlight:"))
+            {
+                continue;
+            }
+            for item in &reel.items {
+                let Ok(pk) = item.pk.parse::<u64>() else {
+                    continue;
+                };
+                let pk = MediaPk::new(pk);
+                if self.owners.insert(pk, owner.clone()).is_some() {
+                    self.order.retain(|kept| *kept != pk);
+                }
+                self.order.push_back(pk);
+                if self.order.len() > STORIES_KEPT
+                    && let Some(oldest) = self.order.pop_front()
+                {
+                    self.owners.remove(&oldest);
+                }
+            }
+        }
+    }
+
+    /// How many are kept.
+    #[cfg(test)]
+    pub(super) fn len(&self) -> usize {
+        self.order.len()
+    }
+
+    /// Why `call`, a story's like or its undo, may not be sent: its story
+    /// was not served, or it is not made from the story's own address.
+    pub(super) fn refused(&self, call: &Call) -> Option<String> {
+        let pk = call.ask.story_liked()?;
+        let Some(owner) = self.owners.get(&pk) else {
+            return Some("a story the home tray did not serve: open it again".into());
+        };
+        (call.referrer != format!("/stories/{owner}/{pk}/"))
+            .then(|| "a story's like from another page than the story's own".into())
     }
 }
 
@@ -626,7 +705,7 @@ impl Live {
                             .is_some_and(|reels| reels.like_made_from(&loader, call)),
                         "the reel this like is made to",
                     )
-                } else if mutation.of_a_post() {
+                } else if mutation.of_a_post() || mutation.of_a_story() {
                     // The home tab loads `/` alone (`document_of`): any of
                     // its documents is the home page.
                     (
@@ -654,6 +733,10 @@ impl Live {
                 return Err(PageError::NotReady(
                     "the reels tab, where this call is made from".into(),
                 ));
+            }
+            if let Some(why) = self.stories.refused(call) {
+                tracing::error!(request = %why, "refused a call snob may not send");
+                return Err(PageError::NotAllowed(why));
             }
             let served_token = self.posts.token_for(call).map_err(|why| {
                 tracing::error!(request = %why, "refused a call snob may not send");
@@ -805,7 +888,7 @@ mod tests {
     use snob_ig::shortcode::{MediaPk, code_of};
     use snob_ig::web::{Ask, Call, PlayId, PlayStart, clips_page, played};
 
-    use super::{POSTS_KEPT, Served, ServedPosts};
+    use super::{POSTS_KEPT, STORIES_KEPT, Served, ServedPosts, ServedStories};
 
     const FIRST: u64 = 3_100_000_000_000_000_001;
     const SECOND: u64 = 3_100_000_000_000_000_002;
@@ -1176,6 +1259,76 @@ mod tests {
                 .is_some(),
             "a container asked again starts them over"
         );
+    }
+
+    /// The home tab keeps the newest [`STORIES_KEPT`] stories its gallery
+    /// served, never a highlight's; a story's like names one of them from
+    /// its own address, or it is refused.
+    #[test]
+    fn the_served_stories_hold_their_cap_and_name_the_likes() {
+        use snob_ig::graphql::Mutation;
+
+        let gallery = |reels: &[(&str, &str, std::ops::Range<u64>)]| {
+            let edges: Vec<_> = reels
+                .iter()
+                .map(|(id, owner, pks)| {
+                    let items: Vec<_> = pks
+                        .clone()
+                        .map(|pk| serde_json::json!({ "pk": pk.to_string() }))
+                        .collect();
+                    serde_json::json!({ "node": {
+                        "id": id,
+                        "items": items,
+                        "user": { "pk": "5", "username": owner },
+                    }})
+                })
+                .collect();
+            serde_json::json!({ "data": {
+                "xdt_api__v1__feed__reels_media__connection": { "edges": edges },
+            }})
+            .to_string()
+        };
+        let like = |pk: u64, referrer: &str| Call {
+            ask: snob_ig::web::Ask::Write {
+                mutation: Mutation::LikeStory,
+                variables: format!(r#"{{"input":{{"media_id":"{pk}"}}}}"#),
+                doc_id: Mutation::LikeStory.seed_doc_id().into(),
+                route: Mutation::LikeStory.route().into(),
+            },
+            origin: "https://www.instagram.com".into(),
+            referrer: referrer.into(),
+            claim: "0".into(),
+            cap: 1,
+            timeout_ms: 1,
+        };
+        let mut served = ServedStories::default();
+        served.took(&gallery(&[
+            ("5", "someone", 1..4),
+            ("highlight:9", "someone", 50..52),
+        ]));
+        assert_eq!(served.len(), 3);
+        assert_eq!(served.refused(&like(2, "/stories/someone/2/")), None);
+        for (call, why) in [
+            (
+                like(2, "/stories/someone/"),
+                "not from the story's own address",
+            ),
+            (like(2, "/stories/another/2/"), "named with another owner"),
+            (like(2, "/"), "from the home page"),
+            (like(50, "/stories/someone/50/"), "a highlight's"),
+            (like(99, "/stories/someone/99/"), "never served"),
+        ] {
+            assert!(served.refused(&call).is_some(), "{why}");
+        }
+
+        served.took(&gallery(&[(
+            "6",
+            "other",
+            1_000..1_000 + STORIES_KEPT as u64,
+        )]));
+        assert_eq!(served.len(), STORIES_KEPT);
+        assert!(served.refused(&like(1, "/stories/someone/1/")).is_some());
+        assert_eq!(served.refused(&like(1_000, "/stories/other/1000/")), None);
     }
 
     /// The home tab keeps the newest [`POSTS_KEPT`] posts its feed served,

@@ -81,6 +81,7 @@ closed! {
         LikePost = "like_post",
         SavePost = "save_post",
         Repost = "repost",
+        LikeStory = "like_story",
     }
 }
 
@@ -147,6 +148,8 @@ closed! {
         UnsavePost = "unsave_post",
         Repost = "repost",
         UndoRepost = "undo_repost",
+        LikeStory = "like_story",
+        UnlikeStory = "unlike_story",
     }
 }
 

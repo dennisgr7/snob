@@ -48,6 +48,9 @@ that kind goes in this list in the same change:
   served, with the token it was served with, which only snob's browser keeps
   (`api::writes::{LikePost, SavePost, Repost}`). A repost publishes to the person's
   followers, so it waits for a repost from a link besides.
+- **A story's like and its undo are the app's story viewer's** (`api::writes::LikeStory`):
+  a story is liked from the viewer that shows it, which only the app has, and only one
+  the home tray's gallery served to snob's home tab.
 - **A write a person presses in the app is never held for the write bucket**: a repost or
   a follow it would hold past `snob_ig::pace::PRESSED_WRITE_WAIT` is refused at once,
   `budget_wait` with `retry_at`, nothing charged or sent. A repost's is checked as it is

@@ -1,13 +1,14 @@
 //! The follow, the unfollow, a reel's like and its undo, a post's like,
-//! its save and their undoing, everything only a write needs, and the one
-//! report.
+//! its save and their undoing, a story's like and its undo, everything only
+//! a write needs, and the one report.
 //!
 //! **The only file that writes** (docs/instagram.md, "The write regime"): a
 //! follow or an unfollow leaves through [`IgClient::post`] without a
 //! browser, or as a [`web::Ask::Write`] asked of the page; a reel's like as
 //! one asked of the reels tab alone ([`IgClient::like_from_the_page`]); a
-//! post's four as one asked of the home tab alone
-//! ([`IgClient::post_from_the_page`]). Each takes a [`graphql::Mutation`],
+//! post's six as one asked of the home tab alone
+//! ([`IgClient::post_from_the_page`]), a story's like and its undo too, from
+//! the story's own address ([`IgClient::story_from_the_page`]). Each takes a [`graphql::Mutation`],
 //! never a path, so another write is a compile error. **And the only one that reports**: a reel's play start
 //! leaves through [`IgClient::report`] alone, as a [`web::Ask::Played`]
 //! asked of the reels tab, and takes a [`graphql::Report`] and a reel a
@@ -507,11 +508,55 @@ impl IgClient {
             graphql::Mutation::Follow
             | graphql::Mutation::Unfollow
             | graphql::Mutation::LikeReel
-            | graphql::Mutation::UnlikeReel => None,
+            | graphql::Mutation::UnlikeReel
+            | graphql::Mutation::LikeStory
+            | graphql::Mutation::UnlikeStory => None,
         };
         said.ok_or_else(|| {
             IgError::Decode("a post's write's answer that says nothing of its post".into())
         })
+    }
+
+    /// A story's like or its undo (`mutation`), asked of the home tab from
+    /// the story's own address, `/stories/<owner>/<story pk>/`, naming
+    /// `story`, which the home tray's gallery must have served there: the
+    /// tab refuses a story it did not serve with nothing sent. Whether the
+    /// story is liked now: the answer names nothing but its root, as both
+    /// of the recording of 2026-12-17 did. **A write**: refused without a
+    /// CSRF token, not abandoned once in flight. **Paid as the person's
+    /// pace**, and sent **once, under its recorded number alone**.
+    pub async fn story_from_the_page(
+        &self,
+        mutation: graphql::Mutation,
+        owner: &str,
+        story: MediaPk,
+    ) -> Result<bool, IgError> {
+        let refused = || IgError::NotAllowed(format!("POST {}", mutation.path()));
+        if !mutation.of_a_story() || !crate::allowlist::profile_name(owner) {
+            return Err(refused());
+        }
+        let variables =
+            graphql::variables(mutation, graphql::Target::Story(story)).ok_or_else(refused)?;
+        let ask = web::Ask::Write {
+            mutation,
+            variables,
+            doc_id: mutation.seed_doc_id().into(),
+            route: mutation.route().into(),
+        };
+        let endpoint = Sent::of(&ask);
+        let referrer = format!("/stories/{owner}/{story}/");
+        let web::Told::Answer(answer) = self.ask_page(ask, &referrer).await? else {
+            return Err(told_otherwise("a story's like"));
+        };
+        let answer: serde_json::Value = self.decode(&answered(&endpoint, answer))?;
+        let root = Operation::of_write(mutation).root_field();
+        let answered = answer
+            .get("data")
+            .and_then(|data| data.get(root))
+            .is_some_and(serde_json::Value::is_object);
+        answered
+            .then_some(mutation == graphql::Mutation::LikeStory)
+            .ok_or_else(|| IgError::Decode("a story's like's answer that says nothing".into()))
     }
 
     /// Tells Instagram the desktop app's Reels viewer started playing

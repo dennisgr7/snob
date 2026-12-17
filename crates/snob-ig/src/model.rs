@@ -654,6 +654,10 @@ pub struct ReelItem {
     /// The glasses it was made with (1 item of 289 on 2026-11-21).
     #[serde(default, deserialize_with = "shown")]
     pub wearable_attribution_info: Option<WearableAttribution>,
+    /// Whether the viewer has liked it: on every item of the story
+    /// gallery's answers of 2026-12-17.
+    #[serde(default, deserialize_with = "shown")]
+    pub has_liked: Option<bool>,
 }
 
 impl ReelItem {

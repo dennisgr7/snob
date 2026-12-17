@@ -102,6 +102,8 @@ pub struct Viewed {
     /// What it was made with, as Instagram names it in the viewer's
     /// language. Filtered.
     pub made_with: Option<String>,
+    /// Whether the person has liked it, when its answer says.
+    pub liked: Option<bool>,
 }
 
 /// The song a story plays, as its sticker names it. Filtered.
@@ -304,6 +306,7 @@ fn viewed_of(item: &ReelItem, kind: Kind) -> Viewed {
                 .as_ref()
                 .and_then(|made| made.attribution_title.as_deref()),
         ),
+        liked: item.has_liked,
     }
 }
 
@@ -424,6 +427,7 @@ mod tests {
             story_music_stickers: None,
             reshared_story_media_author: None,
             wearable_attribution_info: None,
+            has_liked: None,
         }
     }
 
@@ -542,6 +546,7 @@ mod tests {
                 "attribution_title": "Ray-Ban Meta glasses",
                 "attribution_type": "greathammerhead",
             },
+            "has_liked": true,
         }))
         .unwrap();
         assert_eq!(
@@ -560,6 +565,7 @@ mod tests {
                 }),
                 reshared_from: Some("shared".into()),
                 made_with: Some("Ray-Ban Meta glasses".into()),
+                liked: Some(true),
             }
         );
 

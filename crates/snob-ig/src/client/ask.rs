@@ -69,8 +69,9 @@ impl IgClient {
             }
             // A reel's like and its undo are the person's, pressed in the
             // Reels section or typed, and a post's like, its save and their
-            // undoing pressed in the home feed, and taking a repost back:
-            // the person's pace, no write bucket ("Talking to Instagram",
+            // undoing pressed in the home feed, taking a repost back, and a
+            // story's like and its undo pressed in its viewer: the person's
+            // pace, no write bucket ("Talking to Instagram",
             // "Pace").
             Ask::Write {
                 mutation:
@@ -80,7 +81,9 @@ impl IgClient {
                     | Mutation::UnlikePost
                     | Mutation::SavePost
                     | Mutation::UnsavePost
-                    | Mutation::UndoRepost,
+                    | Mutation::UndoRepost
+                    | Mutation::LikeStory
+                    | Mutation::UnlikeStory,
                 ..
             } => self.pacer.clear_for_the_person().await?,
             // A repost publishes to the person's followers: the write

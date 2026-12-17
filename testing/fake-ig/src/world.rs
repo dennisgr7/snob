@@ -370,6 +370,8 @@ struct State {
     clips: crate::clips::Clips,
     /// A post's writes answered ([`World::post_writes`]).
     posts: crate::posts::Posts,
+    /// A story's likes answered ([`World::story_writes`]).
+    stories: crate::stories::StoryLikes,
     base: String,
 }
 
@@ -469,6 +471,7 @@ impl World {
             post_reads: Vec::new(),
             clips: crate::clips::Clips::default(),
             posts: crate::posts::Posts::default(),
+            stories: crate::stories::StoryLikes::default(),
             base: String::new(),
         })))
     }
@@ -635,6 +638,16 @@ impl World {
             state.posts.liked.contains(&pk),
             state.posts.saved.contains(&pk),
         )
+    }
+
+    /// Every story's like and its undo answered, in order.
+    pub fn story_writes(&self) -> Vec<crate::stories::StoryWrite> {
+        self.state().stories.writes.clone()
+    }
+
+    /// Whether the story of pk `pk` is liked, as the fake keeps it.
+    pub fn story_is_liked(&self, pk: &str) -> bool {
+        self.state().stories.liked.contains(pk)
     }
 
     /// Whether the post of pk `pk` is reposted, as the fake keeps it.
@@ -1993,6 +2006,16 @@ fn relay_answered(
     }
     if operation
         .write()
+        .is_some_and(snob_ig::graphql::Mutation::of_a_story)
+    {
+        let referrer = header(request, "referer").unwrap_or_default().to_string();
+        state
+            .stories
+            .written(operation, &variables, field(&form, "__crn"), &referrer);
+        return json_answer(crate::stories::answer(operation));
+    }
+    if operation
+        .write()
         .is_some_and(snob_ig::graphql::Mutation::of_a_post)
     {
         let referrer = header(request, "referer").unwrap_or_default().to_string();
@@ -2158,7 +2181,7 @@ impl State {
         }
         let of_an_account = operation
             .write()
-            .is_some_and(|write| !write.of_a_reel() && !write.of_a_post());
+            .is_some_and(|write| !write.of_a_reel() && !write.of_a_post() && !write.of_a_story());
         if of_an_account && field(form, "__crn") != Some(PROFILE_ROUTE) {
             return Err("a write off the profile's route".into());
         }
@@ -2166,6 +2189,27 @@ impl State {
             crate::clips::like_wrong(operation, field(form, "variables"), &fbid(viewer))
         {
             return Err(why);
+        }
+        if operation.write().is_some_and(|write| write.of_a_story()) {
+            if field(form, "__crn") != Some(snob_ig::web::STORIES_ROUTE) {
+                return Err("a story's like off the story viewer's route".into());
+            }
+            let liked = field(form, "variables")
+                .and_then(|v| serde_json::from_str::<Value>(v).ok())
+                .map(|v| crate::stories::story_of(&v))
+                .unwrap_or_default();
+            let Some(owner) = self.owner_of_story(&liked) else {
+                return Err("a story's like of no story the gallery serves".into());
+            };
+            let address = format!("{}/stories/{owner}/{liked}/", self.base);
+            if header(request, "referer") != Some(address.as_str()) {
+                return Err("a story's like from another page than the story's own".into());
+            }
+            if let Some(why) =
+                crate::stories::story_wrong(operation, field(form, "variables"), &fbid(viewer))
+            {
+                return Err(why);
+            }
         }
         if operation.write().is_some_and(|write| write.of_a_post()) {
             if field(form, "__crn") != Some(snob_ig::web::FEED_ROUTE) {
@@ -2376,6 +2420,7 @@ impl State {
             | Operation::UnsavePost
             | Operation::Repost
             | Operation::UndoRepost => crate::posts::answer(operation, variables, 0),
+            Operation::LikeStory | Operation::UnlikeStory => crate::stories::answer(operation),
             // Refused before it is answered (`clips::route_wrong`).
             Operation::ClipsSeedMedia => json!({ "data": null }),
             Operation::ReelCommentsHeader
@@ -2883,6 +2928,14 @@ impl State {
     /// captures held them (2026-11-13 to 2026-12-07: four edges, one an
     /// ad), and the cursor of the next page, none on the last.
     /// The account whose post `pk` is, when it is one of the world's.
+    /// The name of the account whose story is `pk`: never a highlight's.
+    fn owner_of_story(&self, pk: &str) -> Option<String> {
+        self.people
+            .values()
+            .find(|person| person.stories.iter().any(|story| story.pk == pk))
+            .map(|person| person.username.clone())
+    }
+
     fn owner_of_post(&self, pk: u64) -> Option<u64> {
         let owner = pk.checked_sub(FIRST_POST)? / POST_STRIDE;
         self.posts_of(owner)
@@ -3408,6 +3461,7 @@ impl State {
                 }
                 if graph {
                     self.shows_of(item, &mut shaped);
+                    shaped["has_liked"] = json!(self.stories.liked.contains(&item.pk));
                 }
                 shaped
             })

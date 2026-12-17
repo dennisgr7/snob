@@ -1,7 +1,8 @@
 //! The writes, which the web serves through Relay only, and what a mutation
-//! is built from: **ten variants carry them** (a follow, an unfollow, a
-//! reel's like and its undo, and a post's like, its undo, its save, its
-//! undo, its repost and its undo), **and there is no eleventh**.
+//! is built from: **twelve variants carry them** (a follow, an unfollow, a
+//! reel's like and its undo, a post's like, its undo, its save, its undo,
+//! its repost and its undo, and a story's like and its undo), **and there is
+//! no thirteenth**.
 //!
 //! The August 2026 capture of the real web client showed the Follow button
 //! sending `POST /api/graphql` with `fb_api_req_friendly_name:
@@ -18,7 +19,8 @@
 //! a browsing session that did not happen. **A like goes from the browser
 //! alone**: a reel's from the reels tab, under the reels feed's route
 //! ([`CLIPS_ROUTE`]), a post's, its save and its repost from the home tab,
-//! under the home feed's ([`crate::web::FEED_ROUTE`]).
+//! under the home feed's ([`crate::web::FEED_ROUTE`]), a story's from the
+//! home tab too, under the story viewer's ([`crate::web::STORIES_ROUTE`]).
 
 use snob_core::Pk;
 use snob_core::secret::Secret;
@@ -47,7 +49,8 @@ pub struct PageTokens {
 /// The writes snob makes, by the mutation each goes out as: a follow, an
 /// unfollow, a reel's like and its undo (the web's generic media like), and
 /// a post of the home feed's like, its undo, its save, its undo, its repost
-/// to the person's followers and its undo.
+/// to the person's followers and its undo, and a story of the home tray's
+/// like and its undo.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Mutation {
     Follow,
@@ -60,12 +63,14 @@ pub enum Mutation {
     UnsavePost,
     Repost,
     UndoRepost,
+    LikeStory,
+    UnlikeStory,
 }
 
 impl Mutation {
     /// Every write this program can make, as a value a test can read. The
     /// matches below have no wildcard arm on purpose.
-    pub const ALL: [Self; 10] = [
+    pub const ALL: [Self; 12] = [
         Self::Follow,
         Self::Unfollow,
         Self::LikeReel,
@@ -76,6 +81,8 @@ impl Mutation {
         Self::UnsavePost,
         Self::Repost,
         Self::UndoRepost,
+        Self::LikeStory,
+        Self::UnlikeStory,
     ];
 
     /// Where the write goes: on the mutation, never at the call site.
@@ -90,7 +97,9 @@ impl Mutation {
             | Self::SavePost
             | Self::UnsavePost
             | Self::Repost
-            | Self::UndoRepost => "/api/graphql",
+            | Self::UndoRepost
+            | Self::LikeStory
+            | Self::UnlikeStory => "/api/graphql",
         }
     }
 
@@ -109,13 +118,15 @@ impl Mutation {
             Self::UnsavePost => "usePolarisSaveMediaUnsaveMutation",
             Self::Repost => "usePolarisCreateMediaRepostMutation",
             Self::UndoRepost => "usePolarisDeleteMediaRepostByMediaIDMutation",
+            Self::LikeStory => "usePolarisStoriesV4LikeMutationLikeMutation",
+            Self::UnlikeStory => "usePolarisStoriesV4LikeMutationUnlikeMutation",
         }
     }
 
     /// The `__crn` it is sent under: a profile's for a follow and an
     /// unfollow, the reels feed's for a reel's like and its undo (the
-    /// recording of 2026-11-22), the home feed's for a post's six (the
-    /// recording of 2026-12-17).
+    /// recording of 2026-11-22), the home feed's for a post's six and the
+    /// story viewer's for a story's two (the recording of 2026-12-17).
     pub fn route(self) -> &'static str {
         match self {
             Self::Follow | Self::Unfollow => PROFILE_ROUTE,
@@ -126,11 +137,12 @@ impl Mutation {
             | Self::UnsavePost
             | Self::Repost
             | Self::UndoRepost => crate::web::FEED_ROUTE,
+            Self::LikeStory | Self::UnlikeStory => crate::web::STORIES_ROUTE,
         }
     }
 
     /// Whether it is made to a reel, from the reels tab, rather than to an
-    /// account or a post.
+    /// account, a post or a story.
     pub fn of_a_reel(self) -> bool {
         match self {
             Self::Follow | Self::Unfollow => false,
@@ -140,20 +152,45 @@ impl Mutation {
             | Self::SavePost
             | Self::UnsavePost
             | Self::Repost
-            | Self::UndoRepost => false,
+            | Self::UndoRepost
+            | Self::LikeStory
+            | Self::UnlikeStory => false,
         }
     }
 
     /// Whether it is made to a post the home feed served, from the home tab.
     pub fn of_a_post(self) -> bool {
         match self {
-            Self::Follow | Self::Unfollow | Self::LikeReel | Self::UnlikeReel => false,
+            Self::Follow
+            | Self::Unfollow
+            | Self::LikeReel
+            | Self::UnlikeReel
+            | Self::LikeStory
+            | Self::UnlikeStory => false,
             Self::LikePost
             | Self::UnlikePost
             | Self::SavePost
             | Self::UnsavePost
             | Self::Repost
             | Self::UndoRepost => true,
+        }
+    }
+
+    /// Whether it is made to a story the home tray's gallery served, from
+    /// the home tab on the story's own address.
+    pub fn of_a_story(self) -> bool {
+        match self {
+            Self::Follow
+            | Self::Unfollow
+            | Self::LikeReel
+            | Self::UnlikeReel
+            | Self::LikePost
+            | Self::UnlikePost
+            | Self::SavePost
+            | Self::UnsavePost
+            | Self::Repost
+            | Self::UndoRepost => false,
+            Self::LikeStory | Self::UnlikeStory => true,
         }
     }
 
@@ -165,9 +202,9 @@ impl Mutation {
 
     /// Whether a refused number is looked for again
     /// ([`crate::client::IgClient::doc_id_for`]): a follow's and a reel's
-    /// like's. **A post's six go under their recorded numbers alone**: a
-    /// second attempt is a second press nobody made, so one that fails says
-    /// so and the person presses again.
+    /// like's. **A post's six and a story's two go under their recorded
+    /// numbers alone**: a second attempt is a second press nobody made, so
+    /// one that fails says so and the person presses again.
     pub fn rediscovered(self) -> bool {
         match self {
             Self::Follow | Self::Unfollow | Self::LikeReel | Self::UnlikeReel => true,
@@ -176,14 +213,16 @@ impl Mutation {
             | Self::SavePost
             | Self::UnsavePost
             | Self::Repost
-            | Self::UndoRepost => false,
+            | Self::UndoRepost
+            | Self::LikeStory
+            | Self::UnlikeStory => false,
         }
     }
 
     /// The identifier as captured on 21 August 2026 (Chrome 151, `POST
     /// /api/graphql`), the like's and its undo's on 22 November 2026: a
-    /// seed. A post's six as recorded on 17 December 2026, the only number
-    /// each goes under ([`Mutation::rediscovered`]).
+    /// seed. A post's six and a story's two as recorded on 17 December 2026,
+    /// the only number each goes under ([`Mutation::rediscovered`]).
     ///
     /// Discovering it on the way in is not buildable: the mutation lives in a
     /// chunk loaded on demand, in none of the about 440 bundles a profile page
@@ -202,6 +241,8 @@ impl Mutation {
             Self::UnsavePost => "27371251859134880",
             Self::Repost => "27933176649688558",
             Self::UndoRepost => "40277763751837685",
+            Self::LikeStory => "26938887309082050",
+            Self::UnlikeStory => "26510485515280697",
         }
     }
 }
@@ -218,6 +259,9 @@ pub enum Target<'a> {
     /// made to:
     /// its pk alone, the home tab adding what it served with it.
     Post(MediaPk),
+    /// The story of the home tray's gallery a like or its undo is made to:
+    /// its pk alone, the home tab adding the page's actor.
+    Story(MediaPk),
 }
 
 /// What snob tells Instagram of what was shown: **one report, the play start
@@ -367,6 +411,9 @@ pub(crate) fn variables(mutation: Mutation, target: Target<'_>) -> Option<String
             | Mutation::UndoRepost,
             Target::Post(pk),
         ) => post_input(mutation, None, &pk.get().to_string(), None),
+        (Mutation::LikeStory | Mutation::UnlikeStory, Target::Story(pk)) => {
+            Some(story_input(None, &pk.get().to_string()))
+        }
         _ => None,
     }
 }
@@ -529,8 +576,49 @@ pub(crate) fn post_input(
             }
             Some(format!(r#"{{"input":{{{}}}}}"#, fields.join(",")))
         }
-        Mutation::Follow | Mutation::Unfollow | Mutation::LikeReel | Mutation::UnlikeReel => None,
+        Mutation::Follow
+        | Mutation::Unfollow
+        | Mutation::LikeReel
+        | Mutation::UnlikeReel
+        | Mutation::LikeStory
+        | Mutation::UnlikeStory => None,
     }
+}
+
+/// A story's like's or its undo's `variables`, compact, as the recording of
+/// 2026-12-17 sent both: `input` with the page's actor and the document's
+/// count when known, and the story's pk.
+pub(crate) fn story_input(actor: Option<(&str, &str)>, media_id: &str) -> String {
+    let text = |value: &str| serde_json::to_string(value).unwrap_or_default();
+    let mut fields = Vec::new();
+    if let Some((actor_id, counted)) = actor {
+        fields.push(format!(r#""actor_id":{}"#, text(actor_id)));
+        fields.push(format!(r#""client_mutation_id":{}"#, text(counted)));
+    }
+    fields.push(format!(r#""media_id":{}"#, text(media_id)));
+    format!(r#"{{"input":{{{}}}}}"#, fields.join(","))
+}
+
+/// A story's write's `variables` whole, from its asked half (`asked`, as
+/// [`variables`] makes it): the page's actor and the document's count of
+/// the mutations built on it (`counted`, from 1). `None` when `asked` is
+/// not the asked half exactly.
+pub fn story_with_the_actor(
+    mutation: Mutation,
+    asked: &str,
+    actor_id: &str,
+    counted: u32,
+) -> Option<String> {
+    use serde_json::Value;
+
+    let Ok(Value::Object(fields)) = serde_json::from_str::<Value>(asked) else {
+        return None;
+    };
+    let input = fields.get("input").and_then(Value::as_object)?;
+    let media_id = input.get("media_id").and_then(Value::as_str)?;
+    let counted = counted.to_string();
+    (mutation.of_a_story() && asked == story_input(None, media_id))
+        .then(|| story_input(Some((actor_id, &counted)), media_id))
 }
 
 const NAV_CHAIN: &str = "PolarisProfilePostsTabRoot:profilePage:1:via_cold_start";
@@ -632,8 +720,8 @@ mod tests {
     /// like's are built from pieces: `crates/snob-core/tests/no_seen.rs`
     /// lets them stand on their one line above alone.
     #[test]
-    fn the_only_mutations_are_the_ten_that_carry_the_writes() {
-        assert_eq!(Mutation::ALL.len(), 10);
+    fn the_only_mutations_are_the_twelve_that_carry_the_writes() {
+        assert_eq!(Mutation::ALL.len(), 12);
         let like = |verb: &str| format!("usePolarisLikeMedia{}{verb}Mutation", "XIG");
         assert_eq!(
             Mutation::ALL.map(|mutation| mutation.friendly_name().to_string()),
@@ -648,9 +736,12 @@ mod tests {
                 "usePolarisSaveMediaUnsaveMutation".to_string(),
                 "usePolarisCreateMediaRepostMutation".to_string(),
                 "usePolarisDeleteMediaRepostByMediaIDMutation".to_string(),
+                "usePolarisStoriesV4LikeMutationLikeMutation".to_string(),
+                "usePolarisStoriesV4LikeMutationUnlikeMutation".to_string(),
             ],
         );
         let feed = crate::web::FEED_ROUTE;
+        let stories = crate::web::STORIES_ROUTE;
         assert_eq!(
             Mutation::ALL.map(Mutation::route),
             [
@@ -663,25 +754,33 @@ mod tests {
                 feed,
                 feed,
                 feed,
-                feed
+                feed,
+                stories,
+                stories
             ]
         );
         assert_eq!(
             Mutation::ALL.map(Mutation::of_a_reel),
             [
-                false, false, true, true, false, false, false, false, false, false
+                false, false, true, true, false, false, false, false, false, false, false, false
             ]
         );
         assert_eq!(
             Mutation::ALL.map(Mutation::of_a_post),
             [
-                false, false, false, false, true, true, true, true, true, true
+                false, false, false, false, true, true, true, true, true, true, false, false
+            ]
+        );
+        assert_eq!(
+            Mutation::ALL.map(Mutation::of_a_story),
+            [
+                false, false, false, false, false, false, false, false, false, false, true, true
             ]
         );
         assert_eq!(
             Mutation::ALL.map(Mutation::rediscovered),
             [
-                true, true, true, true, false, false, false, false, false, false
+                true, true, true, true, false, false, false, false, false, false, false, false
             ]
         );
         for mutation in Mutation::ALL {

@@ -2,7 +2,8 @@
 //! every file it shows `api::media::Fetch` into scratch files of the visit's
 //! own, the copy of the story shown kept by `api::media::KeepStory`, and a
 //! download of more than that `api::media::DownloadStories`,
-//! `api::media::DownloadHighlights` or `api::media::DownloadHighlightTray`.
+//! `api::media::DownloadHighlights` or `api::media::DownloadHighlightTray`,
+//! and a story's like `api::writes::LikeStory`, on a person's press alone.
 //!
 //! **Only use cases are called here**, and none of them marks a story as
 //! seen. A view is handed opaque [`StoryId`]s, never an address: what each
@@ -19,10 +20,11 @@ use std::time::Duration;
 use snob_core::Pk;
 use snob_core::doc::media::HighlightRef;
 use snob_core::doc::saved::Report;
+use snob_core::doc::writes::StoryVerb;
 use snob_engine::actions::fetch::To;
 use snob_engine::actions::media::{self, Kind, Selection, Story, USUAL_RATE};
 use snob_engine::actions::viewer;
-use snob_engine::api::{self, Call, CancelToken, Who};
+use snob_engine::api::{self, Call, CancelToken, Who, Yes};
 use snob_engine::local::paths::AppPaths;
 use snob_engine::platform::ffmpeg::play::Source;
 use snob_engine::platform::ffmpeg::{self, Ffmpeg};
@@ -31,6 +33,7 @@ use snob_engine::platform::system::sync::lock;
 
 use super::playing::{EngineOpener, PreparedSource, Sources, frame_rate, from_unread};
 use super::{Engine, acting_as, said_as};
+use crate::backend::feed::FeedUnread;
 #[cfg(feature = "testing")]
 use crate::backend::reels::synthetic_meta;
 use crate::backend::stories::{
@@ -145,7 +148,11 @@ impl Visit {
                 // are the same story's.
                 kept.story = story.clone();
                 kept.number = at + 1;
-                item_of(StoryId(id), story)
+                let mut item = item_of(StoryId(id), story);
+                if reel.id.starts_with("highlight:") {
+                    item.liked = None;
+                }
+                item
             })
             .collect();
         StoryReel {
@@ -219,6 +226,7 @@ fn item_of(id: StoryId, story: &Story) -> StoryItem {
             .collect(),
         reshared_from,
         made_with: viewed.made_with.clone(),
+        liked: viewed.liked,
     }
 }
 
@@ -810,6 +818,40 @@ impl Stories for EngineStories {
         let this = self.clone();
         self.runtime
             .run(move || async move { this.downloaded(what, folder, stop).await })
+    }
+
+    fn like(&self, id: StoryId, wanted: bool) -> Answer<Result<bool, FeedUnread>> {
+        let found = {
+            let v = lock(&self.visit);
+            let item = v.items.get(&id.get());
+            match (item, v.who.clone(), v.viewer) {
+                (Some(item), Some((owner, _)), Some(viewer))
+                    if !item.reel.starts_with("highlight:") =>
+                {
+                    Some((media_of(&item.story.pk), owner, viewer))
+                }
+                _ => None,
+            }
+        };
+        let Some((story, owner, viewer)) = found.filter(|(story, ..)| !story.is_empty()) else {
+            return answered(Err(FeedUnread::Failed(String::new())));
+        };
+        let (engine, paths) = (self.engine.clone(), self.paths.clone());
+        self.runtime.run(move || async move {
+            let viewer = acting_as(&paths, viewer).ok_or(FeedUnread::NoSession)?;
+            let call = Call::quiet(Who::Pk(viewer)).with_yes(Yes::Person);
+            let verb = if wanted {
+                StoryVerb::Like
+            } else {
+                StoryVerb::Unlike
+            };
+            let request = api::writes::like_story::Request { verb, story, owner };
+            engine
+                .run::<api::writes::LikeStory>(call, request)
+                .await
+                .map(|done| done.liked)
+                .map_err(|failure| super::feed::unread_of(&paths, viewer, &failure))
+        })
     }
 
     fn close(&self) {

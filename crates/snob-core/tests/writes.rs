@@ -11,10 +11,11 @@
 //!   where it is constructed, validated, paced, built for the page, armed, or
 //!   recorded.
 //! - In `snob-engine`, the client's write entry points (`.follow(`,
-//!   `.unfollow(`, `like_from_the_page(`, `post_from_the_page(`) are called only from
+//!   `.unfollow(`, `like_from_the_page(`, `post_from_the_page(`,
+//!   `story_from_the_page(`) are called only from
 //!   `crates/snob-engine/src/actions/writes/`.
 //! - In the fronts (`snob-cli`, `snob-mcp`, `apps/desktop`),
-//!   `api::writes::{Follow, Like, LikePost, SavePost}` and their request
+//!   `api::writes::{Follow, Like, LikePost, LikeStory, SavePost, Repost}` and their request
 //!   modules are named only at
 //!   the listed person's-act call sites, so an automation, the monitor, a
 //!   webhook, or a schedule cannot invoke a write.
@@ -80,26 +81,26 @@ const ASK_WRITE_READERS: [(&str, &str); 6] = [
 ];
 
 /// Files whose production code may name `Mutation::`, each with its reason.
-const MUTATION_FILES: [(&str, &str); 7] = [
+const MUTATION_FILES: [(&str, &str); 8] = [
     (
         "crates/snob-ig/src/graphql.rs",
         "defines Mutation and builds its variables and form",
     ),
     (
         "crates/snob-ig/src/allowlist/ops.rs",
-        "registers the eight mutations in Operation",
+        "registers the twelve mutations in Operation",
     ),
     (
         "crates/snob-ig/src/allowlist/validate.rs",
-        "checks Mutation::of_a_reel and of_a_post when validating a write",
+        "checks Mutation::of_a_reel, of_a_post and of_a_story when validating a write",
     ),
     (
         "crates/snob-ig/src/client/ask.rs",
-        "routes the likes and a post's save to the person's pace",
+        "routes the likes, a post's save and a story's like to the person's pace",
     ),
     (
         "crates/snob-ig/src/client/write.rs",
-        "sends the eight writes",
+        "sends the twelve writes",
     ),
     (
         "crates/snob-engine/src/actions/writes/like.rs",
@@ -108,6 +109,10 @@ const MUTATION_FILES: [(&str, &str); 7] = [
     (
         "crates/snob-engine/src/actions/writes/post.rs",
         "maps a post's verb to its mutation",
+    ),
+    (
+        "crates/snob-engine/src/actions/writes/story.rs",
+        "maps a story's verb to its mutation",
     ),
 ];
 
@@ -141,15 +146,17 @@ const NON_WRITE_FOLLOW: [(&str, &str, &str); 3] = [
 /// Write use-case names confined to listed front call sites, including the
 /// import forms that name no use case by its path (`api::writes::{Follow, Like}`,
 /// a glob, a rename).
-const FRONT_WRITE_NAMES: [&str; 14] = [
+const FRONT_WRITE_NAMES: [&str; 16] = [
     "writes::Follow",
     "writes::Like",
     "writes::LikePost",
+    "writes::LikeStory",
     "writes::SavePost",
     "writes::Repost",
     "api::writes::follow",
     "api::writes::like",
     "api::writes::like_post",
+    "api::writes::like_story",
     "api::writes::save_post",
     "api::writes::repost",
     "api::writes::{",
@@ -158,12 +165,16 @@ const FRONT_WRITE_NAMES: [&str; 14] = [
     "api::writes;",
 ];
 
-/// Front files that may name `api::writes::{Follow, Like, LikePost, SavePost,
-/// Repost}`, each tied to a person's act.
-const FRONT_WRITE_SITES: [(&str, &str); 6] = [
+/// Front files that may name `api::writes::{Follow, Like, LikePost, LikeStory,
+/// SavePost, Repost}`, each tied to a person's act.
+const FRONT_WRITE_SITES: [(&str, &str); 7] = [
     (
         "apps/desktop/src/backend/engine/feed.rs",
         "a person's press on one post of the app's home feed",
+    ),
+    (
+        "apps/desktop/src/backend/engine/stories.rs",
+        "a person's press of the heart on one story of a viewer opened from Home's tray",
     ),
     (
         "apps/desktop/src/backend/engine/profile.rs",
@@ -360,7 +371,12 @@ fn check_file(name: &str, contents: &str) -> Vec<String> {
 
     if name.starts_with("crates/snob-engine/src/") && !name.starts_with(ENGINE_WRITES) {
         for &(num, line) in &lines {
-            for call in [".unfollow(", "like_from_the_page(", "post_from_the_page("] {
+            for call in [
+                ".unfollow(",
+                "like_from_the_page(",
+                "post_from_the_page(",
+                "story_from_the_page(",
+            ] {
                 if line.contains(call) {
                     found.push(format!(
                         "{name}:{num}: write method `{call}` outside {ENGINE_WRITES}: {}",

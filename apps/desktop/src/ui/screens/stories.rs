@@ -951,6 +951,33 @@ fn above(
     )
     .aria_toggled(toggled(state.advance))
     .on_click(acts(StoriesPage::toggle_advance));
+    let heart = page.heart().map(|liked| {
+        let label = look.tr(if liked { "home-unlike" } else { "reels-like" });
+        let mut glyph = Lively::over(INK).round().glyph(
+            if liked {
+                assets::HEART_FILLED
+            } else {
+                assets::HEART
+            },
+            16.,
+            color(if liked { look.palette.error } else { INK }),
+        );
+        glyph = glyph.on(liked);
+        Button::new("stories-like")
+            .accessibility_label(label.clone())
+            .aria_keyshortcuts("l")
+            .tooltip(parts::tip(label))
+            .size(px(32.))
+            .rounded_full()
+            .relative()
+            .flex()
+            .items_center()
+            .justify_center()
+            .focus_visible(parts::focus_ring(&look.palette))
+            .child(glyph)
+            .aria_toggled(toggled(liked))
+            .on_click(acts(StoriesPage::toggle_like))
+    });
     let options = parts::drawn_at(
         &page.menu_drawn,
         state.menu_open,
@@ -970,6 +997,7 @@ fn above(
         .flex()
         .items_center()
         .gap(px(2.))
+        .children(heart)
         .children(sound)
         .child(play)
         .child(advance)
