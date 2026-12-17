@@ -86,7 +86,7 @@ const WINGET_ID: &str = "dennisgr7.snob";
 /// Snob.app's `CFBundleIdentifier` (`packaging/macos/Info.plist`).
 const BUNDLE_ID: &str = "dev.dennisgr7.snob";
 /// The uninstaller Inno Setup leaves beside what it installed.
-const UNINSTALLER: &str = "unins000.exe";
+pub(crate) const UNINSTALLER: &str = "unins000.exe";
 
 impl Method {
     pub(crate) fn as_str(&self) -> &'static str {
@@ -174,6 +174,37 @@ impl Method {
             | Method::Dev
             | Method::Unknown => Vec::new(),
         }
+    }
+
+    /// Why `version` is not in place after the manager's upgrade, for the
+    /// install whose binary is at `real` (read before the upgrade): none when
+    /// it is, or when that cannot be told. Homebrew and Scoop keep each
+    /// version in a directory of its own beside `real`'s, and say nothing
+    /// is wrong when their tap or bucket does not offer `version` yet, which
+    /// it does only once the release's formula and manifest are committed.
+    pub fn missing(&self, real: &Path, version: &str) -> Option<String> {
+        let (versions, manager, offers) = match self {
+            // `<prefix>/Cellar/snob/<version>[_<revision>]/bin/snob`.
+            Method::Homebrew { .. } => (ancestor(real, 3)?, "Homebrew", "formula"),
+            // `<root>/apps/snob/<version>/snob.exe`.
+            Method::Scoop { .. } => (ancestor(real, 2)?, "Scoop", "bucket"),
+            _ => return None,
+        };
+        let entries = std::fs::read_dir(versions).ok()?;
+        let landed = entries.flatten().any(|entry| {
+            let name = entry.file_name();
+            let name = name.to_string_lossy();
+            name == version
+                || name
+                    .strip_prefix(version)
+                    .is_some_and(|rest| rest.starts_with('_'))
+        });
+        (!landed).then(|| {
+            format!(
+                "{manager} does not offer snob {version} yet; its {offers} is updated \
+                 shortly after each release"
+            )
+        })
     }
 
     /// The command a person types to update this install, `deb` being the
@@ -364,7 +395,7 @@ fn ancestor(path: &Path, levels: usize) -> Option<&Path> {
 /// the kernel then names the running file `<path> (deleted)`, which is no
 /// file, while the path itself now holds the new binary, which is the one
 /// a question about this install is about.
-pub(crate) fn real_exe() -> std::io::Result<PathBuf> {
+pub fn real_exe() -> std::io::Result<PathBuf> {
     let exe = crate::platform::system::exe::program()?;
     #[cfg(target_os = "linux")]
     let exe = {
@@ -468,6 +499,45 @@ mod tests {
         let upgrade = &found.apply("0.10.0")[0];
         assert_eq!(upgrade.env, [("HOMEBREW_NO_AUTO_UPDATE", "1")]);
         assert!(upgrade.args.iter().any(|a| a == FORMULA));
+    }
+
+    /// `brew upgrade` succeeds when the tap does not offer the release yet:
+    /// the version is in place only once its keg is.
+    #[test]
+    fn a_managers_upgrade_counts_only_once_the_versions_directory_is_there() {
+        let tmp = tempfile::tempdir().unwrap();
+        let kegs = tmp.path().join("Cellar/snob");
+        let real = kegs.join("0.9.0/bin/snob");
+        std::fs::create_dir_all(real.parent().unwrap()).unwrap();
+        let brew = Method::Homebrew {
+            brew: "brew".into(),
+        };
+        let missing = brew.missing(&real, "0.10.0").unwrap();
+        assert!(
+            missing.contains("Homebrew does not offer snob 0.10.0"),
+            "{missing}"
+        );
+
+        // A revision of the formula is the same version.
+        std::fs::create_dir_all(kegs.join("0.10.0_1/bin")).unwrap();
+        assert_eq!(brew.missing(&real, "0.10.0"), None);
+        assert!(brew.missing(&real, "0.10").is_some());
+
+        let apps = tmp.path().join("scoop/apps/snob");
+        let real = apps.join("current/snob.exe");
+        std::fs::create_dir_all(apps.join("0.9.0")).unwrap();
+        let scoop = Method::Scoop {
+            scoop: "scoop.cmd".into(),
+        };
+        assert!(scoop.missing(&real, "0.10.0").is_some());
+        std::fs::create_dir_all(apps.join("0.10.0")).unwrap();
+        assert_eq!(scoop.missing(&real, "0.10.0"), None);
+
+        // Cargo installs the tag it is given, or fails.
+        let cargo = Method::Cargo {
+            cargo: "cargo".into(),
+        };
+        assert_eq!(cargo.missing(&real, "0.10.0"), None);
     }
 
     #[test]

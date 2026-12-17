@@ -41,7 +41,9 @@ packaging/winget/<identifier>` and the CLA signed. Every later one is sent by
 ### The Windows installer
 
 The data directory and the automations' scheduled task stay on uninstall: they are the
-person's (`snob watch unit --remove` removes the task). The installer is unsigned, as the
+person's (`snob watch unit --remove` removes the task). `snob update` replaces the
+installer's files itself, and changes the version its entry in the person's installed apps
+shows, which WinGet reads too (`platform::update::integrate`). The installer is unsigned, as the
 archives are: SmartScreen warns about a download few have run. Signing is to come from
 SignPath Foundation, or not at all.
 

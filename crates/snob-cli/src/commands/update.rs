@@ -174,10 +174,18 @@ async fn apply_now(files: &Files, method: &Method, newer: Version) -> Result<Don
             Ok(Done::Applied)
         }
         Applies::Manager => {
+            // Read before the upgrade, which may remove the version running.
+            let real = how::real_exe();
             let mut steps = method.prefetch();
             steps.extend(method.apply(&newer.to_string()));
             tokio::task::spawn_blocking(move || apply::run_steps(&steps, &apply::Output::Shown))
                 .await??;
+            if let Some(missing) = real
+                .ok()
+                .and_then(|real| method.missing(&real, &newer.to_string()))
+            {
+                anyhow::bail!("{missing}; try again later");
+            }
             Ok(Done::Applied)
         }
         Applies::ByHand => {
