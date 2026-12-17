@@ -25,6 +25,10 @@ fn posted(tab: Tab, request: &PageRequest, path: &str, found: &Rediscovered) -> 
         UNIFIED_CVC => tab == Tab::Reels && play_report(request),
         _ => operation_posted(request, path, found).is_some_and(|operation| {
             let of_a_reel = operation.write().is_some_and(Mutation::of_a_reel);
+            let of_a_post = operation.write().is_some_and(Mutation::of_a_post);
+            if of_a_post {
+                return tab == Tab::Home;
+            }
             !(operation.armed_only() || of_a_reel) || tab == Tab::Reels
         }),
     }
@@ -218,6 +222,48 @@ pub fn like_variables_hold(operation: Operation, variables: &str, asked: bool) -
         && crate::graphql::reel_input(mutation, actor, media_id, token) == variables
 }
 
+/// Whether `variables` are a post's like, its undo, its save or its undo
+/// exactly as [`crate::graphql::post_input`] writes them: the asked half
+/// (`asked`), its post alone, or the whole the home tab sends, with the
+/// page's actor, a count from 1 and, for a like and its undo, a tracking
+/// token. **Rebuilt and compared whole.**
+pub fn post_variables_hold(operation: Operation, variables: &str, asked: bool) -> bool {
+    use serde_json::Value;
+
+    let Some(mutation) = operation.write().filter(|write| write.of_a_post()) else {
+        return false;
+    };
+    let Ok(Value::Object(fields)) = serde_json::from_str::<Value>(variables) else {
+        return false;
+    };
+    let Some(input) = fields.get("input").and_then(Value::as_object) else {
+        return false;
+    };
+    let text = |key: &str| input.get(key).and_then(Value::as_str);
+    let digits = |value: &str, most: usize| {
+        (1..=most).contains(&value.len()) && value.bytes().all(|b| b.is_ascii_digit())
+    };
+    let Some(media_id) = text("media_id").filter(|id| digits(id, 20)) else {
+        return false;
+    };
+    let rebuilt = if asked {
+        crate::graphql::post_input(mutation, None, media_id, None)
+    } else {
+        let (Some(actor), Some(counted)) = (text("actor_id"), text("client_mutation_id")) else {
+            return false;
+        };
+        if !(digits(actor, 20) && digits(counted, 10) && !counted.starts_with('0')) {
+            return false;
+        }
+        let token = text("tracking_token");
+        if token.is_some_and(|token| token.len() > crate::model::clips::LONGEST_TOKEN) {
+            return false;
+        }
+        crate::graphql::post_input(mutation, Some((actor, counted)), media_id, token)
+    };
+    rebuilt.is_some_and(|rebuilt| rebuilt == variables)
+}
+
 /// Whether `list` is a list of reels shown as the app writes one: compact
 /// JSON, objects of one `id` each, the id a pk as text, none twice, at most
 /// [`MOST_SHOWN`], and at least one.
@@ -387,39 +433,61 @@ pub fn list_route(route: &str) -> bool {
             .any(|tab| under_a_profile(&format!("{tab}/")))
 }
 
+/// The operation `request` is, of those its name names (a post's like is a
+/// reel's by name), when one holds whole.
 fn operation_posted(request: &PageRequest, path: &str, found: &Rediscovered) -> Option<Operation> {
     let form = form_of(request);
-    let operation = named_on(request, &form, path)?;
-    let doc_id = field(&form, "doc_id")?;
-    let number = operation.write().is_some()
-        || doc_id == operation.doc_id()
-        || found.get(operation) == Some(doc_id);
-    let like = operation.write().filter(|write| write.of_a_reel());
-    let variables = match like {
-        // Under the reels feed's route alone, as both were recorded.
-        Some(like) => {
-            field(&form, "variables").is_some_and(|v| like_variables_hold(operation, v, false))
-                && field(&form, "__crn") == Some(like.route())
-        }
-        // Exactly snob's, with the document's device id and no report of
-        // what was shown.
-        None if operation == Operation::HomeFeedPage => field(&form, "variables")
-            .is_some_and(|v| crate::web::home_page_after(v, true).is_some()),
-        None => {
-            !operation.armed_only()
-                || field(&form, "variables").is_some_and(|v| clips_variables_hold(operation, v))
-        }
-    };
-    (number && variables && !operation.preloaded_only()).then_some(operation)
+    named_on(request, &form, path).find(|operation| operation_holds(*operation, &form, found))
 }
 
-/// The registry's operation a Relay form names, in its form and its header
-/// alike, on that operation's endpoint: under any number.
-fn named_on(request: &PageRequest, form: &[(String, String)], path: &str) -> Option<Operation> {
-    let name = field(form, "fb_api_req_friendly_name")?;
-    let operation = Operation::named(name)?;
-    (operation.path() == path && header(request, "x-fb-friendly-name") == Some(name))
-        .then_some(operation)
+/// Whether `form` is `operation` as snob sends it: under its number (a
+/// write's that is looked for again under any), its variables held whole
+/// where they are snob's own.
+fn operation_holds(operation: Operation, form: &[(String, String)], found: &Rediscovered) -> bool {
+    let Some(doc_id) = field(form, "doc_id") else {
+        return false;
+    };
+    let number = operation.write().is_some_and(Mutation::rediscovered)
+        || doc_id == operation.doc_id()
+        || found.get(operation) == Some(doc_id);
+    let variables = match operation.write() {
+        // Under the reels feed's route alone, as both were recorded.
+        Some(like) if like.of_a_reel() => {
+            field(form, "variables").is_some_and(|v| like_variables_hold(operation, v, false))
+                && field(form, "__crn") == Some(like.route())
+        }
+        // Under the home feed's route alone, as the four were recorded.
+        Some(write) if write.of_a_post() => {
+            field(form, "variables").is_some_and(|v| post_variables_hold(operation, v, false))
+                && field(form, "__crn") == Some(write.route())
+        }
+        Some(_) => true,
+        // Exactly snob's, with the document's device id and no report of
+        // what was shown.
+        None if operation == Operation::HomeFeedPage => {
+            field(form, "variables").is_some_and(|v| crate::web::home_page_after(v, true).is_some())
+        }
+        None => {
+            !operation.armed_only()
+                || field(form, "variables").is_some_and(|v| clips_variables_hold(operation, v))
+        }
+    };
+    number && variables && !operation.preloaded_only()
+}
+
+/// The registry's operations a Relay form names, in its form and its header
+/// alike, on that operation's endpoint: under any number. Two for a like
+/// and for its undo, a post's and a reel's.
+fn named_on<'a>(
+    request: &PageRequest,
+    form: &'a [(String, String)],
+    path: &'a str,
+) -> impl Iterator<Item = Operation> + 'a {
+    let name = field(form, "fb_api_req_friendly_name")
+        .filter(|name| header(request, "x-fb-friendly-name") == Some(*name));
+    name.into_iter()
+        .flat_map(Operation::all_named)
+        .filter(move |operation| operation.path() == path)
 }
 
 /// One to thirty ASCII letters, digits, dots and underscores: every name
@@ -461,7 +529,8 @@ pub fn refused_ask(ask: &Ask) -> Option<String> {
         } => {
             let operation = Operation::of_write(*mutation);
             let held = route == mutation.route()
-                && (!mutation.of_a_reel() || like_variables_hold(operation, variables, true));
+                && (!mutation.of_a_reel() || like_variables_hold(operation, variables, true))
+                && (!mutation.of_a_post() || post_variables_hold(operation, variables, true));
             (!held).then(|| format!("POST {}", operation.path()))
         }
         // The host is [`refused_asset`]'s to judge, where the site is known.

@@ -179,6 +179,7 @@ pub(super) async fn for_requests(
         dress,
         reels: None,
         home: None,
+        posts: super::live::ServedPosts::default(),
         signed_out_held: false,
         signed_out_context: None,
     })

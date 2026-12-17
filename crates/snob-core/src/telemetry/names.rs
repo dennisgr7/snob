@@ -77,6 +77,8 @@ closed! {
         PostViewer = "post_viewer",
         StoriesTray = "stories_tray",
         HomeFeed = "home_feed",
+        LikePost = "like_post",
+        SavePost = "save_post",
     }
 }
 
@@ -137,6 +139,10 @@ closed! {
         SignedOutProfile = "signed_out_profile",
         Home = "home",
         HomeFeedPage = "home_feed_page",
+        LikePost = "like_post",
+        UnlikePost = "unlike_post",
+        SavePost = "save_post",
+        UnsavePost = "unsave_post",
     }
 }
 

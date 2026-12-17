@@ -1,6 +1,6 @@
 //! What a front asks Instagram or reads from stored history: list walks and
 //! crossings, profiles, posts, stories, highlights, media downloads, CDN
-//! fetches, capture history, data export imports, and the three writes.
+//! fetches, capture history, data export imports, and the writes.
 
 pub mod fetch;
 pub mod highlights;

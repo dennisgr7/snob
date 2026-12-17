@@ -448,6 +448,7 @@ mod tests {
                 variables: Some(seen),
                 doc_id: None,
                 rest_token: None,
+                served_token: None,
             },
         )
         .unwrap();
@@ -483,6 +484,7 @@ mod tests {
                     variables: Some(seen),
                     doc_id: None,
                     rest_token: None,
+                    served_token: None,
                 },
             )
             .unwrap();
@@ -499,6 +501,7 @@ mod tests {
                 variables: Some(seen),
                 doc_id: None,
                 rest_token: None,
+                served_token: None,
             },
         )
         .unwrap();
@@ -555,6 +558,7 @@ mod tests {
                 variables: Some(theirs),
                 doc_id: None,
                 rest_token: None,
+                served_token: None,
             },
         )
         .unwrap();
@@ -601,6 +605,7 @@ mod tests {
                     variables: Some(theirs),
                     doc_id: None,
                     rest_token: None,
+                    served_token: None,
                 },
             )
             .unwrap();
@@ -626,6 +631,7 @@ mod tests {
                 variables: Some(theirs),
                 doc_id: None,
                 rest_token: None,
+                served_token: None,
             },
         )
         .unwrap();
@@ -654,6 +660,7 @@ mod tests {
                 variables: Some(theirs),
                 doc_id: None,
                 rest_token: None,
+                served_token: None,
             },
         )
         .unwrap();

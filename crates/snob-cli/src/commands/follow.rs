@@ -1,4 +1,4 @@
-//! `snob follow` and `snob unfollow`: two of the three writes, the commands
+//! `snob follow` and `snob unfollow`: two of the writes, the commands
 //! that change anything on Instagram (a reel's like is `commands::like`).
 //!
 //! **One account per run, and there is no flag that changes it**: a burst is

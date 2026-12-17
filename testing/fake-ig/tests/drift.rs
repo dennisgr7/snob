@@ -578,6 +578,25 @@ async fn query_rest(
     doc
 }
 
+/// A post's write's asked half, as the client asks it: the post alone.
+fn asked_half(mutation: snob_ig::graphql::Mutation, pk: u64) -> Option<String> {
+    use snob_ig::graphql::Mutation;
+    let input = match mutation {
+        Mutation::LikePost => format!(r#""container_module":"feed_timeline","media_id":"{pk}""#),
+        Mutation::UnlikePost | Mutation::UnsavePost => format!(r#""media_id":"{pk}""#),
+        Mutation::SavePost => format!(
+            r#""container_module":"feed_timeline","inventory_source":null,"logging_info_token":null,"media_id":"{pk}","nav_chain":"PolarisFeedRoot:feedPage:1:via_cold_start""#
+        ),
+        _ => return None,
+    };
+    Some(match mutation {
+        Mutation::LikePost | Mutation::UnlikePost => {
+            format!(r#"{{"include_hidden_likes_string_variant":true,"input":{{{input}}}}}"#)
+        }
+        _ => format!(r#"{{"input":{{{input}}}}}"#),
+    })
+}
+
 async fn replay_target(tab: &TestTab, server: &MockServer, target: Target) -> Shape {
     let someone = Pk::new(SOMEONE);
     let mut shape = Shape::new();
@@ -892,6 +911,59 @@ async fn replay_target(tab: &TestTab, server: &MockServer, target: Target) -> Sh
                     );
                     doc
                 }
+                // On a post the home feed served, as the home tab makes it.
+                Operation::LikePost
+                | Operation::UnlikePost
+                | Operation::SavePost
+                | Operation::UnsavePost => {
+                    let mutation = op.write().expect("write mutation");
+                    let told = tab
+                        .ask(call_on(
+                            server,
+                            Ask::Home {
+                                tray: false,
+                                feed: true,
+                            },
+                            "/",
+                        ))
+                        .await
+                        .unwrap_or_else(|e| {
+                            panic!("{}: failed reading the feed: {e}", op.friendly_name())
+                        });
+                    let Told::Home(home) = told else {
+                        panic!("{}: the home page told otherwise", op.friendly_name());
+                    };
+                    let feed = home
+                        .feed
+                        .as_deref()
+                        .and_then(snob_ig::model::home::home_feed)
+                        .expect("the home document preloads its feed");
+                    let post = feed.posts[0].media.pk;
+                    let variables =
+                        asked_half(mutation, post.get()).expect("a post's write's asked half");
+                    let doc = ask_json(
+                        tab,
+                        server,
+                        Ask::Write {
+                            mutation,
+                            variables,
+                            doc_id: op.doc_id().into(),
+                            route: mutation.route().into(),
+                        },
+                        "/",
+                        op.friendly_name(),
+                    )
+                    .await;
+                    assert!(
+                        doc.get("data")
+                            .and_then(|d| d.get(op.root_field()))
+                            .is_some(),
+                        "{}: missing `data.{}` in fake write answer",
+                        op.friendly_name(),
+                        op.root_field()
+                    );
+                    doc
+                }
                 Operation::Follow | Operation::Unfollow => {
                     let mutation = op.write().expect("write mutation");
                     tab.ask(call_on(
@@ -1064,10 +1136,18 @@ fn keys_not_in_the_dictionary(shape: &Shape) -> BTreeSet<String> {
         .map(|segment| segment.trim_end_matches("[]"))
         .filter(|key| *key != "$" && *key != "<key>" && !key.is_empty())
         .filter(|key| !snob_core::telemetry::Key::of(key).is_known())
-        // The like's two roots: `no_seen.rs` lets them be spelled in
-        // `allowlist/ops.rs` alone, so the dictionary leaves them out.
+        // The like's and the save's roots: `no_seen.rs` lets them be
+        // spelled in `allowlist/ops.rs` alone, so the dictionary leaves
+        // them out.
         .filter(|key| {
-            *key != Operation::LikeReel.root_field() && *key != Operation::UnlikeReel.root_field()
+            ![
+                Operation::LikeReel,
+                Operation::UnlikeReel,
+                Operation::SavePost,
+                Operation::UnsavePost,
+            ]
+            .iter()
+            .any(|operation| operation.root_field() == *key)
         })
         .map(str::to_string)
         .collect()

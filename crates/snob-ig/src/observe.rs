@@ -139,6 +139,10 @@ pub fn op_of_operation(operation: Operation) -> Op {
         Operation::LikeReel => Op::LikeReel,
         Operation::UnlikeReel => Op::UnlikeReel,
         Operation::HomeFeedPage => Op::HomeFeedPage,
+        Operation::LikePost => Op::LikePost,
+        Operation::UnlikePost => Op::UnlikePost,
+        Operation::SavePost => Op::SavePost,
+        Operation::UnsavePost => Op::UnsavePost,
     }
 }
 
@@ -200,7 +204,13 @@ mod tests {
             let op = op_of_operation(operation);
             assert_ne!(op, Op::Other, "{operation:?}");
             assert!(named.insert(op), "{operation:?} shares {op:?}");
-            assert_eq!(op_named(Some(operation.friendly_name())), op);
+            // A post's like and its undo go by a reel's names, and are
+            // sent only from snob's browser, where the ask names them.
+            let first = Operation::named(operation.friendly_name()).expect("named");
+            assert_eq!(
+                op_named(Some(operation.friendly_name())),
+                op_of_operation(first)
+            );
         }
         let media = MediaPk::new(7);
         for read in [

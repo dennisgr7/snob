@@ -1,4 +1,5 @@
-//! The person's pace is the Reels section's alone.
+//! The person's pace is the Reels section's and a person's press on a post
+//! of the home feed alone.
 //!
 //! `Pacer::clear_for_the_person` charges nothing and waits for nothing: a
 //! cancel and a cooldown are all that stop a request paid with it (docs/instagram.md,
@@ -8,7 +9,7 @@
 //! sibling guards do: the calls stand only where the section's asks are paid
 //! (`client/ask.rs`, in their arms) and before each file of a reel, played
 //! or saved (`snob-engine`'s `reels/fetch.rs` and `reels/save.rs`, once each
-//! exists), and a reel's like
+//! exists), and a like of a reel or a post, or a post's save,
 //! never shares an arm or a function with the write bucket's wait.
 
 mod common;
@@ -30,9 +31,14 @@ const ASK: &str = "crates/snob-ig/src/client/ask.rs";
 /// play report, each an arm of its own.
 const ARMS: [&str; 2] = ["Ask::Reels(", "Ask::Played"];
 
-/// The one alternative an arm paying with it may hold: a reel's like and its
-/// undo, `Ask::Write` of either.
-const LIKE_PAIR: &str = "Mutation::LikeReel | Mutation::UnlikeReel";
+/// The alternatives an arm paying with it may hold, the longest first: a
+/// like of a reel or a post, a post's save and their undoes, or a reel's
+/// like and its undo alone; `Ask::Write` of any.
+const PRESSES: [&str; 2] = [
+    "Mutation::LikeReel | Mutation::UnlikeReel | Mutation::LikePost | Mutation::UnlikePost \
+     | Mutation::SavePost | Mutation::UnsavePost",
+    "Mutation::LikeReel | Mutation::UnlikeReel",
+];
 
 /// Where a reel's files are fetched from the CDN, which has no pacer: each
 /// file the player plays, and a reel saved into the person's folder. Each
@@ -49,8 +55,15 @@ const WRITE_PACE: [&str; 3] = [
     ".write_from_the_page(",
 ];
 
-/// The like's two mutations, by their variants.
-const LIKE: [&str; 2] = ["LikeReel", "UnlikeReel"];
+/// The presses' mutations, by their variants.
+const LIKE: [&str; 6] = [
+    "LikeReel",
+    "UnlikeReel",
+    "LikePost",
+    "UnlikePost",
+    "SavePost",
+    "UnsavePost",
+];
 
 #[test]
 fn the_persons_pace_is_the_reels_sections_alone() {
@@ -116,7 +129,9 @@ fn on_an_allowed_arm(lines: &[&str], at: usize) -> bool {
     let Some(head) = head_of(lines, at) else {
         return false;
     };
-    let head = head.replace(LIKE_PAIR, "LIKES");
+    let head = PRESSES
+        .iter()
+        .fold(head, |head, presses| head.replace(presses, "LIKES"));
     if head.contains('|') {
         return false;
     }
@@ -283,6 +298,30 @@ fn the_guard_sees_the_persons_pace_and_the_like_where_they_must_not_be() {
         "            } => self.pacer.clear_for_the_person().await?,\n",
     );
     assert!(misplaced_calls(ASK, spread).is_empty());
+    // The home feed's presses beside the reel's, as rustfmt spreads them.
+    let presses = concat!(
+        "            Ask::Write {\n",
+        "                mutation:\n",
+        "                    Mutation::LikeReel\n",
+        "                    | Mutation::UnlikeReel\n",
+        "                    | Mutation::LikePost\n",
+        "                    | Mutation::UnlikePost\n",
+        "                    | Mutation::SavePost\n",
+        "                    | Mutation::UnsavePost,\n",
+        "                ..\n",
+        "            } => self.pacer.clear_for_the_person().await?,\n",
+    );
+    assert!(misplaced_calls(ASK, presses).is_empty());
+    let with_a_follow = presses.replace(
+        "Mutation::UnsavePost,",
+        "Mutation::UnsavePost | Mutation::Follow,",
+    );
+    assert_eq!(misplaced_calls(ASK, &with_a_follow).len(), 1);
+    let with_a_repost = presses.replace(
+        "Mutation::SavePost\n",
+        "Mutation::SavePost | Mutation::Repost\n",
+    );
+    assert_eq!(misplaced_calls(ASK, &with_a_repost).len(), 1);
     for widened in [
         concat!(
             "            Ask::Write { .. }\n",

@@ -125,6 +125,9 @@ pub struct FeedPost {
     /// Whether the viewer follows its author, as the answer says; `null`
     /// when it does not say.
     pub following: Option<bool>,
+    /// Whether the viewer has liked it, as the answer says; `null` when it
+    /// does not say.
+    pub liked: Option<bool>,
 }
 
 impl Document for StoriesTray {
@@ -198,6 +201,7 @@ impl Described for HomeFeed {
                                     post: _,
                                     suggested: _,
                                     following: _,
+                                    liked: _,
                                 }| {};
         object(&[
             (
@@ -206,6 +210,7 @@ impl Described for HomeFeed {
                     ("post", post_schema()),
                     ("suggested", boolean()),
                     ("following", nullable(boolean())),
+                    ("liked", nullable(boolean())),
                 ])),
             ),
             ("ads", integer()),
@@ -272,11 +277,13 @@ pub fn home_feed() -> HomeFeed {
                 post: grid.posts[0].clone(),
                 suggested: false,
                 following: Some(true),
+                liked: Some(false),
             },
             FeedPost {
                 post: suggested,
                 suggested: true,
                 following: None,
+                liked: None,
             },
         ],
         ads: 1,

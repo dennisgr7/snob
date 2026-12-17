@@ -290,6 +290,7 @@ pub const KEYS: &[&str] = &[
     "pagination_source",
     "ad_id",
     "label",
+    "hidden_likes_string_variant",
 ];
 
 /// A key of an answer, by its place in [`KEYS`]: `Key(0)` is `unknown`.

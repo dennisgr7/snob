@@ -357,7 +357,7 @@ export const FEATURES: readonly Feature[] = [
   },
   {
     name: 'follow · unfollow · like',
-    description: 'The only three writes. One at a time, on your own act.',
+    description: 'Three of the only four writes. One at a time, on your own act.',
     sample: [
       { command: 'snob unfollow someone' },
       { output: 'Unfollow @someone? [y/N] y' },
@@ -531,7 +531,7 @@ export const BEHAVIOR = {
   checks: [
     { output: [{ text: '✓ ', tone: 'ok' }, '12 accounts a page, 1 to 3 seconds apart'] },
     { output: [{ text: '✓ ', tone: 'ok' }, 'a rest of 5 to 15 minutes every 40 pages'] },
-    { output: [{ text: '✓ ', tone: 'ok' }, "three writes, ever: follow, unfollow and a reel's like, each on your own act"] },
+    { output: [{ text: '✓ ', tone: 'ok' }, "four writes, ever: follow, unfollow, a like and a post's save, each on your own act"] },
     { output: [{ text: '✓ ', tone: 'ok' }, 'stories are never marked as seen'] },
     { output: [{ text: '✓ ', tone: 'ok' }, 'the session is stored on your machine, in the system keyring when there is one'] },
     { output: [{ text: '! ', tone: 'warn' }, 'the first push-back stops it, and it cools down'] },

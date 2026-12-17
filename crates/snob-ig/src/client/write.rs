@@ -1,12 +1,14 @@
-//! The follow, the unfollow, a reel's like and its undo, everything only a
-//! write needs, and the one report.
+//! The follow, the unfollow, a reel's like and its undo, a post's like,
+//! its save and their undoing, everything only a write needs, and the one
+//! report.
 //!
 //! **The only file that writes** (docs/instagram.md, "The write regime"): a
 //! follow or an unfollow leaves through [`IgClient::post`] without a
-//! browser, or as a [`web::Ask::Write`] asked of the page; a like as one
-//! asked of the reels tab alone ([`IgClient::like_from_the_page`]). Each
-//! takes a [`graphql::Mutation`], never a path, so a fourth write is a
-//! compile error. **And the only one that reports**: a reel's play start
+//! browser, or as a [`web::Ask::Write`] asked of the page; a reel's like as
+//! one asked of the reels tab alone ([`IgClient::like_from_the_page`]); a
+//! post's four as one asked of the home tab alone
+//! ([`IgClient::post_from_the_page`]). Each takes a [`graphql::Mutation`],
+//! never a path, so another write is a compile error. **And the only one that reports**: a reel's play start
 //! leaves through [`IgClient::report`] alone, as a [`web::Ask::Played`]
 //! asked of the reels tab, and takes a [`graphql::Report`] and a reel a
 //! clips answer served, never a path or a pk.
@@ -23,6 +25,7 @@ use crate::model::comet;
 use crate::model::{FriendshipResult, FriendshipStatus};
 use crate::observe::Asked;
 use crate::page_values::PageValues;
+use crate::shortcode::MediaPk;
 use crate::web;
 
 use super::IgClient;
@@ -47,6 +50,27 @@ fn worth_rediscovering(error: &IgError) -> bool {
         }
         _ => false,
     }
+}
+
+/// Whether `answer` is about `post` under `root`: its `media.id`, which may
+/// carry the owner (`<pk>_<owner pk>`), as a save's did (the recording of
+/// 2026-12-17).
+fn echoes(answer: &serde_json::Value, root: &str, post: MediaPk) -> bool {
+    answer
+        .get("data")
+        .and_then(|data| data.get(root))
+        .and_then(|root| root.get("media"))
+        .and_then(|media| media.get("id"))
+        .and_then(|id| match id {
+            serde_json::Value::String(id) => id
+                .split_once('_')
+                .map_or(id.as_str(), |(pk, _)| pk)
+                .parse::<u64>()
+                .ok(),
+            serde_json::Value::Number(id) => id.as_u64(),
+            _ => None,
+        })
+        == Some(post.get())
 }
 
 impl IgClient {
@@ -422,6 +446,54 @@ impl IgClient {
         let root = Operation::of_write(mutation).root_field();
         clips::liked_in(&answer, root, reel.pk())
             .ok_or_else(|| IgError::Decode("a like's answer that says nothing of its reel".into()))
+    }
+
+    /// A post's like, its save or their undoing (`mutation`), asked of the
+    /// home tab on `/`, naming `post`, which the home feed must have served
+    /// there: **the tab adds the tracking token it served with it**, and
+    /// refuses a post it did not serve with nothing sent. Whether the post
+    /// is liked (a like and its undo) or saved (a save and its undo) now,
+    /// as the answer says. **A write**: refused without a CSRF token, not
+    /// abandoned once in flight. **Paid as the person's pace**, and sent
+    /// **once, under its recorded number alone**: one that is refused says
+    /// so, and a person presses again.
+    pub async fn post_from_the_page(
+        &self,
+        mutation: graphql::Mutation,
+        post: MediaPk,
+    ) -> Result<bool, IgError> {
+        let refused = || IgError::NotAllowed(format!("POST {}", mutation.path()));
+        if !mutation.of_a_post() {
+            return Err(refused());
+        }
+        let variables =
+            graphql::variables(mutation, graphql::Target::Post(post)).ok_or_else(refused)?;
+        let ask = web::Ask::Write {
+            mutation,
+            variables,
+            doc_id: mutation.seed_doc_id().into(),
+            route: mutation.route().into(),
+        };
+        let endpoint = Sent::of(&ask);
+        let web::Told::Answer(answer) = self.ask_page(ask, "/").await? else {
+            return Err(told_otherwise("a post's write"));
+        };
+        let answer: serde_json::Value = self.decode(&answered(&endpoint, answer))?;
+        let root = Operation::of_write(mutation).root_field();
+        let said = match mutation {
+            graphql::Mutation::LikePost | graphql::Mutation::UnlikePost => {
+                clips::liked_in(&answer, root, post)
+            }
+            graphql::Mutation::SavePost => echoes(&answer, root, post).then_some(true),
+            graphql::Mutation::UnsavePost => echoes(&answer, root, post).then_some(false),
+            graphql::Mutation::Follow
+            | graphql::Mutation::Unfollow
+            | graphql::Mutation::LikeReel
+            | graphql::Mutation::UnlikeReel => None,
+        };
+        said.ok_or_else(|| {
+            IgError::Decode("a post's write's answer that says nothing of its post".into())
+        })
     }
 
     /// Tells Instagram the desktop app's Reels viewer started playing

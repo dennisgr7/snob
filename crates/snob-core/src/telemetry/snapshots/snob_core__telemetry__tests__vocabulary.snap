@@ -66,6 +66,8 @@ Case
   post_viewer
   stories_tray
   home_feed
+  like_post
+  save_post
 Op
   profile_page
   hover_card
@@ -118,6 +120,10 @@ Op
   signed_out_profile
   home
   home_feed_page
+  like_post
+  unlike_post
+  save_post
+  unsave_post
 ErrorClass
   session_expired
   signed_out_here
@@ -1093,3 +1099,4 @@ KEYS
   pagination_source
   ad_id
   label
+  hidden_likes_string_variant

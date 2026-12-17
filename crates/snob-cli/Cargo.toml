@@ -164,9 +164,10 @@ suggests = "ffmpeg"
 extended-description = """
 Walks an Instagram account's followers and following, crosses them, and reports \
 who does not follow you back, who you never followed back, and who you and \
-somebody else both know. Almost all of it reads: it changes exactly three things, \
-one per command and after asking: following an account, unfollowing one, and \
-liking a reel or taking the like back. It never blocks, never removes a follower, \
+somebody else both know. Almost all of it reads: it changes exactly four things, \
+one at a time and on a person's act: following an account, unfollowing one, \
+liking a reel or a post or taking the like back, and saving a post or taking the \
+save back. It never blocks, never removes a follower, \
 never comments, and never marks anything as seen."""
 assets = [
     ["target/release/snob", "usr/bin/", "755"],

@@ -7,14 +7,15 @@
 //! - In `snob-ig`, no file outside `client/write.rs` posts through the HTTP
 //!   client or constructs an [`Ask::Write`].
 //! - Across the repository, `Mutation::` appears only in the files that
-//!   define, allow, pace, or send the four mutations, and `Ask::Write` only
+//!   define, allow, pace, or send the eight mutations, and `Ask::Write` only
 //!   where it is constructed, validated, paced, built for the page, armed, or
 //!   recorded.
 //! - In `snob-engine`, the client's write entry points (`.follow(`,
-//!   `.unfollow(`, `like_from_the_page(`) are called only from
+//!   `.unfollow(`, `like_from_the_page(`, `post_from_the_page(`) are called only from
 //!   `crates/snob-engine/src/actions/writes/`.
 //! - In the fronts (`snob-cli`, `snob-mcp`, `apps/desktop`),
-//!   `api::writes::{Follow, Like}` and their request modules are named only at
+//!   `api::writes::{Follow, Like, LikePost, SavePost}` and their request
+//!   modules are named only at
 //!   the listed person's-act call sites, so an automation, the monitor, a
 //!   webhook, or a schedule cannot invoke a write.
 //! - The engine builds no POST page request (`Method::Post`): a write is made
@@ -74,35 +75,39 @@ const ASK_WRITE_READERS: [(&str, &str); 6] = [
     ),
     (
         "crates/snob-engine/src/browser/headless/live.rs",
-        "checks that a feed like names a served reel from its address",
+        "checks that a feed like names a served reel, and a post's write a post the home feed served",
     ),
 ];
 
 /// Files whose production code may name `Mutation::`, each with its reason.
-const MUTATION_FILES: [(&str, &str); 6] = [
+const MUTATION_FILES: [(&str, &str); 7] = [
     (
         "crates/snob-ig/src/graphql.rs",
         "defines Mutation and builds its variables and form",
     ),
     (
         "crates/snob-ig/src/allowlist/ops.rs",
-        "registers the four mutations in Operation",
+        "registers the eight mutations in Operation",
     ),
     (
         "crates/snob-ig/src/allowlist/validate.rs",
-        "checks Mutation::of_a_reel when validating a write",
+        "checks Mutation::of_a_reel and of_a_post when validating a write",
     ),
     (
         "crates/snob-ig/src/client/ask.rs",
-        "routes reel likes to the person's pace",
+        "routes the likes and a post's save to the person's pace",
     ),
     (
         "crates/snob-ig/src/client/write.rs",
-        "sends the four writes",
+        "sends the eight writes",
     ),
     (
         "crates/snob-engine/src/actions/writes/like.rs",
         "reads remembered doc ids for LikeReel and UnlikeReel",
+    ),
+    (
+        "crates/snob-engine/src/actions/writes/post.rs",
+        "maps a post's verb to its mutation",
     ),
 ];
 
@@ -136,11 +141,15 @@ const NON_WRITE_FOLLOW: [(&str, &str, &str); 3] = [
 /// Write use-case names confined to listed front call sites, including the
 /// import forms that name no use case by its path (`api::writes::{Follow, Like}`,
 /// a glob, a rename).
-const FRONT_WRITE_NAMES: [&str; 8] = [
+const FRONT_WRITE_NAMES: [&str; 12] = [
     "writes::Follow",
     "writes::Like",
+    "writes::LikePost",
+    "writes::SavePost",
     "api::writes::follow",
     "api::writes::like",
+    "api::writes::like_post",
+    "api::writes::save_post",
     "api::writes::{",
     "api::writes::*",
     "api::writes as",
@@ -341,7 +350,7 @@ fn check_file(name: &str, contents: &str) -> Vec<String> {
 
     if name.starts_with("crates/snob-engine/src/") && !name.starts_with(ENGINE_WRITES) {
         for &(num, line) in &lines {
-            for call in [".unfollow(", "like_from_the_page("] {
+            for call in [".unfollow(", "like_from_the_page(", "post_from_the_page("] {
                 if line.contains(call) {
                     found.push(format!(
                         "{name}:{num}: write method `{call}` outside {ENGINE_WRITES}: {}",

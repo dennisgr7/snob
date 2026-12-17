@@ -25,9 +25,10 @@
 //! is a race this file loses.
 //!
 //! What actually holds the line is in `snob-ig`: `IgClient::post` takes a
-//! `graphql::Mutation` rather than a path, and that enum has four variants
-//! carrying the three writes (a follow, an unfollow, a reel's like and its
-//! undo), whose absence of a wildcard arm makes a fifth a compile error. This
+//! `graphql::Mutation` rather than a path, and that enum has eight variants
+//! carrying the four writes (a follow, an unfollow, a like of a reel or a
+//! post, a post's save, and their undoes), whose absence of a wildcard arm
+//! makes a ninth a compile error. This
 //! file catches
 //! the earlier mistake — a helper, a constant, a URL written before the request
 //! exists — which is the case its own planted-call test is about. Both are
@@ -60,8 +61,9 @@
 //! # Openings
 //!
 //! The desktop app's Reels section tells Instagram which reels it showed, as
-//! instagram.com does, and a reel may be liked from it, the command line and
-//! MCP (docs/instagram.md, "Hard lines"). **Each such spelling has one opening: one
+//! instagram.com does, a reel may be liked from it, the command line and
+//! MCP, and a post of the home feed liked and saved (docs/instagram.md,
+//! "Hard lines"). **Each such spelling has one opening: one
 //! line of one file** ([`OPENINGS`]), a constant every other file names it
 //! through. Anywhere else, and twice in its own file, it fails as any other
 //! spelling does.
@@ -124,10 +126,14 @@ use common::{relative, repo_root, source_files};
 /// as the recording of 2026-11-22 sent them from the reels feed: the web's
 /// generic media like, a post's as a reel's.
 ///
+/// The next are a post's like, unlike and unsave as the recording of
+/// 2026-12-17 numbered them from the home feed (its save's number is the
+/// one of 2026-11-21 above).
+///
 /// And the event the web's event log names as a comment is shown (8 in the
 /// morning's recording of 2026-11-21), which the Reels section's comments
 /// never send.
-const SEEN: [&str; 47] = [
+const SEEN: [&str; 50] = [
     "media/seen",
     "reels/seen",
     "mark_seen",
@@ -175,6 +181,9 @@ const SEEN: [&str; 47] = [
     "usePolarisLikeMediaXIGUnlikeMutation",
     "27345296031770102",
     "comment_impression",
+    "29239450962377927",
+    "29985658267787028",
+    "27371251859134880",
 ];
 
 /// This file, which names all of them.
@@ -195,7 +204,12 @@ const THIS_FILE: &str = "crates/snob-core/tests/no_seen.rs";
 ///   and `UnlikeReel`'s. Sent for a reel alone, which
 ///   `snob_engine::actions::writes::like` tells from a post before the like is
 ///   armed.
-const OPENINGS: [(&str, &str); 8] = [
+/// - A post's like, save and their undoes, pressed in the home feed: their
+///   numbers, `graphql::Mutation::LikePost`'s and the rest's, and the
+///   save's and its undo's answers' roots, `allowlist::Operation::SavePost`'s
+///   and `UnsavePost`'s (the like's are the reel's). Sent from the home tab
+///   alone, for a post the feed served.
+const OPENINGS: [(&str, &str); 14] = [
     ("crates/snob-ig/src/web/reels.rs", "seen_reels"),
     ("crates/snob-ig/src/web/play.rs", "unified_cvc"),
     (
@@ -210,13 +224,19 @@ const OPENINGS: [(&str, &str); 8] = [
     ("crates/snob-ig/src/graphql.rs", "27345296031770102"),
     ("crates/snob-ig/src/allowlist/ops.rs", "xig_media_like"),
     ("crates/snob-ig/src/allowlist/ops.rs", "xig_media_unlike"),
+    ("crates/snob-ig/src/graphql.rs", "29239450962377927"),
+    ("crates/snob-ig/src/graphql.rs", "29985658267787028"),
+    ("crates/snob-ig/src/graphql.rs", "27365486596441074"),
+    ("crates/snob-ig/src/graphql.rs", "27371251859134880"),
+    ("crates/snob-ig/src/allowlist/ops.rs", "xig_media_save"),
+    ("crates/snob-ig/src/allowlist/ops.rs", "xig_media_unsave"),
 ];
 
 /// The spellings no opening will ever let out: a story, a highlight or a
 /// post marked seen, the activity feed, the suggestions, the threads, the
 /// search history, time spent, the ads pools, the share sheet, a comment's
-/// like, a save and a comment shown.
-const NEVER_OPENED: [&str; 28] = [
+/// like and a comment shown.
+const NEVER_OPENED: [&str; 26] = [
     "media/seen",
     "reels/seen",
     "mark_seen",
@@ -240,8 +260,6 @@ const NEVER_OPENED: [&str; 28] = [
     "CopyLinkShareIds",
     "27184292767848867",
     "xig_comment_like",
-    "27365486596441074",
-    "xig_media_save",
     "28051398997871885",
     "29100661379564082",
     "comment_impression",

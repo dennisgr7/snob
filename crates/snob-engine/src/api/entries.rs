@@ -98,6 +98,8 @@ pub fn entries() -> Vec<Entry> {
         Entry::of::<writes::Card>(),
         Entry::of::<writes::Follow>(),
         Entry::of::<writes::Like>(),
+        Entry::of::<writes::LikePost>(),
+        Entry::of::<writes::SavePost>(),
     ]
     .to_vec()
 }

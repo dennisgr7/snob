@@ -20,7 +20,7 @@
 //! address, or the one a reel's document snob loaded preloads, when it is a
 //! reel ([`ReelsTab::like_made_from`]).
 
-use std::collections::{HashSet, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 
 use crate::store::paths::AccountPaths;
@@ -30,6 +30,7 @@ use snob_ig::allowlist::Rediscovered;
 use snob_ig::client::page::{PageError, PageRequest, Tab};
 use snob_ig::model::clips::Connection;
 use snob_ig::model::comments::CommentsPage;
+use snob_ig::model::home::HomeFeed;
 use snob_ig::shortcode::{self, CommentPk, MediaPk};
 use snob_ig::web::{Ask, Call, CommentsRead, ReelsAsk, Seen, SentToken, Unbuilt};
 
@@ -73,6 +74,10 @@ pub(super) struct Live {
     /// The home tab, once the home page was asked for
     /// ([`snob_ig::client::page::Tab::Home`]): on `/` alone.
     pub(super) home: Option<TabState>,
+    /// The posts the home tab's feed served, kept across its documents
+    /// until the browser closes: **the only posts a like, a save or their
+    /// undoing may name**.
+    pub(super) posts: ServedPosts,
     /// Whether Instagram refused a signed-out page: then none is loaded
     /// again while this browser runs (`signed_out`).
     pub(super) signed_out_held: bool,
@@ -250,6 +255,67 @@ fn reel_at(path: &str) -> Option<MediaPk> {
         .strip_prefix(snob_ig::allowlist::REELS)?
         .strip_suffix('/')?;
     shortcode::pk_of(code)
+}
+
+/// How many posts the home tab keeps as served, the newest: twelve a page,
+/// ten pages a visit, five visits.
+pub(super) const POSTS_KEPT: usize = 600;
+
+/// The posts the home tab's feed served, from the home document's preload
+/// and each page after it, each with the tracking token it came with:
+/// **the only posts a post's write may name**, the token added by the tab
+/// and never asked. A call crosses to this process as data, so a front's
+/// word that a post was served is no proof here.
+#[derive(Debug, Default)]
+pub(super) struct ServedPosts {
+    /// Oldest first, at most [`POSTS_KEPT`]; served again, a post is the
+    /// newest.
+    order: VecDeque<MediaPk>,
+    tokens: HashMap<MediaPk, Option<String>>,
+}
+
+impl ServedPosts {
+    /// Takes in a page of the feed the home tab was served.
+    pub(super) fn took(&mut self, feed: &HomeFeed) {
+        for post in &feed.posts {
+            let pk = post.media.pk;
+            if self.tokens.insert(pk, post.token.clone()).is_some() {
+                self.order.retain(|kept| *kept != pk);
+            }
+            self.order.push_back(pk);
+            if self.order.len() > POSTS_KEPT
+                && let Some(oldest) = self.order.pop_front()
+            {
+                self.tokens.remove(&oldest);
+            }
+        }
+    }
+
+    /// How many are kept.
+    #[cfg(test)]
+    pub(super) fn len(&self) -> usize {
+        self.order.len()
+    }
+
+    /// The token `call`, a post's write, sends back with its post: `None`
+    /// for a save and its undo. Why it may not be sent when its post was
+    /// not served, or a like's came with no token.
+    pub(super) fn token_for(&self, call: &Call) -> Result<Option<&str>, String> {
+        let again = "read the feed again";
+        let Some(pk) = call.ask.posted_to() else {
+            return Ok(None);
+        };
+        let Some(token) = self.tokens.get(&pk) else {
+            return Err(format!("a post the home feed did not serve: {again}"));
+        };
+        let sends = matches!(&call.ask, Ask::Write { mutation, .. } if mutation.sends_the_token());
+        if !sends {
+            return Ok(None);
+        }
+        token.as_deref().map(Some).ok_or_else(|| {
+            format!("a like of a post the feed served with nothing to send back: {again}")
+        })
+    }
 }
 
 /// Per-tab browser state shared between the primary account tab and the
@@ -560,6 +626,13 @@ impl Live {
                             .is_some_and(|reels| reels.like_made_from(&loader, call)),
                         "the reel this like is made to",
                     )
+                } else if mutation.of_a_post() {
+                    // The home tab loads `/` alone (`document_of`): any of
+                    // its documents is the home page.
+                    (
+                        self.home.is_some() && !loader.is_empty(),
+                        "the home page this write is made from",
+                    )
                 } else {
                     (
                         self.account.made_from(&loader, &call.referrer),
@@ -582,6 +655,11 @@ impl Live {
                     "the reels tab, where this call is made from".into(),
                 ));
             }
+            let served_token = self.posts.token_for(call).map_err(|why| {
+                tracing::error!(request = %why, "refused a call snob may not send");
+                PageError::NotAllowed(why)
+            })?;
+            let served_token = served_token.map(str::to_string);
             let call = self.made_from_where_the_tab_is(tab, call).await;
             // A std lock, released before anything is awaited.
             let (built, token, apps) = {
@@ -608,6 +686,7 @@ impl Live {
                         variables: variables.as_deref(),
                         doc_id: doc_id.as_deref(),
                         rest_token: rest_token.as_deref(),
+                        served_token: served_token.as_deref(),
                     },
                 );
                 let apps = match &call.ask {
@@ -726,7 +805,7 @@ mod tests {
     use snob_ig::shortcode::{MediaPk, code_of};
     use snob_ig::web::{Ask, Call, PlayId, PlayStart, clips_page, played};
 
-    use super::Served;
+    use super::{POSTS_KEPT, Served, ServedPosts};
 
     const FIRST: u64 = 3_100_000_000_000_000_001;
     const SECOND: u64 = 3_100_000_000_000_000_002;
@@ -1097,5 +1176,79 @@ mod tests {
                 .is_some(),
             "a container asked again starts them over"
         );
+    }
+
+    /// The home tab keeps the newest [`POSTS_KEPT`] posts its feed served,
+    /// one served again the newest; a post's write names one of them, a
+    /// like one served with its token, or it is refused.
+    #[test]
+    fn the_served_posts_hold_their_cap_and_name_the_writes() {
+        use snob_ig::graphql::Mutation;
+        use snob_ig::model::home::feed_page;
+
+        let page = |pks: std::ops::Range<u64>, token: bool| {
+            let edges: Vec<_> = pks
+                .map(|pk| {
+                    let mut media = serde_json::json!({ "pk": pk.to_string() });
+                    if token {
+                        media["organic_tracking_token"] = serde_json::json!(format!("t{pk}"));
+                    }
+                    serde_json::json!({ "node": { "media": media } })
+                })
+                .collect();
+            feed_page(&serde_json::json!({ "edges": edges })).expect("a page")
+        };
+        let write = |mutation: Mutation, pk: u64| {
+            let asked = snob_ig::web::Ask::Write {
+                mutation,
+                // What the tab reads of it: the post it names.
+                variables: format!(r#"{{"input":{{"media_id":"{pk}"}}}}"#),
+                doc_id: mutation.seed_doc_id().into(),
+                route: mutation.route().into(),
+            };
+            Call {
+                ask: asked,
+                origin: "https://www.instagram.com".into(),
+                referrer: "/".into(),
+                claim: "0".into(),
+                cap: 1,
+                timeout_ms: 1,
+            }
+        };
+        let mut served = ServedPosts::default();
+        served.took(&page(1..13, true));
+        assert_eq!(
+            served.token_for(&write(Mutation::LikePost, 3)),
+            Ok(Some("t3"))
+        );
+        assert_eq!(served.token_for(&write(Mutation::SavePost, 3)), Ok(None));
+        let unserved = served
+            .token_for(&write(Mutation::UnlikePost, 99))
+            .unwrap_err();
+        assert!(unserved.contains("read the feed again"), "{unserved}");
+        assert!(served.token_for(&write(Mutation::SavePost, 99)).is_err());
+
+        served.took(&page(100..112, false));
+        assert!(served.token_for(&write(Mutation::LikePost, 100)).is_err());
+        assert_eq!(
+            served.token_for(&write(Mutation::UnsavePost, 100)),
+            Ok(None)
+        );
+
+        served.took(&page(1_000..1_000 + POSTS_KEPT as u64, true));
+        assert_eq!(served.len(), POSTS_KEPT);
+        assert!(
+            served.token_for(&write(Mutation::SavePost, 3)).is_err(),
+            "the oldest left first"
+        );
+        served.took(&page(1_000..1_001, true));
+        served.took(&page(5_000..5_001, true));
+        assert_eq!(served.len(), POSTS_KEPT);
+        assert_eq!(
+            served.token_for(&write(Mutation::LikePost, 1_000)),
+            Ok(Some("t1000")),
+            "served again, the newest"
+        );
+        assert!(served.token_for(&write(Mutation::LikePost, 1_001)).is_err());
     }
 }

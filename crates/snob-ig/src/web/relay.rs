@@ -37,8 +37,11 @@ pub struct AppCalls {
     comet: Option<Vec<(String, Option<String>)>>,
     /// One past the highest `__req` the app has sent, or snob has taken.
     next_req: u32,
-    /// The mutations built on the document: a like's `client_mutation_id`
-    /// is the next (from 1, the recording of 2026-11-22).
+    /// The mutations built on the document: a like's, a save's and their
+    /// undoings' `client_mutation_id` is the next (from 1, the recording of
+    /// 2026-11-22). The app counts every mutation of the document, a story's
+    /// seen too (the recording of 2026-12-17): none of its own goes out from
+    /// a tab of snob's, so snob's are all there are to count.
     mutations: u32,
     /// The first `__req` snob took on this document.
     first_taken: Option<u32>,
@@ -377,6 +380,38 @@ impl<'a> Context<'a> {
                 let counted = self.app.mutations.saturating_add(1);
                 let Some(variables) = graphql::with_the_actor(*mutation, variables, actor, counted)
                 else {
+                    return Err(Unbuilt::NotAllowed(format!("POST {}", mutation.path())));
+                };
+                let built = self.relay(
+                    Operation::of_write(*mutation),
+                    &variables,
+                    Some(route),
+                    referrer,
+                    Some(doc_id),
+                );
+                if built.is_ok() {
+                    self.app.mutations = counted;
+                }
+                built
+            }
+            Ask::Write {
+                mutation,
+                variables,
+                doc_id,
+                route,
+            } if mutation.of_a_post() => {
+                // As a reel's like, and with the token the feed served with
+                // the post, which only the home tab keeps.
+                let viewer = self.page.viewer.as_ref();
+                let actor = viewer.map(|viewer| viewer.fbid.as_str()).unwrap_or("");
+                let counted = self.app.mutations.saturating_add(1);
+                let Some(variables) = graphql::post_with_the_actor(
+                    *mutation,
+                    variables,
+                    actor,
+                    counted,
+                    seen.served_token,
+                ) else {
                     return Err(Unbuilt::NotAllowed(format!("POST {}", mutation.path())));
                 };
                 let built = self.relay(
@@ -1314,6 +1349,90 @@ mod tests {
         assert!(!printed.contains("token:"), "{printed}");
     }
 
+    /// A post's like, save and their undoes go out from the home page under
+    /// the home feed's route, with the page's actor, the document's count
+    /// and, for a like and its undo, the token the feed served the post
+    /// with; with no token, a like is not built and no count is taken.
+    #[test]
+    fn a_posts_write_is_built_as_the_web_sends_it() {
+        use crate::client::page::Tab;
+        use crate::shortcode::MediaPk;
+
+        let (page, mut app) = (page(), app());
+        let post = MediaPk::new(3_100_000_000_000_000_011);
+        let ask = |mutation: Mutation| Ask::Write {
+            mutation,
+            variables: crate::graphql::variables(mutation, crate::graphql::Target::Post(post))
+                .unwrap(),
+            doc_id: mutation.seed_doc_id().into(),
+            route: mutation.route().into(),
+        };
+        let home = |ask| super::super::Call {
+            referrer: "/".into(),
+            ..call(ask)
+        };
+        let token = Seen {
+            served_token: Some("invented-token"),
+            ..Seen::default()
+        };
+        let refused = build_call(
+            &home(ask(Mutation::LikePost)),
+            &page,
+            &mut app,
+            VIEWER,
+            &Seen::default(),
+        );
+        assert!(refused.is_err(), "a like with no token");
+        let counted = app.mutations_count();
+        let mut built = Vec::new();
+        for mutation in [
+            Mutation::LikePost,
+            Mutation::SavePost,
+            Mutation::UnlikePost,
+            Mutation::UnsavePost,
+        ] {
+            let call = home(ask(mutation));
+            assert_eq!(call.ask.tab(), Tab::Home);
+            assert_eq!(call.ask.posted_to(), Some(post));
+            let seen = if mutation.sends_the_token() {
+                &token
+            } else {
+                &Seen::default()
+            };
+            let request = build_call(&call, &page, &mut app, VIEWER, seen).unwrap();
+            assert_eq!(field_of(&request, "__crn").as_deref(), Some(FEED_ROUTE));
+            assert_eq!(
+                field_of(&request, "doc_id").as_deref(),
+                Some(mutation.seed_doc_id())
+            );
+            assert_eq!(request.referrer, format!("{ORIGIN}/"));
+            let found = Rediscovered::default();
+            assert_eq!(
+                crate::allowlist::refused_from(Tab::Home, &request, &found),
+                None
+            );
+            assert!(crate::allowlist::refused_from(Tab::Account, &request, &found).is_some());
+            built.push(super::super::test_support::variables_of(&request));
+        }
+        assert_eq!(app.mutations_count(), counted + 4);
+        assert!(
+            built[0].contains(r#""client_mutation_id":"1","container_module":"feed_timeline""#),
+            "{}",
+            built[0]
+        );
+        assert!(
+            built[0].ends_with(r#""tracking_token":"invented-token"}}"#),
+            "{}",
+            built[0]
+        );
+        assert!(
+            built[1].contains(r#""client_mutation_id":"2""#),
+            "{}",
+            built[1]
+        );
+        assert!(!built[1].contains("invented-token"), "{}", built[1]);
+    }
+
     /// What is built is what the page lets out.
     #[test]
     fn every_call_built_here_passes_the_allowlist() {
@@ -1326,11 +1445,14 @@ mod tests {
         // variables (`the_feeds_calls_are_built_as_the_app_sends_them`,
         // `a_like_is_built_as_the_web_sends_it`).
         // The home feed's page is held to its variables too
-        // (`the_home_feeds_next_page_is_built_as_the_app_sends_it`).
+        // (`the_home_feeds_next_page_is_built_as_the_app_sends_it`), and a
+        // post's write (`a_posts_write_is_built_as_the_web_sends_it`).
         for operation in Operation::ALL.into_iter().filter(|op| {
             !op.never_the_apps()
                 && !op.preloaded_only()
-                && !op.write().is_some_and(Mutation::of_a_reel)
+                && !op
+                    .write()
+                    .is_some_and(|write| write.of_a_reel() || write.of_a_post())
         }) {
             built.push(
                 context
@@ -1416,6 +1538,7 @@ mod tests {
             variables: Some(&apps),
             doc_id: Some("1000000000000009"),
             rest_token: None,
+            served_token: None,
         };
         let request = build_call(&home, &page, &mut app, VIEWER, &seen).unwrap();
         assert_eq!(request.url, format!("{ORIGIN}/graphql/query"));
@@ -1876,6 +1999,7 @@ mod tests {
             variables: None,
             doc_id: Some(moved),
             rest_token: None,
+            served_token: None,
         };
         let found = build_call(&ask, &page, &mut app, VIEWER, &seen).unwrap();
         assert_eq!(field_of(&found, "doc_id").as_deref(), Some(moved));

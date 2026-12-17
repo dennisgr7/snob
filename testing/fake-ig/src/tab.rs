@@ -66,6 +66,10 @@ pub struct TestTab {
     /// The claim the page keeps (`www-claim-v2`), once an answer handed one
     /// out.
     claim: Mutex<Option<String>>,
+    /// The posts the home tab's feed served, with the token each came with:
+    /// the only posts a post's write is built for, as the headless tab
+    /// keeps them.
+    served_posts: Mutex<HashMap<u64, Option<String>>>,
 }
 
 impl TestTab {
@@ -83,6 +87,7 @@ impl TestTab {
             loads: AtomicU64::new(0),
             asked_document: Mutex::new(HashMap::new()),
             claim: Mutex::new(None),
+            served_posts: Mutex::new(HashMap::new()),
         }
     }
 
@@ -124,6 +129,14 @@ impl TestTab {
             status: rendered.status,
             values,
             calls,
+        }
+    }
+
+    /// Keeps the posts of a page of the home feed as served.
+    fn served(&self, feed: &snob_ig::model::home::HomeFeed) {
+        let mut served = self.served_posts.lock().unwrap();
+        for post in &feed.posts {
+            served.insert(post.media.pk.get(), post.token.clone());
         }
     }
 
@@ -187,6 +200,26 @@ impl TestTab {
             Ask::Query { operation, .. } => self.templates.lock().unwrap().get(operation).cloned(),
             _ => None,
         };
+        let served_token = match (call.ask.posted_to(), &call.ask) {
+            (Some(post), Ask::Write { mutation, .. }) => {
+                let served = self.served_posts.lock().unwrap();
+                let Some(token) = served.get(&post.get()) else {
+                    return Err(PageError::NotAllowed(
+                        "a post the home feed did not serve: read the feed again".into(),
+                    ));
+                };
+                match (mutation.sends_the_token(), token) {
+                    (false, _) => None,
+                    (true, Some(token)) => Some(token.clone()),
+                    (true, None) => {
+                        return Err(PageError::NotAllowed(
+                            "a like of a post the feed served with nothing to send back".into(),
+                        ));
+                    }
+                }
+            }
+            _ => None,
+        };
         self.on_document(self.tab_of(call), |d| {
             let call = made_from(call, &d.path);
             let rest_token = d.calls.rest_token_sent().map(str::to_string);
@@ -194,6 +227,7 @@ impl TestTab {
                 variables: variables.as_deref(),
                 doc_id: None,
                 rest_token: rest_token.as_deref(),
+                served_token: served_token.as_deref(),
             };
             build_call(&call, &d.values, &mut d.calls, self.pk, &seen)
         })
@@ -211,7 +245,7 @@ impl TestTab {
             Ask::Home { tray, feed } => {
                 self.signed_in(tab)?;
                 let (tray, feed) = (*tray, *feed);
-                Ok(Told::Home(self.on_document(tab, |d| {
+                let home = self.on_document(tab, |d| {
                     let from = |wanted: bool, marker: &str| {
                         wanted
                             .then(|| d.html.find(marker).map(|at| d.html[at..].to_string()))
@@ -224,7 +258,15 @@ impl TestTab {
                         feed: from(feed, snob_ig::model::home::FEED_MARKER),
                         too_large: false,
                     }
-                })))
+                });
+                if let Some(feed) = home
+                    .feed
+                    .as_deref()
+                    .and_then(snob_ig::model::home::home_feed)
+                {
+                    self.served(&feed);
+                }
+                Ok(Told::Home(home))
             }
             Ask::Document { path } => {
                 self.asked_document.lock().unwrap().remove(&tab);
@@ -301,7 +343,10 @@ impl TestTab {
                 let feed_like = tab == Tab::Reels
                     && call.ask.liked().is_some()
                     && snob_ig::web::reels_address(&call.referrer);
-                if !feed_like && made_from != Some((load, call.referrer.clone())) {
+                // The home tab is on `/` alone: a post's write is made from
+                // whichever home document it holds.
+                let post_write = tab == Tab::Home && call.ask.posted_to().is_some();
+                if !feed_like && !post_write && made_from != Some((load, call.referrer.clone())) {
                     return Err(PageError::NotReady(
                         "the profile this write is made from".into(),
                     ));
@@ -319,7 +364,23 @@ impl TestTab {
             | Ask::Reels(_)
             | Ask::Played(_) => {
                 let request = self.build(&call)?;
-                self.send_now(request).await.map(Told::Answer)
+                let answer = self.send_now(request).await?;
+                if let Ask::Query {
+                    operation: Operation::HomeFeedPage,
+                    ..
+                } = &call.ask
+                    && let Some(feed) = serde_json::from_str::<serde_json::Value>(&answer.body)
+                        .ok()
+                        .and_then(|body| {
+                            snob_ig::model::home::feed_page(
+                                body.get("data")?
+                                    .get(Operation::HomeFeedPage.root_field())?,
+                            )
+                        })
+                {
+                    self.served(&feed);
+                }
+                Ok(Told::Answer(answer))
             }
             // As the headless tab fetches one: held to the rule the tab
             // holds, with none of the session's cookies, handed back as

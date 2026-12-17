@@ -233,6 +233,9 @@ pub struct Seen<'a> {
     pub doc_id: Option<&'a str>,
     /// The token the app's own REST POSTs carry ([`AppCalls::rest_token_sent`]).
     pub rest_token: Option<&'a str>,
+    /// The tracking token the home tab's feed served with the post a post's
+    /// like or its undo names: kept by the tab, never asked.
+    pub served_token: Option<&'a str>,
 }
 
 /// Who the tab's document was served to, when that is `account`. A signed-out

@@ -52,7 +52,7 @@ const NEVER_FLAGGED: [(&str, &str); 9] = [
         "crates/snob-engine/src/actions/lists/mod.rs",
         "a list's checks, in their order",
     ),
-    ("crates/snob-engine/src/actions/writes/", "the three writes"),
+    ("crates/snob-engine/src/actions/writes/", "the writes"),
     (
         "crates/snob-engine/src/reels/",
         "the feed and what it marks as seen",

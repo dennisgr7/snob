@@ -10,6 +10,7 @@ expression: "serde_json::to_string_pretty(&home_feed().to_json()).unwrap()"
   "posts": [
     {
       "following": true,
+      "liked": false,
       "post": {
         "ai_label": "AI_CREATED",
         "caption": "sun\nwith @friend",
@@ -96,6 +97,7 @@ expression: "serde_json::to_string_pretty(&home_feed().to_json()).unwrap()"
     },
     {
       "following": null,
+      "liked": null,
       "post": {
         "ai_label": "AI_CREATED",
         "caption": "sun\nwith @friend",

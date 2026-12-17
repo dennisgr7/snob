@@ -50,11 +50,12 @@ pub enum Ask {
     Navigation { route: String },
     /// `friendships/show_many` for the accounts a list page just listed. A read.
     Statuses { pks: Vec<Pk> },
-    /// One of the three writes, under the `doc_id` found for it: a follow or
+    /// One of the writes, under the `doc_id` found for it: a follow or
     /// an unfollow right after the [`Ask::Document`] of the profile it is
     /// made from; a reel's like or its undo from the reels tab, at the reel's
     /// address, on the document that served it (a reel's document, or the
-    /// feed's).
+    /// feed's); a post's like, its save or their undoing from the home tab,
+    /// on `/`, naming a post the home feed served there.
     Write {
         mutation: Mutation,
         variables: String,
@@ -125,20 +126,40 @@ impl Ask {
     /// Which tab asks it: the Reels section's calls, a reel's like and its
     /// undo, and a reel's document the reels tab; who the document was
     /// served to, what the home document preloads, the home document
-    /// itself, the feed's next page and the story gallery over the home
-    /// tray the home tab; everything else the account's. **Who the document
+    /// itself, the feed's next page, a post's writes and the story gallery
+    /// over the home tray the home tab; everything else the account's. **Who the document
     /// was served to is read off whichever tab holds one** (the browser's
     /// owner decides): the home tab only when neither does.
     pub fn tab(&self) -> Tab {
         match self {
             Self::Reels(_) | Self::Played(_) => Tab::Reels,
             Self::Write { mutation, .. } if mutation.of_a_reel() => Tab::Reels,
+            Self::Write { mutation, .. } if mutation.of_a_post() => Tab::Home,
             Self::Document { path } if reels_address(path) => Tab::Reels,
             Self::Viewer | Self::Tray | Self::Home { .. } => Tab::Home,
             Self::Document { path } if path == "/" => Tab::Home,
             Self::Query { operation, .. } if operation.of_home() => Tab::Home,
             _ => Tab::Account,
         }
+    }
+
+    /// The post a post's write names, from its asked half; `None` for any
+    /// other ask.
+    pub fn posted_to(&self) -> Option<MediaPk> {
+        let Self::Write {
+            mutation,
+            variables,
+            ..
+        } = self
+        else {
+            return None;
+        };
+        if !mutation.of_a_post() {
+            return None;
+        }
+        let variables: serde_json::Value = serde_json::from_str(variables).ok()?;
+        let id = variables.get("input")?.get("media_id")?.as_str()?;
+        id.parse().ok().map(MediaPk::new)
     }
 
     /// The reel a like or its undo names, from its asked half; `None` for

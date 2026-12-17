@@ -1,11 +1,12 @@
 //! Client for the web API that instagram.com itself uses.
 //!
-//! **Almost all of it reads. Three writes exist: follow, unfollow, and a
-//! reel's like, which can be taken back.** Four [`graphql::Mutation`] variants
-//! carry them, and a fifth does not compile: `client/write.rs` is the only
+//! **Almost all of it reads. Four writes exist: follow, unfollow, a like of
+//! a reel or of a post of the home feed, and a post's save, a like and a save
+//! each of which can be taken back.** Eight [`graphql::Mutation`] variants
+//! carry them, and a ninth does not compile: `client/write.rs` is the only
 //! file that writes, and every write takes a [`graphql::Mutation`], never a
 //! path. No block, no remove-follower, no comment, no comment's like, no
-//! post's like, no save, no message, no share. **One report exists, the play
+//! message, no share. **One report exists, the play
 //! start of a reel the app's Reels viewer shows ([`graphql::Report::Play`]),
 //! and nothing marks a story as seen**, which would put the user in somebody
 //! else's viewer list.
@@ -14,7 +15,7 @@
 //! values tests read, and their matches have no wildcard arm.
 //! `crates/snob-core/tests/no_seen.rs` is the backstop for calls that must
 //! never appear, and [`allowlist`] refuses, before it leaves, every call from
-//! the page that it does not name. The regime the three writes come with is in
+//! the page that it does not name. The regime the four writes come with is in
 //! docs/instagram.md, "The write regime".
 
 pub mod allowlist;

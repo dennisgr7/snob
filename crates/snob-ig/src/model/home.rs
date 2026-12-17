@@ -122,6 +122,12 @@ pub struct FeedPost {
     /// (`user.friendship_status.following`): a plain post's author is not
     /// always followed (3 of the 22 plain posts of the home documents).
     pub following: Option<bool>,
+    /// Whether the viewer has liked it, as the answer says (`has_liked`).
+    pub has_liked: Option<bool>,
+    /// What a like of it and its undo send back
+    /// (`organic_tracking_token`): **the home tab's alone**, kept with the
+    /// post it served and never handed to a front or a document.
+    pub token: Option<String>,
 }
 
 /// The first page of the home feed `text` holds from its [`FEED_MARKER`]:
@@ -170,11 +176,19 @@ pub fn feed_page(connection: &Value) -> Option<HomeFeed> {
             .and_then(|user| user.get("friendship_status"))
             .and_then(|status| status.get("following"))
             .and_then(Value::as_bool);
+        let has_liked = media.get("has_liked").and_then(Value::as_bool);
+        let token = media
+            .get("organic_tracking_token")
+            .and_then(Value::as_str)
+            .filter(|token| !token.is_empty() && token.len() <= super::clips::LONGEST_TOKEN)
+            .map(str::to_string);
         match Media::deserialize(media) {
             Ok(media) => feed.posts.push(FeedPost {
                 media,
                 suggested,
                 following,
+                has_liked,
+                token,
             }),
             Err(error) => {
                 tracing::debug!(%error, "a post of the home feed did not read");

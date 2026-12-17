@@ -225,11 +225,12 @@ fn feed_post(entry: &FeedPost, number: usize) -> doc::FeedPost {
         post: post_document(&post, Some(number)),
         suggested: entry.suggested,
         following: entry.following,
+        liked: entry.has_liked,
     }
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     fn tray_of(json: &str) -> Vec<TrayReel> {
@@ -334,7 +335,7 @@ mod tests {
 
     /// A viewer signed in to `world`, its requests from a tab of the fake.
     #[cfg(feature = "testing")]
-    async fn on_the_fake(
+    pub(crate) async fn on_the_fake(
         world: &snob_fake_ig::world::World,
     ) -> (
         Acting,

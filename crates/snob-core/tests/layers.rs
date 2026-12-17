@@ -511,9 +511,9 @@ const ENGINE_MAY_NAME: [(&str, &[&str]); 15] = [
 /// alone, the door is the use cases', the monitor is a front's and the
 /// automations', an automation is a front's and its use cases', and so is
 /// the Reels section's feed, the app's alone
-/// ([`the_feed_and_the_report_are_the_apps_alone`]), a reel's like, and a
-/// follow or an unfollow.
-const ENGINE_NAMED_ONLY_BY: [(&str, &[&str]); 8] = [
+/// ([`the_feed_and_the_report_are_the_apps_alone`]), a reel's like, a
+/// post's like and save, and a follow or an unfollow.
+const ENGINE_NAMED_ONLY_BY: [(&str, &[&str]); 9] = [
     // Everything a front calls: nothing in the engine stands on it.
     ("api", &[]),
     // The door: no part of the engine below it reaches back up to it.
@@ -523,9 +523,15 @@ const ENGINE_NAMED_ONLY_BY: [(&str, &[&str]); 8] = [
     ("reels", &[]),
     // A reel's like: no schedule, monitor or automation ever likes.
     ("actions::writes::like", &["api"]),
+    // A post's like and save, pressed in the home feed: the same.
+    ("actions::writes::post", &["api"]),
     // A follow or an unfollow: no schedule, monitor or automation ever
-    // follows. The like shares its gate (`write_gate`, `refuse_no_csrf`).
-    ("actions::writes::follow", &["actions::writes::like", "api"]),
+    // follows. The likes and the save share its gate (`write_gate`,
+    // `refuse_no_csrf`).
+    (
+        "actions::writes::follow",
+        &["actions::writes::like", "actions::writes::post", "api"],
+    ),
     ("actions::writes", &["api"]),
 ];
 
@@ -1167,7 +1173,7 @@ mod tests {
             "actions::lists names crate::automation::monitor, which it stands under",
             "actions::lists names crate::automation::monitor, which only automation::automations may name",
             "actions::media names crate::actions::posts, which it stands under",
-            "automation::automations names crate::actions::writes::follow, which only actions::writes::like and api may name",
+            "automation::automations names crate::actions::writes::follow, which only actions::writes::like and actions::writes::post and api may name",
             "automation::monitor names crate::automation::automations, which only api may name",
             "browser reaches crate::actions::posts through what it names, which it stands under",
             "foundations::exit names crate::session::app, which it stands under",

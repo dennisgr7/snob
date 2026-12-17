@@ -47,5 +47,6 @@ The use cases there are (`api::entries()`; a test holds this list to it):
   `lists::{DryRun, ImportDyi, List, Scan, StoredList, StoredScan}`,
   `mcp::{ClientConfig, GrantChange, Grants, Key, KeyChange, Settings}`,
   `media::{DownloadHighlightTray, DownloadHighlights, DownloadPost, DownloadPosts, DownloadStories, Fetch, Highlights, KeepStory, Pfp, Stories, StoriesTray, StoryViewer}`,
-  `telemetry::{Export, Recorded, Settings}`, `writes::{Card, Follow, Like}`.
+  `telemetry::{Export, Recorded, Settings}`,
+  `writes::{Card, Follow, Like, LikePost, SavePost}`.
   <!-- end of api::entries() -->

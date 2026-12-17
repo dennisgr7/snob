@@ -81,13 +81,19 @@ pub enum Operation {
     /// refused under any number.
     LikeReel,
     UnlikeReel,
+    /// A post's like, its undo, its save and its undo, from the home tab:
+    /// snob's own alone, the app's refused under any number.
+    LikePost,
+    UnlikePost,
+    SavePost,
+    UnsavePost,
     /// The home feed's next page, after the cursor the page before handed
     /// out, from the home page: snob's own alone ([`Operation::never_the_apps`]).
     HomeFeedPage,
 }
 
 impl Operation {
-    pub const ALL: [Self; 31] = [
+    pub const ALL: [Self; 35] = [
         Self::ProfilePage,
         Self::HoverCard,
         Self::HighlightsTray,
@@ -119,12 +125,23 @@ impl Operation {
         Self::LikeReel,
         Self::UnlikeReel,
         Self::HomeFeedPage,
+        Self::LikePost,
+        Self::UnlikePost,
+        Self::SavePost,
+        Self::UnsavePost,
     ];
 
+    /// The first operation named `name`. **A post's like and its undo are
+    /// a reel's by name**: [`Operation::all_named`] gives both.
     pub fn named(name: &str) -> Option<Self> {
+        Self::all_named(name).next()
+    }
+
+    /// Every operation named `name`, in [`Operation::ALL`]'s order.
+    pub fn all_named(name: &str) -> impl Iterator<Item = Self> + '_ {
         Self::ALL
             .into_iter()
-            .find(|operation| operation.friendly_name() == name)
+            .filter(move |operation| operation.friendly_name() == name)
     }
 
     pub fn friendly_name(self) -> &'static str {
@@ -159,6 +176,10 @@ impl Operation {
             Self::Unfollow => Mutation::Unfollow.friendly_name(),
             Self::LikeReel => Mutation::LikeReel.friendly_name(),
             Self::UnlikeReel => Mutation::UnlikeReel.friendly_name(),
+            Self::LikePost => Mutation::LikePost.friendly_name(),
+            Self::UnlikePost => Mutation::UnlikePost.friendly_name(),
+            Self::SavePost => Mutation::SavePost.friendly_name(),
+            Self::UnsavePost => Mutation::UnsavePost.friendly_name(),
             Self::HomeFeedPage => "PolarisFeedRootPaginationCachedQuery_subscribe",
         }
     }
@@ -223,6 +244,10 @@ impl Operation {
             Self::Unfollow => Mutation::Unfollow.seed_doc_id(),
             Self::LikeReel => Mutation::LikeReel.seed_doc_id(),
             Self::UnlikeReel => Mutation::UnlikeReel.seed_doc_id(),
+            Self::LikePost => Mutation::LikePost.seed_doc_id(),
+            Self::UnlikePost => Mutation::UnlikePost.seed_doc_id(),
+            Self::SavePost => Mutation::SavePost.seed_doc_id(),
+            Self::UnsavePost => Mutation::UnsavePost.seed_doc_id(),
             Self::HomeFeedPage => "41260003833613225",
         }
     }
@@ -287,9 +312,12 @@ impl Operation {
             Self::Follow => "xdt_create_friendship",
             Self::Unfollow => "xdt_destroy_friendship",
             // The openings of `crates/snob-core/tests/no_seen.rs`: every other
-            // file names them through this.
-            Self::LikeReel => "xig_media_like",
-            Self::UnlikeReel => "xig_media_unlike",
+            // file names them through this. A post's like answers as a
+            // reel's (the recording of 2026-12-17).
+            Self::LikeReel | Self::LikePost => "xig_media_like",
+            Self::UnlikeReel | Self::UnlikePost => "xig_media_unlike",
+            Self::SavePost => "xig_media_save",
+            Self::UnsavePost => "xig_media_unsave",
             Self::HomeFeedPage => "xdt_api__v1__feed__timeline__connection",
         }
     }
@@ -300,6 +328,10 @@ impl Operation {
             Self::Unfollow => Some(Mutation::Unfollow),
             Self::LikeReel => Some(Mutation::LikeReel),
             Self::UnlikeReel => Some(Mutation::UnlikeReel),
+            Self::LikePost => Some(Mutation::LikePost),
+            Self::UnlikePost => Some(Mutation::UnlikePost),
+            Self::SavePost => Some(Mutation::SavePost),
+            Self::UnsavePost => Some(Mutation::UnsavePost),
             _ => None,
         }
     }
@@ -365,6 +397,10 @@ impl Operation {
             Mutation::Unfollow => Self::Unfollow,
             Mutation::LikeReel => Self::LikeReel,
             Mutation::UnlikeReel => Self::UnlikeReel,
+            Mutation::LikePost => Self::LikePost,
+            Mutation::UnlikePost => Self::UnlikePost,
+            Mutation::SavePost => Self::SavePost,
+            Mutation::UnsavePost => Self::UnsavePost,
         }
     }
 
@@ -414,6 +450,8 @@ impl Operation {
             Self::ReelReplies => &["after", "before", "parent_comment_id", "first", "last"],
             Self::Follow | Self::Unfollow => &["target_user_id"],
             Self::LikeReel | Self::UnlikeReel => &["input"],
+            Self::LikePost | Self::UnlikePost => &["include_hidden_likes_string_variant", "input"],
+            Self::SavePost | Self::UnsavePost => &["input"],
             Self::HomeFeedPage => &["after", "before", "data", "first", "last", "variant"],
         }
     }
@@ -957,8 +995,9 @@ mod tests {
                 ),
             ]
         );
+        let (feed, posts) = listed_after.split_at(1);
         assert_eq!(
-            listed_after,
+            feed,
             [(
                 "PolarisFeedRootPaginationCachedQuery_subscribe",
                 "41260003833613225",
@@ -966,10 +1005,36 @@ mod tests {
                 "xdt_api__v1__feed__timeline__connection"
             )]
         );
+        // A post's four, from pieces as the like's are: the recording of
+        // 2026-12-17.
+        let save = |verb: &str, number: [&str; 2], root: &str| {
+            (
+                format!("usePolarisSaveMedia{verb}Mutation"),
+                number.concat(),
+                "/api/graphql".to_string(),
+                format!("xig_media_{root}"),
+            )
+        };
+        assert_eq!(
+            posts
+                .iter()
+                .map(|(name, number, path, root)| (
+                    name.to_string(),
+                    number.to_string(),
+                    path.to_string(),
+                    root.to_string()
+                ))
+                .collect::<Vec<_>>(),
+            [
+                like("Like", ["29239450", "962377927"], "like"),
+                like("Unlike", ["29985658", "267787028"], "unlike"),
+                save("Save", ["27365486", "596441074"], "save"),
+                save("Unsave", ["27371251", "859134880"], "unsave"),
+            ]
+        );
         // Every read is a query, the grid's next page under the app's name
         // for a query's connection and the feed's under its name for a
-        // subscription to one, and the only writes are the three there are,
-        // carried by the four mutations.
+        // subscription to one, and the only writes are the eight mutations.
         for operation in Operation::ALL {
             let name = operation.friendly_name();
             assert_eq!(
@@ -1061,7 +1126,25 @@ mod tests {
     #[test]
     fn an_operation_is_found_by_its_friendly_name() {
         for operation in Operation::ALL {
-            assert_eq!(Operation::named(operation.friendly_name()), Some(operation));
+            assert!(
+                Operation::all_named(operation.friendly_name()).any(|named| named == operation),
+                "{operation:?}"
+            );
+            assert!(Operation::named(operation.friendly_name()).is_some());
+        }
+        // A post's like and a reel's share their names, and nothing else does.
+        for operation in Operation::ALL {
+            let named: Vec<_> = Operation::all_named(operation.friendly_name()).collect();
+            let shared = match operation {
+                Operation::LikeReel | Operation::LikePost => {
+                    vec![Operation::LikeReel, Operation::LikePost]
+                }
+                Operation::UnlikeReel | Operation::UnlikePost => {
+                    vec![Operation::UnlikeReel, Operation::UnlikePost]
+                }
+                _ => vec![operation],
+            };
+            assert_eq!(named, shared, "{operation:?}");
         }
         assert_eq!(Operation::named("SomeBadgeQuery"), None);
         assert_eq!(Operation::named(""), None);

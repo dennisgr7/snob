@@ -368,6 +368,8 @@ struct State {
     post_reads: Vec<String>,
     /// The reels feed's calls answered ([`World::clips_calls`]).
     clips: crate::clips::Clips,
+    /// A post's writes answered ([`World::post_writes`]).
+    posts: crate::posts::Posts,
     base: String,
 }
 
@@ -466,6 +468,7 @@ impl World {
             post_shows: HashMap::new(),
             post_reads: Vec::new(),
             clips: crate::clips::Clips::default(),
+            posts: crate::posts::Posts::default(),
             base: String::new(),
         })))
     }
@@ -617,6 +620,27 @@ impl World {
     /// Every like and unlike answered, snob's and the app's, in order.
     pub fn likes(&self) -> Vec<crate::clips::Like> {
         self.state().clips.likes.clone()
+    }
+
+    /// Every post's like, save and their undoing answered, snob's and the
+    /// app's, in order.
+    pub fn post_writes(&self) -> Vec<crate::posts::PostWrite> {
+        self.state().posts.writes.clone()
+    }
+
+    /// Whether the post of pk `pk` is liked and saved, as the fake keeps it.
+    pub fn post_is(&self, pk: u64) -> (bool, bool) {
+        let state = self.state();
+        (
+            state.posts.liked.contains(&pk),
+            state.posts.saved.contains(&pk),
+        )
+    }
+
+    /// Whether a post's write is answered with a throttle, once judged and
+    /// kept.
+    pub fn push_back_on_post_writes(&self, push_back: bool) {
+        self.state().posts.push_back = push_back;
     }
 
     /// Whether the reel of pk `pk` is liked, as the fake keeps it.
@@ -1043,11 +1067,14 @@ impl World {
                 cap: 0,
                 timeout_ms: 0,
             };
-            // The fake cannot tell the two tabs apart: a call the account's
-            // tab may not send passes as the reels tab's when that tab may.
+            // The fake cannot tell the tabs apart: a call the account's tab
+            // may not send passes as the reels or the home tab's when that
+            // tab may.
+            let found_none = allowlist::Rediscovered::default();
             if let Some(what) = allowlist::refused(&page)
-                && allowlist::refused_from(Tab::Reels, &page, &allowlist::Rediscovered::default())
-                    .is_some()
+                && [Tab::Reels, Tab::Home]
+                    .into_iter()
+                    .all(|tab| allowlist::refused_from(tab, &page, &found_none).is_some())
             {
                 found.push(format!("refused: {what}"));
             }
@@ -1961,6 +1988,33 @@ fn relay_answered(
     }
     if operation
         .write()
+        .is_some_and(snob_ig::graphql::Mutation::of_a_post)
+    {
+        let referrer = header(request, "referer").unwrap_or_default().to_string();
+        state.posts.written(
+            operation,
+            &variables,
+            is_the_apps(request),
+            field(&form, "__crn"),
+            &referrer,
+        );
+        if state.posts.push_back {
+            return ResponseTemplate::new(429).set_body_raw(
+                r#"{"message":"Please wait a few minutes before you try again.","status":"fail"}"#,
+                "application/json",
+            );
+        }
+        let owner = variables
+            .get("input")
+            .and_then(|input| input.get("media_id"))
+            .and_then(Value::as_str)
+            .and_then(|pk| pk.parse().ok())
+            .and_then(|pk| state.owner_of_post(pk))
+            .unwrap_or_default();
+        return json_answer(crate::posts::answer(operation, &variables, owner));
+    }
+    if operation
+        .write()
         .is_some_and(snob_ig::graphql::Mutation::of_a_reel)
     {
         let referrer = header(request, "referer").unwrap_or_default().to_string();
@@ -2057,7 +2111,11 @@ impl State {
         viewer: u64,
     ) -> Result<Operation, String> {
         let name = field(form, "fb_api_req_friendly_name").ok_or("no friendly name")?;
-        let operation = Operation::named(name).ok_or("an operation the registry does not hold")?;
+        // A post's like is a reel's by name: told apart by its number.
+        let operation = Operation::all_named(name)
+            .find(|operation| field(form, "doc_id") == Some(operation.doc_id()))
+            .or_else(|| Operation::named(name))
+            .ok_or("an operation the registry does not hold")?;
         if header(request, "x-fb-friendly-name") != Some(name) {
             return Err("X-FB-Friendly-Name is not the form's".into());
         }
@@ -2093,7 +2151,9 @@ impl State {
         if field(form, "av") != Some(fbid(viewer).as_str()) {
             return Err("av is not the viewer's fbid".into());
         }
-        let of_an_account = operation.write().is_some_and(|write| !write.of_a_reel());
+        let of_an_account = operation
+            .write()
+            .is_some_and(|write| !write.of_a_reel() && !write.of_a_post());
         if of_an_account && field(form, "__crn") != Some(PROFILE_ROUTE) {
             return Err("a write off the profile's route".into());
         }
@@ -2101,6 +2161,21 @@ impl State {
             crate::clips::like_wrong(operation, field(form, "variables"), &fbid(viewer))
         {
             return Err(why);
+        }
+        if operation.write().is_some_and(|write| write.of_a_post()) {
+            if field(form, "__crn") != Some(snob_ig::web::FEED_ROUTE) {
+                return Err("a post's write off the home feed's route".into());
+            }
+            let home = format!("{}/", self.base);
+            if header(request, "referer") != Some(home.as_str()) {
+                return Err("a post's write from another page than the home page".into());
+            }
+            let known = |pk: u64| self.owner_of_post(pk).is_some();
+            if let Some(why) =
+                crate::posts::post_wrong(operation, field(form, "variables"), &fbid(viewer), known)
+            {
+                return Err(why);
+            }
         }
         let fixed = [
             ("__d", "www"),
@@ -2290,6 +2365,10 @@ impl State {
             Operation::LikeReel | Operation::UnlikeReel => {
                 crate::clips::like_answer(operation, variables)
             }
+            Operation::LikePost
+            | Operation::UnlikePost
+            | Operation::SavePost
+            | Operation::UnsavePost => crate::posts::answer(operation, variables, 0),
             // Refused before it is answered (`clips::route_wrong`).
             Operation::ClipsSeedMedia => json!({ "data": null }),
             Operation::ReelCommentsHeader
@@ -2796,6 +2875,15 @@ impl State {
     /// newest first, with an ad third, as most home documents of the
     /// captures held them (2026-11-13 to 2026-12-07: four edges, one an
     /// ad), and the cursor of the next page, none on the last.
+    /// The account whose post `pk` is, when it is one of the world's.
+    fn owner_of_post(&self, pk: u64) -> Option<u64> {
+        let owner = pk.checked_sub(FIRST_POST)? / POST_STRIDE;
+        self.posts_of(owner)
+            .iter()
+            .any(|post| post["pk"].as_str() == Some(pk.to_string().as_str()))
+            .then_some(owner)
+    }
+
     fn home_feed(&self, viewer: u64, page: usize) -> Value {
         let mut posts: Vec<Value> = self
             .following(viewer)
@@ -2812,6 +2900,10 @@ impl State {
                 post["user"]["friendship_status"] =
                     json!({ "following": true, "is_feed_favorite": false });
                 post["inventory_source"] = json!("media_or_ad");
+                if let Some(pk) = post["pk"].as_str().and_then(|pk| pk.parse::<u64>().ok()) {
+                    post["organic_tracking_token"] = json!(crate::posts::token_of(pk));
+                    post["has_liked"] = json!(self.posts.liked.contains(&pk));
+                }
                 json!({ "node": { "__typename": "XDTFeedItem", "media": post, "explore_story": null, "ad": null } })
             })
             .collect();

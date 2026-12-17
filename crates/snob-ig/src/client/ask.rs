@@ -68,10 +68,17 @@ impl IgClient {
                 }
             }
             // A reel's like and its undo are the person's, pressed in the
-            // Reels section or typed: the person's pace, no write bucket
-            // ("Talking to Instagram", "Pace").
+            // Reels section or typed, and a post's like, its save and their
+            // undoing pressed in the home feed: the person's pace, no write
+            // bucket ("Talking to Instagram", "Pace").
             Ask::Write {
-                mutation: Mutation::LikeReel | Mutation::UnlikeReel,
+                mutation:
+                    Mutation::LikeReel
+                    | Mutation::UnlikeReel
+                    | Mutation::LikePost
+                    | Mutation::UnlikePost
+                    | Mutation::SavePost
+                    | Mutation::UnsavePost,
                 ..
             } => self.pacer.clear_for_the_person().await?,
             Ask::Write { .. } => self.pacer.clear_to_send_write().await?,

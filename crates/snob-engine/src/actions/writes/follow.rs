@@ -1,5 +1,6 @@
-//! Two of the three writes: follow and unfollow (a reel's like is
-//! `crate::actions::writes::like`'s). The request is sent by `snob_ig`'s client; this module
+//! Two of the writes: follow and unfollow (a reel's like is
+//! `crate::actions::writes::like`'s, a post's like and save
+//! `crate::actions::writes::post`'s). The request is sent by `snob_ig`'s client; this module
 //! decides whether to send it, for the use case every front runs
 //! (`api::writes::Follow`).
 //!

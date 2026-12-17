@@ -4,10 +4,11 @@
 
 Each is held by the code named, in `crates/snob-core/tests/` unless a path says otherwise.
 
-- **Three writes, ever: follow, unfollow, and a reel's like with taking it back.**
-  `snob_ig::graphql::Mutation` has four variants and `client/write.rs` is the only file
-  that writes. A like goes out only on a person's act, never from an automation, the
-  monitor, a webhook or a schedule (`writes.rs`).
+- **Four writes, ever: follow, unfollow, a like of a reel or of a post of the home feed,
+  and a post's save, a like and a save each with taking it back.**
+  `snob_ig::graphql::Mutation` has eight variants and `client/write.rs` is the only file
+  that writes. A like or a save goes out only on a person's act, never from an automation,
+  the monitor, a webhook or a schedule (`writes.rs`).
 - **Nothing marks anything as seen but a reel the app's Reels viewer showed**
   (`no_seen.rs`).
 - **The user's own browser is never touched**, its cookie store included
@@ -23,7 +24,7 @@ The writes claim is stated in five places that move together: the `.deb`
 `extended-description` in `crates/snob-cli/Cargo.toml`, the winget locale manifest
 `packaging/render.sh` renders from it, `crates/snob-ig/src/lib.rs`, `README.md`, and
 `web/src/lib/content.ts`. Nothing checks it. **`render.sh`'s still says two writes until
-1.0.0** (docs/release.md, "Release and packaging").
+1.0.0**, when it takes the `.deb`'s words (docs/release.md, "Release and packaging").
 
 ## Talking to Instagram
 
@@ -50,8 +51,8 @@ HTTP/2 settings and header order are never imitated.
 
 The numbers are in `snob_ig::pace` and `snob_core::budget`, each with its source,
 pinned by `the_default_pace_is_the_documented_one` and
-`the_budget_numbers_are_the_documented_ones`. The Reels section and a reel's like are
-paced by the person alone (`Pacer::clear_for_the_person`, `persons_pace.rs`).
+`the_budget_numbers_are_the_documented_ones`. The Reels section, a reel's like, and a
+post's like and save from the home feed are paced by the person alone (`Pacer::clear_for_the_person`, `persons_pace.rs`).
 
 `--max-wait` refuses a wait for the budget before anything is charged; it never cuts a
 sitting's rest. No test pins the second half.
@@ -74,7 +75,11 @@ hold it, with `consent_confinement.rs`.
 `client/write.rs` is the only file that sends a write, and its `//!` header holds the
 regime. A follow, an unfollow, a reel's like and its undo take one account or one reel per
 invocation on every front, with no flag that batches. MCP's write tools are held to one
-target; nothing holds the command line's `follow`, `unfollow`, `like` and `unlike`.
+target; nothing holds the command line's `follow`, `unfollow`, `like` and `unlike`. A
+post's like and save, and their undoes, take one post the home feed served, from snob's
+browser's home tab alone, at the person's pace: the token the feed served the post with
+stays in the engine (`headless::live`), and a post it did not serve is refused with
+nothing sent.
 
 ### Identity is the pk
 

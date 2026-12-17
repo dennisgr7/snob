@@ -50,8 +50,10 @@ fn relay(path: &str, name: &str, doc_id: &str) -> PageRequest {
 fn every_operation_of_the_registry_goes_out_on_its_own_endpoint() {
     for operation in Operation::ALL {
         // Held to their tab and their variables, below.
-        let like = operation.write().is_some_and(Mutation::of_a_reel);
-        if operation.never_the_apps() || operation.preloaded_only() || like {
+        let held = operation
+            .write()
+            .is_some_and(|write| write.of_a_reel() || write.of_a_post());
+        if operation.never_the_apps() || operation.preloaded_only() || held {
             continue;
         }
         let sent = relay(
@@ -1066,6 +1068,94 @@ fn a_like_shaped_otherwise_is_refused() {
     assert!(like_variables_hold(Operation::LikeReel, &like, false));
     assert!(!like_variables_hold(Operation::Follow, &like, false));
     assert!(!like_variables_hold(Operation::LikeReel, &like, true));
+}
+
+/// A post's write's whole variables, as the home tab builds them.
+fn post_variables(write: Operation, counted: u32) -> String {
+    let mutation = write.write().expect("a write");
+    let token = Some("invented-token").filter(|_| mutation.sends_the_token());
+    crate::graphql::post_input(
+        mutation,
+        Some(("17841400000000001", &counted.to_string())),
+        "3100000000000000011",
+        token,
+    )
+    .expect("a post's write")
+}
+
+/// **A post's like, save and their undoes go out from the home tab alone**,
+/// under the home feed's route, in their recorded form; the app's own is
+/// refused under any number, and one shaped otherwise is refused.
+#[test]
+fn a_posts_write_goes_out_from_the_home_tab_alone() {
+    let found = Rediscovered::default();
+    let feed = crate::web::FEED_ROUTE;
+    for write in [
+        Operation::LikePost,
+        Operation::UnlikePost,
+        Operation::SavePost,
+        Operation::UnsavePost,
+    ] {
+        let variables = post_variables(write, 3);
+        let sent = like_sent(write, write.doc_id(), feed, &variables);
+        assert_eq!(refused_from(Tab::Home, &sent, &found), None, "{write:?}");
+        for tab in [Tab::Account, Tab::Reels] {
+            assert!(
+                refused_from(tab, &sent, &found).is_some(),
+                "{write:?} from {tab:?}"
+            );
+        }
+        for tab in [Tab::Account, Tab::Reels, Tab::Home] {
+            assert!(
+                refused_app_from(tab, &sent, &found).is_some(),
+                "the app's {write:?} from {tab:?}"
+            );
+        }
+        for route in [
+            crate::graphql::CLIPS_ROUTE,
+            crate::graphql::PROFILE_ROUTE,
+            "",
+        ] {
+            let elsewhere = like_sent(write, write.doc_id(), route, &variables);
+            assert!(
+                refused_from(Tab::Home, &elsewhere, &found).is_some(),
+                "{write:?} under {route:?}"
+            );
+        }
+        let other_number = like_sent(write, "1000000000000003", feed, &variables);
+        assert!(
+            refused_from(Tab::Home, &other_number, &found).is_some(),
+            "{write:?}"
+        );
+        for changed in [
+            variables.replace(
+                r#""client_mutation_id":"3""#,
+                r#""client_mutation_id":"03""#,
+            ),
+            variables.replace("3100000000000000011", "DAbCdEfGhIj"),
+            variables.replacen(r#"{"#, r#"{"extra":1,"#, 1),
+            format!("{variables} "),
+        ] {
+            let sent = like_sent(write, write.doc_id(), feed, &changed);
+            assert!(
+                refused_from(Tab::Home, &sent, &found).is_some(),
+                "{write:?}: {changed}"
+            );
+        }
+        assert!(post_variables_hold(write, &variables, false));
+        assert!(!post_variables_hold(write, &variables, true));
+        assert!(!post_variables_hold(Operation::LikeReel, &variables, false));
+    }
+    let like = post_variables(Operation::LikePost, 1);
+    let tokenless = like.replace(r#","tracking_token":"invented-token""#, "");
+    assert_ne!(like, tokenless);
+    assert!(!post_variables_hold(Operation::LikePost, &tokenless, false));
+    let save = post_variables(Operation::SavePost, 1);
+    assert!(!post_variables_hold(
+        Operation::SavePost,
+        &save.replace("feed_timeline", "reels_tab"),
+        false
+    ));
 }
 
 /// A reel's own document is the reels tab's alone, as the address of a

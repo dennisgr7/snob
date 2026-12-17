@@ -77,9 +77,15 @@ pub(super) async fn answer_on(
                 .home
                 .as_mut()
                 .ok_or_else(|| PageError::NotReady("the home tab".into()))?;
-            tab::home(&live.cdp, &live.listened, home, *tray, *feed)
-                .await
-                .map(Told::Home)
+            let read = tab::home(&live.cdp, &live.listened, home, *tray, *feed).await?;
+            if let Some(feed) = read
+                .feed
+                .as_deref()
+                .and_then(snob_ig::model::home::home_feed)
+            {
+                live.posts.took(&feed);
+            }
+            Ok(Told::Home(read))
         }
         Ask::Pk { name } => {
             signed_in(live, Tab::Account, session).await?;
@@ -146,6 +152,18 @@ pub(super) async fn answer_on(
             asset(live, call, url).await.map(Told::Asset)
         }
         Ask::Write { .. } if call.ask.tab() == Tab::Reels => a_like(live, session, call).await,
+        Ask::Query {
+            operation: Operation::HomeFeedPage,
+            ..
+        } => {
+            let answer = built_and_sent(live, session, call).await?;
+            if (200..300).contains(&answer.status)
+                && let Some(feed) = feed_page_of(&answer.body)
+            {
+                live.posts.took(&feed);
+            }
+            Ok(Told::Answer(answer))
+        }
         Ask::Query { .. }
         | Ask::Rest { .. }
         | Ask::Navigation { .. }
@@ -387,6 +405,15 @@ async fn a_like(live: &mut Live, session: &Session, call: &Call) -> Result<Told,
         }
     }
     built_and_sent(live, session, call).await.map(Told::Answer)
+}
+
+/// The page of the home feed a next page's answer holds.
+fn feed_page_of(body: &str) -> Option<snob_ig::model::home::HomeFeed> {
+    let answer: Value = serde_json::from_str(body).ok()?;
+    let connection = answer
+        .get("data")?
+        .get(Operation::HomeFeedPage.root_field())?;
+    snob_ig::model::home::feed_page(connection)
 }
 
 /// What a call of the feed asked of a tab whose visit ended is told.

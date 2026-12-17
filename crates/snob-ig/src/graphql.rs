@@ -1,6 +1,7 @@
-//! The three writes, which the web serves through Relay only, and what a
-//! mutation is built from: **four variants carry them** (a follow, an
-//! unfollow, a reel's like and its undo), **and there is no fifth**.
+//! The writes, which the web serves through Relay only, and what a mutation
+//! is built from: **eight variants carry them** (a follow, an unfollow, a
+//! reel's like and its undo, and a post's like, its undo, its save and its
+//! undo), **and there is no ninth**.
 //!
 //! The August 2026 capture of the real web client showed the Follow button
 //! sending `POST /api/graphql` with `fb_api_req_friendly_name:
@@ -15,12 +16,15 @@
 //! the tab builds the app's 29 fields ([`crate::web`]); without one, the twelve
 //! of [`mutation_body`], and none of the app's telemetry, which would describe
 //! a browsing session that did not happen. **A like goes from the browser
-//! alone**, from the reels tab, under the reels feed's route ([`CLIPS_ROUTE`]).
+//! alone**: a reel's from the reels tab, under the reels feed's route
+//! ([`CLIPS_ROUTE`]), a post's and its save from the home tab, under the home
+//! feed's ([`crate::web::FEED_ROUTE`]).
 
 use snob_core::Pk;
 use snob_core::secret::Secret;
 
 use crate::model::clips::LikedReel;
+use crate::shortcode::MediaPk;
 
 /// What a run already knows about the mutation identifiers. Discovery costs
 /// megabytes of bundles, so it is cached: once per rotation, not per follow.
@@ -41,67 +45,118 @@ pub struct PageTokens {
 }
 
 /// The writes snob makes, by the mutation each goes out as: a follow, an
-/// unfollow, and a reel's like and its undo (the web's generic media like,
-/// which snob sends for a reel alone: `snob_engine::like`).
+/// unfollow, a reel's like and its undo (the web's generic media like), and
+/// a post of the home feed's like, its undo, its save and its undo.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Mutation {
     Follow,
     Unfollow,
     LikeReel,
     UnlikeReel,
+    LikePost,
+    UnlikePost,
+    SavePost,
+    UnsavePost,
 }
 
 impl Mutation {
     /// Every write this program can make, as a value a test can read. The
     /// matches below have no wildcard arm on purpose.
-    pub const ALL: [Self; 4] = [
+    pub const ALL: [Self; 8] = [
         Self::Follow,
         Self::Unfollow,
         Self::LikeReel,
         Self::UnlikeReel,
+        Self::LikePost,
+        Self::UnlikePost,
+        Self::SavePost,
+        Self::UnsavePost,
     ];
 
     /// Where the write goes: on the mutation, never at the call site.
     pub fn path(self) -> &'static str {
         match self {
-            Self::Follow | Self::Unfollow | Self::LikeReel | Self::UnlikeReel => "/api/graphql",
+            Self::Follow
+            | Self::Unfollow
+            | Self::LikeReel
+            | Self::UnlikeReel
+            | Self::LikePost
+            | Self::UnlikePost
+            | Self::SavePost
+            | Self::UnsavePost => "/api/graphql",
         }
     }
 
     /// The name the request announces itself with, and the one looked for
     /// when discovering the `doc_id`: one constant, so they cannot disagree.
     /// The like's two are openings of `crates/snob-core/tests/no_seen.rs`.
+    /// **A post's like is a reel's by name** (the recording of 2026-12-17):
+    /// the route, the number and the variables tell them apart.
     pub fn friendly_name(self) -> &'static str {
         match self {
             Self::Follow => "usePolarisFollowMutation",
             Self::Unfollow => "usePolarisUnfollowMutation",
-            Self::LikeReel => "usePolarisLikeMediaXIGLikeMutation",
-            Self::UnlikeReel => "usePolarisLikeMediaXIGUnlikeMutation",
+            Self::LikeReel | Self::LikePost => "usePolarisLikeMediaXIGLikeMutation",
+            Self::UnlikeReel | Self::UnlikePost => "usePolarisLikeMediaXIGUnlikeMutation",
+            Self::SavePost => "usePolarisSaveMediaSaveMutation",
+            Self::UnsavePost => "usePolarisSaveMediaUnsaveMutation",
         }
     }
 
     /// The `__crn` it is sent under: a profile's for a follow and an
     /// unfollow, the reels feed's for a reel's like and its undo (the
-    /// recording of 2026-11-22).
+    /// recording of 2026-11-22), the home feed's for a post's four (the
+    /// recording of 2026-12-17).
     pub fn route(self) -> &'static str {
         match self {
             Self::Follow | Self::Unfollow => PROFILE_ROUTE,
             Self::LikeReel | Self::UnlikeReel => CLIPS_ROUTE,
+            Self::LikePost | Self::UnlikePost | Self::SavePost | Self::UnsavePost => {
+                crate::web::FEED_ROUTE
+            }
         }
     }
 
     /// Whether it is made to a reel, from the reels tab, rather than to an
-    /// account.
+    /// account or a post.
     pub fn of_a_reel(self) -> bool {
         match self {
             Self::Follow | Self::Unfollow => false,
             Self::LikeReel | Self::UnlikeReel => true,
+            Self::LikePost | Self::UnlikePost | Self::SavePost | Self::UnsavePost => false,
+        }
+    }
+
+    /// Whether it is made to a post the home feed served, from the home tab.
+    pub fn of_a_post(self) -> bool {
+        match self {
+            Self::Follow | Self::Unfollow | Self::LikeReel | Self::UnlikeReel => false,
+            Self::LikePost | Self::UnlikePost | Self::SavePost | Self::UnsavePost => true,
+        }
+    }
+
+    /// Whether it sends back the tracking token the feed served with its
+    /// post: a post's like and its undo.
+    pub fn sends_the_token(self) -> bool {
+        matches!(self, Self::LikePost | Self::UnlikePost)
+    }
+
+    /// Whether a refused number is looked for again
+    /// ([`crate::client::IgClient::doc_id_for`]): a follow's and a reel's
+    /// like's. **A post's four go under their recorded numbers alone**: a
+    /// second attempt is a second press nobody made, so one that fails says
+    /// so and the person presses again.
+    pub fn rediscovered(self) -> bool {
+        match self {
+            Self::Follow | Self::Unfollow | Self::LikeReel | Self::UnlikeReel => true,
+            Self::LikePost | Self::UnlikePost | Self::SavePost | Self::UnsavePost => false,
         }
     }
 
     /// The identifier as captured on 21 August 2026 (Chrome 151, `POST
     /// /api/graphql`), the like's and its undo's on 22 November 2026: a
-    /// seed.
+    /// seed. A post's four as recorded on 17 December 2026, the only number
+    /// each goes under ([`Mutation::rediscovered`]).
     ///
     /// Discovering it on the way in is not buildable: the mutation lives in a
     /// chunk loaded on demand, in none of the about 440 bundles a profile page
@@ -114,6 +169,10 @@ impl Mutation {
             Self::Unfollow => "27789106940691111",
             Self::LikeReel => "27182485238052618",
             Self::UnlikeReel => "27345296031770102",
+            Self::LikePost => "29239450962377927",
+            Self::UnlikePost => "29985658267787028",
+            Self::SavePost => "27365486596441074",
+            Self::UnsavePost => "27371251859134880",
         }
     }
 }
@@ -126,6 +185,9 @@ pub enum Target<'a> {
     /// The reel a like or its undo is made to, as a clips answer or a reel's
     /// document served it.
     Reel(&'a LikedReel),
+    /// The post of the home feed a like, a save or their undo is made to:
+    /// its pk alone, the home tab adding what it served with it.
+    Post(MediaPk),
 }
 
 /// What snob tells Instagram of what was shown: **one report, the play start
@@ -266,6 +328,10 @@ pub(crate) fn variables(mutation: Mutation, target: Target<'_>) -> Option<String
             &reel.pk().to_string(),
             reel.token(),
         )),
+        (
+            Mutation::LikePost | Mutation::UnlikePost | Mutation::SavePost | Mutation::UnsavePost,
+            Target::Post(pk),
+        ) => post_input(mutation, None, &pk.get().to_string(), None),
         _ => None,
     }
 }
@@ -320,6 +386,95 @@ pub(crate) fn reel_input(
     fields.push(format!(r#""media_id":{}"#, text(media_id)));
     fields.push(format!(r#""tracking_token":{}"#, text(token)));
     format!(r#"{{"input":{{{}}}}}"#, fields.join(","))
+}
+
+/// A post's write's `variables` whole, from its asked half (`asked`, as
+/// [`variables`] makes it): the page's actor, the document's count of the
+/// mutations built on it (`counted`, from 1), and for a like and its undo
+/// the tracking token the feed served with the post (`token`), added in
+/// the recorded order. `None` when `asked` is not that mutation's asked
+/// half exactly, or a like's token is missing.
+pub fn post_with_the_actor(
+    mutation: Mutation,
+    asked: &str,
+    actor_id: &str,
+    counted: u32,
+    token: Option<&str>,
+) -> Option<String> {
+    use serde_json::Value;
+
+    let Ok(Value::Object(fields)) = serde_json::from_str::<Value>(asked) else {
+        return None;
+    };
+    let input = fields.get("input").and_then(Value::as_object)?;
+    let media_id = input.get("media_id").and_then(Value::as_str)?;
+    let half = post_input(mutation, None, media_id, None)?;
+    let counted = counted.to_string();
+    (asked == half)
+        .then(|| post_input(mutation, Some((actor_id, &counted)), media_id, token))
+        .flatten()
+}
+
+/// Where a post's like and save are made from, and its save's path there
+/// (the recording of 2026-12-17: every one from the feed of a cold home
+/// page).
+const POSTED_FROM: &str = "feed_timeline";
+const FEED_NAV_CHAIN: &str = "PolarisFeedRoot:feedPage:1:via_cold_start";
+
+/// A post's write's `variables`, compact, as the recording of 2026-12-17
+/// sent each: a like and its undo with `include_hidden_likes_string_variant`
+/// before `input`, the like alone naming its container; a save with its
+/// container, two nulls and its path; an unsave with the post alone.
+/// `actor` and `token` are the tab's to add: the asked half has neither,
+/// and a whole like or unlike has both (`None` otherwise).
+pub(crate) fn post_input(
+    mutation: Mutation,
+    actor: Option<(&str, &str)>,
+    media_id: &str,
+    token: Option<&str>,
+) -> Option<String> {
+    let text = |value: &str| serde_json::to_string(value).unwrap_or_default();
+    let mut fields = Vec::new();
+    if let Some((actor_id, counted)) = actor {
+        fields.push(format!(r#""actor_id":{}"#, text(actor_id)));
+        fields.push(format!(r#""client_mutation_id":{}"#, text(counted)));
+    }
+    let media = format!(r#""media_id":{}"#, text(media_id));
+    match mutation {
+        Mutation::LikePost | Mutation::UnlikePost => {
+            if mutation == Mutation::LikePost {
+                fields.push(format!(r#""container_module":{}"#, text(POSTED_FROM)));
+            }
+            fields.push(media);
+            match (actor, token) {
+                (Some(_), Some(token)) if !token.is_empty() => {
+                    fields.push(format!(r#""tracking_token":{}"#, text(token)));
+                }
+                (None, None) => {}
+                _ => return None,
+            }
+            Some(format!(
+                r#"{{"include_hidden_likes_string_variant":true,"input":{{{}}}}}"#,
+                fields.join(",")
+            ))
+        }
+        Mutation::SavePost | Mutation::UnsavePost => {
+            if token.is_some() {
+                return None;
+            }
+            if mutation == Mutation::SavePost {
+                fields.push(format!(r#""container_module":{}"#, text(POSTED_FROM)));
+                fields.push(r#""inventory_source":null"#.to_string());
+                fields.push(r#""logging_info_token":null"#.to_string());
+                fields.push(media);
+                fields.push(format!(r#""nav_chain":{}"#, text(FEED_NAV_CHAIN)));
+            } else {
+                fields.push(media);
+            }
+            Some(format!(r#"{{"input":{{{}}}}}"#, fields.join(",")))
+        }
+        Mutation::Follow | Mutation::Unfollow | Mutation::LikeReel | Mutation::UnlikeReel => None,
+    }
 }
 
 const NAV_CHAIN: &str = "PolarisProfilePostsTabRoot:profilePage:1:via_cold_start";
@@ -406,9 +561,9 @@ mod tests {
 
     use super::*;
 
-    /// **Four variants carry the three writes, and there is no fifth.**
+    /// **Eight variants carry the writes, and there is no ninth.**
     ///
-    /// The rule this pins is the three writes (docs/instagram.md, "Hard lines"), and it is pinned in two
+    /// The rule this pins is the writes (docs/instagram.md, "Hard lines"), and it is pinned in two
     /// directions because there are two ways to break it. Adding a variant is
     /// already a compile error -- `path`, `friendly_name`, `seed_doc_id` and
     /// `route` have no wildcard arm between them. What this catches is the
@@ -421,8 +576,8 @@ mod tests {
     /// like's are built from pieces: `crates/snob-core/tests/no_seen.rs`
     /// lets them stand on their one line above alone.
     #[test]
-    fn the_only_mutations_are_the_four_that_carry_the_three_writes() {
-        assert_eq!(Mutation::ALL.len(), 4);
+    fn the_only_mutations_are_the_eight_that_carry_the_writes() {
+        assert_eq!(Mutation::ALL.len(), 8);
         let like = |verb: &str| format!("usePolarisLikeMedia{}{verb}Mutation", "XIG");
         assert_eq!(
             Mutation::ALL.map(|mutation| mutation.friendly_name().to_string()),
@@ -431,15 +586,37 @@ mod tests {
                 "usePolarisUnfollowMutation".to_string(),
                 like("Like"),
                 like("Unlike"),
+                like("Like"),
+                like("Unlike"),
+                "usePolarisSaveMediaSaveMutation".to_string(),
+                "usePolarisSaveMediaUnsaveMutation".to_string(),
             ],
         );
+        let feed = crate::web::FEED_ROUTE;
         assert_eq!(
             Mutation::ALL.map(Mutation::route),
-            [PROFILE_ROUTE, PROFILE_ROUTE, CLIPS_ROUTE, CLIPS_ROUTE]
+            [
+                PROFILE_ROUTE,
+                PROFILE_ROUTE,
+                CLIPS_ROUTE,
+                CLIPS_ROUTE,
+                feed,
+                feed,
+                feed,
+                feed
+            ]
         );
         assert_eq!(
             Mutation::ALL.map(Mutation::of_a_reel),
-            [false, false, true, true]
+            [false, false, true, true, false, false, false, false]
+        );
+        assert_eq!(
+            Mutation::ALL.map(Mutation::of_a_post),
+            [false, false, false, false, true, true, true, true]
+        );
+        assert_eq!(
+            Mutation::ALL.map(Mutation::rediscovered),
+            [true, true, true, true, false, false, false, false]
         );
         for mutation in Mutation::ALL {
             assert_eq!(mutation.path(), "/api/graphql");
@@ -835,6 +1012,106 @@ mod tests {
         };
         for like in [Mutation::LikeReel, Mutation::UnlikeReel] {
             assert_eq!(mutation_body(&tokens, like, "1", Pk::new(7)), None);
+        }
+    }
+
+    /// A post's write asks for its post alone; the page adds its actor, its
+    /// count and, for a like and its undo, the token the feed served, in the
+    /// recorded order, and refuses a like without one.
+    #[test]
+    fn a_posts_write_is_its_post_and_the_page_adds_the_rest() {
+        let post = Target::Post(MediaPk::new(3100000000000000001));
+        let half = |mutation| variables(mutation, post).expect("a post's write");
+        assert_eq!(
+            half(Mutation::LikePost),
+            r#"{"include_hidden_likes_string_variant":true,"input":{"container_module":"feed_timeline","media_id":"3100000000000000001"}}"#
+        );
+        assert_eq!(
+            half(Mutation::UnlikePost),
+            r#"{"include_hidden_likes_string_variant":true,"input":{"media_id":"3100000000000000001"}}"#
+        );
+        assert_eq!(
+            half(Mutation::SavePost),
+            r#"{"input":{"container_module":"feed_timeline","inventory_source":null,"logging_info_token":null,"media_id":"3100000000000000001","nav_chain":"PolarisFeedRoot:feedPage:1:via_cold_start"}}"#
+        );
+        assert_eq!(
+            half(Mutation::UnsavePost),
+            r#"{"input":{"media_id":"3100000000000000001"}}"#
+        );
+        let whole = |mutation, token| {
+            post_with_the_actor(mutation, &half(mutation), "17841400000000001", 3, token)
+        };
+        assert_eq!(
+            whole(Mutation::LikePost, Some("invented-token")).as_deref(),
+            Some(
+                r#"{"include_hidden_likes_string_variant":true,"input":{"actor_id":"17841400000000001","client_mutation_id":"3","container_module":"feed_timeline","media_id":"3100000000000000001","tracking_token":"invented-token"}}"#
+            )
+        );
+        assert_eq!(
+            whole(Mutation::UnlikePost, Some("invented-token")).as_deref(),
+            Some(
+                r#"{"include_hidden_likes_string_variant":true,"input":{"actor_id":"17841400000000001","client_mutation_id":"3","media_id":"3100000000000000001","tracking_token":"invented-token"}}"#
+            )
+        );
+        assert_eq!(
+            whole(Mutation::SavePost, None).as_deref(),
+            Some(
+                r#"{"input":{"actor_id":"17841400000000001","client_mutation_id":"3","container_module":"feed_timeline","inventory_source":null,"logging_info_token":null,"media_id":"3100000000000000001","nav_chain":"PolarisFeedRoot:feedPage:1:via_cold_start"}}"#
+            )
+        );
+        assert_eq!(
+            whole(Mutation::UnsavePost, None).as_deref(),
+            Some(
+                r#"{"input":{"actor_id":"17841400000000001","client_mutation_id":"3","media_id":"3100000000000000001"}}"#
+            )
+        );
+        // A like with no token, or an empty one, and a save with one.
+        assert_eq!(whole(Mutation::LikePost, None), None);
+        assert_eq!(whole(Mutation::UnlikePost, Some("")), None);
+        assert_eq!(whole(Mutation::SavePost, Some("invented-token")), None);
+        // One verb's half is not another's, and a whole is not a half.
+        assert_eq!(
+            post_with_the_actor(
+                Mutation::UnlikePost,
+                &half(Mutation::LikePost),
+                "1",
+                1,
+                Some("t")
+            ),
+            None
+        );
+        assert_eq!(
+            post_with_the_actor(
+                Mutation::SavePost,
+                &half(Mutation::UnsavePost),
+                "1",
+                1,
+                None
+            ),
+            None
+        );
+        let done = whole(Mutation::SavePost, None).expect("a save");
+        assert_eq!(
+            post_with_the_actor(Mutation::SavePost, &done, "1", 2, None),
+            None
+        );
+        // A post's write is made to a post, and a post's to nothing else.
+        assert_eq!(variables(Mutation::LikeReel, post), None);
+        assert_eq!(
+            variables(Mutation::LikePost, Target::Account(Pk::new(7))),
+            None
+        );
+        let tokens = PageTokens {
+            fb_dtsg: Secret::new("TOKEN".to_string()),
+            lsd: Secret::new("LSD".to_string()),
+        };
+        for write in [
+            Mutation::LikePost,
+            Mutation::UnlikePost,
+            Mutation::SavePost,
+            Mutation::UnsavePost,
+        ] {
+            assert_eq!(mutation_body(&tokens, write, "1", Pk::new(7)), None);
         }
     }
 }
