@@ -1431,3 +1431,46 @@ fn a_storys_like_armed_goes_on_only_from_the_storys_address() {
         "from the account's tab"
     );
 }
+
+/// A story's seen as the story viewer sends it, from the home tab.
+fn story_seen_form(owner: &str, story: &str) -> String {
+    let seen = Operation::StorySeen;
+    let [reel, media, of, taken, at] = snob_ig::web::SEEN_KEYS;
+    let variables = format!(
+        r#"{{"{reel}":"{owner}","{media}":"{story}","{of}":"{owner}","{taken}":1700000000,"{at}":1700000100}}"#
+    );
+    url::form_urlencoded::Serializer::new(String::new())
+        .extend_pairs([
+            ("av", "17841400000000001"),
+            ("fb_dtsg", "relay:token"),
+            ("__crn", snob_ig::web::STORIES_ROUTE),
+            ("fb_api_req_friendly_name", seen.friendly_name()),
+            ("variables", variables.as_str()),
+            ("doc_id", seen.doc_id()),
+        ])
+        .finish()
+}
+
+/// **A story's seen goes on only as snob armed it**, once, from the story's
+/// own address on the home tab: the page's own never does.
+#[test]
+fn a_storys_seen_goes_on_only_as_armed_and_once() {
+    let seen = Operation::StorySeen;
+    let story = "3200000000000000001";
+    let address = format!("{SITE}/stories/someone/{story}/");
+    let (mut request, mut params) = posted_as(
+        seen.path(),
+        Some(seen.friendly_name()),
+        &story_seen_form("1000", story),
+    );
+    params["request"]["headers"]["Referer"] = json!(address);
+    let found = Rediscovered::default();
+    let armed = Arc::new(Armed::default());
+    let judged = |params: &Value| super::judge(params, &found, &armed);
+
+    assert!(fails(&judged(&params)), "the page's own");
+    request.referrer = address;
+    let _expecting = armed.expect_from(&request, Tab::Home, None);
+    assert_eq!(judged(&params), Paused::Continue, "snob's own");
+    assert!(fails(&judged(&params)), "a second one like it");
+}

@@ -331,7 +331,7 @@ export const FEATURES: readonly Feature[] = [
   },
   {
     name: 'stories · highlights',
-    description: 'See them and save them. A story is never marked as seen.',
+    description: 'See them and save them. The command line never marks a story as seen.',
     sample: [
       { command: 'snob stories someone -d all' },
       { output: [{ text: '# every story it has up, saved', tone: 'dim' }] },
@@ -532,7 +532,7 @@ export const BEHAVIOR = {
     { output: [{ text: '✓ ', tone: 'ok' }, '12 accounts a page, 1 to 3 seconds apart'] },
     { output: [{ text: '✓ ', tone: 'ok' }, 'a rest of 5 to 15 minutes every 40 pages'] },
     { output: [{ text: '✓ ', tone: 'ok' }, "five writes, ever: follow, unfollow, a like, a post's save and its repost, each on your own act"] },
-    { output: [{ text: '✓ ', tone: 'ok' }, 'stories are never marked as seen'] },
+    { output: [{ text: '✓ ', tone: 'ok' }, 'stories are marked as seen only in the app, with Incognito off'] },
     { output: [{ text: '✓ ', tone: 'ok' }, 'the session is stored on your machine, in the system keyring when there is one'] },
     { output: [{ text: '! ', tone: 'warn' }, 'the first push-back stops it, and it cools down'] },
   ] as Sample,

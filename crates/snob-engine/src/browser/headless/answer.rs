@@ -577,22 +577,37 @@ async fn built_and_sent(
         let world = tab::isolated_world(cdp, listened, state).await?;
         (world, state.tab.clone(), state.frame.clone())
     };
-    // The guard refuses every follow, unfollow and like, every call of the
-    // reels feed, every comment call of a reel, every play report and every
-    // next page of the home feed, but the one it expects from this tab's
-    // frame, until the fetch has answered or is given up.
-    let held = matches!(
-        call.ask,
-        Ask::Write { .. }
-            | Ask::Reels(
-                ReelsAsk::Home | ReelsAsk::Navigation | ReelsAsk::Page(_) | ReelsAsk::Comments(_)
-            )
-            | Ask::Played(_)
-    ) || matches!(&call.ask, Ask::Query { operation, .. } if operation.never_the_apps());
-    let expecting = held.then(|| live.armed.expect_from(&request, from, frame.as_deref()));
+    let expecting =
+        armed_first(&call.ask).then(|| live.armed.expect_from(&request, from, frame.as_deref()));
     let response = fetch(&live.cdp, &tab_id, world, &request).await;
     drop(expecting);
     own_answer(live, from, &request, response?).await
+}
+
+/// Whether the guard refuses `ask` but as snob armed it, from its tab's
+/// frame, until the fetch has answered or is given up: every follow,
+/// unfollow and like, every call of the reels feed, every comment call of a
+/// reel, every play report, a story's seen and every next page of the home
+/// feed. **No arm is a wildcard**: a new kind of call is decided here.
+fn armed_first(ask: &Ask) -> bool {
+    match ask {
+        Ask::Write { .. } | Ask::Played(_) | Ask::StorySeen(_) | Ask::StoryPlayed(_) => true,
+        Ask::Reels(
+            ReelsAsk::Home | ReelsAsk::Navigation | ReelsAsk::Page(_) | ReelsAsk::Comments(_),
+        ) => true,
+        Ask::Reels(ReelsAsk::Info(_)) => false,
+        Ask::Query { operation, .. } => operation.never_the_apps(),
+        Ask::Viewer
+        | Ask::Tray
+        | Ask::Home { .. }
+        | Ask::Pk { .. }
+        | Ask::Document { .. }
+        | Ask::Rest { .. }
+        | Ask::Navigation { .. }
+        | Ask::Statuses { .. }
+        | Ask::Asset { .. }
+        | Ask::SignedOut { .. } => false,
+    }
 }
 
 /// The tab goes to `path` on the call's origin, a navigation the allowlist

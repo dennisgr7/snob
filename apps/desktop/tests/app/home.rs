@@ -666,6 +666,89 @@ async fn a_story_of_the_tray_opens_the_story_viewer_and_a_post_its_viewer(cx: &m
     );
 }
 
+/// **A story of the tray on screen is told to the backend once**, which
+/// marks it seen only with Incognito off (here, answering it marked), and
+/// once every story of its account is, the account's ring loses its color.
+/// The mask says Incognito is on, as the app ships.
+#[gpui_kit::test]
+async fn a_story_of_the_tray_shown_is_told_once_and_its_ring_greys_once_marked(
+    cx: &mut TestAppContext,
+) {
+    use snob_desktop::backend::scripted::stories::{Kind, StoriesAsked};
+
+    let backend = me();
+    backend.script(|script| {
+        script.feed(None);
+    });
+    let stories = backend.stories_script();
+    stories.with_stories(&[Kind::Photo]).seen_sent(true);
+    let app = open(cx, backend.clone());
+    app.until_screen(cx, |screen| *screen == Screen::Home).await;
+    app.until(cx, |window, _| {
+        window.try_find(("home-story", 0usize)).is_some()
+    })
+    .await;
+    let before = app
+        .in_window(cx, |window, _| {
+            window
+                .find(("home-story", 0usize))
+                .label()
+                .map(str::to_string)
+        })
+        .unwrap_or_default();
+    let name = before
+        .strip_prefix("Story of ")
+        .and_then(|rest| rest.strip_suffix(", not seen yet"))
+        .unwrap_or_else(|| panic!("{before}"))
+        .to_string();
+
+    app.in_window(cx, |window, cx| window.click(("home-story", 0usize), cx));
+    app.until(cx, |window, _| {
+        window.try_find("stories-incognito").is_some()
+    })
+    .await;
+    cx.run_until_parked();
+    let told = stories
+        .asked()
+        .into_iter()
+        .filter(|asked| matches!(asked, StoriesAsked::LookedAt(_, None)))
+        .count();
+    assert_eq!(told, 1, "{:?}", stories.asked());
+    assert_eq!(
+        app.in_window(cx, |window, _| {
+            window.find("stories-incognito").label().map(str::to_string)
+        })
+        .as_deref(),
+        Some("Incognito: nobody is told you saw their story")
+    );
+
+    // The mask opens the settings where Incognito is.
+    app.in_window(cx, |window, cx| window.click("stories-incognito", cx));
+    app.until(cx, |window, _| {
+        window.try_find("settings-incognito").is_some()
+    })
+    .await;
+    app.press(cx, "escape");
+    app.until(cx, |window, _| {
+        window.try_find("settings-incognito").is_none()
+    })
+    .await;
+    if app.in_window(cx, |window, _| window.try_find("stories-viewer").is_some()) {
+        app.press(cx, "escape");
+    }
+    app.until(cx, |window, _| window.try_find("stories-viewer").is_none())
+        .await;
+    let seen = format!("Story of {name}");
+    app.in_window(cx, |window, _| {
+        assert!(
+            (0..12usize).any(|at| window
+                .try_find(("home-story", at))
+                .is_some_and(|ring| ring.label() == Some(seen.as_str()))),
+            "{seen}"
+        );
+    });
+}
+
 /// **A story opened from Home's tray is liked on a press of its heart or
 /// of `l`**, one like in flight at a time, and taken back the same way; a
 /// like refused says so and leaves the heart as it was.

@@ -77,7 +77,7 @@ const JSON_IN: [&str; 2] = [
 
 /// What a front may name forever: a path (a file, or a directory ending in
 /// `/`), a name, and why.
-const PERMANENT: [(&str, &str, &str); 9] = [
+const PERMANENT: [(&str, &str, &str); 10] = [
     (
         "apps/desktop/src/player/pace.rs",
         "Pacer",
@@ -97,6 +97,11 @@ const PERMANENT: [(&str, &str, &str); 9] = [
         "apps/desktop/src/backend/engine/reels.rs",
         "like::send",
         "a like from the app's feed goes on its own task, so leaving the screen does not abandon it",
+    ),
+    (
+        "apps/desktop/src/backend/engine/stories.rs",
+        "looked::",
+        "what the person looked at is the app's alone to say, and the layers guard keeps its pass there",
     ),
     (
         "apps/desktop/src/backend/engine/reels.rs",

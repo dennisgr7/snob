@@ -390,7 +390,7 @@ const STDERR_LINES: usize = 40;
 
 /// The screens a picture is taken of and an audit made of, and how each is
 /// reached from the screen before it.
-const SCREENS: [&str; 96] = [
+const SCREENS: [&str; 97] = [
     "start",
     "paste",
     "failed",
@@ -487,6 +487,7 @@ const SCREENS: [&str; 96] = [
     "home-feed-pressed",
     "repost-question",
     "stories-liked",
+    "stories-seen-on",
 ];
 
 /// The screens that are audited and never pictured: what they say is a path of
@@ -1972,6 +1973,32 @@ async fn reach(stage: &mut Stage<'_>, screen: &str) -> anyhow::Result<()> {
             .await?;
             pictures_settled(stage).await;
         }
+        "stories-seen-on" => {
+            // Incognito turned off: the first reel of Home's tray opened and
+            // held, its mask an open eye that says its owner is told.
+            stage.close().await?;
+            let paths = snob_engine::local::paths::AppPaths::rooted_at(&stage.root);
+            snob_engine::local::app_settings::change(&paths, |stored| {
+                stored.incognito = Some(false);
+            })?;
+            let start = Start {
+                still_reels: true,
+                through_the_browser: true,
+                ..stage.start.clone()
+            };
+            let app = stage.open_with(start).await?;
+            app.until_screen("home").await?;
+            app.until("the tray read", |seen| node(seen, "home-story#0").is_ok())
+                .await?;
+            app.click("home-story#0").await?;
+            app.until("the story held, Incognito off", |seen| {
+                label(seen, "stories-incognito")
+                    .is_ok_and(|said| said.starts_with("Incognito is off"))
+                    && node(seen, "stories-waits").is_ok()
+            })
+            .await?;
+            pictures_settled(stage).await;
+        }
         "repost-question" => {
             // The first post's repost pressed: the question it asks before
             // anything is sent, focus on "Cancel".
@@ -3249,10 +3276,9 @@ pub async fn run(asked: Asked) -> anyhow::Result<bool> {
             "accessibility" => accessibility(&lab, &asked).await,
             "privacy" => {
                 let mut found = Vec::new();
-                for scenario in scenarios::all()
-                    .iter()
-                    .filter(|scenario| scenario.name.contains("secret"))
-                {
+                for scenario in scenarios::all().iter().filter(|scenario| {
+                    scenario.name.contains("secret") || scenario.name.contains("told as seen")
+                }) {
                     found.push(run_scenario("privacy", &lab, &asked.out, scenario).await);
                 }
                 // A worker's run looks into the release build once no app

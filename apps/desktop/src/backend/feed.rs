@@ -9,7 +9,8 @@
 //! [`FeedUnread::NotYet`]. The scripted backend, and a test build told
 //! `--feed-fixtures`, answer the invented ones of [`invented`].
 //!
-//! **Nothing here marks a story as seen**, and a like, a save or a repost is
+//! **Nothing here marks a story as seen** (only the story viewer may, with
+//! Incognito off: `stories::Stories::looked_at`), and a like, a save or a repost is
 //! sent only
 //! from a person's press, one at a time a post
 //! (`snob_engine::actions::writes::like::HeartState`).
@@ -39,8 +40,9 @@ pub struct TrayEntry {
     /// Where its small picture is, when it is not on disk yet: what
     /// `ProfileBackend::pictures` fetches.
     pub picture_at: Option<String>,
-    /// Every story it has up was seen, as Instagram says: **snob never
-    /// marks one**, so what the person watches here does not change it.
+    /// Every story it has up was seen, as Instagram says, or as the story
+    /// viewer marked them in this run with Incognito off; what the person
+    /// watches under Incognito does not change it.
     pub seen: bool,
     /// When its newest story was posted.
     pub latest_at: Option<Epoch>,

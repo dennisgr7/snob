@@ -51,6 +51,8 @@ pub enum StoriesAsked {
     SaveAll(Whole, PathBuf),
     /// A story's like, or its undo (`false`).
     Like(StoryId, bool),
+    /// A story on screen for the person, and for a video its sound.
+    LookedAt(StoryId, Option<bool>),
     Close,
 }
 
@@ -97,6 +99,9 @@ struct State {
     liked: HashSet<u64>,
     /// Why a like is refused, when a test says.
     like_refused: Option<FeedUnread>,
+    /// Whether a story looked at is answered as marked seen: as with
+    /// Incognito off.
+    seen_sent: bool,
 }
 
 /// What a highlight nobody said otherwise of holds.
@@ -130,6 +135,7 @@ impl Default for State {
             prepared: HashMap::new(),
             liked: HashSet::new(),
             like_refused: None,
+            seen_sent: false,
         }
     }
 }
@@ -277,6 +283,12 @@ impl ScriptedStories {
 
     /// Holds `open` and `more` answers until [`Self::release`].
     /// Refuses every like with `why`, or none.
+    /// Answers each story looked at as marked seen, as with Incognito off.
+    pub fn seen_sent(&self, sent: bool) -> &Self {
+        self.state().seen_sent = sent;
+        self
+    }
+
     pub fn like_refused(&self, why: Option<FeedUnread>) -> &Self {
         self.state().like_refused = why;
         self
@@ -567,6 +579,12 @@ impl Stories for ScriptedStories {
             s.liked.remove(&id.get());
         }
         answered(Ok(wanted))
+    }
+
+    fn looked_at(&self, id: StoryId, played: Option<bool>) -> Answer<bool> {
+        let mut s = self.state();
+        s.asked.push(StoriesAsked::LookedAt(id, played));
+        answered(s.seen_sent)
     }
 
     fn close(&self) {

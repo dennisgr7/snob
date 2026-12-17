@@ -110,8 +110,8 @@ to call again with, the other arguments the same. That sends nothing and asks no
 | To keep the files | `snob_post_download`, `snob_stories_download`, `snob_highlights_download`, when the person set a downloads folder; you never choose a path |
 | The automations and their runs | `snob_automations`; setting one up is the person's |
 
-Reading a post, a story or a highlight never tells its owner anybody looked, and snob
-never marks anything as seen.
+Reading a post, a story or a highlight never tells its owner anybody looked, and neither
+these tools nor the command line ever mark anything as seen.
 
 A tray entry whose `username` is null cannot be opened with `snob_stories`: say so. Its
 `pk` is not a name; never pass it as `account` or offer it to the person as one.

@@ -529,6 +529,15 @@ async fn every_key_of_the_table_acts_and_a_key_held_moves_nothing(cx: &mut TestA
         format!("{}, story 1 of 3", titles[card])
     );
     assert_eq!((card, item), (0, 1), "every way of the table was taken");
+    // Opened from a profile: nothing it showed is told, whatever Incognito
+    // says.
+    assert!(
+        !backend
+            .stories_script()
+            .asked()
+            .iter()
+            .any(|asked| matches!(asked, StoriesAsked::LookedAt(..)))
+    );
 }
 
 /// The middle of the card shown.

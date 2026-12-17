@@ -5,8 +5,9 @@
 //!
 //! **No address on the CDN crosses this trait**: a view holds opaque
 //! [`StoryId`]s, what it shows of each, and the file of this computer or the
-//! [`MediaOpener`] it draws one from. **Nothing here marks a story as
-//! seen.**
+//! [`MediaOpener`] it draws one from. **Only [`Stories::looked_at`] may
+//! mark a story as seen**, and only with Incognito off
+//! (`snob_engine::looked`).
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -187,6 +188,14 @@ pub trait Stories: Send + Sync + 'static {
     /// served; any other is refused with nothing sent. Whether it is liked
     /// now, as Instagram said.
     fn like(&self, id: StoryId, wanted: bool) -> Answer<Result<bool, FeedUnread>>;
+
+    /// The story `id` is on screen for the person to see, the first time
+    /// in this showing; for a video that plays, `played` is its sound muted
+    /// or not. **With Incognito off, and for a story the home tray's gallery
+    /// served**, it is marked seen as Instagram's app marks it, and a
+    /// video's play reported after. Nothing else is sent, and nothing is
+    /// kept to send later. Whether the seen went.
+    fn looked_at(&self, id: StoryId, played: Option<bool>) -> Answer<bool>;
 
     /// Ends the visit: what is in flight is let go of and every scratch
     /// file removed.

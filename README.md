@@ -13,9 +13,11 @@ already on your machine, at a human pace, and the desktop app's Reels section
 at the pace you watch them. It only ever changes five things: `follow` and
 `unfollow`, one account at a time and after asking, a reel's like, on your
 own press in the desktop app or with `snob like`, and a post's like, save and
-repost, on your own press in the desktop app's home feed, a repost after asking. It never marks a story as
-seen. The desktop app's Reels section tells Instagram which reels it showed,
-as instagram.com does; the command line never marks anything.
+repost, on your own press in the desktop app's home feed, a repost after asking. The
+desktop app keeps the stories it shows to itself while Incognito is on, as it ships;
+turned off, a story of Home's tray it shows is marked as seen. The desktop app's Reels
+section tells Instagram which reels it showed, as instagram.com does; the command line
+and the MCP server never mark anything.
 
 > [!NOTE]
 > The desktop app is not released yet. It signs in, handles several accounts,

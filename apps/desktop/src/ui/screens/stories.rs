@@ -9,7 +9,8 @@
 //! and a press on one goes to it.
 //!
 //! **Nothing here replies, reacts or marks a story as seen**, and a mention
-//! is a label, not a way to a profile.
+//! is a label, not a way to a profile. The mask says whether Incognito is
+//! on, and opens the setting.
 //!
 //! What moves: the stage's veil and the card, which grows from what opened
 //! it and goes back there (`leaving`); the cards beside it, one after the
@@ -978,6 +979,30 @@ fn above(
             .aria_toggled(toggled(liked))
             .on_click(acts(StoriesPage::toggle_like))
     });
+    let mask = page.mask().map(|(said, words)| {
+        let label = look.tr(words);
+        let glyph = Lively::over(INK).round().glyph(
+            if said {
+                assets::SHOW
+            } else {
+                assets::INCOGNITO
+            },
+            16.,
+            color(INK),
+        );
+        Button::new("stories-incognito")
+            .accessibility_label(label.clone())
+            .tooltip(parts::tip(label))
+            .size(px(32.))
+            .rounded_full()
+            .relative()
+            .flex()
+            .items_center()
+            .justify_center()
+            .focus_visible(parts::focus_ring(&look.palette))
+            .child(glyph)
+            .on_click(acts(StoriesPage::open_incognito))
+    });
     let options = parts::drawn_at(
         &page.menu_drawn,
         state.menu_open,
@@ -997,6 +1022,7 @@ fn above(
         .flex()
         .items_center()
         .gap(px(2.))
+        .children(mask)
         .children(heart)
         .children(sound)
         .child(play)

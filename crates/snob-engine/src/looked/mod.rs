@@ -27,10 +27,11 @@
 use snob_ig::error::IgError;
 use snob_ig::web::{PlayId, PlayStart, ServedStory};
 
-use crate::engine::{Engine, HostKind};
+use crate::engine::{Engine, HostKind, WhenHeld, Who};
+use crate::foundations::exit::Failure;
+use crate::foundations::host::Front;
 use crate::local::app_settings;
 use crate::session::app::Acting;
-use crate::store::paths::AppPaths;
 
 /// Whether this is a test build, where the app's harness and tests run
 /// under another program's name.
@@ -38,9 +39,8 @@ const TEST_BUILD: bool = cfg!(any(test, feature = "testing"));
 
 /// The desktop app's leave to say what its person looked at. Made only by
 /// [`Pass::of`]; neither `Clone` nor serialized.
-#[derive(Debug)]
 pub struct Pass {
-    paths: AppPaths,
+    engine: Engine,
 }
 
 impl Pass {
@@ -50,7 +50,7 @@ impl Pass {
         let app = engine.host() == HostKind::DesktopApp
             && (TEST_BUILD || app_settings::this_app().is_some());
         app.then(|| Self {
-            paths: engine.paths().clone(),
+            engine: engine.clone(),
         })
     }
 
@@ -59,14 +59,14 @@ impl Pass {
     pub fn story_shown(&self, story: &ServedStory) -> Option<StoryShown> {
         self.off().then(|| StoryShown {
             story: story.clone(),
-            paths: self.paths.clone(),
+            engine: self.engine.clone(),
         })
     }
 
-    /// `story`, a video, started playing as `start` says: none while
-    /// Incognito is on, or when the system gives no random bytes for its
-    /// play's id.
-    pub fn story_played(&self, story: &ServedStory, start: PlayStart) -> Option<StoryPlayed> {
+    /// `story`, a video, started playing from its start, its sound `muted`
+    /// or not: none while Incognito is on, or when the system gives no
+    /// random bytes for its play's id.
+    pub fn story_played(&self, story: &ServedStory, muted: bool) -> Option<StoryPlayed> {
         if !self.off() {
             return None;
         }
@@ -77,23 +77,42 @@ impl Pass {
         }
         Some(StoryPlayed {
             story: story.clone(),
-            start,
+            start: PlayStart {
+                muted,
+                start_ms: 0,
+                played_ms: 0,
+            },
             play: PlayId::of(bytes),
-            paths: self.paths.clone(),
+            engine: self.engine.clone(),
         })
     }
 
     fn off(&self) -> bool {
-        !app_settings::read(&self.paths).incognito()
+        !incognito(&self.engine)
     }
+}
+
+fn incognito(engine: &Engine) -> bool {
+    app_settings::read(engine.paths()).incognito()
+}
+
+/// The account `who` opened for one signal: refused, with nothing opened,
+/// in a cooldown or with no session, as a read is.
+fn opened(engine: &Engine, who: &Who) -> Result<Acting, Failure> {
+    engine.account(who)?.begin(Front::quiet(), WhenHeld::Refuse)
+}
+
+fn sent(result: Result<(), IgError>) -> Result<bool, Failure> {
+    result
+        .map(|()| true)
+        .map_err(|e| Failure::from(anyhow::Error::from(e)))
 }
 
 /// A story the app showed with Incognito off, owed its seen. Sending takes
 /// it: a showing is said once.
-#[derive(Debug)]
 pub struct StoryShown {
     story: ServedStory,
-    paths: AppPaths,
+    engine: Engine,
 }
 
 impl StoryShown {
@@ -101,37 +120,53 @@ impl StoryShown {
         &self.story
     }
 
-    /// Says it was seen, from the home tab of `app`'s browser, unless
+    /// Says it was seen, as `who`, from the home tab of its browser, unless
     /// Incognito was turned on since: whether anything was sent. Paid as
     /// the person's pace; a failed one is not kept to send later.
-    pub async fn send(self, app: &Acting) -> Result<bool, IgError> {
-        if app_settings::read(&self.paths).incognito() {
+    pub async fn send(self, who: &Who) -> Result<bool, Failure> {
+        if incognito(&self.engine) {
             return Ok(false);
         }
-        app.client().story_seen(&self.story).await.map(|()| true)
+        let app = opened(&self.engine, who)?;
+        self.send_from(&app).await
+    }
+
+    pub(crate) async fn send_from(self, app: &Acting) -> Result<bool, Failure> {
+        if incognito(&self.engine) {
+            return Ok(false);
+        }
+        sent(app.client().story_seen(&self.story).await)
     }
 }
 
 /// A story video the app started playing with Incognito off, owed its
 /// report. Sending takes it.
-#[derive(Debug)]
 pub struct StoryPlayed {
     story: ServedStory,
     start: PlayStart,
     play: PlayId,
-    paths: AppPaths,
+    engine: Engine,
 }
 
 impl StoryPlayed {
     /// Reports it, as [`StoryShown::send`] says it was seen.
-    pub async fn send(self, app: &Acting) -> Result<bool, IgError> {
-        if app_settings::read(&self.paths).incognito() {
+    pub async fn send(self, who: &Who) -> Result<bool, Failure> {
+        if incognito(&self.engine) {
             return Ok(false);
         }
-        app.client()
-            .story_report(&self.story, self.start, self.play)
-            .await
-            .map(|()| true)
+        let app = opened(&self.engine, who)?;
+        self.send_from(&app).await
+    }
+
+    pub(crate) async fn send_from(self, app: &Acting) -> Result<bool, Failure> {
+        if incognito(&self.engine) {
+            return Ok(false);
+        }
+        sent(
+            app.client()
+                .story_report(&self.story, self.start, self.play)
+                .await,
+        )
     }
 }
 

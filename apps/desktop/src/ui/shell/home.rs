@@ -11,7 +11,8 @@
 //! again each time Home is shown. **A like, a save or a repost goes out only
 //! from a press of its heart, its bookmark or its repost**, one at a time a
 //! post ([`HeartState`]), a repost once the person said yes to its question,
-//! and nothing marks a story as seen: a story pressed opens the story viewer,
+//! and nothing here marks a story as seen: a story pressed opens the story
+//! viewer, which may with Incognito off (`seen_here` colors its ring after),
 //! a post its viewer. **The bookmark and the repost know only this run's
 //! presses**: no read says whether a post is saved or reposted, so both start
 //! unpressed.
@@ -158,6 +159,19 @@ pub(crate) struct HomeFeed {
     story_focus: HashMap<Pk, FocusHandle>,
     story_drawn: HashMap<Pk, Rc<Cell<Bounds<Pixels>>>>,
     post_focus: HashMap<String, FocusHandle>,
+}
+
+impl HomeFeed {
+    /// Every story `owner` has up was marked seen by the story viewer: its
+    /// ring loses its color here, as Instagram's would. Nothing is read.
+    pub(crate) fn seen_here(&mut self, owner: Pk, cx: &mut Context<Self>) {
+        if let Load::Read(entries) = &mut self.tray {
+            for entry in entries.iter_mut().filter(|entry| entry.owner.pk == owner) {
+                entry.seen = true;
+            }
+            cx.notify();
+        }
+    }
 }
 
 impl HomeFeed {
@@ -945,8 +959,8 @@ impl Shell {
     }
 
     /// A press on the story of `pk` in Home's tray: the story viewer opens
-    /// on what the account has up, **one request, and nothing marked as
-    /// seen**.
+    /// on what the account has up, **one request**; what it shows is marked
+    /// seen only with Incognito off.
     pub(crate) fn open_a_tray_story(
         &mut self,
         pk: Pk,

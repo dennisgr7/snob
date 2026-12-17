@@ -6,7 +6,9 @@
 //! and a story's like `api::writes::LikeStory`, on a person's press alone.
 //!
 //! **Only use cases are called here**, and none of them marks a story as
-//! seen. A view is handed opaque [`StoryId`]s, never an address: what each
+//! seen: what the person looked at is said through `snob_engine::looked`
+//! alone, which this app's engine gives a pass to and which sends nothing
+//! while Incognito is on. A view is handed opaque [`StoryId`]s, never an address: what each
 //! stands for stays in the visit. Closing the viewer, signing out or
 //! switching accounts ends what is in flight and removes every scratch
 //! file; a call made as an account no longer in use is refused before
@@ -26,6 +28,7 @@ use snob_engine::actions::media::{self, Kind, Selection, Story, USUAL_RATE};
 use snob_engine::actions::viewer;
 use snob_engine::api::{self, Call, CancelToken, Who, Yes};
 use snob_engine::local::paths::AppPaths;
+use snob_engine::looked;
 use snob_engine::platform::ffmpeg::play::Source;
 use snob_engine::platform::ffmpeg::{self, Ffmpeg};
 use snob_engine::platform::log;
@@ -851,6 +854,53 @@ impl Stories for EngineStories {
                 .await
                 .map(|done| done.liked)
                 .map_err(|failure| super::feed::unread_of(&paths, viewer, &failure))
+        })
+    }
+
+    fn looked_at(&self, id: StoryId, played: Option<bool>) -> Answer<bool> {
+        let found = {
+            let v = lock(&self.visit);
+            match (v.items.get(&id.get()), v.viewer) {
+                (Some(item), Some(viewer)) if !item.reel.starts_with("highlight:") => item
+                    .story
+                    .viewed
+                    .served
+                    .clone()
+                    .map(|served| (served, viewer)),
+                _ => None,
+            }
+        };
+        let Some((served, viewer)) = found else {
+            return answered(false);
+        };
+        let Some(pass) = looked::Pass::of(&self.engine) else {
+            return answered(false);
+        };
+        // Both made now: Incognito turned off later reaches only what is
+        // shown later.
+        let Some(shown) = pass.story_shown(&served) else {
+            return answered(false);
+        };
+        let played = played.and_then(|muted| pass.story_played(&served, muted));
+        let paths = self.paths.clone();
+        self.runtime.run(move || async move {
+            let Some(viewer) = acting_as(&paths, viewer) else {
+                return false;
+            };
+            let who = Who::Pk(viewer);
+            let seen = match shown.send(&who).await {
+                Ok(seen) => seen,
+                Err(failure) => {
+                    tracing::info!(why = %failure, "a story's seen was not sent");
+                    return false;
+                }
+            };
+            if let Some(played) = played
+                && let Err(failure) = played.send(&who).await
+            {
+                tracing::info!(why = %failure, "a story's play report was not sent");
+            }
+            seen
         })
     }
 

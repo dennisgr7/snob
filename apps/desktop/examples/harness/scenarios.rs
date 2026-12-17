@@ -279,6 +279,11 @@ pub fn all() -> Vec<Scenario> {
             stories_and_highlights
         ),
         scenario!(
+            "with Incognito as it ships no story shown is told as seen; turned off from the viewer, the next showing is, once",
+            "F",
+            a_story_seen_once_incognito_is_off
+        ),
+        scenario!(
             "a profile's posts and reels opened from their tiles, read on and closed by keys",
             "F",
             posts_and_reels
@@ -2420,6 +2425,91 @@ async fn automations_introduced_once(stage: &mut Stage<'_>) -> anyhow::Result<()
 fn story_shown(seen: &Answer, name: &str) -> bool {
     label(seen, "stories-card").is_ok_and(|card| card == name)
         && node(seen, "stories-play-pause").is_ok()
+}
+
+/// **A story of Home's tray shown with Incognito as the app ships is told
+/// to nobody**, nor is its play; turned off from the viewer's mask, the next
+/// showing marks it seen once, and its ring greys.
+async fn a_story_seen_once_incognito_is_off(stage: &mut Stage<'_>) -> anyhow::Result<()> {
+    let world = stage.lab.world.clone();
+    let start = Start {
+        still_reels: true,
+        through_the_browser: true,
+        ..stage.start.clone()
+    };
+    stage.open_with(start).await?;
+    stage.sign_in(world::SOMEONE, "seen").await?;
+    let app = stage.app()?;
+    app.until_screen("home").await?;
+    app.until("the tray read", |seen| node(seen, "home-story#0").is_ok())
+        .await?;
+    let seens = world.story_seens().len();
+    let plays = world.play_reports().len();
+
+    app.click("home-story#0").await?;
+    // Moving less, a story waits for the person: it stays.
+    app.until("the story shown, Incognito on", |seen| {
+        label(seen, "stories-incognito").is_ok_and(|said| said.starts_with("Incognito:"))
+            && node(seen, "stories-waits").is_ok()
+    })
+    .await?;
+    // Long enough for a seen the app had wrongly sent to reach the fake.
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    expect_eq(
+        world.story_seens().len(),
+        seens,
+        "the seens sent with Incognito on",
+    )?;
+    expect_eq(
+        world.play_reports().len(),
+        plays,
+        "the plays reported with Incognito on",
+    )?;
+
+    app.click("stories-incognito").await?;
+    app.until_settings().await?;
+    app.click("settings-incognito").await?;
+    app.until("Incognito off", |seen| {
+        node(seen, "settings-incognito").is_ok_and(|switch| switch.checked == Some(false))
+    })
+    .await?;
+    app.click("settings-close").await?;
+    app.until("the settings closed", |seen| !seen.settings)
+        .await?;
+    if node(&app.look().await?, "stories-viewer").is_ok() {
+        app.press("escape").await?;
+    }
+    app.until("the viewer closed", |seen| {
+        node(seen, "stories-viewer").is_err() && node(seen, "stories-leaving").is_err()
+    })
+    .await?;
+    expect_eq(
+        world.story_seens().len(),
+        seens,
+        "the seens sent before a new showing",
+    )?;
+
+    app.click("home-story#0").await?;
+    app.until("the story shown, Incognito off", |seen| {
+        label(seen, "stories-incognito").is_ok_and(|said| said.starts_with("Incognito is off"))
+    })
+    .await?;
+    app.until("the story marked seen", |_| {
+        world.story_seens().len() == seens + 1
+    })
+    .await?;
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    expect_eq(
+        world.story_seens().len(),
+        seens + 1,
+        "the seens of one showing",
+    )?;
+    app.press("escape").await?;
+    app.until("its ring grey", |seen| {
+        label(seen, "home-story#0").is_ok_and(|said| !said.contains("not seen"))
+    })
+    .await?;
+    Ok(())
 }
 
 /// The stories of the account in use from its picture's menu and a highlight

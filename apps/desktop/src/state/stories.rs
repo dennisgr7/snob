@@ -6,7 +6,8 @@
 //! shown.
 //!
 //! Zero I/O, zero GPUI types: every rule is tested directly here.
-//! **Nothing here marks a story as seen**, and nothing reads ahead: a
+//! **Nothing here marks a story as seen**: [`StoriesState::to_say`] only
+//! says when one is on screen for the person. Nothing reads ahead: a
 //! highlight is read when it is the one shown, with those its answer brings
 //! (`snob_engine::actions::viewer`), one read at a time and never again
 //! after one that failed until the person asks.
@@ -197,6 +198,8 @@ pub struct StoriesState {
     /// Where the video shown is, and when its frame there was shown.
     video_at: Duration,
     video_seen: Option<Instant>,
+    /// The item shown whose showing was said ([`Self::to_say`]).
+    said: Option<StoryId>,
 }
 
 impl StoriesState {
@@ -231,6 +234,7 @@ impl StoriesState {
             running_since: None,
             video_at: Duration::ZERO,
             video_seen: None,
+            said: None,
         }
     }
 
@@ -337,6 +341,7 @@ impl StoriesState {
         self.running_since = None;
         self.video_at = Duration::ZERO;
         self.video_seen = None;
+        self.said = None;
     }
 
     pub fn can_previous_card(&self) -> bool {
@@ -469,6 +474,21 @@ impl StoriesState {
                 self.media,
                 Media::Photo | Media::Cover { .. } | Media::Video { frame_shown: true }
             )
+    }
+
+    /// The item shown, the first time in this showing that the person can
+    /// see it: there to look at (a photo, a video's first frame, a cover),
+    /// the window shown and active. With it, for a video that plays, its
+    /// sound's state. A step away and back is a showing of its own; one
+    /// prefetched, or skipped before its picture came, never is.
+    pub fn to_say(&mut self) -> Option<(StoryId, Option<bool>)> {
+        let id = self.item_id()?;
+        if self.said == Some(id) || !(self.is_ready() && self.looked_at && self.visible) {
+            return None;
+        }
+        self.said = Some(id);
+        let played = matches!(self.media, Media::Video { .. }).then_some(self.muted);
+        Some((id, played))
     }
 
     /// Whether the item's time runs.
@@ -857,6 +877,52 @@ mod tests {
 
     fn photo() -> Result<Shown, StoriesError> {
         Ok(Shown::Photo(PathBuf::from("a.pic")))
+    }
+
+    /// An item is said once a showing, when the person can see it: a
+    /// photo once there, a video at its first frame with its sound's state,
+    /// a cover with no play; never while loading, or with the window
+    /// hidden or not active; again after a step away and back.
+    #[test]
+    fn an_item_is_said_once_a_showing_once_the_person_can_see_it() {
+        let mut state = opened();
+        assert_eq!(state.to_say(), None, "loading");
+        state.set_looked_at(false);
+        state.on_prepared(StoryId(2), photo());
+        assert_eq!(state.to_say(), None, "the window not active");
+        state.set_looked_at(true);
+        state.set_visible(false);
+        assert_eq!(state.to_say(), None, "the window hidden");
+        state.set_visible(true);
+        assert_eq!(state.to_say(), Some((StoryId(2), None)));
+        assert_eq!(state.to_say(), None, "once a showing");
+
+        state.step_story(Step::Next);
+        state.on_prepared(StoryId(3), Ok(Shown::Video { has_audio: true }));
+        assert_eq!(state.to_say(), None, "before its first frame");
+        state.on_frame(StoryId(3), Duration::ZERO, Instant::now());
+        assert_eq!(state.to_say(), Some((StoryId(3), Some(true))), "muted");
+        state.on_frame(StoryId(3), Duration::from_secs(1), Instant::now());
+        assert_eq!(state.to_say(), None);
+
+        state.step_story(Step::Previous);
+        assert_eq!(state.to_say(), None, "not there yet");
+        state.on_prepared(StoryId(2), photo());
+        assert_eq!(state.to_say(), Some((StoryId(2), None)), "shown again");
+
+        state.step_story(Step::Next);
+        state.on_prepared(
+            StoryId(3),
+            Ok(Shown::Cover {
+                file: None,
+                command: "install".into(),
+            }),
+        );
+        assert_eq!(
+            state.to_say(),
+            Some((StoryId(3), None)),
+            "a cover plays nothing"
+        );
     }
 
     #[test]

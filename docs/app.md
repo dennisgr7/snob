@@ -237,8 +237,15 @@ highlight's cover opens it: the viewer lies over the page under the band
 (`ui/screens/stories.rs`, `ui/shell/stories.rs`). Closed, it goes back to what opened
 it, or to the cover of the highlight it shows by then, which takes focus.
 
-- **Nothing it sends marks a story as seen.** The one way that does is its own row,
-  "Open on Instagram", which says so: the person's browser is Instagram's own app.
+- **Incognito, on as the app ships, keeps what it shows to itself**: nothing it sends
+  marks a story as seen, and the mask beside the heart says so. Turned off in the
+  settings, which the mask opens, a story of Home's tray is marked seen once a showing,
+  once its first frame is on screen and the window is seen, and a video's play is
+  reported after it (`crate::looked`, `backend::stories::Stories::looked_at`); once all of
+  an account's are, its ring in the tray greys. A profile's stories and a highlight's
+  never are: the mask says nothing is sent from there. "Open on Instagram", a row of its
+  own, says that Instagram counts it as seen there: the person's browser is Instagram's
+  own app.
 - **One request opens it, and the profile is not read again** (`api::media::StoryViewer`):
   the stories up, or a highlight with those the same window holds, in the order of the
   tray the page already has. A highlight outside what was read is one more request, when

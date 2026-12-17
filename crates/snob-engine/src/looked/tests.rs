@@ -1,6 +1,7 @@
 //! The tests of `looked`.
 
 use super::*;
+use crate::store::paths::AppPaths;
 
 /// An engine opened by anybody but the app gets no pass; the app's does,
 /// in a test build.
@@ -86,11 +87,11 @@ mod on_the_fake {
     fn pass(tmp: &tempfile::TempDir, incognito: Option<bool>) -> Pass {
         let paths = AppPaths::rooted_at(tmp.path());
         app_settings::change(&paths, |stored| stored.incognito = incognito).unwrap();
-        Pass { paths }
+        Pass::of(&Engine::hosted_for_test(paths, HostKind::DesktopApp)).unwrap()
     }
 
     fn set(pass: &Pass, incognito: Option<bool>) {
-        app_settings::change(&pass.paths, |stored| stored.incognito = incognito).unwrap();
+        app_settings::change(pass.engine.paths(), |stored| stored.incognito = incognito).unwrap();
     }
 
     /// With Incognito left as it ships or turned on, nothing is shown to
@@ -101,12 +102,7 @@ mod on_the_fake {
         for incognito in [None, Some(true)] {
             let pass = pass(&tmp, incognito);
             assert!(pass.story_shown(&served[0]).is_none(), "{incognito:?}");
-            let start = PlayStart {
-                muted: true,
-                start_ms: 0,
-                played_ms: 0,
-            };
-            assert!(pass.story_played(&served[1], start).is_none());
+            assert!(pass.story_played(&served[1], true).is_none());
         }
         assert!(world.story_seens().is_empty() && world.story_reports().is_empty());
     }
@@ -119,14 +115,9 @@ mod on_the_fake {
         let (world, app, server, served, tmp) = opened().await;
         let pass = pass(&tmp, Some(false));
         let shown = pass.story_shown(&served[1]).unwrap();
-        assert!(shown.send(&app).await.unwrap());
-        let start = PlayStart {
-            muted: true,
-            start_ms: 0,
-            played_ms: 0,
-        };
-        let played = pass.story_played(&served[1], start).unwrap();
-        assert!(played.send(&app).await.unwrap());
+        assert!(shown.send_from(&app).await.unwrap());
+        let played = pass.story_played(&served[1], true).unwrap();
+        assert!(played.send_from(&app).await.unwrap());
 
         let seens = world.story_seens();
         assert_eq!(seens.len(), 1);
@@ -156,9 +147,9 @@ mod on_the_fake {
         let pass = pass(&tmp, Some(false));
         let first = pass.story_shown(&served[0]).unwrap();
         let second = pass.story_shown(&served[1]).unwrap();
-        assert!(first.send(&app).await.unwrap());
+        assert!(first.send_from(&app).await.unwrap());
         set(&pass, Some(true));
-        assert!(!second.send(&app).await.unwrap());
+        assert!(!second.send_from(&app).await.unwrap());
         let seens: Vec<String> = world
             .story_seens()
             .into_iter()

@@ -409,6 +409,13 @@ impl SettingsPage {
     pub(crate) fn set_incognito(&mut self, on: bool, cx: &mut Context<Self>) {
         self.backend.remember_incognito(on);
         self.incognito = Some(on);
+        self.shell
+            .update(cx, |shell, cx| {
+                if let Some(stories) = shell.stories.clone() {
+                    stories.update(cx, |page, cx| page.incognito_changed(on, cx));
+                }
+            })
+            .ok();
         cx.notify();
     }
 
