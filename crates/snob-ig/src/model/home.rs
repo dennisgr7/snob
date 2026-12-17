@@ -109,8 +109,9 @@ pub fn stories_tray(text: &str) -> Option<Vec<TrayReel>> {
 pub struct HomeFeed {
     /// In the feed's order.
     pub posts: Vec<FeedPost>,
-    /// The ads the page held (a node's `ad`), left out: one in every
-    /// home document's page of the captures.
+    /// The ads the page held (a node's `ad`, or one under its
+    /// `explore_story` with no post beside it), left out: one in every home
+    /// document's page of the captures.
     pub ads: usize,
     /// Entries of no kind snob knows, or that did not read, left out.
     pub unread: usize,
@@ -135,8 +136,8 @@ pub struct FeedPost {
 
 /// The first page of the home feed `text` holds from its [`FEED_MARKER`]:
 /// each edge's node is a post (`media`), a suggestion (`explore_story`,
-/// with its post under `media`) or an ad (`ad`). `None` when there is no
-/// page, or it does not read whole.
+/// with its post under `media`) or an ad (`ad`, or under `explore_story`).
+/// `None` when there is no page, or it does not read whole.
 pub fn home_feed(text: &str) -> Option<HomeFeed> {
     feed_page(&preloaded(text, FEED_MARKER)?)
 }
@@ -159,12 +160,15 @@ pub fn feed_page(connection: &Value) -> Option<HomeFeed> {
     };
     for edge in edges {
         let node = edge.get("node").unwrap_or(&Value::Null);
-        let present = |key: &str| node.get(key).filter(|v| !v.is_null());
-        let (media, suggested) = if let Some(media) = present("media") {
+        let story = present(node, "explore_story");
+        let (media, suggested) = if let Some(media) = present(node, "media") {
             (media, false)
-        } else if let Some(media) = present("explore_story").and_then(|s| s.get("media")) {
+        } else if let Some(media) = story.and_then(|s| present(s, "media")) {
             (media, true)
-        } else if present("ad").is_some() {
+        } else if present(node, "ad")
+            .or_else(|| story.and_then(|s| present(s, "ad")))
+            .is_some()
+        {
             feed.ads += 1;
             continue;
         } else {
@@ -189,6 +193,11 @@ pub fn feed_page(connection: &Value) -> Option<HomeFeed> {
         }
     }
     Some(feed)
+}
+
+/// `on`'s `key`, unless it is absent or null.
+fn present<'a>(on: &'a Value, key: &str) -> Option<&'a Value> {
+    on.get(key).filter(|v| !v.is_null())
 }
 
 /// More than twice the longest of the cursors of 2026-12-17, 6,068
@@ -305,6 +314,12 @@ pub(crate) mod tests {
                "image_versions2":{"candidates":[{"url":"https://cdn.test/v2.jpg","width":720,"height":1280}]},
                "user":{"pk":"1000000009","username":"stranger",
                   "friendship_status":{"following":false,"is_feed_favorite":false}}}}}},
+        {"node":{"__typename":"XDTFeedItem","media":null,"ad":null,
+            "explore_story":{"id":"y","media":null,"ad":{"ad_id":"2","label":"Ad","items":[]}}}},
+        {"node":{"__typename":"XDTFeedItem","media":null,"explore_story":{"id":"z","media":null},
+            "ad":{"ad_id":"3","label":"Ad","items":[]}}},
+        {"node":{"__typename":"XDTFeedItem","media":null,"ad":null,
+            "explore_story":{"id":"w","media":null,"ad":null}}},
         {"node":{"__typename":"XDTFeedItem","media":{"code":"no pk"}}},
         {"node":{"__typename":"XDTFeedItem","something_new":{}}}
         ],"page_info":{"has_next_page":true,"end_cursor":"KCEAcursor","has_previous_page":false,"start_cursor":null}}}"#;
@@ -313,8 +328,14 @@ pub(crate) mod tests {
     fn the_feed_reads_posts_and_suggestions_and_leaves_ads_out() {
         let feed = home_feed(FEED).unwrap();
         assert_eq!(feed.posts.len(), 2);
-        assert_eq!(feed.ads, 1);
-        assert_eq!(feed.unread, 2, "a post with no pk and an unknown node");
+        assert_eq!(
+            feed.ads, 3,
+            "an ad beside or under a suggestion with no post"
+        );
+        assert_eq!(
+            feed.unread, 3,
+            "a suggestion with neither, a post with no pk and an unknown node"
+        );
         assert_eq!(feed.next.as_deref(), Some("KCEAcursor"));
         let first = &feed.posts[0];
         assert!(!first.suggested);
@@ -365,7 +386,7 @@ pub(crate) mod tests {
     fn a_next_page_reads_as_the_first_does() {
         let answer: Value = serde_json::from_str(FEED).unwrap();
         let page = feed_page(&answer["xdt_api__v1__feed__timeline__connection"]).unwrap();
-        assert_eq!((page.posts.len(), page.ads, page.unread), (2, 1, 2));
+        assert_eq!((page.posts.len(), page.ads, page.unread), (2, 3, 3));
         assert!(feed_page(&Value::Null).is_none());
     }
 
