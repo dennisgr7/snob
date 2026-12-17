@@ -271,7 +271,7 @@ impl Windows {
             NotifyNetworkConnectivityHintChange(
                 Some(network_changed),
                 kept.cast(),
-                false,
+                0,
                 &raw mut registration,
             )
         };
