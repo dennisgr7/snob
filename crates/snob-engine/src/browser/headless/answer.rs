@@ -66,9 +66,9 @@ pub(super) async fn answer_on(
                 .await
                 .map(Told::Tray)
         }
-        Ask::Home => {
+        Ask::Home { tray, feed } => {
             signed_in(live, Tab::Account, session).await?;
-            tab::home(&live.cdp, &live.listened, &mut live.account)
+            tab::home(&live.cdp, &live.listened, &mut live.account, *tray, *feed)
                 .await
                 .map(Told::Home)
         }

@@ -21,6 +21,7 @@ use anyhow::Result;
 use snob_core::Epoch;
 use snob_core::doc::home as doc;
 use snob_core::outcome::Outcome;
+use snob_ig::client::HomePart;
 use snob_ig::error::IgError;
 use snob_ig::model::home::{FeedPost, HomeFeed, TrayReel};
 
@@ -32,7 +33,7 @@ use crate::session::app::Acting;
 
 /// The stories tray, as the home page shows it.
 pub async fn tray(app: &Acting) -> Result<doc::StoriesTray> {
-    let page = app.client().home().await?;
+    let page = app.client().home(HomePart::Tray).await?;
     let tray = page
         .tray
         .ok_or_else(|| IgError::Decode("the home page held no stories tray".into()))?;
@@ -63,7 +64,7 @@ pub async fn feed(app: &Acting, after: Option<&str>, pages: u32) -> Result<doc::
     let client = app.client();
     let mut feed = match after {
         None => client
-            .home()
+            .home(HomePart::Posts)
             .await?
             .feed
             .ok_or_else(|| IgError::Decode("the home page held no feed".into()))?,

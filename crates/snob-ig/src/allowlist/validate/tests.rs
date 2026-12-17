@@ -390,7 +390,10 @@ fn an_ask_is_held_to_the_registry() {
     let allowed = [
         Ask::Viewer,
         Ask::Tray,
-        Ask::Home,
+        Ask::Home {
+            tray: true,
+            feed: false,
+        },
         Ask::Pk {
             name: "someone".into(),
         },

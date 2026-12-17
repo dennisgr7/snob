@@ -44,7 +44,11 @@ async fn each_cursor_leads_to_the_next_page_and_the_last_hands_out_none() {
         panic!("not a document");
     };
     assert_eq!(answer.status, 200);
-    let Told::Home(home) = told(&tab, &server, Ask::Home, "/").await else {
+    let ask = Ask::Home {
+        tray: false,
+        feed: true,
+    };
+    let Told::Home(home) = told(&tab, &server, ask, "/").await else {
         panic!("not the home page");
     };
     let mut page = home_feed(&home.feed.unwrap()).unwrap();

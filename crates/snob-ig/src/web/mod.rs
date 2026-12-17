@@ -125,6 +125,9 @@ pub struct Home {
     pub tray: Option<String>,
     /// The same of the feed's first page (`model::home::FEED_MARKER`).
     pub feed: Option<String>,
+    /// A part asked was longer than the tab hands back, and is `None`.
+    #[serde(default)]
+    pub too_large: bool,
 }
 
 /// Why no request was built for a [`Call`]. Nothing was sent.
@@ -166,7 +169,7 @@ pub fn build_call(
         call.ask,
         Ask::Viewer
             | Ask::Tray
-            | Ask::Home
+            | Ask::Home { .. }
             | Ask::Document { .. }
             | Ask::Asset { .. }
             | Ask::SignedOut { .. }

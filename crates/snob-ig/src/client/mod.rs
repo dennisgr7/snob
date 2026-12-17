@@ -25,7 +25,7 @@ pub(crate) mod harness;
 mod observed;
 
 pub use self::cdn::CdnClient;
-pub use self::home::{HOME_FRESH, HomePage};
+pub use self::home::{HOME_FRESH, HomePage, HomePart};
 pub use self::posts::{PostsPage, ProfileTab};
 pub use self::read::Direction;
 pub use self::write::ReelDocument;

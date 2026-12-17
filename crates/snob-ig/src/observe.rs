@@ -85,7 +85,7 @@ pub fn op_of(ask: &Ask) -> Op {
     match ask {
         Ask::Viewer => Op::Viewer,
         Ask::Tray => Op::Tray,
-        Ask::Home => Op::Home,
+        Ask::Home { .. } => Op::Home,
         Ask::Pk { .. } => Op::PkOfName,
         Ask::Document { .. } => Op::Document,
         Ask::Query { operation, .. } => op_of_operation(*operation),
@@ -218,7 +218,10 @@ mod tests {
         for ask in [
             Ask::Viewer,
             Ask::Tray,
-            Ask::Home,
+            Ask::Home {
+                tray: true,
+                feed: false,
+            },
             Ask::Pk { name: "x".into() },
             Ask::Document { path: "/".into() },
             Ask::Navigation { route: "/".into() },

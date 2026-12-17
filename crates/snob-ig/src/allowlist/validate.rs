@@ -435,7 +435,7 @@ pub fn profile_name(name: &str) -> bool {
 /// path, so a refused `Pk` does not print its name.
 pub fn refused_ask(ask: &Ask) -> Option<String> {
     match ask {
-        Ask::Viewer | Ask::Tray | Ask::Home => None,
+        Ask::Viewer | Ask::Tray | Ask::Home { .. } => None,
         // The home feed's next page in its asked half alone.
         Ask::Query {
             operation: Operation::HomeFeedPage,

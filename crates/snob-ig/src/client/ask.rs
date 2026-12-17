@@ -53,7 +53,7 @@ impl IgClient {
             return Err(IgError::NoCsrfToken);
         }
         match ask {
-            Ask::Viewer | Ask::Tray | Ask::Home => {
+            Ask::Viewer | Ask::Tray | Ask::Home { .. } => {
                 if self.pacer.cancel_token().is_canceled() {
                     return Err(IgError::Canceled);
                 }
@@ -721,7 +721,7 @@ fn ask_name(ask: &Ask) -> &'static str {
     match ask {
         Ask::Viewer => "viewer",
         Ask::Tray => "tray",
-        Ask::Home => "home",
+        Ask::Home { .. } => "home",
         Ask::Pk { .. } => "pk",
         Ask::Document { .. } => "document",
         Ask::Query { operation, .. } => operation.friendly_name(),

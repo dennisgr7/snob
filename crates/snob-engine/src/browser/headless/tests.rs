@@ -1424,6 +1424,35 @@ async fn an_intent_is_built_in_the_tab_beside_the_pages_values() {
         matches!(&told, Told::Tray(Some(ids)) if ids == &["9001", "9002"]),
         "{told:?}"
     );
+    // The home page hands back the parts asked, and no other.
+    let told = ask(
+        Ask::Home {
+            tray: true,
+            feed: false,
+        },
+        "/",
+    )
+    .await
+    .unwrap();
+    assert!(
+        matches!(&told, Told::Home(home) if home.path == "/"
+            && home.tray.as_deref().is_some_and(|t| t.starts_with(r#""xdt_api__v1__feed__reels_tray""#))
+            && home.feed.is_none() && !home.too_large),
+        "{told:?}"
+    );
+    let told = ask(
+        Ask::Home {
+            tray: false,
+            feed: false,
+        },
+        "/",
+    )
+    .await
+    .unwrap();
+    assert!(
+        matches!(&told, Told::Home(home) if home.path == "/" && home.tray.is_none()),
+        "{told:?}"
+    );
 
     let hover = r#"{"userID":"9001"}"#;
     let told = ask(

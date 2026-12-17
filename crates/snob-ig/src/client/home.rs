@@ -32,32 +32,41 @@ use super::ask::{Sent, answered, told_otherwise};
 pub const HOME_FRESH: Duration = Duration::from_secs(60);
 
 /// What the home document preloads; `None` where it preloads nothing that
-/// reads.
+/// reads, and where it was not asked.
 #[derive(Debug, Clone, Default)]
 pub struct HomePage {
     pub tray: Option<Vec<TrayReel>>,
     pub feed: Option<HomeFeed>,
 }
 
+/// Which of the home document's preloads a read hands back: **the tray's
+/// read never carries the feed's**, up to a hundred times its size.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HomePart {
+    Tray,
+    /// The feed's first page.
+    Posts,
+}
+
 impl IgClient {
-    /// The home page as the tab holds it, loading `/` first unless the tab
-    /// is on a home document younger than [`HOME_FRESH`].
-    pub async fn home(&self) -> Result<HomePage, IgError> {
+    /// The home page's `part` as the tab holds it, loading `/` first unless
+    /// the tab is on a home document younger than [`HOME_FRESH`].
+    pub async fn home(&self, part: HomePart) -> Result<HomePage, IgError> {
         if !self.has_page() {
             return Err(IgError::BrowserOnly {
                 what: "the stories tray and the home feed",
             });
         }
-        let held = self.held_home().await?;
+        let held = self.held_home(Some(part)).await?;
         if fresh(&held, now_ms()) {
-            return Ok(read(&held));
+            return read(&held);
         }
         self.load_home().await?;
-        let loaded = self.held_home().await?;
+        let loaded = self.held_home(Some(part)).await?;
         if loaded.path != "/" {
             return Err(told_otherwise("the home page"));
         }
-        Ok(read(&loaded))
+        read(&loaded)
     }
 
     /// The home feed's page after `after`, a cursor the feed handed out, as
@@ -75,7 +84,7 @@ impl IgClient {
                 "a page of the home feed after a cursor Instagram never handed out".into(),
             ));
         }
-        if self.held_home().await?.path != "/" {
+        if self.held_home(None).await?.path != "/" {
             return Ok(None);
         }
         let operation = Operation::HomeFeedPage;
@@ -99,8 +108,13 @@ impl IgClient {
         Ok(Some(page))
     }
 
-    async fn held_home(&self) -> Result<Home, IgError> {
-        match self.ask_page(Ask::Home, "/").await? {
+    /// The tab's home page, with `part` of its preloads.
+    async fn held_home(&self, part: Option<HomePart>) -> Result<Home, IgError> {
+        let ask = Ask::Home {
+            tray: part == Some(HomePart::Tray),
+            feed: part == Some(HomePart::Posts),
+        };
+        match self.ask_page(ask, "/").await? {
             Told::Home(home) => Ok(home),
             _ => Err(told_otherwise("the home page")),
         }
@@ -137,11 +151,16 @@ fn fresh(home: &Home, now: u64) -> bool {
             .is_some_and(|at| at <= now && now - at < HOME_FRESH.as_millis() as u64)
 }
 
-fn read(home: &Home) -> HomePage {
-    HomePage {
+fn read(home: &Home) -> Result<HomePage, IgError> {
+    if home.too_large {
+        return Err(IgError::Decode(
+            "the home page's preload was longer than snob's browser hands back".into(),
+        ));
+    }
+    Ok(HomePage {
         tray: home.tray.as_deref().and_then(home::stories_tray),
         feed: home.feed.as_deref().and_then(home::home_feed),
-    }
+    })
 }
 
 #[cfg(test)]
@@ -173,10 +192,15 @@ mod tests {
             feed: Some(crate::model::home::tests::FEED.into()),
             ..held("/", Some(1))
         };
-        let page = read(&home);
+        let page = read(&home).unwrap();
         assert_eq!(page.tray.map(|t| t.len()), Some(3));
         assert_eq!(page.feed.map(|f| f.posts.len()), Some(2));
-        let empty = read(&held("/", Some(1)));
+        let empty = read(&held("/", Some(1))).unwrap();
         assert!(empty.tray.is_none() && empty.feed.is_none());
+        let past = Home {
+            too_large: true,
+            ..held("/", Some(1))
+        };
+        assert!(read(&past).is_err());
     }
 }

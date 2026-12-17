@@ -176,16 +176,21 @@ impl TestTab {
                 self.signed_in()?;
                 Ok(Told::Tray(self.on_document(|d| tray_ids(&d.html))))
             }
-            Ask::Home => {
+            Ask::Home { tray, feed } => {
                 self.signed_in()?;
+                let (tray, feed) = (*tray, *feed);
                 Ok(Told::Home(self.on_document(|d| {
-                    let from =
-                        |marker: &str| d.html.find(marker).map(|at| d.html[at..].to_string());
+                    let from = |wanted: bool, marker: &str| {
+                        wanted
+                            .then(|| d.html.find(marker).map(|at| d.html[at..].to_string()))
+                            .flatten()
+                    };
                     snob_ig::web::Home {
                         path: d.path.clone(),
                         loaded_ms: Some(d.loaded_ms),
-                        tray: from(snob_ig::model::home::TRAY_MARKER),
-                        feed: from(snob_ig::model::home::FEED_MARKER),
+                        tray: from(tray, snob_ig::model::home::TRAY_MARKER),
+                        feed: from(feed, snob_ig::model::home::FEED_MARKER),
+                        too_large: false,
                     }
                 })))
             }
