@@ -30,9 +30,11 @@ const FRONTS: [&str; 3] = [
 ];
 
 /// A way to send, a pace of its own, a browser by hand, an account opened
-/// past the door, and the engine's start-up. `foundations::pace` holds the pace's
-/// numbers alone since the seal, so naming it is no longer counted.
-const NAMES: [&str; 19] = [
+/// past the door, the engine's start-up, and what a person looked at
+/// (`snob_engine::looked`, the app's story viewer's alone). `foundations::pace`
+/// holds the pace's numbers alone since the seal, so naming it is no longer
+/// counted.
+const NAMES: [&str; 20] = [
     ".client()",
     "client_shared",
     "IgClient",
@@ -52,6 +54,7 @@ const NAMES: [&str; 19] = [
     "interrupt::install",
     "like::Heart",
     "like::send",
+    "looked::",
 ];
 
 /// A client, its pacer, a browser driven by hand, or a way to reach them:

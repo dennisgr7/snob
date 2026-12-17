@@ -99,7 +99,8 @@ pub fn op_of(ask: &Ask) -> Op {
         Ask::Reels(ReelsAsk::Navigation) => Op::ReelsNavigation,
         Ask::Reels(ReelsAsk::Info(_)) => Op::MediaInfo,
         Ask::Reels(ReelsAsk::Comments(comments)) => op_of_operation(comments.operation()),
-        Ask::Played(_) => Op::PlayReport,
+        Ask::Played(_) | Ask::StoryPlayed(_) => Op::PlayReport,
+        Ask::StorySeen(_) => Op::StorySeen,
         Ask::SignedOut { .. } => Op::SignedOutProfile,
     }
 }
@@ -146,6 +147,7 @@ pub fn op_of_operation(operation: Operation) -> Op {
         Operation::Repost => Op::Repost,
         Operation::UndoRepost => Op::UndoRepost,
         Operation::LikeStory => Op::LikeStory,
+        Operation::StorySeen => Op::StorySeen,
         Operation::UnlikeStory => Op::UnlikeStory,
     }
 }

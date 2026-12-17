@@ -447,8 +447,6 @@ async fn run(
     let stop = snob_engine::platform::system::interrupt::install();
     let Opened { engine, settled } = boxed(|| {
         Engine::open(EngineConfig {
-            paths,
-            secrets: store,
             trust,
             helper: Some(helper),
             transport: if jobs || mcp_settings || telemetry {
@@ -477,6 +475,7 @@ async fn run(
             notices: snob_cli::front::notices(),
             stop,
             process,
+            ..EngineConfig::new(paths, store)
         })
     })
     .await?;

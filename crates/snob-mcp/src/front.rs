@@ -122,8 +122,6 @@ impl ServerEnv {
     /// What [`Self::engine`] opens the engine with.
     pub(crate) fn config(&self) -> Result<EngineConfig> {
         Ok(EngineConfig {
-            paths: self.paths.clone(),
-            secrets: self.secrets.clone(),
             trust: self.trust.clone(),
             helper: self.helper.clone(),
             transport: self.transport,
@@ -137,6 +135,7 @@ impl ServerEnv {
             notices: Arc::new(TracingNotices),
             stop: self.stop.clone(),
             process: self.process.clone(),
+            ..EngineConfig::new(self.paths.clone(), self.secrets.clone())
         })
     }
 

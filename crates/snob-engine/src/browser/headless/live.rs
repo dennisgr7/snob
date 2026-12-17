@@ -34,7 +34,7 @@ use snob_ig::model::clips::Connection;
 use snob_ig::model::comments::CommentsPage;
 use snob_ig::model::home::HomeFeed;
 use snob_ig::shortcode::{self, CommentPk, MediaPk};
-use snob_ig::web::{Ask, Call, CommentsRead, ReelsAsk, Seen, SentToken, Unbuilt};
+use snob_ig::web::{Ask, Call, CommentsRead, ReelsAsk, Seen, SentToken, ServedStory, Unbuilt};
 
 use super::profile::ProfileMark;
 use super::{APP_CALLS_PATIENCE, APP_CALLS_POLL, guard, listen, tab, write_back};
@@ -332,51 +332,38 @@ impl ServedPosts {
 pub(super) const STORIES_KEPT: usize = 1_000;
 
 /// The stories the home tab's gallery and its pages served, each with its
-/// owner's name, which its address carries: **the only stories a like may
-/// name**, sent from that address alone.
+/// reel, its owner and when it was taken (`snob_ig::web::ServedStory`):
+/// **the only stories a like or a seen may name**, sent from the story's
+/// own address alone, a seen rebuilt whole from what was served.
 #[derive(Debug, Default)]
 pub(super) struct ServedStories {
     /// Oldest first, at most [`STORIES_KEPT`]; served again, a story is the
     /// newest.
     order: VecDeque<MediaPk>,
-    owners: HashMap<MediaPk, String>,
+    served: HashMap<MediaPk, ServedStory>,
 }
 
 impl ServedStories {
     /// Takes in a page of the gallery the home tab was served: the stories
     /// of every account's reel, never a highlight's.
     pub(super) fn took(&mut self, body: &str) {
-        let Ok(page) = serde_json::from_str::<snob_ig::model::web::ReelsPage>(body) else {
-            return;
-        };
-        for reel in page.reels() {
-            let owner = reel.user.as_ref().map(|user| user.username.clone());
-            let Some(owner) = owner.filter(|name| snob_ig::allowlist::profile_name(name)) else {
-                continue;
-            };
-            if reel
-                .id
-                .as_deref()
-                .is_some_and(|id| id.starts_with("highlight:"))
-            {
-                continue;
+        for story in ServedStory::all_in(body) {
+            let pk = story.pk();
+            if self.served.insert(pk, story).is_some() {
+                self.order.retain(|kept| *kept != pk);
             }
-            for item in &reel.items {
-                let Ok(pk) = item.pk.parse::<u64>() else {
-                    continue;
-                };
-                let pk = MediaPk::new(pk);
-                if self.owners.insert(pk, owner.clone()).is_some() {
-                    self.order.retain(|kept| *kept != pk);
-                }
-                self.order.push_back(pk);
-                if self.order.len() > STORIES_KEPT
-                    && let Some(oldest) = self.order.pop_front()
-                {
-                    self.owners.remove(&oldest);
-                }
+            self.order.push_back(pk);
+            if self.order.len() > STORIES_KEPT
+                && let Some(oldest) = self.order.pop_front()
+            {
+                self.served.remove(&oldest);
             }
         }
+    }
+
+    /// The story of pk `pk`, as it was served.
+    pub(super) fn served(&self, pk: MediaPk) -> Option<&ServedStory> {
+        self.served.get(&pk)
     }
 
     /// How many are kept.
@@ -389,10 +376,10 @@ impl ServedStories {
     /// was not served, or it is not made from the story's own address.
     pub(super) fn refused(&self, call: &Call) -> Option<String> {
         let pk = call.ask.story_liked()?;
-        let Some(owner) = self.owners.get(&pk) else {
+        let Some(story) = self.served.get(&pk) else {
             return Some("a story the home tray did not serve: open it again".into());
         };
-        (call.referrer != format!("/stories/{owner}/{pk}/"))
+        (call.referrer != story.address())
             .then(|| "a story's like from another page than the story's own".into())
     }
 }
@@ -697,6 +684,13 @@ impl Live {
             let loader = self
                 .tab_state(tab)
                 .map_or_else(String::new, TabState::loader);
+            if matches!(call.ask, Ask::StorySeen(_) | Ask::StoryPlayed(_))
+                && (self.home.is_none() || loader.is_empty())
+            {
+                return Err(PageError::NotReady(
+                    "the home page this story is seen from".into(),
+                ));
+            }
             if let Ask::Write { mutation, .. } = &call.ask {
                 let (made, from) = if mutation.of_a_reel() {
                     (
@@ -1276,10 +1270,17 @@ mod tests {
                         .clone()
                         .map(|pk| serde_json::json!({ "pk": pk.to_string() }))
                         .collect();
+                    // An account's reel is its owner's pk; a highlight's
+                    // owner here is 5.
+                    let user = if id.starts_with("highlight:") {
+                        "5"
+                    } else {
+                        id
+                    };
                     serde_json::json!({ "node": {
                         "id": id,
                         "items": items,
-                        "user": { "pk": "5", "username": owner },
+                        "user": { "pk": user, "username": owner },
                     }})
                 })
                 .collect();

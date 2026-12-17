@@ -489,6 +489,29 @@ impl<'a> Context<'a> {
                 self.relay(comments.operation(), &variables, route, referrer, None)
             }
             Ask::Played(played) => self.report(played, referrer),
+            Ask::StoryPlayed(played) => self.report_under(played.played(), referrer, STORIES_ROUTE),
+            // As a story's like, under the same count, which counts every
+            // mutation of the document, seens included (2026-12-17).
+            Ask::StorySeen(seen) => {
+                let Some(variables) = seen.variables() else {
+                    return Err(Unbuilt::NotAllowed(format!(
+                        "POST {}",
+                        Operation::StorySeen.path()
+                    )));
+                };
+                let counted = self.app.mutations.saturating_add(1);
+                let built = self.relay(
+                    Operation::StorySeen,
+                    &variables,
+                    Some(STORIES_ROUTE),
+                    referrer,
+                    None,
+                );
+                if built.is_ok() {
+                    self.app.mutations = counted;
+                }
+                built
+            }
             Ask::Viewer
             | Ask::Tray
             | Ask::Home { .. }
@@ -662,6 +685,17 @@ impl<'a> Context<'a> {
     /// call's envelope: that carries `routing_namespace`, which no report
     /// did.
     pub fn report(&mut self, played: &Played, referrer: &str) -> Result<Built, Missing> {
+        self.report_under(played, referrer, CLIPS_ROUTE)
+    }
+
+    /// [`Context::report`] under `route`: a story video's, the story
+    /// viewer's.
+    pub fn report_under(
+        &mut self,
+        played: &Played,
+        referrer: &str,
+        route: &str,
+    ) -> Result<Built, Missing> {
         let page = self.page;
         page.viewer.as_ref().ok_or(Missing("the viewer"))?;
         let site = page.site.as_ref().ok_or(Missing("SiteData"))?;
@@ -674,7 +708,7 @@ impl<'a> Context<'a> {
 
         let mut form = vec![("d".to_string(), played.d())];
         form.extend(page_fields(site, copy, session, dtsg, lsd, &req));
-        form.push(("__crn".into(), CLIPS_ROUTE.into()));
+        form.push(("__crn".into(), route.into()));
 
         let mut headers = vec![
             ("X-FB-LSD", lsd),
@@ -1528,6 +1562,80 @@ mod tests {
                 )),
                 "{variables}"
             );
+        }
+    }
+
+    /// A story's seen goes as the web's (2026-12-17): under the story
+    /// viewer's route, counted with the document's mutations, from the
+    /// story's own address on the home tab alone; the app's own and one
+    /// from another story's address are refused. Its video's play report
+    /// goes the same way, under the same route.
+    #[test]
+    fn a_storys_seen_and_play_report_are_built_as_the_web_sends_them() {
+        use crate::allowlist::{refused_app_from, refused_from};
+        use crate::client::page::Tab;
+        use crate::web::{PlayId, PlayStart, ServedStory, story_played, story_seen};
+
+        let (page, mut app) = (page(), app());
+        let served = ServedStory::all_in(crate::web::looked::tests::GALLERY);
+        let story = &served[0];
+        let counted = app.mutations_count();
+        let Ask::StorySeen(seen) = story_seen(story) else {
+            unreachable!()
+        };
+        let seen = Ask::StorySeen(seen.stamped(1_797_400_200));
+        assert_eq!(seen.tab(), Tab::Home);
+        let seen_call = super::super::Call {
+            referrer: story.address(),
+            ..call(seen.clone())
+        };
+        let request = build_call(&seen_call, &page, &mut app, VIEWER, &Seen::default()).unwrap();
+        assert_eq!(app.mutations_count(), counted + 1, "a seen is counted");
+        assert_eq!(
+            field_of(&request, "__crn").as_deref(),
+            Some(super::STORIES_ROUTE)
+        );
+        assert_eq!(
+            field_of(&request, "doc_id").as_deref(),
+            Some(crate::web::SEEN_DOC_ID)
+        );
+        assert_eq!(request.referrer, format!("{ORIGIN}{}", story.address()));
+        let found = Rediscovered::default();
+        assert_eq!(refused_from(Tab::Home, &request, &found), None);
+        for tab in [Tab::Account, Tab::Reels] {
+            assert!(refused_from(tab, &request, &found).is_some(), "{tab:?}");
+        }
+        assert!(
+            refused_app_from(Tab::Home, &request, &found).is_some(),
+            "the app's own"
+        );
+        let elsewhere = super::super::Call {
+            referrer: served[1].address(),
+            ..call(seen)
+        };
+        assert!(
+            build_call(&elsewhere, &page, &mut app, VIEWER, &Seen::default()).is_err(),
+            "from another story's address"
+        );
+
+        let start = PlayStart {
+            muted: true,
+            start_ms: 0,
+            played_ms: 0,
+        };
+        let played = super::super::Call {
+            referrer: story.address(),
+            ..call(story_played(story, start, PlayId::of([3; 8])))
+        };
+        assert_eq!(played.ask.tab(), Tab::Home);
+        let report = build_call(&played, &page, &mut app, VIEWER, &Seen::default()).unwrap();
+        assert_eq!(
+            field_of(&report, "__crn").as_deref(),
+            Some(super::STORIES_ROUTE)
+        );
+        assert_eq!(refused_from(Tab::Home, &report, &found), None);
+        for tab in [Tab::Account, Tab::Reels] {
+            assert!(refused_from(tab, &report, &found).is_some(), "{tab:?}");
         }
     }
 

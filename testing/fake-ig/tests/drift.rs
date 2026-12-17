@@ -971,6 +971,37 @@ async fn replay_target(tab: &TestTab, server: &MockServer, target: Target) -> Sh
                     );
                     doc
                 }
+                // Of a story the gallery served, from its own address.
+                Operation::StorySeen => {
+                    let s = SOMEONE.to_string();
+                    let gallery = query_op(
+                        tab,
+                        server,
+                        Operation::ReelGallery,
+                        gallery_variables(&s, std::slice::from_ref(&s)),
+                        "/",
+                    )
+                    .await;
+                    let served = snob_ig::web::ServedStory::all_in(&gallery.to_string());
+                    let story = served.first().expect("the gallery serves a story");
+                    let doc = ask_json(
+                        tab,
+                        server,
+                        snob_ig::web::story_seen(story),
+                        &story.address(),
+                        op.friendly_name(),
+                    )
+                    .await;
+                    assert!(
+                        doc.get("data")
+                            .and_then(|d| d.get(op.root_field()))
+                            .is_some(),
+                        "{}: missing `data.{}` in fake seen answer",
+                        op.friendly_name(),
+                        op.root_field()
+                    );
+                    doc
+                }
                 // From a story's own address, of a story the fake serves.
                 Operation::LikeStory | Operation::UnlikeStory => {
                     let mutation = op.write().expect("write mutation");
@@ -1179,6 +1210,7 @@ fn keys_not_in_the_dictionary(shape: &Shape) -> BTreeSet<String> {
                 Operation::UnlikeReel,
                 Operation::SavePost,
                 Operation::UnsavePost,
+                Operation::StorySeen,
             ]
             .iter()
             .any(|operation| operation.root_field() == *key)

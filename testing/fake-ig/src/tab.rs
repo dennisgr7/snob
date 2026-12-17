@@ -337,6 +337,16 @@ impl TestTab {
                 };
                 Ok(Told::Pk { answer, pk })
             }
+            // Stamped as the home tab stamps it, as it goes.
+            Ask::StorySeen(seen) => {
+                let at = snob_core::clock::now_ms().get() / 1_000;
+                let call = Call {
+                    ask: Ask::StorySeen(seen.clone().stamped(at)),
+                    ..call.clone()
+                };
+                let request = self.build(&call)?;
+                self.send_now(request).await.map(Told::Answer)
+            }
             Ask::Write { .. } => {
                 let load = self.on_document(tab, |d| d.load);
                 let made_from = self.asked_document.lock().unwrap().get(&tab).cloned();
@@ -363,7 +373,8 @@ impl TestTab {
             | Ask::Navigation { .. }
             | Ask::Statuses { .. }
             | Ask::Reels(_)
-            | Ask::Played(_) => {
+            | Ask::Played(_)
+            | Ask::StoryPlayed(_) => {
                 let request = self.build(&call)?;
                 let answer = self.send_now(request).await?;
                 if let Ask::Query {

@@ -205,6 +205,39 @@ pub(crate) fn report_of(
     referrer: &str,
     apps: bool,
 ) -> Result<PlayReport, String> {
+    let report = report_under(form, referrer, apps, CLIPS_ROUTE)?;
+    let Some(n) = (0..REELS_IN_THE_FEED).find(|n| reel_pk(*n).to_string() == report.vi) else {
+        return Err("a report of a reel the feed never served".into());
+    };
+    if !apps && !referrer.ends_with(&format!("/reels/{}/", reel_code(n))) {
+        return Err("a report made from another address than its reel's".into());
+    }
+    Ok(report)
+}
+
+/// A story video's play report, as a reel's but under the story viewer's
+/// route, of a story of `owner`'s, from its own address; snob's alone.
+pub(crate) fn story_report_of(
+    form: &[(String, String)],
+    referrer: &str,
+    owner: impl Fn(&str) -> Option<String>,
+) -> Result<PlayReport, String> {
+    let report = report_under(form, referrer, false, snob_ig::web::STORIES_ROUTE)?;
+    let Some(owner) = owner(&report.vi) else {
+        return Err("a report of a story no gallery served".into());
+    };
+    if !referrer.ends_with(&format!("/stories/{owner}/{}/", report.vi)) {
+        return Err("a story's report made from another address than its own".into());
+    }
+    Ok(report)
+}
+
+fn report_under(
+    form: &[(String, String)],
+    referrer: &str,
+    apps: bool,
+    wanted: &str,
+) -> Result<PlayReport, String> {
     let names: Vec<&str> = form.iter().map(|(name, _)| name.as_str()).collect();
     if names != REPORT_FIELDS {
         return Err(format!("not the web's play report: {names:?}"));
@@ -225,8 +258,8 @@ pub(crate) fn report_of(
         }
     }
     let route = field("__crn").map(str::to_string);
-    if route.as_deref() != Some(CLIPS_ROUTE) {
-        return Err("a play report off the feed's route".into());
+    if route.as_deref() != Some(wanted) {
+        return Err("a play report off its route".into());
     }
     let d = field("d").unwrap_or_default();
     let parsed: Value = serde_json::from_str(d).map_err(|_| "a d that is not JSON")?;
@@ -249,12 +282,6 @@ pub(crate) fn report_of(
     let id = si.strip_prefix('f').unwrap_or_default();
     if id.len() != 16 || !id.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')) {
         return Err("a play id that is not f and sixteen lowercase hex".into());
-    }
-    let Some(n) = (0..REELS_IN_THE_FEED).find(|n| reel_pk(*n).to_string() == vi) else {
-        return Err("a report of a reel the feed never served".into());
-    };
-    if !apps && !referrer.ends_with(&format!("/reels/{}/", reel_code(n))) {
-        return Err("a report made from another address than its reel's".into());
     }
     Ok(PlayReport {
         vi,

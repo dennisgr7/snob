@@ -53,6 +53,7 @@ pub mod fixtures;
 pub mod foundations;
 pub mod jobs;
 pub mod local;
+pub mod looked;
 pub mod platform;
 pub mod reels;
 #[cfg(feature = "testing")]
@@ -61,4 +62,4 @@ pub mod session;
 pub(crate) mod store;
 pub mod telemetry;
 
-pub use engine::{Account, Engine, EngineConfig, Helper, Layout, Opened, Transport};
+pub use engine::{Account, Engine, EngineConfig, Helper, HostKind, Layout, Opened, Transport};

@@ -98,10 +98,14 @@ pub enum Operation {
     /// address: snob's own alone, the app's refused under any number.
     LikeStory,
     UnlikeStory,
+    /// A story of Home's tray seen, with Incognito off: snob's own alone
+    /// ([`Operation::armed_only`]), from the home tab on the story's own
+    /// address, built by `crate::web::story_seen` alone.
+    StorySeen,
 }
 
 impl Operation {
-    pub const ALL: [Self; 39] = [
+    pub const ALL: [Self; 40] = [
         Self::ProfilePage,
         Self::HoverCard,
         Self::HighlightsTray,
@@ -141,6 +145,7 @@ impl Operation {
         Self::UndoRepost,
         Self::LikeStory,
         Self::UnlikeStory,
+        Self::StorySeen,
     ];
 
     /// The first operation named `name`. **A post's like and its undo are
@@ -196,6 +201,7 @@ impl Operation {
             Self::UndoRepost => Mutation::UndoRepost.friendly_name(),
             Self::LikeStory => Mutation::LikeStory.friendly_name(),
             Self::UnlikeStory => Mutation::UnlikeStory.friendly_name(),
+            Self::StorySeen => crate::web::SEEN_NAME,
             Self::HomeFeedPage => "PolarisFeedRootPaginationCachedQuery_subscribe",
         }
     }
@@ -268,6 +274,7 @@ impl Operation {
             Self::UndoRepost => Mutation::UndoRepost.seed_doc_id(),
             Self::LikeStory => Mutation::LikeStory.seed_doc_id(),
             Self::UnlikeStory => Mutation::UnlikeStory.seed_doc_id(),
+            Self::StorySeen => crate::web::SEEN_DOC_ID,
             Self::HomeFeedPage => "41260003833613225",
         }
     }
@@ -342,6 +349,7 @@ impl Operation {
             Self::UndoRepost => "xig_delete_repost",
             Self::LikeStory => "xig_send_story_like",
             Self::UnlikeStory => "xig_unsend_story_like",
+            Self::StorySeen => "xdt_mark_story_reel_seen",
             Self::HomeFeedPage => "xdt_api__v1__feed__timeline__connection",
         }
     }
@@ -380,6 +388,7 @@ impl Operation {
                 | Self::ReelComments
                 | Self::ReelCommentsPage
                 | Self::ReelReplies
+                | Self::StorySeen
         )
     }
 
@@ -401,7 +410,7 @@ impl Operation {
     pub fn of_home(self) -> bool {
         matches!(
             self,
-            Self::HomeFeedPage | Self::ReelGallery | Self::ReelGalleryPage
+            Self::HomeFeedPage | Self::ReelGallery | Self::ReelGalleryPage | Self::StorySeen
         )
     }
 
@@ -489,6 +498,7 @@ impl Operation {
             | Self::UndoRepost
             | Self::LikeStory
             | Self::UnlikeStory => &["input"],
+            Self::StorySeen => &crate::web::SEEN_KEYS,
             Self::HomeFeedPage => &["after", "before", "data", "first", "last", "variant"],
         }
     }
@@ -1091,15 +1101,23 @@ mod tests {
                     "/api/graphql".to_string(),
                     "xig_unsend_story_like".to_string()
                 ),
+                // In pieces, as each is spelled once (`no_seen.rs`).
+                (
+                    ["PolarisStoriesV3", "Seen", "Mutation"].concat(),
+                    ["26234228", "992942885"].concat(),
+                    "/api/graphql".to_string(),
+                    ["xdt_mark_story_reel", "_seen"].concat()
+                ),
             ]
         );
         // Every read is a query, the grid's next page under the app's name
         // for a query's connection and the feed's under its name for a
-        // subscription to one, and the only writes are the twelve mutations.
+        // subscription to one, and the only writes are the twelve mutations
+        // and a story's seen.
         for operation in Operation::ALL {
             let name = operation.friendly_name();
             assert_eq!(
-                operation.write().is_some(),
+                operation.write().is_some() || operation == Operation::StorySeen,
                 !["Query", "Query_connection", "Query_subscribe"]
                     .iter()
                     .any(|end| name.ends_with(end)),
@@ -1113,8 +1131,8 @@ mod tests {
                 .collect::<Vec<_>>(),
             Mutation::ALL
         );
-        // The feed's two and a reel's comments are held as writes are; the
-        // seed is never sent.
+        // The feed's two, a reel's comments and a story's seen are held as
+        // writes are; the seed is never sent.
         let held: Vec<_> = Operation::ALL
             .into_iter()
             .filter(|op| op.armed_only())
@@ -1128,6 +1146,7 @@ mod tests {
                 Operation::ReelComments,
                 Operation::ReelCommentsPage,
                 Operation::ReelReplies,
+                Operation::StorySeen,
             ]
         );
         let preloaded: Vec<_> = Operation::ALL

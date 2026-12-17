@@ -61,6 +61,18 @@ pub struct EngineConfig {
     /// (`telemetry::begin`, which the first of a host's start and this open
     /// calls). `other`/`embedded` by default: a host with no word of its own.
     pub process: Process,
+    /// Who opened it: the desktop app alone may tell Instagram what its
+    /// person looked at (`crate::looked`). [`HostKind::Other`] by default.
+    pub host: HostKind,
+}
+
+/// Who opened an engine. **Only `apps/desktop/src/backend/engine/mod.rs`
+/// writes [`HostKind::DesktopApp`]** (`crates/snob-core/tests/layers.rs`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum HostKind {
+    #[default]
+    Other,
+    DesktopApp,
 }
 
 impl EngineConfig {
@@ -81,6 +93,7 @@ impl EngineConfig {
             notices: crate::foundations::host::stderr_notices(),
             stop: CancelToken::default(),
             process: crate::telemetry::EMBEDDED,
+            host: HostKind::Other,
         }
     }
 }
@@ -218,6 +231,7 @@ struct Inner {
     kept: Mutex<HashMap<TypeId, Arc<dyn Any + Send + Sync>>>,
     /// The development flags, as last read ([`Engine::flags`]).
     flags: Mutex<Flags>,
+    host: HostKind,
 }
 
 /// What an open is held to by the first one in the same process: the
@@ -346,6 +360,7 @@ impl Engine {
             notices,
             stop,
             process,
+            host,
         } = config;
         let opening = Opening {
             config: paths.config_dir().to_path_buf(),
@@ -413,6 +428,7 @@ impl Engine {
                 stop,
                 kept: Mutex::default(),
                 flags,
+                host,
             })),
             settled,
         })
@@ -480,6 +496,32 @@ impl Engine {
 
     pub fn writes_a_day(&self) -> u32 {
         self.0.writes_a_day
+    }
+
+    /// Who opened it.
+    pub fn host(&self) -> HostKind {
+        self.0.host
+    }
+
+    /// An engine on `paths` with nothing installed, opened by `host`.
+    #[cfg(test)]
+    pub(crate) fn hosted_for_test(paths: AppPaths, host: HostKind) -> Self {
+        let secrets = SecretStore::new(paths.clone(), true).with_service(&format!(
+            "snob-ig-test-engine-hosted-{}",
+            std::process::id()
+        ));
+        Engine(Arc::new(Inner {
+            paths,
+            secrets,
+            helper: None,
+            transport: Transport::Nothing,
+            limits: OpenConfig::default(),
+            writes_a_day: crate::agents::mcp_acts::WRITES_A_DAY,
+            stop: CancelToken::default(),
+            kept: Mutex::default(),
+            flags: Mutex::new(snob_core::flags::Flags::shipped(crate::local::flags::BUILD)),
+            host,
+        }))
     }
 
     pub fn stop(&self) -> &CancelToken {
@@ -750,6 +792,7 @@ mod tests {
             stop: CancelToken::default(),
             kept: Mutex::default(),
             flags: Mutex::new(snob_core::flags::Flags::shipped(crate::local::flags::BUILD)),
+            host: HostKind::Other,
         }));
         (engine, me)
     }

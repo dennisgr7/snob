@@ -20,6 +20,7 @@
 
 mod ask;
 mod comments;
+mod looked;
 mod play;
 mod reels;
 mod relay;
@@ -30,6 +31,11 @@ pub use ask::{Ask, ReelsAsk};
 pub use comments::{
     CommentsAsk, CommentsRead, comments_variables, reel_comments, reel_comments_after,
     reel_comments_header, reel_replies,
+};
+pub(crate) use looked::seen_variables as looked_variables;
+pub use looked::{
+    SEEN_DOC_ID, SEEN_KEYS, SEEN_NAME, ServedStory, StoryPlayed, StorySeen, story_played,
+    story_seen,
 };
 pub use play::{PlayId, PlayStart, Played, UNIFIED_CVC, played};
 pub use reels::{

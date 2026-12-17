@@ -299,6 +299,9 @@ pub fn open(
         notices: Arc::new(ToTheLog),
         stop: stop.clone(),
         process: crate::state::telemetry::APP,
+        // The one host whose engine may say what its person looked at
+        // (`snob_engine::looked`).
+        host: snob_engine::HostKind::DesktopApp,
         ..EngineConfig::new(paths.clone(), secrets.clone())
     };
     let opened = match runtime.block_on(snob_engine::Engine::open(config(Layout::Settle))) {

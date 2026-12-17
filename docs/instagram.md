@@ -10,8 +10,12 @@ Each is held by the code named, in `crates/snob-core/tests/` unless a path says 
   `client/write.rs` is the only file that writes. A like, a save or a repost goes out only
   on a person's act, never from an automation, the monitor, a webhook or a schedule
   (`writes.rs`).
-- **Nothing marks anything as seen but a reel the app's Reels viewer showed**
-  (`no_seen.rs`).
+- **Nothing marks anything as seen but a reel the app's Reels viewer showed, and, with
+  Incognito off, a story of Home's tray the app's story viewer showed** (`no_seen.rs`,
+  `layers.rs`). Only the engine the desktop app opens may make what says so
+  (`snob_engine::looked`), and Incognito is on unless the person turned it off; the
+  command line, MCP, the automations and the monitor never mark a story, whatever
+  `app.json` says.
 - **The user's own browser is never touched**, its cookie store included
   (`no_user_browser.rs`).
 - **A human pace, and a hard stop on the first push-back** (`persons_pace.rs`,
@@ -91,7 +95,16 @@ from the home tab at the person's pace, sent from the story's own address
 (`/stories/<owner>/<story pk>/`, under the story viewer's route): the tab's own
 `pushState` moves it there, which sends nothing, and back to `/` before it is asked
 anything else. The like goes alone: the web sends the story's seen beside it, which snob
-never does (`no_seen.rs`).
+sends only as the app shows a story with Incognito off, never with the like.
+
+A story's seen is the web's (`PolarisStoriesV3SeenMutation`, recorded on 2026-12-17):
+the story, its owner and when it was taken, and the moment, in seconds, the tab stamps
+as it sends; a video's play goes after it as a reel's play report does, under the story
+viewer's route. Both go from the home tab, from the story's own address, for a story
+the tray's gallery served (`snob_ig::web::ServedStory`), at the person's pace, and are
+never tried again. The recording sent them from `/stories/<owner>/`; snob uses the
+story's own address, as for its like. The web adds `qpl_active_flow_ids` and
+`fb_api_analytics_tags` to the form, which snob leaves out.
 
 ### Identity is the pk
 
@@ -147,8 +160,8 @@ which is why a read takes ten pages at most (`actions::home::MOST_FEED_PAGES`). 
 page's preloads still hold on that build: their markers, `first: 3` and the same ten flags
 (the 2026-12-07 flag `PolarisDSA16EntrypointEnabled` is gone), and snob reads only the
 markers. **Reading the tray marks nothing as seen**: the captures mark a story
-seen only with `PolarisStoriesV3SeenMutation`, from `/stories/`, which snob never sends
-(`no_seen.rs`). **A ring's state is `unseen` or `seen`, never "partly seen"**: a reel's
+seen only with `PolarisStoriesV3SeenMutation`, from `/stories/`, which snob sends only
+for a story the app showed with Incognito off (`no_seen.rs`). **A ring's state is `unseen` or `seen`, never "partly seen"**: a reel's
 `seen` is when the newest story the viewer saw of it was posted, and nothing else in the
 tray says which of the stories up those were. Of the 962 rings of the captures' trays, 492
 had `seen` 0, 349 at least `latest_reel_media` and 121 in between; of the 67 of those 121

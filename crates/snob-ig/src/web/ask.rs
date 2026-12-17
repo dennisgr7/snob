@@ -9,6 +9,7 @@ use crate::graphql::Mutation;
 use crate::shortcode::MediaPk;
 
 use super::comments::CommentsAsk;
+use super::looked::{StoryPlayed, StorySeen};
 use super::play::{Played, UNIFIED_CVC};
 use super::reels::{NextPage, ReelInfo, reels_address};
 use super::{BULK_ROUTE_DEFINITIONS, NAVIGATION, SHOW_MANY};
@@ -74,6 +75,13 @@ pub enum Ask {
     /// playing ([`super::played`]): from the reels tab alone, armed as a write is,
     /// and paid as the person's pace.
     Played(Played),
+    /// A story of Home's tray seen, with Incognito off ([`super::story_seen`]):
+    /// from the home tab alone, at the story's own address, armed as a
+    /// write is, and paid as the person's pace.
+    StorySeen(StorySeen),
+    /// A story video's play report, as [`Ask::StorySeen`] is sent
+    /// ([`super::story_played`]).
+    StoryPlayed(StoryPlayed),
     /// A profile's document, `/<name>/`, as it is served to nobody signed
     /// in: loaded in a tab of its own, in a browser context with no cookies
     /// and no scripts, closed once read. Answered with the pk the document
@@ -119,7 +127,8 @@ impl Ask {
             Self::Reels(ReelsAsk::Navigation) => NAVIGATION.into(),
             Self::Reels(ReelsAsk::Info(info)) => Rest::MediaInfo(info.pk()).path(),
             Self::Reels(ReelsAsk::Comments(comments)) => comments.operation().path().into(),
-            Self::Played(_) => UNIFIED_CVC.into(),
+            Self::Played(_) | Self::StoryPlayed(_) => UNIFIED_CVC.into(),
+            Self::StorySeen(_) => Operation::StorySeen.path().into(),
             Self::SignedOut { name } => format!("/{name}/"),
         }
     }
@@ -137,6 +146,7 @@ impl Ask {
             Self::Write { mutation, .. } if mutation.of_a_reel() => Tab::Reels,
             Self::Write { mutation, .. } if mutation.of_a_post() => Tab::Home,
             Self::Write { mutation, .. } if mutation.of_a_story() => Tab::Home,
+            Self::StorySeen(_) | Self::StoryPlayed(_) => Tab::Home,
             Self::Document { path } if reels_address(path) => Tab::Reels,
             Self::Viewer | Self::Tray | Self::Home { .. } => Tab::Home,
             Self::Document { path } if path == "/" => Tab::Home,

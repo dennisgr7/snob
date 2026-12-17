@@ -508,19 +508,22 @@ const ENGINE_MAY_NAME: [(&str, &[&str]); 15] = [
 ];
 
 /// The parts only these others may name: the use cases are the fronts'
-/// alone, the door is the use cases', the monitor is a front's and the
+/// alone, the door is the use cases' and the pass's (`looked`), the monitor is a front's and the
 /// automations', an automation is a front's and its use cases', and so is
 /// the Reels section's feed, the app's alone
 /// ([`the_feed_and_the_report_are_the_apps_alone`]), a reel's like, a
 /// post's like, save and repost, and a follow or an unfollow.
-const ENGINE_NAMED_ONLY_BY: [(&str, &[&str]); 10] = [
+const ENGINE_NAMED_ONLY_BY: [(&str, &[&str]); 11] = [
     // Everything a front calls: nothing in the engine stands on it.
     ("api", &[]),
     // The door: no part of the engine below it reaches back up to it.
-    ("engine", &["api"]),
+    ("engine", &["api", "looked"]),
     ("automation::monitor", &["automation::automations"]),
     ("automation::automations", &["api"]),
     ("reels", &[]),
+    // What the app's person looked at: the app's alone, never a use case's
+    // (`nothing_but_the_app_says_what_was_looked_at`).
+    ("looked", &[]),
     // A reel's like: no schedule, monitor or automation ever likes.
     ("actions::writes::like", &["api"]),
     // A post's like, save and repost, pressed in the home feed: the same.
@@ -866,9 +869,10 @@ const NO_FEED_IN: [&str; 5] = [
     ENGINE_SRC,
 ];
 
-/// The engine's parts that name the feed: the section, and the browser
-/// that sends its calls from the reels tab.
-const FEED_IN_THE_ENGINE: [&str; 2] = ["reels/", "browser/"];
+/// The engine's parts that name the feed: the section, the browser that
+/// sends its calls from the reels tab, and what the app's story viewer
+/// reports of a video it played (a play start and its id).
+const FEED_IN_THE_ENGINE: [&str; 3] = ["reels/", "browser/", "looked/"];
 
 /// Whether `file`, by its path from the repository's root, must name
 /// nothing of the feed.
@@ -884,6 +888,12 @@ fn kept_from_the_feed(file: &str) -> bool {
 /// Each name of [`FEED_AND_REPORT`] in `source` outside a comment, with its
 /// line: a whole name, so `FeedbackRequired` and `Reels::` are not one.
 fn feed_named_in(source: &str) -> Vec<(usize, &'static str)> {
+    names_in(source, &FEED_AND_REPORT)
+}
+
+/// Each of `list` in `source` outside a comment, with its line, as
+/// [`feed_named_in`] reads them.
+fn names_in(source: &str, list: &'static [&'static str]) -> Vec<(usize, &'static str)> {
     let part = |c: char| c.is_ascii_alphanumeric() || c == '_';
     let names = |line: &str, name: &str| {
         line.match_indices(name).any(|(at, _)| {
@@ -897,8 +907,8 @@ fn feed_named_in(source: &str) -> Vec<(usize, &'static str)> {
         .enumerate()
         .filter(|(_, line)| !line.trim_start().starts_with("//"))
         .flat_map(|(at, line)| {
-            FEED_AND_REPORT
-                .into_iter()
+            list.iter()
+                .copied()
                 .filter(move |name| names(line, name))
                 .map(move |name| (at + 1, name))
         })
@@ -958,6 +968,7 @@ fn the_feed_is_kept_out_of_the_engine_but_the_section_and_its_browser() {
     for free in [
         "crates/snob-engine/src/reels/feed.rs",
         "crates/snob-engine/src/browser/headless/answer.rs",
+        "crates/snob-engine/src/looked/mod.rs",
         "apps/desktop/src/main.rs",
         "crates/snob-ig/src/web/reels.rs",
         "testing/fake-ig/src/clips.rs",
@@ -1241,7 +1252,7 @@ fn a_part_that_names_the_door_or_a_write_is_caught() {
             "automation::monitor names crate::actions::writes::like, which only api may name",
             "engine names crate::actions::lists, which it stands under",
             "session::app names crate::api, which no part of the engine may name",
-            "session::app names crate::engine, which only api may name",
+            "session::app names crate::engine, which only api and looked may name",
         ]
     );
 }
@@ -1345,4 +1356,136 @@ fn a_dependency_that_points_up_is_caught() {
             "{said}: {broken:?}"
         );
     }
+}
+
+/// What says what a person looked at: the engine's part that makes it
+/// (`snob_engine::looked`), its pass and what a pass makes, the story's
+/// seen and its report as `snob-ig` builds and sends them, and the mark of
+/// the one host that may (`HostKind::DesktopApp`). Their spellings are held
+/// to one line each by `crates/snob-core/tests/no_seen.rs`.
+const LOOKED: [&str; 14] = [
+    "snob_engine::looked",
+    "looked::",
+    "Pass::of",
+    "StoryShown",
+    "StorySeen",
+    "story_seen",
+    "story_shown",
+    "StoryPlayed",
+    "story_played",
+    "story_report",
+    "SEEN_NAME",
+    "SEEN_DOC_ID",
+    "SEEN_KEYS",
+    "DesktopApp",
+];
+
+/// Where nothing of [`LOOKED`] may be named: the command line, the MCP
+/// server, the automations, the monitor, and the engine but the part itself,
+/// the browser that sends from the home tab and the door that defines the
+/// host's mark ([`LOOKED_IN_THE_ENGINE`]). Each is read.
+const NO_LOOKED_IN: [&str; 5] = [
+    "crates/snob-cli/",
+    "crates/snob-mcp/",
+    "crates/snob-engine/src/automation/monitor/",
+    "crates/snob-engine/src/automation/automations/",
+    ENGINE_SRC,
+];
+
+const LOOKED_IN_THE_ENGINE: [&str; 3] = ["looked/", "browser/", "engine.rs"];
+
+/// The one file of the app that opens its engine as the app.
+const THE_APPS_HOST: &str = "apps/desktop/src/backend/engine/mod.rs";
+
+fn kept_from_what_was_looked_at(file: &str) -> bool {
+    match file.strip_prefix(ENGINE_SRC) {
+        Some(inside) => !LOOKED_IN_THE_ENGINE
+            .iter()
+            .any(|part| inside.starts_with(part)),
+        None => NO_LOOKED_IN.iter().any(|tree| file.starts_with(tree)),
+    }
+}
+
+/// Only the desktop app says what its person looked at: the command line,
+/// the MCP server, the automations and the monitor name nothing that could,
+/// and the app marks its engine as the app's in one file.
+#[test]
+fn nothing_but_the_app_says_what_was_looked_at() {
+    let Some(root) = repo_root() else {
+        return; // packaged build, nothing to read
+    };
+    let mut read = [0; NO_LOOKED_IN.len()];
+    let mut broken = Vec::new();
+    let mut marked = Vec::new();
+    for file in source_files(&root, &["rs"]) {
+        let name = relative(&root, &file);
+        let Ok(source) = std::fs::read_to_string(&file) else {
+            continue;
+        };
+        if name.starts_with("apps/desktop/") && !names_in(&source, &["DesktopApp"]).is_empty() {
+            marked.push(name.clone());
+        }
+        if !kept_from_what_was_looked_at(&name) {
+            continue;
+        }
+        for (tree, read) in NO_LOOKED_IN.iter().zip(read.iter_mut()) {
+            if name.starts_with(tree) {
+                *read += 1;
+            }
+        }
+        for (line, looked) in names_in(&source, &LOOKED) {
+            broken.push(format!("{name}:{line} names {looked}"));
+        }
+    }
+    for (tree, read) in NO_LOOKED_IN.iter().zip(read) {
+        assert!(read > 0, "no file of {tree} was read");
+    }
+    assert!(
+        broken.is_empty(),
+        "{}\n(only the desktop app says what its person looked at: docs/instagram.md, \"Hard lines\")",
+        broken.join("\n")
+    );
+    assert_eq!(
+        marked,
+        [THE_APPS_HOST],
+        "the app opens its engine as the app in one file"
+    );
+}
+
+#[test]
+fn a_name_of_what_was_looked_at_in_a_front_is_caught_and_a_comment_is_not() {
+    for kept in [
+        "crates/snob-cli/src/commands/stories.rs",
+        "crates/snob-mcp/src/tools.rs",
+        "crates/snob-engine/src/automation/automations/read.rs",
+        "crates/snob-engine/src/actions/media/story.rs",
+        "crates/snob-engine/src/api/media/stories.rs",
+    ] {
+        assert!(kept_from_what_was_looked_at(kept), "{kept}");
+    }
+    for free in [
+        "crates/snob-engine/src/looked/mod.rs",
+        "crates/snob-engine/src/browser/headless/answer.rs",
+        "crates/snob-engine/src/engine.rs",
+        "apps/desktop/src/backend/engine/mod.rs",
+    ] {
+        assert!(!kept_from_what_was_looked_at(free), "{free}");
+    }
+    let source = "\
+// snob_engine::looked::Pass in a comment
+let pass = snob_engine::looked::Pass::of(&engine);
+client.story_seen(&story).await?;
+let host = HostKind::DesktopApp;
+let seen = already_seen(&story);
+";
+    assert_eq!(
+        names_in(source, &LOOKED),
+        [
+            (2, "snob_engine::looked"),
+            (2, "looked::"),
+            (2, "Pass::of"),
+            (3, "story_seen"),
+            (4, "DesktopApp"),
+        ]
+    );
 }

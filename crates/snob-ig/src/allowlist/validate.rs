@@ -6,7 +6,8 @@ use crate::client::page::{Method, PageRequest, Tab};
 use crate::graphql::{CLIPS_ROUTE, Mutation};
 use crate::shortcode::CommentPk;
 use crate::web::{
-    Ask, BULK_ROUTE_DEFINITIONS, NAVIGATION, PlayId, SEEN_REELS, SHOW_MANY, UNIFIED_CVC,
+    Ask, BULK_ROUTE_DEFINITIONS, NAVIGATION, PlayId, SEEN_REELS, SHOW_MANY, STORIES_ROUTE,
+    UNIFIED_CVC,
 };
 
 use super::ops::{
@@ -22,7 +23,12 @@ fn posted(tab: Tab, request: &PageRequest, path: &str, found: &Rediscovered) -> 
         BULK_ROUTE_DEFINITIONS => true,
         NAVIGATION => navigation(tab, request),
         SHOW_MANY => show_many(request),
-        UNIFIED_CVC => tab == Tab::Reels && play_report(request),
+        UNIFIED_CVC => {
+            (tab == Tab::Reels && play_report(request, CLIPS_ROUTE))
+                || (tab == Tab::Home
+                    && play_report(request, STORIES_ROUTE)
+                    && from_the_story(request, played_story(request)))
+        }
         _ => operation_posted(request, path, found).is_some_and(|operation| {
             let of_a_reel = operation.write().is_some_and(Mutation::of_a_reel);
             let of_a_post = operation.write().is_some_and(Mutation::of_a_post);
@@ -31,6 +37,10 @@ fn posted(tab: Tab, request: &PageRequest, path: &str, found: &Rediscovered) -> 
             }
             if operation.write().is_some_and(Mutation::of_a_story) {
                 return tab == Tab::Home && story_referred(request);
+            }
+            if operation == Operation::StorySeen {
+                let seen = field(&form_of(request), "variables").and_then(seen_story);
+                return tab == Tab::Home && from_the_story(request, seen);
             }
             !(operation.armed_only() || of_a_reel) || tab == Tab::Reels
         }),
@@ -327,6 +337,52 @@ fn story_referred(request: &PageRequest) -> bool {
     story_address(url.path()).is_some_and(|(_, pk)| pk == liked) && url.query().is_none()
 }
 
+/// The story a play report names, its `d`'s `vi`.
+fn played_story(request: &PageRequest) -> Option<String> {
+    let d = field(&form_of(request), "d")?.to_string();
+    let read: serde_json::Value = serde_json::from_str(&d).ok()?;
+    read.get("vi")?.as_str().map(str::to_string)
+}
+
+/// Whether `request` is made from the story `story`'s own address,
+/// `/stories/<owner>/<story pk>/`, with no query.
+fn from_the_story(request: &PageRequest, story: Option<String>) -> bool {
+    let (Ok(url), Some(story)) = (Url::parse(&request.referrer), story) else {
+        return false;
+    };
+    story_address(url.path()).is_some_and(|(_, pk)| pk == story) && url.query().is_none()
+}
+
+/// The story a seen names, when `variables` are exactly as
+/// [`crate::web::StorySeen::variables`] writes them: rebuilt and compared
+/// whole, its reel its owner's.
+pub fn seen_story(variables: &str) -> Option<String> {
+    use serde_json::Value;
+
+    let Ok(Value::Object(fields)) = serde_json::from_str::<Value>(variables) else {
+        return None;
+    };
+    let [reel, story, owner, taken, at] = crate::web::SEEN_KEYS;
+    let digits = |key: &str| {
+        fields
+            .get(key)?
+            .as_str()
+            .filter(|value| !value.is_empty() && value.bytes().all(|b| b.is_ascii_digit()))
+    };
+    let (Some(reel), Some(story), Some(owner)) = (digits(reel), digits(story), digits(owner))
+    else {
+        return None;
+    };
+    let (Some(taken), Some(at)) = (
+        fields.get(taken).and_then(Value::as_i64),
+        fields.get(at).and_then(Value::as_i64),
+    ) else {
+        return None;
+    };
+    (reel == owner && crate::web::looked_variables(owner, story, taken, at) == variables)
+        .then(|| story.to_string())
+}
+
 /// The owner and the story of a story's own address,
 /// `/stories/<owner>/<story pk>/`.
 pub fn story_address(path: &str) -> Option<(&str, &str)> {
@@ -400,7 +456,7 @@ const PLAY_REPORT: [&str; 24] = [
 /// ([`play_holds`]), the fields the app fixes at their values, `__crn` the
 /// reels feed's route, and none of the headers a report never carried (the
 /// CSRF token, the app id, an operation's name).
-fn play_report(request: &PageRequest) -> bool {
+fn play_report(request: &PageRequest, route: &str) -> bool {
     let form = form_of(request);
     let names: Vec<&str> = form.iter().map(|(name, _)| name.as_str()).collect();
     let fixed = [
@@ -408,7 +464,7 @@ fn play_report(request: &PageRequest) -> bool {
         ("__user", "0"),
         ("__a", "1"),
         ("__comet_req", "7"),
-        ("__crn", CLIPS_ROUTE),
+        ("__crn", route),
     ]
     .iter()
     .all(|(name, value)| field(&form, name) == Some(*value));
@@ -541,6 +597,11 @@ fn operation_holds(operation: Operation, form: &[(String, String)], found: &Redi
         Some(_) => true,
         // Exactly snob's, with the document's device id and no report of
         // what was shown.
+        // Under the story viewer's route alone, as every one was recorded.
+        None if operation == Operation::StorySeen => {
+            field(form, "variables").is_some_and(|v| seen_story(v).is_some())
+                && field(form, "__crn") == Some(STORIES_ROUTE)
+        }
         None if operation == Operation::HomeFeedPage => {
             field(form, "variables").is_some_and(|v| crate::web::home_page_after(v, true).is_some())
         }
@@ -597,6 +658,13 @@ pub fn refused_ask(ask: &Ask) -> Option<String> {
         Ask::Reels(_) => None,
         // Crossed to the tab as data: held to the web's form again.
         Ask::Played(played) => (!play_holds(&played.d())).then(|| format!("POST {UNIFIED_CVC}")),
+        Ask::StoryPlayed(played) => (!play_holds(&played.played().d())
+            || !profile_name(played.story().owner_name()))
+        .then(|| format!("POST {UNIFIED_CVC}")),
+        // Its variables are the home tab's to write, from the story it
+        // served.
+        Ask::StorySeen(seen) => (!profile_name(seen.story().owner_name()))
+            .then(|| format!("POST {}", Operation::StorySeen.path())),
         // A write under its own route, a like in its asked half's form.
         Ask::Write {
             mutation,

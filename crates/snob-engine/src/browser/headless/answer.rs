@@ -59,7 +59,8 @@ pub(super) async fn answer_on(
     call: &Call,
 ) -> Result<Told, PageError> {
     let liking_a_story = matches!(&call.ask, Ask::Write { mutation, .. } if mutation.of_a_story());
-    if live.home_moved && call.ask.tab() == Tab::Home && !liking_a_story {
+    let at_a_story = liking_a_story || matches!(call.ask, Ask::StorySeen(_) | Ask::StoryPlayed(_));
+    if live.home_moved && call.ask.tab() == Tab::Home && !at_a_story {
         home_moved_to(live, "/").await?;
     }
     match &call.ask {
@@ -160,6 +161,7 @@ pub(super) async fn answer_on(
         }
         Ask::Write { .. } if call.ask.tab() == Tab::Reels => a_like(live, session, call).await,
         Ask::Write { .. } if liking_a_story => a_story_like(live, session, call).await,
+        Ask::StorySeen(_) | Ask::StoryPlayed(_) => a_story_looked(live, session, call).await,
         Ask::Query {
             operation: Operation::ReelGallery | Operation::ReelGalleryPage,
             ..
@@ -214,6 +216,53 @@ async fn a_story_like(live: &mut Live, session: &Session, call: &Call) -> Result
     }
     home_moved_to(live, &call.referrer).await?;
     built_and_sent(live, session, call).await.map(Told::Answer)
+}
+
+/// A story's seen or its video's play report, sent from the home tab at the
+/// story's own address, of a story the tab's gallery served: **rebuilt
+/// whole from what was served**, nothing of the call's kept but which story
+/// and how a play started, the seen stamped now.
+async fn a_story_looked(
+    live: &mut Live,
+    session: &Session,
+    call: &Call,
+) -> Result<Told, PageError> {
+    let asked = match &call.ask {
+        Ask::StorySeen(seen) => seen.story(),
+        Ask::StoryPlayed(played) => played.story(),
+        _ => return Err(PageError::NotAllowed("not a story's seen".into())),
+    };
+    let refuse = |why: &str| {
+        tracing::error!(request = %why, "refused a call snob may not send");
+        Err(PageError::NotAllowed(why.to_string()))
+    };
+    let Some(served) = live.stories.served(asked.pk()).cloned() else {
+        return refuse("a story the home tray did not serve: open it again");
+    };
+    if served != *asked || call.referrer != served.address() {
+        return refuse("a story's seen of another story than the one served, or from another page");
+    }
+    let ask = match &call.ask {
+        Ask::StorySeen(_) => match snob_ig::web::story_seen(&served) {
+            Ask::StorySeen(seen) => Ask::StorySeen(seen.stamped(snob_core::clock::now().get())),
+            _ => unreachable!("story_seen makes a seen"),
+        },
+        Ask::StoryPlayed(played) => snob_ig::web::story_played(
+            &served,
+            played.played().start(),
+            played.played().play().clone(),
+        ),
+        _ => unreachable!("matched above"),
+    };
+    let rebuilt = Call {
+        ask,
+        referrer: served.address(),
+        ..call.clone()
+    };
+    home_moved_to(live, &rebuilt.referrer).await?;
+    built_and_sent(live, session, &rebuilt)
+        .await
+        .map(Told::Answer)
 }
 
 /// The reels tab's answer to one of the Reels section's calls, sent from

@@ -104,6 +104,9 @@ pub struct Viewed {
     pub made_with: Option<String>,
     /// Whether the person has liked it, when its answer says.
     pub liked: Option<bool>,
+    /// The story as the home tray's gallery served it: the one kind of
+    /// story the desktop app may say it showed (`crate::looked`).
+    pub served: Option<snob_ig::web::ServedStory>,
 }
 
 /// The song a story plays, as its sticker names it. Filtered.
@@ -307,6 +310,7 @@ fn viewed_of(item: &ReelItem, kind: Kind) -> Viewed {
                 .and_then(|made| made.attribution_title.as_deref()),
         ),
         liked: item.has_liked,
+        served: item.served.clone(),
     }
 }
 
@@ -428,6 +432,7 @@ mod tests {
             reshared_story_media_author: None,
             wearable_attribution_info: None,
             has_liked: None,
+            served: None,
         }
     }
 
@@ -566,6 +571,7 @@ mod tests {
                 reshared_from: Some("shared".into()),
                 made_with: Some("Ray-Ban Meta glasses".into()),
                 liked: Some(true),
+                served: None,
             }
         );
 

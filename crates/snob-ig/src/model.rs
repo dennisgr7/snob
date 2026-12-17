@@ -658,6 +658,11 @@ pub struct ReelItem {
     /// gallery's answers of 2026-12-17.
     #[serde(default, deserialize_with = "shown")]
     pub has_liked: Option<bool>,
+    /// The story as the home tray's gallery served it, which the desktop app
+    /// may say it showed (`crate::web::story_seen`): never read off an
+    /// answer, set by the gallery's reader alone.
+    #[serde(skip)]
+    pub served: Option<crate::web::ServedStory>,
 }
 
 impl ReelItem {

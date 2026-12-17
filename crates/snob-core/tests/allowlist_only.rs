@@ -65,7 +65,7 @@ const API_PATH_FILES: [(&str, &str); 8] = [
 
 /// Files in `snob-ig` and `snob-engine` allowed to hold Relay operation name
 /// string literals, each with its reason.
-const RELAY_OP_FILES: [(&str, &str); 2] = [
+const RELAY_OP_FILES: [(&str, &str); 3] = [
     (
         "crates/snob-ig/src/allowlist/ops.rs",
         "defines Operation and APP_READS friendly names",
@@ -73,6 +73,10 @@ const RELAY_OP_FILES: [(&str, &str); 2] = [
     (
         "crates/snob-ig/src/graphql.rs",
         "defines Mutation friendly names",
+    ),
+    (
+        "crates/snob-ig/src/web/looked.rs",
+        "defines the story seen's friendly name, its one opening in no_seen.rs",
     ),
 ];
 

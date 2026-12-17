@@ -62,8 +62,9 @@
 //!
 //! The desktop app's Reels section tells Instagram which reels it showed, as
 //! instagram.com does, a reel may be liked from it, the command line and
-//! MCP, a post of the home feed liked and saved, and a story of Home's tray
-//! liked (docs/instagram.md, "Hard lines"). **Each such spelling has one opening: one
+//! MCP, a post of the home feed liked and saved, a story of Home's tray
+//! liked, and, with Incognito off, a story of Home's tray the app showed
+//! marked seen (docs/instagram.md, "Hard lines"). **Each such spelling has one opening: one
 //! line of one file** ([`OPENINGS`]), a constant every other file names it
 //! through. Anywhere else, and twice in its own file, it fails as any other
 //! spelling does.
@@ -213,7 +214,13 @@ const THIS_FILE: &str = "crates/snob-core/tests/no_seen.rs";
 ///   `graphql::Mutation::LikeStory`'s and `UnlikeStory`'s. Sent from the
 ///   home tab alone, from the story's own address, for a story the tray's
 ///   gallery served; never with the seen the web sends beside them.
-const OPENINGS: [(&str, &str); 16] = [
+/// - A story's seen, sent by the desktop app alone with Incognito off, for
+///   a story of the tray's gallery it showed: its name, number and the
+///   moment it says, `web::SEEN_NAME`, `SEEN_DOC_ID` and `SEEN_KEYS`, and
+///   its answer's root, `allowlist::Operation::StorySeen.root_field()`.
+///   Made only through `snob_engine::looked`, which no other front, no
+///   automation and the monitor never name (`layers.rs`).
+const OPENINGS: [(&str, &str); 20] = [
     ("crates/snob-ig/src/web/reels.rs", "seen_reels"),
     ("crates/snob-ig/src/web/play.rs", "unified_cvc"),
     (
@@ -236,20 +243,23 @@ const OPENINGS: [(&str, &str); 16] = [
     ("crates/snob-ig/src/allowlist/ops.rs", "xig_media_unsave"),
     ("crates/snob-ig/src/graphql.rs", "26938887309082050"),
     ("crates/snob-ig/src/graphql.rs", "26510485515280697"),
+    ("crates/snob-ig/src/web/looked.rs", "SeenMutation"),
+    ("crates/snob-ig/src/web/looked.rs", "26234228992942885"),
+    ("crates/snob-ig/src/web/looked.rs", "viewSeenAt"),
+    (
+        "crates/snob-ig/src/allowlist/ops.rs",
+        "mark_story_reel_seen",
+    ),
 ];
 
-/// The spellings no opening will ever let out: a story, a highlight or a
-/// post marked seen, the activity feed, the suggestions, the threads, the
-/// search history, time spent, the ads pools, the share sheet, a comment's
-/// like and a comment shown.
-const NEVER_OPENED: [&str; 26] = [
+/// The spellings no opening will ever let out: a highlight or a post marked
+/// seen, a story by the REST call, the activity feed, the suggestions, the
+/// threads, the search history, time spent, the ads pools, the share sheet,
+/// a comment's like and a comment shown.
+const NEVER_OPENED: [&str; 22] = [
     "media/seen",
     "reels/seen",
     "mark_seen",
-    "SeenMutation",
-    "26234228992942885",
-    "mark_story_reel_seen",
-    "viewSeenAt",
     "feed_view_info",
     "client_view_state_media_list",
     "organic_item_ids",
@@ -454,7 +464,7 @@ fn no_opening_is_left_unused() {
 
 /// What a person's viewing tells nobody stays shut, whatever opens.
 #[test]
-fn the_story_seen_and_the_rest_have_no_opening() {
+fn what_is_never_opened_has_no_opening() {
     for spelling in NEVER_OPENED {
         assert!(SEEN.contains(&spelling), "{spelling} is not in SEEN");
         assert!(

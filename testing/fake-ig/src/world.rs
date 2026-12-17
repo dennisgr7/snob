@@ -645,6 +645,16 @@ impl World {
         self.state().stories.writes.clone()
     }
 
+    /// Every story's seen answered, in order.
+    pub fn story_seens(&self) -> Vec<crate::stories::StorySeenSent> {
+        self.state().stories.seens.clone()
+    }
+
+    /// Every story video's play report answered, in order.
+    pub fn story_reports(&self) -> Vec<crate::clips::PlayReport> {
+        self.state().stories.reports.clone()
+    }
+
     /// Whether the story of pk `pk` is liked, as the fake keeps it.
     pub fn story_is_liked(&self, pk: &str) -> bool {
         self.state().stories.liked.contains(pk)
@@ -2014,6 +2024,21 @@ fn relay_answered(
             .written(operation, &variables, field(&form, "__crn"), &referrer);
         return json_answer(crate::stories::answer(operation));
     }
+    if operation == Operation::StorySeen {
+        let referrer = header(request, "referer").unwrap_or_default().to_string();
+        state.stories.seens.push(crate::stories::StorySeenSent {
+            media_id: variables[snob_ig::web::SEEN_KEYS[1]]
+                .as_str()
+                .unwrap_or_default()
+                .to_string(),
+            seen_at: variables[snob_ig::web::SEEN_KEYS[4]]
+                .as_i64()
+                .unwrap_or_default(),
+            route: field(&form, "__crn").map(str::to_string),
+            referrer,
+        });
+        return json_answer(crate::stories::seen_answer());
+    }
     if operation
         .write()
         .is_some_and(snob_ig::graphql::Mutation::of_a_post)
@@ -2207,6 +2232,32 @@ impl State {
             }
             if let Some(why) =
                 crate::stories::story_wrong(operation, field(form, "variables"), &fbid(viewer))
+            {
+                return Err(why);
+            }
+        }
+        if operation == Operation::StorySeen {
+            if field(form, "__crn") != Some(snob_ig::web::STORIES_ROUTE) {
+                return Err("a story's seen off the story viewer's route".into());
+            }
+            let story = field(form, "variables")
+                .and_then(|v| serde_json::from_str::<Value>(v).ok())
+                .and_then(|v| {
+                    v.get(snob_ig::web::SEEN_KEYS[1])?
+                        .as_str()
+                        .map(str::to_string)
+                })
+                .unwrap_or_default();
+            let Some((owner, name, taken_at)) = self.story_named(&story) else {
+                return Err("a story's seen of no story the gallery serves".into());
+            };
+            let address = format!("{}/stories/{name}/{story}/", self.base);
+            if header(request, "referer") != Some(address.as_str()) {
+                return Err("a story's seen from another page than the story's own".into());
+            }
+            let now = snob_core::clock::now_ms().get() / 1_000;
+            if let Some(why) =
+                crate::stories::seen_wrong(field(form, "variables"), &story, owner, taken_at, now)
             {
                 return Err(why);
             }
@@ -2421,6 +2472,7 @@ impl State {
             | Operation::Repost
             | Operation::UndoRepost => crate::posts::answer(operation, variables, 0),
             Operation::LikeStory | Operation::UnlikeStory => crate::stories::answer(operation),
+            Operation::StorySeen => crate::stories::seen_answer(),
             // Refused before it is answered (`clips::route_wrong`).
             Operation::ClipsSeedMedia => json!({ "data": null }),
             Operation::ReelCommentsHeader
@@ -2929,6 +2981,15 @@ impl State {
     /// ad), and the cursor of the next page, none on the last.
     /// The account whose post `pk` is, when it is one of the world's.
     /// The name of the account whose story is `pk`: never a highlight's.
+    /// The owner of the story of pk `pk`, by pk and by name, and when it
+    /// was taken.
+    fn story_named(&self, pk: &str) -> Option<(u64, String, i64)> {
+        self.people.iter().find_map(|(owner, person)| {
+            let story = person.stories.iter().find(|story| story.pk == pk)?;
+            Some((*owner, person.username.clone(), story.taken_at))
+        })
+    }
+
     fn owner_of_story(&self, pk: &str) -> Option<String> {
         self.people
             .values()
@@ -3685,7 +3746,13 @@ impl Respond for Reports {
         }
         let apps = is_the_apps(request);
         let referrer = header(request, "referer").unwrap_or_default();
-        let report = match crate::clips::report_of(&form, referrer, apps) {
+        let of_a_story = field(&form, "__crn") == Some(snob_ig::web::STORIES_ROUTE);
+        let report = if of_a_story {
+            crate::clips::story_report_of(&form, referrer, |pk| state.owner_of_story(pk))
+        } else {
+            crate::clips::report_of(&form, referrer, apps)
+        };
+        let report = match report {
             Ok(report) => report,
             Err(why) => return wrong(why),
         };
@@ -3693,6 +3760,10 @@ impl Respond for Reports {
             return wrong(reason);
         }
         let answer = crate::clips::report_answer(&report);
+        if of_a_story {
+            state.stories.reports.push(report);
+            return ResponseTemplate::new(200).set_body_raw(answer, "application/x-javascript");
+        }
         state.clips.reports.push(report);
         if state.clips.push_back_on_reports {
             return ResponseTemplate::new(429).set_body_raw(

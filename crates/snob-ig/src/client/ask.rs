@@ -46,7 +46,7 @@ impl IgClient {
         if let Some(cause) = page.heard() {
             return Err(cause.into());
         }
-        let write = matches!(ask, Ask::Write { .. });
+        let write = matches!(ask, Ask::Write { .. } | Ask::StorySeen(_));
         let signed_out = matches!(ask, Ask::SignedOut { .. });
         // Before anything is paid, as `post` refuses.
         if write && !self.can_write() {
@@ -102,6 +102,11 @@ impl IgClient {
             // stops it, nothing is charged.
             Ask::Reels(_) => self.pacer.clear_for_the_person().await?,
             Ask::Played(_) => self.pacer.clear_for_the_person().await?,
+            // A story the desktop app showed with Incognito off, and its
+            // video's play, as the person looks: their pace, no write
+            // bucket.
+            Ask::StorySeen(_) => self.pacer.clear_for_the_person().await?,
+            Ask::StoryPlayed(_) => self.pacer.clear_for_the_person().await?,
             _ => self.pacer.clear_to_send().await?,
         }
 
@@ -118,6 +123,8 @@ impl IgClient {
                     | Ask::Asset { .. }
                     | Ask::Reels(_)
                     | Ask::Played(_)
+                    | Ask::StorySeen(_)
+                    | Ask::StoryPlayed(_)
                     | Ask::SignedOut { .. }
             );
         tracing::debug!(url = %asked, ask = name, "asked of the page");
@@ -594,11 +601,17 @@ impl IgClient {
         let Told::Answer(answer) = self.ask_page(ask, "/").await? else {
             return Err(told_otherwise("a reel"));
         };
-        let page: ReelsPage = self.decode_query(
-            &answered(&endpoint, answer),
-            Operation::ReelGallery.root_field(),
-        )?;
-        in_the_window(page.reels(), &id, "reel")
+        let answer = answered(&endpoint, answer);
+        let served = crate::web::ServedStory::all_in(&answer.body);
+        let page: ReelsPage = self.decode_query(&answer, Operation::ReelGallery.root_field())?;
+        let mut reel = in_the_window(page.reels(), &id, "reel")?;
+        for item in reel.iter_mut().flat_map(|reel| reel.items.iter_mut()) {
+            item.served = served
+                .iter()
+                .find(|story| story.owner() == pk && story.pk().to_string() == item.pk)
+                .cloned();
+        }
+        Ok(reel)
     }
 
     /// The stories of `pk`, as the story viewer reads them when its
@@ -765,7 +778,8 @@ fn ask_name(ask: &Ask) -> &'static str {
         Ask::Reels(ReelsAsk::Navigation) => "reels_navigation",
         Ask::Reels(ReelsAsk::Info(_)) => "media_info",
         Ask::Reels(ReelsAsk::Comments(comments)) => comments.operation().friendly_name(),
-        Ask::Played(_) => "play_report",
+        Ask::Played(_) | Ask::StoryPlayed(_) => "play_report",
+        Ask::StorySeen(_) => "story_seen",
         Ask::SignedOut { .. } => "signed_out",
     }
 }

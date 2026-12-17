@@ -51,6 +51,11 @@ that kind goes in this list in the same change:
 - **A story's like and its undo are the app's story viewer's** (`api::writes::LikeStory`):
   a story is liked from the viewer that shows it, which only the app has, and only one
   the home tray's gallery served to snob's home tab.
+- **What the app's person looked at is the app's alone** (`looked/`): a story of Home's
+  tray shown with Incognito off is marked seen, and its video's play reported, only
+  through a pass the engine gives the host that opened it as `HostKind::DesktopApp`.
+  It is no use case, so no front can offer it, and the setting is read again as each
+  goes out (`crates/snob-core/tests/layers.rs`).
 - **A write a person presses in the app is never held for the write bucket**: a repost or
   a follow it would hold past `snob_ig::pace::PRESSED_WRITE_WAIT` is refused at once,
   `budget_wait` with `retry_at`, nothing charged or sent. A repost's is checked as it is

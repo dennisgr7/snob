@@ -1,5 +1,5 @@
-//! The person's pace is the Reels section's and a person's press on a post
-//! of the home feed alone.
+//! The person's pace is the Reels section's, a person's press on a post
+//! of the home feed and a story the desktop app showed alone.
 //!
 //! `Pacer::clear_for_the_person` charges nothing and waits for nothing: a
 //! cancel and a cooldown are all that stop a request paid with it (docs/instagram.md,
@@ -29,9 +29,15 @@ const PACE: &str = "crates/snob-ig/src/pace.rs";
 /// Where the section's asks are paid: each call on the line of its arm.
 const ASK: &str = "crates/snob-ig/src/client/ask.rs";
 
-/// The arms of `ask_page` that pay with it: the section's asks and a reel's
-/// play report, each an arm of its own.
-const ARMS: [&str; 2] = ["Ask::Reels(", "Ask::Played"];
+/// The arms of `ask_page` that pay with it, each an arm of its own: the
+/// section's asks, a reel's play report, and a story's seen and its play
+/// report, which the desktop app alone sends with Incognito off.
+const ARMS: [&str; 4] = [
+    "Ask::Reels(",
+    "Ask::Played",
+    "Ask::StorySeen(",
+    "Ask::StoryPlayed(",
+];
 
 /// The alternatives an arm paying with it may hold, the longest first: a
 /// like of a reel, a post or a story, a post's save and their undoes and a

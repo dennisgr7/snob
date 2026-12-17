@@ -131,6 +131,7 @@ Op
   undo_repost
   like_story
   unlike_story
+  story_seen
 ErrorClass
   session_expired
   signed_out_here

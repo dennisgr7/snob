@@ -1,6 +1,7 @@
-//! A story's like and its undo, as the fake judges, keeps and answers them:
-//! each body whole, as the web sent it from the story viewer (the recording
-//! of 2026-12-17), written out here rather than taken from snob.
+//! A story's like and its undo, its seen and its video's play report, as the
+//! fake judges, keeps and answers them: each body whole, as the web sent it
+//! from the story viewer (the recording of 2026-12-17), written out here
+//! rather than taken from snob, but for the seen's keys.
 
 use std::collections::HashSet;
 
@@ -13,6 +14,64 @@ use snob_ig::allowlist::Operation;
 pub(crate) struct StoryLikes {
     pub(crate) writes: Vec<StoryWrite>,
     pub(crate) liked: HashSet<String>,
+    /// Every story's seen answered, in order.
+    pub(crate) seens: Vec<StorySeenSent>,
+    /// Every story video's play report answered, in order.
+    pub(crate) reports: Vec<crate::clips::PlayReport>,
+}
+
+/// One story's seen the fake answered.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StorySeenSent {
+    /// The story, by its pk as text.
+    pub media_id: String,
+    /// When it says it was seen, in seconds.
+    pub seen_at: i64,
+    /// Its `__crn`.
+    pub route: Option<String>,
+    /// Its `Referer`.
+    pub referrer: String,
+}
+
+/// Why a seen's variables are not what the web sent (2026-12-17): its five
+/// keys in their order, compact, the reel and the owner the story's
+/// owner's pk as text, the story's pk as text, when it was taken as it was,
+/// and a moment of seconds near `now`. The keys are snob's to spell
+/// (`no_seen.rs`); everything else is judged here.
+pub(crate) fn seen_wrong(
+    variables: Option<&str>,
+    story: &str,
+    owner: u64,
+    taken_at: i64,
+    now: i64,
+) -> Option<String> {
+    let variables = variables.unwrap_or_default();
+    let parsed: Value = serde_json::from_str(variables).unwrap_or(Value::Null);
+    let [reel, media, of, taken, at] = snob_ig::web::SEEN_KEYS;
+    let Some(seen_at) = parsed.get(at).and_then(Value::as_i64) else {
+        return Some(format!("a seen that says no moment: {variables}"));
+    };
+    if !(now - 600..=now + 60).contains(&seen_at) {
+        return Some(format!("a seen at another moment than now: {variables}"));
+    }
+    let owner = Value::from(owner.to_string());
+    let expected = format!(
+        r#"{{"{reel}":{owner},"{media}":{},"{of}":{owner},"{taken}":{taken_at},"{at}":{seen_at}}}"#,
+        Value::from(story),
+    );
+    (variables != expected).then(|| format!("a seen's variables are not the web's: {variables}"))
+}
+
+/// A seen's answer, as the web was answered (2026-12-17): its root and its
+/// type's name, here in pieces (`no_seen.rs`).
+pub(crate) fn seen_answer() -> Value {
+    let typename = ["XDTMark", "SeenResponse"].concat();
+    json!({
+        "data": {
+            Operation::StorySeen.root_field(): { "__typename": typename }
+        },
+        "extensions": { "is_final": true },
+    })
 }
 
 /// One story's like or its undo the fake answered.
