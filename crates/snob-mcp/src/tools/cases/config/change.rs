@@ -230,6 +230,7 @@ fn app(given: &Value) -> Result<Found, String> {
             "keep_in_tray",
             "start_with_system",
             "diagnostics",
+            "incognito",
         ],
     )?;
     if given.is_empty() {
@@ -276,6 +277,7 @@ fn app(given: &Value) -> Result<Found, String> {
                     .ok_or("diagnostics is stats, failures or full")?,
             ),
         },
+        incognito: flag("incognito")?,
     };
     Ok(case::new::<api::app::Settings>(
         api::app::settings::Request::Change(change),

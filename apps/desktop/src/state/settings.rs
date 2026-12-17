@@ -68,6 +68,9 @@ pub enum Row {
     StartWithSystem,
     /// Whether closing the window leaves the app in the notification area.
     KeepInTray,
+    /// Whether the app keeps what its person looks at to itself
+    /// (`snob_engine::looked`): on unless turned off.
+    Incognito,
     /// The version, whether a newer one is out, and the one button that
     /// looks for it, fetches it or starts the app again into it
     /// (`state::updates`).
@@ -122,6 +125,7 @@ pub enum Row {
 pub enum Group {
     Appearance,
     Background,
+    Privacy,
     Updates,
     Server,
     Apps,
@@ -143,6 +147,7 @@ pub fn group(row: Row) -> Group {
     match row {
         Row::Theme | Row::Language => Group::Appearance,
         Row::StartWithSystem | Row::KeepInTray => Group::Background,
+        Row::Incognito => Group::Privacy,
         Row::Update => Group::Updates,
         Row::McpServer => Group::Server,
         Row::McpClients | Row::McpGrants => Group::Apps,
@@ -206,6 +211,7 @@ pub fn every(storage: Vec<Row>) -> Vec<(Section, Vec<Row>)> {
                 Row::Language,
                 Row::StartWithSystem,
                 Row::KeepInTray,
+                Row::Incognito,
                 Row::Update,
             ],
         ),
@@ -347,6 +353,7 @@ mod tests {
             Row::Language => "Language English Espa\u{f1}ol",
             Row::StartWithSystem => "Start with the system automations background",
             Row::KeepInTray => "Keep running when the window closes notification area",
+            Row::Incognito => "Incognito privacy seen stories",
             Row::StorageDisk => "snob keeps 18.4 MB on this computer",
             Row::StorageKind(Kind::Cache) => "Cache What a view shows at once",
             Row::StorageKind(_) => "Databases Lists and walks",
@@ -415,6 +422,7 @@ mod tests {
                     Group::Background,
                     vec![Row::StartWithSystem, Row::KeepInTray]
                 ),
+                (Group::Privacy, vec![Row::Incognito]),
                 (Group::Updates, vec![Row::Update]),
             ]
         );

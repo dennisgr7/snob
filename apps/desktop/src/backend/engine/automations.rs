@@ -316,6 +316,17 @@ impl AutomationsBackend for EngineBackend {
         }));
     }
 
+    fn incognito(&self) -> Answer<bool> {
+        self.app_setting(|told| told.incognito, true)
+    }
+
+    fn remember_incognito(&self, on: bool) {
+        drop(self.change_app(Change {
+            incognito: Some(on),
+            ..Change::default()
+        }));
+    }
+
     fn offered_start_with_system(&self) -> Answer<bool> {
         let paths = self.paths.clone();
         self.runtime

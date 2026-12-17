@@ -35,6 +35,8 @@ holds its exits.
 `snob app` is `api::app::Settings` (docs/engine.md, "The desktop app's settings"): it
 shows them, and changes them only where the app is installed; a person at the terminal
 is asked nothing. `crates/snob-cli/tests/parity/config.rs` holds it to `snob_config`.
+`--incognito` changes only what the desktop app sends of what its person looks at; the
+command line never marks anything as seen, whatever it says, and its help says so.
 
 ## Terminal UI
 

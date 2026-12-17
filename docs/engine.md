@@ -123,7 +123,8 @@ The engine is their one owner (`api::app::Settings`): `app.json`, moved once fro
 app's `desktop.json`, and the entry that starts the app with the system
 (`platform::system::autostart`), which replaces or removes only what snob wrote. Whether
 the app is installed, and why that check holds on each system, is the header of
-`local/app_settings.rs`.
+`local/app_settings.rs`. `incognito` is on unless `app.json` says `false`, a file that
+does not read included; only `looked/` acts on it, reading it again as each signal goes.
 
 ## Flags
 

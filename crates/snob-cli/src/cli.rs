@@ -1009,6 +1009,14 @@ pub struct AppArgs {
     #[arg(long, value_enum, value_name = "DEPTH")]
     pub diagnostics: Option<ExportDepth>,
 
+    /// Whether the desktop app keeps what you look at to itself. On, as it
+    /// ships, nobody is told you saw their story; off, the app marks each
+    /// story of Home's tray it shows you as seen, as Instagram's app does.
+    /// It changes only what the desktop app sends: the command line and the
+    /// MCP server never mark anything as seen, whatever it says
+    #[arg(long, value_enum, value_name = "ON|OFF")]
+    pub incognito: Option<OnOff>,
+
     #[command(flatten)]
     pub output: StatusOutputArgs,
 }

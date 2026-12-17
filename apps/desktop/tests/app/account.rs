@@ -2210,6 +2210,33 @@ async fn looking_again_changes_nothing_while_an_account_is_being_added(cx: &mut 
     ));
 }
 
+/// Incognito is on as the app ships, and its switch turns it off.
+#[gpui_kit::test]
+async fn the_app_section_turns_incognito_off_and_on(cx: &mut TestAppContext) {
+    let backend = Scripted::with(vec![account(42, "me", true)]);
+    let app = at_the_settings(cx, backend.clone()).await;
+    cx.run_until_parked();
+    let checked = |app: &App, cx: &mut TestAppContext| {
+        app.in_window(cx, |window, _| {
+            let switch = window.find("settings-incognito");
+            assert_eq!(switch.role(), Some(Role::Switch));
+            assert_eq!(switch.label(), Some("Incognito"));
+            switch.checked()
+        })
+    };
+    assert_eq!(checked(&app, cx), Some(true));
+
+    app.click(cx, "settings-incognito");
+    cx.run_until_parked();
+    assert!(backend.asked().contains(&Asked::RememberIncognito(false)));
+    assert_eq!(checked(&app, cx), Some(false));
+
+    app.click(cx, "settings-incognito");
+    cx.run_until_parked();
+    assert!(backend.asked().contains(&Asked::RememberIncognito(true)));
+    assert_eq!(checked(&app, cx), Some(true));
+}
+
 #[gpui_kit::test]
 async fn the_app_section_turns_starting_with_the_system_and_the_tray_on_and_off(
     cx: &mut TestAppContext,

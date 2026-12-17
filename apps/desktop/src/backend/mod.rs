@@ -530,6 +530,13 @@ pub trait AutomationsBackend: Send + Sync + 'static {
     /// Remembers whether closing the window leaves the app running.
     fn remember_keeps_in_tray(&self, on: bool);
 
+    /// Whether the app keeps what its person looks at to itself
+    /// (`api::app::Settings`): on unless turned off.
+    fn incognito(&self) -> Answer<bool>;
+
+    /// Remembers whether the app is incognito.
+    fn remember_incognito(&self, on: bool);
+
     /// Whether starting with the system was already offered after a first
     /// automation was saved: it is offered once.
     fn offered_start_with_system(&self) -> Answer<bool>;

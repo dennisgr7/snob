@@ -57,6 +57,12 @@ pub struct AppSettings {
     pub start_with_system: bool,
     /// How much the diagnostic data the person hands over holds.
     pub diagnostics: Depth,
+    /// Whether the desktop app keeps what its person looks at to itself:
+    /// on, it tells nobody they saw their story; off, it marks a story of
+    /// Home's tray seen as it shows it, as Instagram's app does. Only the
+    /// app's own viewing: the command line and the agents never mark
+    /// anything, whatever it says. On unless turned off.
+    pub incognito: bool,
     pub done: Done,
 }
 
@@ -85,6 +91,7 @@ pub fn changed() -> AppSettings {
         keep_in_tray: false,
         start_with_system: true,
         diagnostics: Depth::Failures,
+        incognito: false,
         done: Done::Changed,
     }
 }

@@ -275,6 +275,16 @@ async fn an_agent_reads_and_changes_the_app_s_settings_only_where_it_is() {
     assert!(typed.status.success(), "{}", stderr(&typed));
     assert_eq!(json(&typed)["start_with_system"], false);
 
+    // Incognito is on as it ships; an agent turns it off with no question,
+    // and the command line turns it back on.
+    assert_eq!(app["incognito"], true, "{app}");
+    let off = answered(&mut client, json!({"app": {"incognito": false}}), false).await;
+    assert_eq!(off["structuredContent"]["app"]["incognito"], false, "{off}");
+    assert_eq!(read(root, &["app"])["incognito"], false);
+    let typed = snob(root, None, &["app", "--incognito", "on", "--json"]);
+    assert!(typed.status.success(), "{}", stderr(&typed));
+    assert_eq!(json(&typed)["incognito"], true);
+
     for wrong in [
         json!({"app": {"language": "fr"}}),
         json!({"app": {"theme": "blue"}}),

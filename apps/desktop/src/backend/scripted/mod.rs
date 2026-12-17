@@ -68,6 +68,7 @@ pub enum Asked {
     RunDueAutomations,
     StartWithSystem(bool),
     RememberKeepsInTray(bool),
+    RememberIncognito(bool),
     RememberQuietAutomation(String, bool),
     TellOfRuns(bool),
     RememberOfferedStartWithSystem,
@@ -212,6 +213,8 @@ struct State {
     starts_with_system: bool,
     /// Whether closing the window leaves the app in the notification area.
     keeps_in_tray: bool,
+    /// Whether the app is incognito.
+    incognito: bool,
     /// Whether starting with the system was offered after a first
     /// automation.
     offered_start_with_system: bool,
@@ -409,6 +412,7 @@ impl Scripted {
             flags: Flags::shipped(Build::Development),
             starts_with_system: false,
             keeps_in_tray: true,
+            incognito: true,
             offered_start_with_system: false,
             scheduler_alive: false,
             reels: Arc::new(reels::ScriptedReels::default()),

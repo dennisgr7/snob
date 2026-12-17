@@ -5,6 +5,7 @@ expression: "serde_json::to_string_pretty(&told).unwrap()"
 {
   "diagnostics": "failures",
   "done": "changed",
+  "incognito": false,
   "installed": true,
   "keep_in_tray": false,
   "language": "es",

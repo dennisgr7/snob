@@ -168,6 +168,7 @@ fn group_heading(group: Group) -> Option<&'static str> {
     match group {
         Group::Appearance => Some("settings-group-appearance"),
         Group::Background => Some("settings-group-background"),
+        Group::Privacy => Some("settings-group-privacy"),
         Group::Updates => Some("settings-group-updates"),
         Group::Server
         | Group::Apps
@@ -407,6 +408,12 @@ fn words(row: Row, storage: Option<&Storage>, look: &Look) -> String {
             "settings-start-with-system-keywords",
         ]),
         Row::KeepInTray => all(&["settings-keep-in-tray", "settings-keep-in-tray-keywords"]),
+        Row::Incognito => all(&[
+            "settings-incognito",
+            "settings-incognito-on",
+            "settings-incognito-off",
+            "settings-incognito-keywords",
+        ]),
         Row::StorageDisk => {
             let said = storage.map(|storage| {
                 format!(
@@ -1600,6 +1607,35 @@ fn row(
                 )
                 .on_click(move |_, _, cx| {
                     page.update(cx, |page, cx| page.keep_in_tray(!on, cx));
+                }),
+            )
+            .into_any_element()
+        }),
+        Row::Incognito => apart(|| {
+            let on = page_entity.read(cx).incognito.unwrap_or(true);
+            let page = page_entity.clone();
+            let said = look.tr(if on {
+                "settings-incognito-on"
+            } else {
+                "settings-incognito-off"
+            });
+            let note = format!("{said} {}", look.tr("settings-incognito-reels"));
+            line(
+                "settings-incognito-label",
+                look.tr("settings-incognito"),
+                Some(note),
+                first,
+                look,
+            )
+            .child(
+                toggle(
+                    "settings-incognito",
+                    look.tr("settings-incognito"),
+                    on,
+                    look,
+                )
+                .on_click(move |_, _, cx| {
+                    page.update(cx, |page, cx| page.set_incognito(!on, cx));
                 }),
             )
             .into_any_element()

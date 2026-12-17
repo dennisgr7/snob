@@ -139,6 +139,16 @@ pub fn specs() -> [Spec; 2] {
                                 "enum": ["stats", "failures", "full"],
                                 "description": "How much the diagnostic data the person hands \
                                                 over holds; more after a yes."
+                            },
+                            "incognito": {
+                                "type": "boolean",
+                                "description": "On, as it ships, the desktop app tells nobody \
+                                                the person saw their story; off, it marks each \
+                                                story of Home's tray it shows as seen, as \
+                                                Instagram's app does. It changes only what the \
+                                                desktop app sends: the command line and these \
+                                                tools never mark anything as seen, whatever it \
+                                                says."
                             }
                         },
                         "minProperties": 1,

@@ -106,7 +106,7 @@ day's cap does not count it.
 | `app`'s `start_with_system` on or off | asked |
 | `app`'s `diagnostics` deeper (`stats`, `failures`, `full`) | asked |
 | the writes off, fewer writes a day, a narrower chat, the card on, `any_account` off, `hide` | none |
-| `app`'s `theme`, `language`, `keep_in_tray`, a shallower `diagnostics` | none |
+| `app`'s `theme`, `language`, `keep_in_tray`, a shallower `diagnostics`, `incognito` on or off | none |
 
 The question names each thing that loosens (`mcp_server::loosened`).
 
@@ -115,7 +115,10 @@ what the system starts at each sign-in, the place anything that wants to outlive
 session goes, so an agent's word is not enough; off, the automations stop running until
 the app is opened. A deeper diagnostic level puts more of the person's use into what
 they hand over. How the app looks and speaks, and whether closing it leaves it in the
-notification area, loosen nothing and act on nothing outside snob.
+notification area, loosen nothing and act on nothing outside snob. **Incognito** changes
+only what the desktop app sends of its person's own viewing (docs/instagram.md, "Hard
+lines"): the tools never mark anything as seen, whatever it says, and its description
+says so; an agent turns it off as freely as on, as the person chose.
 
 - **Never shown**: the key, any path on this computer (where downloads go), what was
   recorded of the person's use (only whether snob records, and what turned it off), and

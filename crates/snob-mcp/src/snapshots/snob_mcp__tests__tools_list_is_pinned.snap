@@ -6147,6 +6147,10 @@ expression: "serde_json::to_string_pretty(&listed).unwrap()"
               ],
               "type": "string"
             },
+            "incognito": {
+              "description": "On, as it ships, the desktop app tells nobody the person saw their story; off, it marks each story of Home's tray it shows as seen, as Instagram's app does. It changes only what the desktop app sends: the command line and these tools never mark anything as seen, whatever it says.",
+              "type": "boolean"
+            },
             "keep_in_tray": {
               "description": "Closing the window leaves the app running in the notification area.",
               "type": "boolean"
