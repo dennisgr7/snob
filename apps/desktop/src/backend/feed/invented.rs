@@ -282,9 +282,21 @@ fn gradient(seed: u64, size: (u32, u32), to: &Path) -> std::io::Result<()> {
         let along = (x as f32 / wide as f32 + y as f32 / tall as f32) / 2.0;
         image::Rgb([0, 1, 2].map(|at| (from[at] + (to_color[at] - from[at]) * along) as u8))
     });
+    // The tray and the feed draw at once: each picture is written aside and
+    // moved in whole, so neither the other draw nor the app reads half of one.
+    static DRAWN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    if to.exists() {
+        return Ok(());
+    }
+    let n = DRAWN.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let aside = to.with_extension(format!("{n}.part"));
     picture
-        .save_with_format(to, image::ImageFormat::Png)
-        .map_err(std::io::Error::other)
+        .save_with_format(&aside, image::ImageFormat::Png)
+        .map_err(std::io::Error::other)?;
+    match std::fs::rename(&aside, to) {
+        Err(_) if to.exists() => std::fs::remove_file(&aside),
+        moved => moved,
+    }
 }
 
 #[cfg(test)]
