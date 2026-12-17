@@ -167,13 +167,15 @@ pub(crate) fn yes(tool: &str, asked: YesVia, answer: YesAnswer) {
     }
 }
 
-/// How a yes came, as the vocabulary says it.
-pub(crate) fn via(via: ConfirmedVia) -> YesVia {
+/// How a yes came, as the vocabulary says it: `None` for an action the
+/// person allowed, where none was asked.
+pub(crate) fn via(via: ConfirmedVia) -> Option<YesVia> {
     match via {
-        ConfirmedVia::Form => YesVia::Form,
-        ConfirmedVia::Elicitation => YesVia::Elicitation,
-        ConfirmedVia::Chat => YesVia::Chat,
-        ConfirmedVia::Card => YesVia::Card,
+        ConfirmedVia::Form => Some(YesVia::Form),
+        ConfirmedVia::Elicitation => Some(YesVia::Elicitation),
+        ConfirmedVia::Chat => Some(YesVia::Chat),
+        ConfirmedVia::Card => Some(YesVia::Card),
+        ConfirmedVia::Allowed => None,
     }
 }
 
@@ -379,9 +381,10 @@ mod tests {
 
     #[test]
     fn a_yes_is_recorded_by_how_it_came() {
-        assert_eq!(via(ConfirmedVia::Form), YesVia::Form);
-        assert_eq!(via(ConfirmedVia::Elicitation), YesVia::Elicitation);
-        assert_eq!(via(ConfirmedVia::Chat), YesVia::Chat);
-        assert_eq!(via(ConfirmedVia::Card), YesVia::Card);
+        assert_eq!(via(ConfirmedVia::Form), Some(YesVia::Form));
+        assert_eq!(via(ConfirmedVia::Elicitation), Some(YesVia::Elicitation));
+        assert_eq!(via(ConfirmedVia::Chat), Some(YesVia::Chat));
+        assert_eq!(via(ConfirmedVia::Card), Some(YesVia::Card));
+        assert_eq!(via(ConfirmedVia::Allowed), None);
     }
 }

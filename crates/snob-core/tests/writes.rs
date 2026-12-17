@@ -1,5 +1,6 @@
 //! Only `crates/snob-ig/src/client/write.rs` sends a write, and every write
-//! enters through the engine's write actions on a person's act alone
+//! enters through the engine's write actions on a person's act alone, or an
+//! agent's under the person's own setting in what agents may do
 //! (docs/instagram.md, "Hard lines", "The write regime").
 //!
 //! **What this checks**, reading production code across the workspace and
@@ -21,6 +22,10 @@
 //!   webhook, or a schedule cannot invoke a write.
 //! - The engine builds no POST page request (`Method::Post`): a write is made
 //!   from `snob-ig`'s `Ask::Write` alone.
+//! - Every use case that sends writes names the actions of what agents may
+//!   do (`agents_actions`), which the engine's door holds an agent's call to
+//!   and refuses one that names none: an agent's write is asked, allowed or
+//!   blocked as the person set it, on the MCP server alone.
 
 mod common;
 use common::{is_test_file, production_lines, relative, repo_root, source_files, test_modules};
@@ -178,7 +183,7 @@ const FRONT_WRITE_SITES: [(&str, &str); 7] = [
     ),
     (
         "apps/desktop/src/backend/engine/profile.rs",
-        "a person's press of the follow button on one profile, an unfollow asked first",
+        "a person's press of the follow button on one profile",
     ),
     (
         "crates/snob-cli/src/commands/follow.rs",
@@ -622,4 +627,35 @@ mod tests {
 }
 ";
     assert!(check_file("crates/snob-ig/src/client/read.rs", comment_and_test).is_empty());
+}
+
+/// Each file of `crates/snob-engine/src/api/` whose use case sends writes
+/// names its actions of what agents may do.
+#[test]
+fn every_use_case_that_writes_names_what_agents_may_do() {
+    let Some(root) = repo_root() else {
+        return; // packaged build, nothing to walk
+    };
+    let mut writing = 0;
+    let mut wrong = Vec::new();
+    for (name, contents) in rust_files(&root) {
+        if !name.starts_with("crates/snob-engine/src/api/")
+            || !contents.contains("sends: Sends::Writes")
+            || name.ends_with("run.rs")
+        {
+            continue;
+        }
+        writing += 1;
+        if !contents.contains("fn agents_actions(") {
+            wrong.push(name);
+        }
+    }
+    assert!(
+        writing >= 6,
+        "the write use cases were not found: {writing}"
+    );
+    assert!(
+        wrong.is_empty(),
+        "a use case that sends writes names no action of what agents may do: {wrong:?}"
+    );
 }

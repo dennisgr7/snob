@@ -12,6 +12,12 @@
 
 ## A use case
 
+- **An agent's call meets what agents may do before its yes** (`Engine::permitted`,
+  docs/mcp.md, "What agents may do"): a use case that writes names its actions
+  (`UseCase::agents_actions`), and `Cx::confirmed` is true for an act let go there with no
+  yes, which `Cx::account` records as `via: "allowed"`. The app's and the command line's
+  calls pass by it.
+
 - **Every `Document` is serialized through `snob_core::doc::json`**, so its keys sort the
   same way each time.
 

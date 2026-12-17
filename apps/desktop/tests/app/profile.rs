@@ -2613,39 +2613,27 @@ async fn announced(app: &App, cx: &mut TestAppContext, said: &str) {
 }
 
 #[gpui_kit::test]
-async fn the_follow_button_says_how_you_stand_and_only_a_yes_unfollows(cx: &mut TestAppContext) {
+async fn the_follow_button_says_how_you_stand_and_the_press_is_the_yes(cx: &mut TestAppContext) {
     let backend = me();
     let app = user0_profile(cx, backend.clone()).await;
     assert_eq!(follow_words(&app, cx), "Following");
     let reads = profile_reads(&backend);
 
+    // An unfollow asks nothing, as a follow does not.
     app.click(cx, "profile-follow");
-    cx.run_until_parked();
-    assert!(shown(&app, cx, "profile-follow-question"));
-    assert!(focused(&app, cx, "profile-follow-cancel"));
-    app.click(cx, "profile-follow-cancel");
-    cx.run_until_parked();
-    assert!(!shown(&app, cx, "profile-follow-question"));
-    assert!(follows_asked(&backend).is_empty(), "a no sends nothing");
-
-    app.click(cx, "profile-follow");
-    cx.run_until_parked();
-    app.click(cx, "profile-follow-confirm");
     announced(&app, cx, "You no longer follow @user0.").await;
     assert_eq!(follow_words(&app, cx), "Follow back");
     assert_eq!(follows_asked(&backend), [false]);
 
-    // A follow asks nothing.
     app.click(cx, "profile-follow");
     announced(&app, cx, "You follow @user0 now.").await;
-    assert!(!shown(&app, cx, "profile-follow-question"));
     assert_eq!(follow_words(&app, cx), "Following");
     assert_eq!(follows_asked(&backend), [false, true]);
     assert_eq!(profile_reads(&backend), reads, "no read of its own");
 }
 
 #[gpui_kit::test]
-async fn a_private_account_is_asked_and_its_request_is_withdrawn_after_a_question(
+async fn a_private_account_is_asked_and_its_request_is_withdrawn_on_the_press(
     cx: &mut TestAppContext,
 ) {
     let backend = me();
@@ -2660,14 +2648,6 @@ async fn a_private_account_is_asked_and_its_request_is_withdrawn_after_a_questio
     assert_eq!(follow_words(&app, cx), "Requested");
 
     app.click(cx, "profile-follow");
-    cx.run_until_parked();
-    app.in_window(cx, |window, _| {
-        assert_eq!(
-            window.find("profile-follow-question").label(),
-            Some("Withdraw your request to follow @user0?")
-        );
-    });
-    app.click(cx, "profile-follow-confirm");
     announced(&app, cx, "The request to follow @user0 was withdrawn.").await;
     assert_eq!(follow_words(&app, cx), "Follow back");
     assert_eq!(follows_asked(&backend), [true, false]);

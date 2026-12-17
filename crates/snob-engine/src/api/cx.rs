@@ -15,6 +15,8 @@ pub struct Cx {
     viewer: Option<Viewer>,
     call: Call,
     given: bool,
+    /// An agent's call that goes with no yes: the person allowed its action.
+    allowed: bool,
     act: Act,
     act_id: Option<i64>,
     opened: bool,
@@ -35,10 +37,17 @@ impl Cx {
             viewer,
             call,
             given,
+            allowed: false,
             act,
             act_id: None,
             opened: false,
         }
+    }
+
+    /// The same, for an agent's call the person allowed with no yes.
+    pub(super) fn allowing(mut self, allowed: bool) -> Self {
+        self.allowed = allowed;
+        self
     }
 
     pub fn engine(&self) -> &Engine {
@@ -75,6 +84,12 @@ impl Cx {
         self.given
     }
 
+    /// Whether nobody is left to ask: a yes the engine checked, or an
+    /// agent's action the person allowed in what agents may do.
+    pub fn confirmed(&self) -> bool {
+        self.given || self.allowed
+    }
+
     /// The account opened to send: refused in a cooldown first when the spec
     /// says so, under the engine's limits (`spend.lock`), then, for a yes an
     /// agent gave, **its act recorded before the Acting is handed back**, so
@@ -90,12 +105,21 @@ impl Cx {
         }
         let config = self.engine.limits();
         let mut app = self.open(self.spec.held, config)?;
-        if let (true, Some(Yes::Agent(yes))) = (self.given, &self.call.yes) {
-            let confirmation = crate::agents::mcp_acts::Confirmation {
+        let confirmation = match (self.given, &self.call.yes) {
+            (true, Some(Yes::Agent(yes))) => Some(crate::agents::mcp_acts::Confirmation {
                 via: yes.via,
                 client: yes.client.as_deref(),
                 agent: yes.agent,
-            };
+            }),
+            // Recorded and counted in the day's cap as a yes is.
+            _ if self.allowed => Some(crate::agents::mcp_acts::Confirmation {
+                via: super::Via::Allowed,
+                client: None,
+                agent: None,
+            }),
+            _ => None,
+        };
+        if let Some(confirmation) = confirmation {
             self.act_id = crate::agents::mcp_acts::record(
                 &mut app,
                 Some(confirmation),

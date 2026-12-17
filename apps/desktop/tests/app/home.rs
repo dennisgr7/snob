@@ -361,8 +361,15 @@ async fn a_heart_sends_its_like_only_when_pressed(cx: &mut TestAppContext) {
     let app = feed_at(cx, backend.clone(), 1400., 1600.).await;
     app.in_window(cx, |window, _| {
         assert_eq!(
-            window.find(("home-post-like", 0usize)).label(),
+            action_word(window.find(("home-post-like", 0usize)).label()),
             Some("Like")
+        );
+        // Named with its post, as the rows of several are on the screen.
+        let like = window.find(("home-post-like", 0usize));
+        let named = like.label();
+        assert!(
+            named.is_some_and(|said| said.ends_with("'s post")),
+            "{named:?}"
         );
     });
 
@@ -370,7 +377,7 @@ async fn a_heart_sends_its_like_only_when_pressed(cx: &mut TestAppContext) {
         window.click(("home-post-like", 0usize), cx)
     });
     app.until(cx, |window, _| {
-        window.find(("home-post-like", 0usize)).label() == Some("Unlike")
+        action_word(window.find(("home-post-like", 0usize)).label()) == Some("Unlike")
     })
     .await;
     let likes: Vec<_> = backend
@@ -397,12 +404,15 @@ fn presses_asked(backend: &Scripted) -> (Vec<bool>, Vec<bool>) {
 
 fn label_of(app: &App, cx: &mut TestAppContext, id: &'static str) -> String {
     app.in_window(cx, |window, _| {
-        window
-            .find((id, 0usize))
-            .label()
+        action_word(window.find((id, 0usize)).label())
             .unwrap_or_default()
             .to_string()
     })
+}
+
+/// What a post's action says it does, without the post it is named with.
+fn action_word(label: Option<&str>) -> Option<&str> {
+    label.map(|said| said.split_once(": ").map_or(said, |(word, _)| word))
 }
 
 fn press_on(app: &App, cx: &mut TestAppContext, id: &'static str) {
@@ -464,13 +474,14 @@ async fn a_bookmark_saves_and_unsaves_only_when_pressed(cx: &mut TestAppContext)
 
     press_on(&app, cx, "home-post-bookmark");
     app.until(cx, |window, _| {
-        window.find(("home-post-bookmark", 0usize)).label() == Some("Remove from saved")
+        action_word(window.find(("home-post-bookmark", 0usize)).label())
+            == Some("Remove from saved")
     })
     .await;
     cx.run_until_parked();
     press_on(&app, cx, "home-post-bookmark");
     app.until(cx, |window, _| {
-        window.find(("home-post-bookmark", 0usize)).label() == Some("Save")
+        action_word(window.find(("home-post-bookmark", 0usize)).label()) == Some("Save")
     })
     .await;
     let asked: Vec<_> = backend
@@ -509,8 +520,8 @@ async fn a_refused_like_or_save_goes_back(cx: &mut TestAppContext) {
     );
     backend.release();
     app.until(cx, |window, _| {
-        window.find(("home-post-like", 0usize)).label() == Some("Like")
-            && window.find(("home-post-bookmark", 0usize)).label() == Some("Save")
+        action_word(window.find(("home-post-like", 0usize)).label()) == Some("Like")
+            && action_word(window.find(("home-post-bookmark", 0usize)).label()) == Some("Save")
     })
     .await;
     cx.run_until_parked();
@@ -533,15 +544,9 @@ fn reposts_asked(backend: &Scripted) -> Vec<bool> {
         .collect()
 }
 
-/// Whether the question a repost asks is open.
-fn asks_to_repost(app: &App, cx: &mut TestAppContext) -> bool {
-    app.in_window(cx, |window, _| {
-        window.try_find("home-repost-question").is_some()
-    })
-}
-
+/// The press is the yes: a repost and its undo go at once, nothing asked.
 #[gpui_kit::test]
-async fn a_repost_asks_first_and_only_a_yes_sends_it(cx: &mut TestAppContext) {
+async fn a_repost_goes_on_the_press(cx: &mut TestAppContext) {
     let backend = me();
     backend.script(|script| {
         script.feed(None);
@@ -550,31 +555,17 @@ async fn a_repost_asks_first_and_only_a_yes_sends_it(cx: &mut TestAppContext) {
     assert_eq!(label_of(&app, cx, "home-post-repost"), "Repost");
 
     press_on(&app, cx, "home-post-repost");
-    cx.run_until_parked();
-    assert!(asks_to_repost(&app, cx));
-    app.in_window(cx, |window, cx| window.click("home-repost-cancel", cx));
-    cx.run_until_parked();
-    assert!(!asks_to_repost(&app, cx));
-    assert!(reposts_asked(&backend).is_empty(), "a no sends nothing");
-    assert_eq!(label_of(&app, cx, "home-post-repost"), "Repost");
-
-    press_on(&app, cx, "home-post-repost");
-    cx.run_until_parked();
-    app.in_window(cx, |window, cx| window.click("home-repost-confirm", cx));
     app.until(cx, |window, _| {
-        window.find(("home-post-repost", 0usize)).label() == Some("Remove repost")
+        action_word(window.find(("home-post-repost", 0usize)).label()) == Some("Remove repost")
     })
     .await;
     app.until(cx, |_, cx| app.shell.read(cx).announced == "Reposted")
         .await;
     assert_eq!(reposts_asked(&backend), [true]);
 
-    // Taking it back asks nothing.
     press_on(&app, cx, "home-post-repost");
-    cx.run_until_parked();
-    assert!(!asks_to_repost(&app, cx));
     app.until(cx, |window, _| {
-        window.find(("home-post-repost", 0usize)).label() == Some("Repost")
+        action_word(window.find(("home-post-repost", 0usize)).label()) == Some("Repost")
     })
     .await;
     assert_eq!(reposts_asked(&backend), [true, false]);
@@ -592,8 +583,6 @@ async fn a_repost_instagram_would_hold_goes_back_saying_when(cx: &mut TestAppCon
     let app = feed_at(cx, backend.clone(), 1400., 1600.).await;
 
     press_on(&app, cx, "home-post-repost");
-    cx.run_until_parked();
-    app.in_window(cx, |window, cx| window.click("home-repost-confirm", cx));
     app.until(cx, |_, cx| {
         app.shell
             .read(cx)
@@ -619,7 +608,8 @@ async fn a_pause_leaves_the_heart_and_the_bookmark_unavailable(cx: &mut TestAppC
 
     press_on(&app, cx, "home-post-like");
     app.until(cx, |window, _| {
-        window.find(("home-post-like", 0usize)).label() == Some("Like unavailable while paused")
+        action_word(window.find(("home-post-like", 0usize)).label())
+            == Some("Like unavailable while paused")
     })
     .await;
     assert_eq!(

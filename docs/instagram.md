@@ -8,7 +8,8 @@ Each is held by the code named, in `crates/snob-core/tests/` unless a path says 
   a post's save, and a post's repost to the person's followers, a like, a save and a
   repost each with taking it back.** `snob_ig::graphql::Mutation` has ten variants and
   `client/write.rs` is the only file that writes. A like, a save or a repost goes out only
-  on a person's act, never from an automation, the monitor, a webhook or a schedule
+  on a person's act, or an agent's under the person's own setting in "What agents may do"
+  (docs/mcp.md), never from an automation, the monitor, a webhook or a schedule
   (`writes.rs`).
 - **Nothing marks anything as seen but a reel the app's Reels viewer showed, and, with
   Incognito off, a story of Home's tray the app's story viewer showed** (`no_seen.rs`,

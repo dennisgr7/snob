@@ -1,4 +1,5 @@
-//! `follow` and `unfollow`: one account, asked first. **Checked from files
+//! `follow` and `unfollow`: one account, asked first at the terminal, an
+//! agent's as what agents may do says, the app's press its own yes. **Checked from files
 //! before anything is read** (the session, its CSRF token, a cooldown, and
 //! for an agent the day's cap on its writes); an agent's act is recorded
 //! under its verb once that check let it through, before the profile is
@@ -6,6 +7,7 @@
 //! it, with nothing asked or sent, where nobody can be asked.
 
 use serde::Serialize;
+use snob_core::doc::mcp::{AgentAction, Permission};
 use snob_core::doc::writes::Followed;
 
 use crate::actions::writes::facts;
@@ -53,6 +55,15 @@ impl UseCase for Follow {
         }
     }
 
+    /// An unfollow may turn out to withdraw a request, which only the
+    /// profile read in `run` tells.
+    fn agents_actions(request: &Request) -> &'static [AgentAction] {
+        match request.verb {
+            Verb::Follow => &[AgentAction::Follow],
+            Verb::Unfollow => &[AgentAction::Unfollow, AgentAction::Withdraw],
+        }
+    }
+
     fn ahead(before: &Before<'_>, request: &Request) -> Result<Ahead<Followed>, Failure> {
         refuse_unless_a_username(&request.target)?;
         let viewer = before
@@ -93,7 +104,21 @@ impl UseCase for Follow {
             // Named by its pk as soon as it is known, so an act whose write
             // then fails is audited by the account it was about.
             cx.resolved(&app, profile.id);
-            let done = follow::write(&mut app, request.verb, profile, cx.given()).await?;
+            if cx.by() == By::Agent && request.verb == Verb::Unfollow {
+                let withdraws = profile.followed_by_viewer != Some(true)
+                    && profile.requested_by_viewer == Some(true);
+                let action = if withdraws {
+                    AgentAction::Withdraw
+                } else {
+                    AgentAction::Unfollow
+                };
+                if crate::agents::mcp_server::permission(cx.engine().paths(), action)
+                    == Permission::Block
+                {
+                    return Err(crate::api::run::blocked(action));
+                }
+            }
+            let done = follow::write(&mut app, request.verb, profile, cx.confirmed()).await?;
             Ok(follow::followed(request.verb, &done, app.viewer()))
         })
     }

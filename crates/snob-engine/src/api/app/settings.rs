@@ -18,6 +18,7 @@
 
 use serde::Serialize;
 use snob_core::doc::app::{AppSettings, Done, LANGUAGES, Theme};
+use snob_core::doc::mcp::Permission;
 use snob_core::outcome::Outcome;
 use snob_core::telemetry::Depth;
 
@@ -102,7 +103,20 @@ impl UseCase for Settings {
         if before.by() != By::Agent {
             return Ok(Ahead::Go);
         }
-        let asked = asked_of_an_agent(paths, &stored, change);
+        let mut asked = asked_of_an_agent(paths, &stored, change);
+        if change.incognito == Some(false) {
+            let action = snob_core::doc::mcp::AgentAction::IncognitoOff;
+            match crate::agents::mcp_server::permission(paths, action) {
+                Permission::Block => return Err(crate::api::run::blocked(action)),
+                Permission::Ask if stored.incognito() => asked.push(
+                    "Turn the desktop app's Incognito off, so the people whose stories it shows \
+                     are told they were seen"
+                        .to_string(),
+                ),
+                Permission::Ask => {}
+                Permission::Allow => {}
+            }
+        }
         if asked.is_empty() {
             return Ok(Ahead::Go);
         }

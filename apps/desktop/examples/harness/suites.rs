@@ -390,7 +390,7 @@ const STDERR_LINES: usize = 40;
 
 /// The screens a picture is taken of and an audit made of, and how each is
 /// reached from the screen before it.
-const SCREENS: [&str; 97] = [
+const SCREENS: [&str; 95] = [
     "start",
     "paste",
     "failed",
@@ -444,7 +444,6 @@ const SCREENS: [&str; 97] = [
     "list-question",
     "people-theirs",
     "profile-requested",
-    "unfollow-question",
     "people-filters",
     "people-filters-narrowed",
     "scan-question",
@@ -485,7 +484,6 @@ const SCREENS: [&str; 97] = [
     "reels-loading",
     "home-feed",
     "home-feed-pressed",
-    "repost-question",
     "stories-liked",
     "stories-seen-on",
 ];
@@ -714,12 +712,13 @@ async fn reach(stage: &mut Stage<'_>, screen: &str) -> anyhow::Result<()> {
         }
         "settings-mcp-exposed" => {
             let app = stage.app()?;
-            // Brought back first: a walk with Tab leaves the rows turned.
-            settings_turned_to(app, "settings-mcp-permissions", 1.0).await?;
+            // Brought to it first: what agents may do fills the window
+            // above it.
+            settings_turned_to(app, "settings-mcp-expose", 1.0).await?;
             app.click("settings-mcp-expose").await?;
             app.until("the accounts", |seen| shown(seen, "settings-mcp-account-0"))
                 .await?;
-            settings_turned_to(app, "settings-mcp-permissions", 1.0).await?;
+            settled(app).await?;
         }
         "settings-mcp-advanced" => {
             let app = stage.app()?;
@@ -1134,17 +1133,6 @@ async fn reach(stage: &mut Stage<'_>, screen: &str) -> anyhow::Result<()> {
             .await?;
             pictures_settled(stage).await;
         }
-        "unfollow-question" => {
-            // "Requested" pressed: the question a withdrawal asks before
-            // anything is sent, as an unfollow's, focus on "Cancel".
-            let app = stage.app()?;
-            app.click("profile-follow").await?;
-            pointer_away(app).await?;
-            app.until("the question a withdrawal asks", |seen| {
-                shown(seen, "profile-follow-question")
-            })
-            .await?;
-        }
         "people-filters" => {
             // The own profile, its following read: with its followers
             // read a few minutes before, a pair of one moment, so its
@@ -1152,12 +1140,7 @@ async fn reach(stage: &mut Stage<'_>, screen: &str) -> anyhow::Result<()> {
             // stored. The filters open beside the rows, on the fans.
             // From their followers, where `ghost`'s profile was opened.
             let app = stage.app()?;
-            if shown(&app.look().await?, "profile-follow-question") {
-                app.click("profile-follow-cancel").await?;
-                app.until("the question closed", |seen| {
-                    !shown(seen, "profile-follow-question")
-                })
-                .await?;
+            if shown(&app.look().await?, "profile-follow") {
                 app.click("band-back").await?;
                 app.until("their followers again", scenarios::list_read)
                     .await?;
@@ -1939,9 +1922,9 @@ async fn reach(stage: &mut Stage<'_>, screen: &str) -> anyhow::Result<()> {
             app.click("home-post-bookmark#0").await?;
             pointer_away(app).await?;
             app.until("the first post liked and saved", |seen| {
-                label(seen, "home-post-like#0").is_ok_and(|said| said == "Unlike")
+                label(seen, "home-post-like#0").is_ok_and(|said| said.starts_with("Unlike:"))
                     && label(seen, "home-post-bookmark#0")
-                        .is_ok_and(|said| said == "Remove from saved")
+                        .is_ok_and(|said| said.starts_with("Remove from saved:"))
             })
             .await?;
         }
@@ -1998,18 +1981,6 @@ async fn reach(stage: &mut Stage<'_>, screen: &str) -> anyhow::Result<()> {
             })
             .await?;
             pictures_settled(stage).await;
-        }
-        "repost-question" => {
-            // The first post's repost pressed: the question it asks before
-            // anything is sent, focus on "Cancel".
-            let app = stage.app()?;
-            hovered(app, "home-post-repost#0").await?;
-            app.click("home-post-repost#0").await?;
-            pointer_away(app).await?;
-            app.until("the question a repost asks", |seen| {
-                shown(seen, "home-repost-question")
-            })
-            .await?;
         }
         other => bail!("no screen is called {other}"),
     }
@@ -2413,7 +2384,7 @@ async fn turned_for(app: &mut Driven, screen: &str, looks: Looks) -> anyhow::Res
             return settings_turned_to(app, screen, looks.text_scale).await;
         }
         "settings-mcp-exposed" => {
-            return settings_turned_to(app, "settings-mcp-permissions", looks.text_scale).await;
+            return settings_turned_to(app, "settings-mcp-expose", looks.text_scale).await;
         }
         "settings-accounts" => ("settings-list", 100_000.0),
         "settings-reels" => ("settings-list", SETTINGS_TURN * looks.text_scale),
@@ -2891,6 +2862,10 @@ const UNDER_A_HEADING: [&str; 6] = [
     "reels-comments-scroll",
 ];
 
+/// The screens turned for their picture past a title that scrolls with
+/// them, audited as they open, at their top: what was pressed stays said.
+const AUDITED_AT_THE_TOP: [&str; 1] = ["home-feed-pressed"];
+
 /// Every screen audited, at the default size, at twice the text and in the
 /// smallest window; and every control reached with Tab alone: those the
 /// filter words name, when there are any, with every screen up to the last
@@ -2933,6 +2908,9 @@ async fn accessibility(lab: &Lab, asked: &Asked) -> Vec<Outcome> {
             let audited = async {
                 let app = stage.app()?;
                 look_like(app, look).await?;
+                if AUDITED_AT_THE_TOP.contains(&screen) {
+                    turned(app, "panel", 0.0).await?;
+                }
                 let seen = settled(app).await?;
                 let wrong = audit(&seen, true);
                 expect(wrong.is_empty(), || wrong.join("; "))

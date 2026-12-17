@@ -6,6 +6,7 @@
 //! (`actions::writes::story`). A person's press is their yes.
 
 use serde::Serialize;
+use snob_core::doc::mcp::AgentAction;
 use snob_core::doc::writes::StoryLiked;
 
 use crate::actions::writes::story::{self, Verb};
@@ -70,6 +71,10 @@ impl UseCase for LikeStory {
     };
     type Request = Request;
     type Out = StoryLiked;
+
+    fn agents_actions(_: &Request) -> &'static [AgentAction] {
+        &[AgentAction::LikeStory]
+    }
 
     fn act(request: &Request) -> Act {
         Act {

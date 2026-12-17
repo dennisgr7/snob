@@ -25,7 +25,9 @@ What no test can undo or judge:
 - A new action is a use case in `snob-engine`, offered on each front or left out with its
   reason in its `SPEC`. Add nothing to a front that calls the engine's modules itself.
 - Toward Instagram, slower is always acceptable; faster is argued for in the code, next to
-  the number. Never retry against it. A like goes out only on a person's act.
+  the number. Never retry against it. A like goes out only on a person's act, or an
+  agent's under the person's own setting in "What agents may do" (asked each time unless
+  they chose Always allow there).
 - Ask consent before enumerating someone else's lists, before the account is resolved.
 - A JSON shape someone reads is a contract: add fields, never remove or redefine one.
 - English, US spelling, few comments: a why the code cannot say, where a number came from,

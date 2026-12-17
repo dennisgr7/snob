@@ -23,7 +23,10 @@ use std::time::Duration;
 use anyhow::{Context as _, Result};
 use serde::{Deserialize, Serialize};
 use snob_core::Pk;
-use snob_core::doc::mcp::{ChatYes, ExposedAccount, KeyHeld, KeyState, McpSettings};
+use snob_core::doc::mcp::{
+    ActionPermission, AgentAction, ChatYes, ExposedAccount, KeyHeld, KeyState, McpSettings,
+    Permission,
+};
 use url::Url;
 
 use crate::agents::mcp_acts::{MOST_WRITES_A_DAY, WRITES_A_DAY};
@@ -154,6 +157,10 @@ pub struct Stored {
     /// The accounts agents cannot reach, by pk, sorted. **The hidden ones are
     /// kept, not the exposed ones**, so an account signed in later is exposed.
     pub hidden_accounts: Vec<Pk>,
+    /// What agents may do, each action chosen; one absent is its default
+    /// (`AgentAction::default_state`).
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub permissions: std::collections::BTreeMap<AgentAction, Permission>,
 }
 
 impl Stored {
@@ -167,6 +174,31 @@ impl Stored {
         Writes {
             follows: self.allow_follows.unwrap_or(self.allow_writes),
             likes: self.allow_likes.unwrap_or(self.allow_writes),
+        }
+    }
+
+    /// What `action` is set to, the default where nothing was chosen; a
+    /// state it may not take (a like allowed, written by hand) is asked.
+    pub fn permission(&self, action: AgentAction) -> Permission {
+        let kept = self
+            .permissions
+            .get(&action)
+            .copied()
+            .unwrap_or_else(|| action.default_state());
+        if action.states().contains(&kept) {
+            kept
+        } else {
+            Permission::Ask
+        }
+    }
+
+    /// What an agent's call of `action` meets under `writes`, the writes a
+    /// server offers: **blocked while no tool of its kind is offered**.
+    pub fn state(&self, action: AgentAction, writes: Writes) -> Permission {
+        if offered_by(action, writes) {
+            self.permission(action)
+        } else {
+            Permission::Block
         }
     }
 
@@ -201,6 +233,8 @@ pub struct Change {
     pub expose: Vec<String>,
     /// Accounts to hide from agents, each by username or pk as it is typed.
     pub hide: Vec<String>,
+    /// Actions given a state, in the order given.
+    pub permissions: Vec<(AgentAction, Permission)>,
 }
 
 impl Change {
@@ -253,6 +287,30 @@ pub fn changed(stored: &Stored, change: &Change, registry: &Registry) -> Result<
     if let Some(allow) = change.allow_likes {
         writes.likes = allow;
     }
+    // An action given a state an agent can meet turns its kind of write on;
+    // the others of that kind keep blocking, as they did with it off.
+    for (action, state) in &change.permissions {
+        if !action.states().contains(state) {
+            return Err(format!("{} cannot be {}", action.as_str(), state.as_str()));
+        }
+        if *state != Permission::Block && !offered_by(*action, writes) {
+            for other in AgentAction::ALL {
+                if same_kind(other, *action)
+                    && other != *action
+                    && !change.permissions.iter().any(|(given, _)| *given == other)
+                {
+                    next.permissions.insert(other, Permission::Block);
+                }
+            }
+            match action {
+                AgentAction::LikeReel => writes.likes = true,
+                _ => writes.follows = true,
+            }
+        }
+        next.permissions.insert(*action, *state);
+    }
+    next.permissions
+        .retain(|action, state| *state != action.default_state());
     next.keep_writes(writes);
     if let Some(what) = change.confirm_in_chat {
         next.confirm_in_chat = what;
@@ -310,6 +368,19 @@ pub fn loosened(
     if now.likes && !was.likes {
         more.push("like reels and take likes back".to_string());
     }
+    let rank = |state: Permission| match state {
+        Permission::Block => 0,
+        Permission::Ask => 1,
+        Permission::Allow => 2,
+    };
+    for action in AgentAction::ALL {
+        let (before, after) = (stored.state(action, was), next.state(action, now));
+        // Turned on with its kind, and asked: said above.
+        let with_its_kind = !offered_by(action, was) && after == Permission::Ask;
+        if rank(after) > rank(before) && !with_its_kind {
+            more.push(format!("{}: {}", action.as_str(), after.as_str()));
+        }
+    }
     let writes = |kept: &Stored| kept.max_writes_per_day.unwrap_or(WRITES_A_DAY);
     if writes(&next) > writes(stored) {
         more.push(format!(
@@ -355,6 +426,48 @@ pub fn loosened(
         });
     }
     Ok(more)
+}
+
+/// Whether a server offering `writes` has a tool of `action`'s kind: follow,
+/// unfollow and a request withdrawn need `allow_follows`, a reel's like
+/// `allow_likes`; the others have no switch of their own.
+fn offered_by(action: AgentAction, writes: Writes) -> bool {
+    match action {
+        AgentAction::Follow | AgentAction::Unfollow | AgentAction::Withdraw => writes.follows,
+        AgentAction::LikeReel => writes.likes,
+        _ => true,
+    }
+}
+
+/// Whether `a` and `b` are turned on by the same switch.
+fn same_kind(a: AgentAction, b: AgentAction) -> bool {
+    let kind = |action| match action {
+        AgentAction::Follow | AgentAction::Unfollow | AgentAction::Withdraw => 1,
+        AgentAction::LikeReel => 2,
+        _ => 0,
+    };
+    kind(a) != 0 && kind(a) == kind(b)
+}
+
+/// Whether an agent can ask for `action` today: the post's and the story's
+/// writes wait on their requests being recorded.
+fn agents_can_ask(action: AgentAction) -> bool {
+    matches!(
+        action,
+        AgentAction::Follow
+            | AgentAction::Unfollow
+            | AgentAction::Withdraw
+            | AgentAction::LikeReel
+            | AgentAction::IncognitoOff
+    )
+}
+
+/// What an agent's call of `action` meets, as the settings are kept
+/// **now**: a server reads the writes it offers when it starts, but a state
+/// changed applies at the next call. **Settings that cannot be read block
+/// it.**
+pub fn permission(paths: &AppPaths, action: AgentAction) -> Permission {
+    stored(paths).map_or(Permission::Block, |kept| kept.permission(action))
 }
 
 /// Keeps `settings`, whole, readable by this user alone.
@@ -540,6 +653,16 @@ pub fn settings_doc(stored: &Stored, key: KeyState) -> McpSettings {
             .map(|revision| (*revision).to_string())
             .collect(),
         listening: None,
+        permissions: AgentAction::ALL
+            .into_iter()
+            .map(|action| ActionPermission {
+                action,
+                group: action.group(),
+                state: stored.state(action, writes),
+                states: action.states().to_vec(),
+                offered: agents_can_ask(action),
+            })
+            .collect(),
     }
 }
 
@@ -1007,6 +1130,111 @@ mod tests {
         ] {
             assert!(changed(&Stored::default(), &refused, &registry).is_err());
         }
+    }
+
+    /// What agents may do: each action at its default as snob ships,
+    /// blocked while its kind of write is off, and an action allowed turns
+    /// its kind on, the rest of that kind still blocked; allowing more, a
+    /// like included, is said as a loosening.
+    #[test]
+    fn what_agents_may_do_maps_onto_the_writes_kept() {
+        let state = |kept: &Stored, action| kept.state(action, kept.writes());
+        let shipped = Stored::default();
+        assert_eq!(state(&shipped, AgentAction::Save), Permission::Allow);
+        assert_eq!(
+            state(&shipped, AgentAction::IncognitoOff),
+            Permission::Allow
+        );
+        assert_eq!(state(&shipped, AgentAction::LikePost), Permission::Ask);
+        assert_eq!(
+            state(&shipped, AgentAction::Follow),
+            Permission::Block,
+            "follows off"
+        );
+        assert_eq!(
+            state(&shipped, AgentAction::LikeReel),
+            Permission::Block,
+            "likes off"
+        );
+        let doc = settings_doc(
+            &shipped,
+            KeyState {
+                held: KeyHeld::Nowhere,
+                fingerprint: None,
+            },
+        );
+        assert_eq!(doc.permissions.len(), AgentAction::ALL.len());
+
+        let registry = Registry::default();
+        let change = |permissions: Vec<(AgentAction, Permission)>| Change {
+            permissions,
+            ..Change::default()
+        };
+        let allowed = changed(
+            &shipped,
+            &change(vec![(AgentAction::Follow, Permission::Allow)]),
+            &registry,
+        )
+        .unwrap();
+        assert!(allowed.writes().follows && !allowed.writes().likes);
+        assert_eq!(state(&allowed, AgentAction::Follow), Permission::Allow);
+        assert_eq!(state(&allowed, AgentAction::Unfollow), Permission::Block);
+        assert_eq!(state(&allowed, AgentAction::Withdraw), Permission::Block);
+        let said = loosened(
+            &shipped,
+            &change(vec![(AgentAction::Follow, Permission::Allow)]),
+            &registry,
+        )
+        .unwrap();
+        assert!(
+            said.contains(&"follow and unfollow accounts".to_string()),
+            "{said:?}"
+        );
+        assert!(said.contains(&"follow: allow".to_string()), "{said:?}");
+
+        let likes = change(vec![(AgentAction::LikeReel, Permission::Allow)]);
+        let liking = changed(&shipped, &likes, &registry).unwrap();
+        assert!(liking.writes().likes && !liking.writes().follows);
+        assert_eq!(state(&liking, AgentAction::LikeReel), Permission::Allow);
+        let said = loosened(&shipped, &likes, &registry).unwrap();
+        assert!(said.contains(&"like_reel: allow".to_string()), "{said:?}");
+
+        let tightened = changed(
+            &allowed,
+            &change(vec![(AgentAction::Save, Permission::Block)]),
+            &registry,
+        )
+        .unwrap();
+        assert_eq!(state(&tightened, AgentAction::Save), Permission::Block);
+        assert!(
+            loosened(
+                &allowed,
+                &change(vec![(AgentAction::Save, Permission::Block)]),
+                &registry
+            )
+            .unwrap()
+            .is_empty()
+        );
+        let back = changed(
+            &tightened,
+            &change(vec![(AgentAction::Save, Permission::Allow)]),
+            &registry,
+        )
+        .unwrap();
+        assert!(
+            !back.permissions.contains_key(&AgentAction::Save),
+            "a default is not kept"
+        );
+    }
+
+    #[test]
+    fn settings_that_do_not_read_block_every_action() {
+        let tmp = tempfile::tempdir().unwrap();
+        let paths = AppPaths::rooted_at(tmp.path());
+        assert_eq!(permission(&paths, AgentAction::Save), Permission::Allow);
+        std::fs::create_dir_all(paths.config_dir()).unwrap();
+        std::fs::write(paths.config_dir().join(FILE), "not json").unwrap();
+        assert_eq!(permission(&paths, AgentAction::Save), Permission::Block);
     }
 
     /// What lets agents do more is said, each in its words; what only lets

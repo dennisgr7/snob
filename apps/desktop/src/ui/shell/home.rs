@@ -47,21 +47,8 @@ pub(crate) enum FeedPress {
     Heart,
     /// Its bookmark: a save, or its undo.
     Bookmark,
-    /// Its repost to the followers, once asked, or its undo.
+    /// Its repost to the followers, or its undo.
     Repost,
-}
-
-/// The question a repost asks before anything is sent: **only a yes
-/// reposts**.
-pub(crate) struct RepostQuestion {
-    /// The post, by its code.
-    pub code: String,
-    /// Whose post it is.
-    pub owner: Named,
-    pub focus: FocusHandle,
-    /// The answer focus starts on: the one that sends nothing.
-    pub cancel: FocusHandle,
-    pub from: Option<FocusHandle>,
 }
 
 /// What was read of the tray or the feed.
@@ -139,7 +126,6 @@ pub(crate) struct HomeFeed {
     /// Each post's repost, as this run's presses left it.
     pub reposts: HashMap<String, HeartState>,
     /// The question a repost asks, while it is open.
-    pub repost_question: Option<RepostQuestion>,
     /// Until when Instagram asked for a pause, as a like's or a save's
     /// answer said: both are unavailable until then.
     pub paused_until: Option<Epoch>,
@@ -188,7 +174,6 @@ impl HomeFeed {
             hearts: HashMap::new(),
             bookmarks: HashMap::new(),
             reposts: HashMap::new(),
-            repost_question: None,
             paused_until: None,
             keeping: HashSet::new(),
             profile: None,
@@ -680,8 +665,7 @@ impl HomeFeed {
 
     /// A press of the heart, the repost or the bookmark of the post `code`:
     /// **the one way a like, a repost or a save is sent**, one at a time a
-    /// post and a press. A repost asks first ([`Self::repost_confirmed`]);
-    /// taking it back does not.
+    /// post and a press. **The press is the yes**: nothing is asked first.
     pub(crate) fn press(
         &mut self,
         what: FeedPress,
@@ -692,52 +676,7 @@ impl HomeFeed {
         if self.of.is_none() || self.paused(crate::ui::now::of(cx)) {
             return;
         }
-        let reposting = what == FeedPress::Repost
-            && !self.reposts.get(&code).copied().unwrap_or_default().shows();
-        if reposting {
-            let Some(owner) = self
-                .feed
-                .read()
-                .and_then(|posts| posts.iter().find(|post| post.tile.code == code))
-                .map(|post| post.owner.clone())
-            else {
-                return;
-            };
-            let from = window.focused(cx);
-            let (focus, cancel) = (cx.focus_handle(), cx.focus_handle());
-            window.focus(&cancel, cx);
-            self.repost_question = Some(RepostQuestion {
-                code,
-                owner,
-                focus,
-                cancel,
-                from,
-            });
-            cx.notify();
-            return;
-        }
         self.pressed(what, code, window, cx);
-    }
-
-    /// The answer to a repost's question was yes: it is sent.
-    pub(crate) fn repost_confirmed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(asked) = self.repost_question.take() else {
-            return;
-        };
-        if let Some(from) = &asked.from {
-            window.focus(from, cx);
-        }
-        self.pressed(FeedPress::Repost, asked.code, window, cx);
-    }
-
-    /// The answer to a repost's question was no: nothing is sent.
-    pub(crate) fn keep_from_reposting(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(asked) = self.repost_question.take() {
-            if let Some(from) = asked.from {
-                window.focus(&from, cx);
-            }
-            cx.notify();
-        }
     }
 
     /// A press that is sent, `what` of the post `code`.
@@ -920,19 +859,6 @@ impl Shell {
     ) {
         self.home
             .update(cx, |home, cx| home.press(what, code, window, cx));
-    }
-
-    /// "Repost" in the question a repost asks: it is sent.
-    pub(crate) fn repost_the_post(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.home
-            .update(cx, |home, cx| home.repost_confirmed(window, cx));
-    }
-
-    /// "Cancel" in the question a repost asks, or it closed: nothing is
-    /// sent.
-    pub(crate) fn keep_from_reposting(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.home
-            .update(cx, |home, cx| home.keep_from_reposting(window, cx));
     }
 
     /// A press of the download of the feed's post `code`: its files kept in

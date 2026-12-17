@@ -57,6 +57,31 @@ the instructions.
   with nothing sent). Never text another person wrote, a name, a reel's author or
   caption included.
 
+## What agents may do
+
+- **One state per action, for agents alone** (`mcp_server::Stored::permissions`,
+  `AgentAction`): `ask` (a yes each time), `allow` (no yes; still in the day's cap,
+  recorded in `mcp_acts` as `via: "allowed"`) or `block` (refused before it is asked about
+  or sent, `blocked_for_agents`). The desktop app and the command line never read it: what
+  the person does is theirs.
+- **As it ships**: `ask` for follow, unfollow, withdraw, repost, undo repost and every
+  like; `allow` for save and for turning the app's Incognito off. **A like takes every
+  state**: an agent's like goes out only under the person's own setting (AGENTS.md).
+- **The door holds it** (`Engine::permitted`, ahead of the yes): a use case that writes
+  names its actions (`UseCase::agents_actions`); one that names none is refused to an
+  agent, and a guard (`crates/snob-core/tests/writes.rs`) holds every writing use case to
+  naming them. An unfollow is `unfollow` and `withdraw` ahead, as the account is not read
+  yet; once it is, a pending request is `withdraw`, blocked then if it is.
+- **Read from the file at each call**, so a change applies at once, in a running server.
+  Unreadable settings block every action.
+- **Tied to the writes a server offers**: while a kind is off (`allow_follows`,
+  `allow_likes`) its actions read `block`; choosing `ask` or `allow` for one turns its kind
+  on and leaves the rest of its kind `block`. The actions with no tool yet (posts, stories,
+  saves and reposts) say `offered: false`, and what is chosen for them is kept.
+- **Where it is changed**: the app's settings, under the agents' section ("What agents may
+  do"), `snob mcp settings --permission ACTION=STATE`, or an agent's
+  `snob_config_change` (`mcp.permissions`), which asks when it loosens.
+
 ## The card
 
 - **The model sees no picture and no ticket**: the `confirmation_required` answer holds
@@ -97,6 +122,7 @@ day's cap does not count it.
 | Change | Yes |
 | --- | --- |
 | `allow_writes`, `allow_follows`, `allow_likes` turned on | asked |
+| a `permissions` state looser (`block` < `ask` < `allow`), but `ask` for a kind it turns on | asked |
 | `max_writes_per_day` raised, or back to the default from below it | asked |
 | `confirm_in_chat` wider (unset is what the transport gives, read as `all`) | asked |
 | `any_account` on | asked |
@@ -106,7 +132,8 @@ day's cap does not count it.
 | `app`'s `start_with_system` on or off | asked |
 | `app`'s `diagnostics` deeper (`stats`, `failures`, `full`) | asked |
 | the writes off, fewer writes a day, a narrower chat, the card on, `any_account` off, `hide` | none |
-| `app`'s `theme`, `language`, `keep_in_tray`, a shallower `diagnostics`, `incognito` on or off | none |
+| `app`'s `incognito` off, while it is on | what agents may do says (`incognito_off`, `allow` as it ships) |
+| `app`'s `theme`, `language`, `keep_in_tray`, a shallower `diagnostics`, `incognito` on | none |
 
 The question names each thing that loosens (`mcp_server::loosened`).
 
@@ -118,7 +145,7 @@ they hand over. How the app looks and speaks, and whether closing it leaves it i
 notification area, loosen nothing and act on nothing outside snob. **Incognito** changes
 only what the desktop app sends of its person's own viewing (docs/instagram.md, "Hard
 lines"): the tools never mark anything as seen, whatever it says, and its description
-says so; an agent turns it off as freely as on, as the person chose.
+says so; an agent turns it on freely, and off as what agents may do says.
 
 - **Never shown**: the key, any path on this computer (where downloads go), what was
   recorded of the person's use (only whether snob records, and what turned it off), and
@@ -126,8 +153,8 @@ says so; an agent turns it off as freely as on, as the person chose.
 - **Never changed by an agent**: where the server listens, its public address, where
   downloads go, the key, and forgetting or exporting what was recorded.
 - **When it applies**: a server reads its settings when it starts, so `mcp` is kept for
-  the next start (`applies: "next_start"`), but for the accounts hidden from agents, which
-  every call reads from the file. Flags and recording apply now in this server, and in the
+  the next start (`applies: "next_start"`), but for the accounts hidden from agents and what
+  agents may do, which every call reads from the file. Flags and recording apply now in this server, and in the
   app and any other snob when they start. `app` is `next_start` too: the app reads its
   look and language when it starts, and the rest as it runs.
 - **`app` only where the app is installed**: `snob_config` leaves the area out, and a

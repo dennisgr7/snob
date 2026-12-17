@@ -1591,7 +1591,7 @@ impl Server {
     ) -> Result<Consent, McpError> {
         let (asked_via, consent) = self.ask_for_consent(asked, request, context).await?;
         let via = match &consent {
-            Consent::Given(how) => telemetry::via(*how),
+            Consent::Given(how) => telemetry::via(*how).unwrap_or(asked_via),
             _ => asked_via,
         };
         telemetry::yes(asked.tool, via, consent.answer());

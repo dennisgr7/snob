@@ -5,7 +5,7 @@
 
 use serde_json::{Map, Value};
 use snob_core::Pk;
-use snob_core::doc::mcp::ChatYes;
+use snob_core::doc::mcp::{AgentAction, ChatYes, Permission};
 use snob_core::flags::Flag;
 use snob_engine::agents::mcp_server::Change;
 use snob_engine::api::{self, Ahead, Call, Engine, Failure, Run, Spec, Who};
@@ -46,7 +46,8 @@ impl Area {
                 "next_start",
                 "kept; a server reads its settings when it starts, so this one goes on with \
                  what it started with until its client starts it again, but for the accounts \
-                 hidden from agents, which every call follows from now on",
+                 hidden from agents and what agents may do, which every call follows from now \
+                 on",
             ),
             Self::Flags | Self::Recording => (
                 "now",
@@ -109,6 +110,7 @@ fn mcp(given: &Value, offer: Offer<'_>) -> Result<Found, String> {
             "card",
             "expose",
             "hide",
+            "permissions",
         ],
     )?;
     if given.is_empty() {
@@ -176,6 +178,38 @@ fn mcp(given: &Value, offer: Offer<'_>) -> Result<Found, String> {
         card: flag("card")?,
         expose: accounts("expose")?,
         hide: accounts("hide")?,
+        permissions: match given.get("permissions") {
+            None => Vec::new(),
+            Some(Value::Object(states)) => states
+                .iter()
+                .map(|(action, state)| {
+                    let action = AgentAction::parse(action).ok_or_else(|| {
+                        format!(
+                            "{} is no action an agent takes",
+                            echoed(&Value::from(action.as_str()))
+                        )
+                    })?;
+                    let state = state
+                        .as_str()
+                        .and_then(Permission::parse)
+                        .filter(|state| action.states().contains(state))
+                        .ok_or_else(|| {
+                            format!(
+                                "{} is one of {}",
+                                action.as_str(),
+                                action
+                                    .states()
+                                    .iter()
+                                    .map(|state| state.as_str())
+                                    .collect::<Vec<_>>()
+                                    .join(", ")
+                            )
+                        })?;
+                    Ok((action, state))
+                })
+                .collect::<Result<_, String>>()?,
+            Some(_) => return Err("permissions is an object of actions and states".into()),
+        },
         ..Change::default()
     };
     Ok(case::new::<api::mcp::Settings>(

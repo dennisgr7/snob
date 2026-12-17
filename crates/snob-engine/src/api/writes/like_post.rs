@@ -6,6 +6,7 @@
 //! A person's press is their yes; only an agent's call needs one.
 
 use serde::Serialize;
+use snob_core::doc::mcp::AgentAction;
 use snob_core::doc::writes::PostWritten;
 
 use crate::actions::writes::post::{self, Verb};
@@ -54,6 +55,10 @@ impl UseCase for LikePost {
     };
     type Request = Request;
     type Out = PostWritten;
+
+    fn agents_actions(_: &Request) -> &'static [AgentAction] {
+        &[AgentAction::LikePost]
+    }
 
     /// `mcp_acts` counts a write by its verb, and names it by its post.
     fn act(request: &Request) -> Act {

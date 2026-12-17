@@ -30,6 +30,12 @@ What the command line says and records of itself is `crates/snob-cli/src/telemet
 `snob flags` is `api::flags` (docs/engine.md, "Flags"); `crates/snob-cli/tests/parity/flags.rs`
 holds its exits.
 
+## What agents may do
+
+`snob mcp settings --permission ACTION=STATE` (repeated) keeps what agents may do
+(docs/mcp.md, "What agents may do"); `snob mcp settings` lists it. It never governs the
+command line itself.
+
 ## The desktop app's settings
 
 `snob app` is `api::app::Settings` (docs/engine.md, "The desktop app's settings"): it

@@ -379,11 +379,14 @@ async fn the_accounts_to_expose_are_ticked_until_unticked(cx: &mut TestAppContex
             "folded"
         );
     });
+    // Under what agents may do.
+    bring(&app, cx, "settings-mcp-expose");
     app.click(cx, "settings-mcp-expose");
     app.until(cx, |window, _| {
         window.try_find("settings-mcp-account-1").is_some()
     })
     .await;
+    bring(&app, cx, "settings-mcp-account-1");
     app.in_window(cx, |window, _| {
         for account in ["settings-mcp-account-0", "settings-mcp-account-1"] {
             let account = window.find(account);
@@ -508,7 +511,7 @@ async fn the_agents_section_changes_the_mcp_settings_and_copies_what_a_client_ne
         );
     });
     // Which yes the chat may give: the lists alone.
-    to_the_end(&app, cx);
+    bring(&app, cx, "settings-mcp-chat-lists");
     app.click(cx, "settings-mcp-chat-lists");
     assert!(backend.asked().iter().any(|asked| matches!(
         asked,
@@ -516,6 +519,7 @@ async fn the_agents_section_changes_the_mcp_settings_and_copies_what_a_client_ne
             if change.confirm_in_chat == Some(Some(snob_core::doc::mcp::ChatYes::Lists))
     )));
     // The likes alone: the follows stay off.
+    bring(&app, cx, "settings-mcp-likes");
     app.click(cx, "settings-mcp-likes");
     app.until(cx, |window, _| {
         window.find("settings-mcp-likes").checked() == Some(true)
@@ -525,12 +529,59 @@ async fn the_agents_section_changes_the_mcp_settings_and_copies_what_a_client_ne
         assert_eq!(window.find("settings-mcp-follows").checked(), Some(false));
         assert_eq!(
             window.find("settings-mcp-permissions-label-note").label(),
-            Some("Agents can read and like reels, always after your yes.")
+            Some("Agents can read and like reels, as What agents may do says.")
         );
     });
     assert!(backend.asked().iter().any(|asked| matches!(
         asked,
         Asked::ChangeMcp(change) if change.allow_likes == Some(true) && change.allow_follows.is_none()
+    )));
+
+    // What agents may do, for agents alone. A follow is blocked while the
+    // follows are off; asking first for it turns them on, and leaves the
+    // rest of its kind blocked. A like takes every state, as the person chooses.
+    bring(&app, cx, "settings-mcp-may-follow-ask");
+    app.in_window(cx, |window, _| {
+        assert_eq!(
+            window.find("settings-mcp-may-follow-states").role(),
+            Some(Role::RadioGroup)
+        );
+        assert_eq!(
+            window.find("settings-mcp-may-follow-block").checked(),
+            Some(true)
+        );
+        assert_eq!(
+            window.find("settings-mcp-may-save-allow").checked(),
+            Some(true)
+        );
+        assert!(
+            window
+                .try_find("settings-mcp-may-like_reel-allow")
+                .is_some()
+        );
+        assert_eq!(
+            window.find("settings-mcp-may-like_post-note").label(),
+            Some("No agent tool does this yet; what you choose is kept for when one does.")
+        );
+    });
+    app.click(cx, "settings-mcp-may-follow-ask");
+    app.until(cx, |window, _| {
+        window.find("settings-mcp-may-follow-ask").checked() == Some(true)
+    })
+    .await;
+    app.in_window(cx, |window, _| {
+        assert_eq!(window.find("settings-mcp-follows").checked(), Some(true));
+        for blocked in [
+            "settings-mcp-may-unfollow-block",
+            "settings-mcp-may-withdraw-block",
+        ] {
+            assert_eq!(window.find(blocked).checked(), Some(true), "{blocked}");
+        }
+    });
+    assert!(backend.asked().iter().any(|asked| matches!(
+        asked,
+        Asked::ChangeMcp(change) if change.permissions
+            == [(snob_core::doc::mcp::AgentAction::Follow, snob_core::doc::mcp::Permission::Ask)]
     )));
 
     // The permissions alone, so the day's cap is in view.

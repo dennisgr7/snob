@@ -263,7 +263,7 @@ export const CLIENT = {
       command: 'snob mcp',
       released: true,
       description:
-        "The same commands for an AI agent, which waits for your yes before it walks another account's lists, follows, unfollows or likes.",
+        "The same commands for an AI agent, which waits for your yes before it walks another account's lists, and before it follows, unfollows or likes unless you allowed that.",
     },
     {
       id: 'automations',
@@ -438,7 +438,7 @@ export const AGENTS = {
   lead: 'snob mcp serves the same commands to an AI agent: Claude Code, Claude Desktop, Codex, Cursor, VS Code or Antigravity. Each call runs one snob command, under the same request budget and cooldown as your terminal.',
   points: [
     { term: 'snob_status · snob_list · snob_profile', means: 'the status, the lists and how they cross, and profiles: reads only, unless you start it with --allow-writes' },
-    { term: 'your yes', means: "walking another account's lists, and every follow, unfollow or like, waits for it, asked in the client or put to you in the chat" },
+    { term: 'your yes', means: "walking another account's lists, and every follow, unfollow or like you did not always allow, waits for it, asked in the client or put to you in the chat" },
     { term: 'snob_job', means: 'a long walk runs as a job the agent asks about later, instead of holding the call for an hour' },
     { term: 'snob mcp --listen', means: 'the same over HTTP on loopback, behind a key, for a tunnel of your own' },
   ] as readonly Point[],

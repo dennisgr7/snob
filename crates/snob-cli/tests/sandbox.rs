@@ -6492,6 +6492,101 @@ async fn confirm_in_chat_none_refuses_a_client_that_cannot_ask() {
     assert_eq!(posted(&instagram).await.len(), before, "nothing was sent");
 }
 
+/// What agents may do is the person's: a follow blocked there is refused to
+/// an agent before it is asked about or sent, an agent may tighten what it
+/// may do at once, and loosening it waits for a yes.
+#[cfg(feature = "mcp")]
+#[tokio::test]
+async fn a_follow_blocked_for_agents_is_refused_to_them() {
+    let tmp = tempfile::tempdir().unwrap();
+    let instagram = fake_instagram(3, 2).await;
+    log_in_writing(tmp.path(), &instagram);
+    let before = posted(&instagram).await.len();
+    let kept = snob(
+        tmp.path(),
+        None,
+        &[
+            "mcp",
+            "settings",
+            "--allow-writes",
+            "on",
+            "--permission",
+            "follow=block",
+            "--json",
+        ],
+    );
+    assert!(kept.status.success(), "{}", stderr(&kept));
+    let refused = snob(
+        tmp.path(),
+        None,
+        &["mcp", "settings", "--permission", "follow=sometimes"],
+    );
+    assert!(!refused.status.success(), "no such state");
+
+    let mut client = McpClient::start(
+        tmp.path(),
+        &instagram,
+        &["--allow-writes", "--confirm-in-chat", "all"],
+    )
+    .await;
+    let follow = client
+        .call("snob_follow", serde_json::json!({ "account": "someone" }))
+        .await;
+    assert_eq!(follow["isError"], true, "{follow}");
+    assert_eq!(
+        follow["structuredContent"]["error"]["reason"], "blocked_for_agents",
+        "{follow}"
+    );
+    assert_eq!(posted(&instagram).await.len(), before, "nothing was sent");
+
+    let tighter = client
+        .call(
+            "snob_config_change",
+            serde_json::json!({ "mcp": { "permissions": { "unfollow": "block" } } }),
+        )
+        .await;
+    assert_eq!(tighter["isError"], false, "{tighter}");
+    assert_ne!(
+        tighter["structuredContent"]["status"], "confirmation_required",
+        "{tighter}"
+    );
+    let looser = client
+        .call(
+            "snob_config_change",
+            serde_json::json!({ "mcp": { "permissions": { "follow": "allow" } } }),
+        )
+        .await;
+    assert_eq!(
+        looser["structuredContent"]["status"], "confirmation_required",
+        "{looser}"
+    );
+    let settings = snob(tmp.path(), None, &["mcp", "settings", "--json"]);
+    let settings: serde_json::Value = serde_json::from_slice(&settings.stdout).unwrap();
+    let state = |action: &str| {
+        settings["permissions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|each| each["action"] == action)
+            .map(|each| each["state"].clone())
+    };
+    assert_eq!(
+        state("follow"),
+        Some(serde_json::json!("block")),
+        "{settings}"
+    );
+    assert_eq!(
+        state("unfollow"),
+        Some(serde_json::json!("block")),
+        "{settings}"
+    );
+    assert_eq!(
+        state("withdraw"),
+        Some(serde_json::json!("ask")),
+        "{settings}"
+    );
+}
+
 /// A client on 2025-11-25 that declared elicitation and answers the request
 /// with "no such method" is asked in the chat instead; one that declines is
 /// not.

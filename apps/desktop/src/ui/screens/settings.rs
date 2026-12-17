@@ -49,7 +49,7 @@ use crate::ui::parts::dialog::{Card, Dialog, paragraph};
 use crate::ui::parts::{self, Kind as ButtonKind, icon};
 use crate::ui::shell::{Done, KeyAsk, McpSaid, SettingsPage, Shell, TelemetrySaid};
 use crate::ui::turns::{Shift, Thumb};
-use snob_core::doc::mcp::KeyHeld;
+use snob_core::doc::mcp::{KeyHeld, Permission};
 use snob_core::doc::telemetry::OffSource;
 use snob_core::telemetry::Depth;
 
@@ -770,6 +770,68 @@ const CHAT_YES: [(&str, Option<ChatYes>); 4] = [
     ("settings-mcp-chat-lists", Some(ChatYes::Lists)),
     ("settings-mcp-chat-all", Some(ChatYes::All)),
 ];
+
+/// The id of a state's segment in [`what_agents_may_do`], which is also its
+/// message's.
+fn permission_id(state: Permission) -> &'static str {
+    match state {
+        Permission::Ask => "settings-mcp-may-ask",
+        Permission::Allow => "settings-mcp-may-allow",
+        Permission::Block => "settings-mcp-may-block",
+    }
+}
+
+/// What agents may do, one action a line: ask first, always allow or block.
+/// It governs agents alone; this app and the command line never ask it.
+fn what_agents_may_do(mcp: &McpSettings, page: Entity<SettingsPage>, look: &Look) -> Div {
+    div()
+        .flex()
+        .flex_col()
+        .child(sub_line(
+            "settings-mcp-may-do",
+            look.tr("settings-mcp-may-do"),
+            Some(look.tr("settings-mcp-may-do-note")),
+            look,
+        ))
+        .children(mcp.permissions.iter().map(|each| {
+            let action = each.action;
+            let id = format!("settings-mcp-may-{}", action.as_str());
+            let label = look.tr(&format!("settings-mcp-action-{}", action.as_str()));
+            let note = (!each.offered).then(|| look.tr("settings-mcp-may-not-offered"));
+            sub_line(&id, label.clone(), note, look).child(
+                parts::segmented(format!("{id}-states"), label.clone(), look).children(
+                    each.states.iter().map(|&state| {
+                        let page = page.clone();
+                        let said = look.tr(permission_id(state));
+                        // Each state is named with its action: every line
+                        // offers the same three words.
+                        let named = look.tr_with(
+                            "settings-mcp-may-named",
+                            &[("action", &label), ("state", &said)],
+                        );
+                        parts::segment(
+                            SharedString::from(format!("{id}-{}", state.as_str())),
+                            said,
+                            each.state == state,
+                            look,
+                        )
+                        .accessibility_label(named)
+                        .on_click(move |_, _, cx| {
+                            page.update(cx, |page, cx| {
+                                page.change_mcp(
+                                    McpChange {
+                                        permissions: vec![(action, state)],
+                                        ..McpChange::default()
+                                    },
+                                    cx,
+                                );
+                            });
+                        })
+                    }),
+                ),
+            )
+        }))
+}
 
 /// A line of the advanced part with a field: what is kept, what to type,
 /// and buttons to keep it or remove what is.
@@ -2038,6 +2100,7 @@ fn row(
                                     ),
                                 ),
                             )
+                            .child(what_agents_may_do(mcp, page_entity.clone(), look))
                             .child(exposed_accounts(mcp, shell, page_entity.clone(), look, cx))
                     })
                     .into_any_element()

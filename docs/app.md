@@ -79,17 +79,15 @@ whether or not it is enabled.
   under the stories', a video's has none, and Instagram's suggested posts are left out.
   A refusal or a pause is said, with its end, and nothing is retried. The testing
   build's `--feed-fixtures` answers with `backend::feed::invented`, which the harness's
-  `home-feed` pictures, `home-feed-pressed` with its first post liked and saved, and
-  `repost-question` with the question its repost asks.
+  `home-feed` pictures, and `home-feed-pressed` with its first post liked and saved.
 - **A like, a save or a repost goes out only from a press of a post's heart, bookmark or
   repost** (`api::writes::{LikePost, SavePost, Repost}`), one at a time a post
   (`actions::writes::like::HeartState`, the one state machine of the app's presses):
   presses while one is in flight come to what was pressed last, sent once it answers. Each
   changes at the press and goes back, with one quiet line, if Instagram refuses; a pause
-  leaves all three unavailable until it ends. **A repost asks first**, "Repost @name's
-  post? Your followers will see it.", and only its yes sends it; taking it back asks
-  nothing. A repost Instagram's pace would hold longer than half a minute goes back at
-  once, saying when the next can go. **The bookmark and the repost know only this run's
+  leaves all three unavailable until it ends. **The press is the yes**: nothing is asked
+  before a repost or its undo, the person's own account and act. A repost Instagram's pace
+  would hold longer than half a minute goes back at once, saying when the next can go. **The bookmark and the repost know only this run's
   presses**: no read says whether a post is saved or reposted, so both start unpressed
   whatever was done before.
   The download keeps nothing yet, and says so.
@@ -142,10 +140,9 @@ the start what failed or was left waiting while the app was closed.
   back, Following or Requested (`state::profile::follow`). It waits for a read of the
   profile, which alone says whether a request is pending: what the cache kept shows no
   button, and the own profile has none.
-- **A follow goes at once; an unfollow and a withdrawal ask first** (`profile-follow-question`),
-  saying for a private account or a request that following again means asking again.
-  Each is the person's press of `api::writes::Follow`: one read of the profile and the
-  write. **The button is then set from Instagram's answer, with no read of its own**.
+- **A follow, an unfollow and a withdrawal go at once**: the press is the yes, nothing
+  asked first. Each is the person's press of `api::writes::Follow`: one read of the
+  profile and the write. **The button is then set from Instagram's answer, with no read of its own**.
 - **A follow or an unfollow Instagram's pace would hold longer than half a minute goes
   back at once**, nothing sent, saying when the next can go
   (`snob_ig::pace::PRESSED_WRITE_WAIT`); `snob follow` waits as it always has. In a pause
@@ -219,6 +216,9 @@ the start what failed or was left waiting while the app was closed.
   read when it starts; the rest each time it is needed.
 - **The MCP card has no switch**: it is always on in the app, and `api::mcp::Settings`
   still keeps and reports it for `snob mcp settings --card`.
+- **What agents may do** is a line an action under the agents' permissions: ask first,
+  always allow or block, each a segment (docs/mcp.md, "What agents may do"). It is said to
+  govern agents alone: nothing the app does reads it.
 - **The app has no switch to stop recording**: the counts are the least it keeps, and
   left off by `snob telemetry off` the section turns it on again on a press; while a
   variable in the environment turns it off (`DO_NOT_TRACK`, `SNOB_TELEMETRY=0`, `CI`) it

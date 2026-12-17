@@ -35,8 +35,18 @@ pub fn is_write(action: &str) -> bool {
 }
 
 /// The words the acts that change something on Instagram are recorded
-/// under: the three writes, a reel's like and its undo among them.
-pub const WRITES: [&str; 4] = ["follow", "unfollow", "like", "unlike"];
+/// under: a follow and an unfollow, a like and its undo, a post saved and
+/// unsaved, a repost and its undo.
+pub const WRITES: [&str; 8] = [
+    "follow",
+    "unfollow",
+    "like",
+    "unlike",
+    "save",
+    "unsave",
+    "repost",
+    "undo_repost",
+];
 
 /// How `snob mcp` obtained a yes: the word the server hands its child
 /// (`--confirmed-via`), the one stored, and the one `snob status` reads back.
@@ -52,10 +62,19 @@ pub enum Via {
     /// The yes on a card an MCP Apps client drew, for a client that shows
     /// no form.
     Card,
+    /// No yes was asked: the person allowed the action in what agents may
+    /// do.
+    Allowed,
 }
 
 impl Via {
-    pub const ALL: [Self; 4] = [Self::Form, Self::Elicitation, Self::Chat, Self::Card];
+    pub const ALL: [Self; 5] = [
+        Self::Form,
+        Self::Elicitation,
+        Self::Chat,
+        Self::Card,
+        Self::Allowed,
+    ];
 
     pub fn as_str(self) -> &'static str {
         match self {
@@ -63,6 +82,7 @@ impl Via {
             Self::Elicitation => "elicitation",
             Self::Chat => "chat",
             Self::Card => "card",
+            Self::Allowed => "allowed",
         }
     }
 
@@ -229,12 +249,10 @@ pub fn writes_in_the_day(conn: &Connection, now: EpochMs) -> Result<u32, StoreEr
 fn writes_since(conn: &Connection, after_ms: i64) -> Result<Vec<i64>, StoreError> {
     let mut statement = conn.prepare_cached(
         "SELECT at_ms FROM mcp_acts
-         WHERE at_ms > ?1 AND action IN (?2, ?3, ?4, ?5) ORDER BY at_ms",
+         WHERE at_ms > ?1 AND action IN (?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9) ORDER BY at_ms",
     )?;
-    let [follow, unfollow, like, unlike] = WRITES;
-    let rows = statement.query_map(params![after_ms, follow, unfollow, like, unlike], |row| {
-        row.get(0)
-    })?;
+    let [a, b, c, d, e, f, g, h] = WRITES;
+    let rows = statement.query_map(params![after_ms, a, b, c, d, e, f, g, h], |row| row.get(0))?;
     Ok(rows.collect::<Result<_, _>>()?)
 }
 

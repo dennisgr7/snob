@@ -1,6 +1,6 @@
 ---
 name: snob
-description: Use Instagram through snob's MCP tools (snob_status, snob_list, snob_profile, snob_posts and the other snob_* tools). Followers, following, who does not follow back, what changed in a list, profiles, posts, reels, stories, highlights, downloads, and follow, unfollow and like after the person's yes. Use whenever a snob_* tool is available and the person asks anything about an Instagram account.
+description: Use Instagram through snob's MCP tools (snob_status, snob_list, snob_profile, snob_posts and the other snob_* tools). Followers, following, who does not follow back, what changed in a list, profiles, posts, reels, stories, highlights, downloads, and follow, unfollow and like as the person allows. Use whenever a snob_* tool is available and the person asks anything about an Instagram account.
 ---
 
 # Using snob
@@ -61,7 +61,10 @@ What is only read from storage needs no yes: `mode: "stored"`, a later page (`of
   notifies the reel's author. snob likes reels alone.
 - Agents may make a few writes a day (ten unless the person set another number). Past it
   the call answers `mcp_write_cap` with nothing sent.
-- What ran on a yes is recorded where the person reads it (`snob_status`, section
+- The person chooses, action by action, what agents may do: a call they blocked answers
+  `blocked_for_agents` with nothing sent, so tell them and stop; one they always allow
+  runs with no yes, still within the day's writes.
+- What ran, on a yes or allowed, is recorded where the person reads it (`snob_status`, section
   `agents`).
 
 ## The budget and the pace

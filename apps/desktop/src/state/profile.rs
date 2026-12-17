@@ -444,9 +444,9 @@ pub enum Follow {
     Follow,
     /// The same, for an account that follows the viewer.
     FollowBack,
-    /// Asks before unfollowing it.
+    /// Unfollows it.
     Following,
-    /// Asks before withdrawing the request it has not answered.
+    /// Withdraws the request it has not answered.
     Requested,
 }
 

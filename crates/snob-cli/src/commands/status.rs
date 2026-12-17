@@ -388,6 +388,7 @@ fn told_yes(act: &Act) -> String {
         Some(Via::Form | Via::Elicitation) => "yes given in a form".to_string(),
         Some(Via::Chat) => "yes given in the chat".to_string(),
         Some(Via::Card) => "yes given on a card".to_string(),
+        Some(Via::Allowed) => "allowed in what agents may do, no yes asked".to_string(),
         None if act.via == mcp_acts::BY_THE_PERSON => "the person signed in".to_string(),
         None => format!("yes given by {}", printable(&act.via)),
     };

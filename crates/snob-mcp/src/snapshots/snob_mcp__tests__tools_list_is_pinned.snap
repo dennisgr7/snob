@@ -6281,6 +6281,31 @@ expression: "serde_json::to_string_pretty(&listed).unwrap()"
                 "integer",
                 "null"
               ]
+            },
+            "permissions": {
+              "additionalProperties": {
+                "enum": [
+                  "ask",
+                  "allow",
+                  "block"
+                ]
+              },
+              "description": "What agents may do, action by action: ask (a yes each time), allow (no yes, still in the day's cap) or block. Allowing more needs the person's yes.",
+              "propertyNames": {
+                "enum": [
+                  "like_post",
+                  "like_story",
+                  "like_reel",
+                  "save",
+                  "repost",
+                  "undo_repost",
+                  "follow",
+                  "unfollow",
+                  "withdraw",
+                  "incognito_off"
+                ]
+              },
+              "type": "object"
             }
           },
           "type": "object"

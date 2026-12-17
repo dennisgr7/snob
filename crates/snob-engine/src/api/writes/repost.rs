@@ -6,6 +6,7 @@
 //! (`actions::writes::post`). A person's press is their yes.
 
 use serde::Serialize;
+use snob_core::doc::mcp::AgentAction;
 use snob_core::doc::writes::PostWritten;
 
 use crate::actions::writes::post::{self, Verb};
@@ -50,6 +51,13 @@ impl UseCase for Repost {
     };
     type Request = Request;
     type Out = PostWritten;
+
+    fn agents_actions(request: &Request) -> &'static [AgentAction] {
+        match request.verb {
+            Verb::UndoRepost => &[AgentAction::UndoRepost],
+            _ => &[AgentAction::Repost],
+        }
+    }
 
     /// `mcp_acts` counts a write by its verb, and names it by its post.
     fn act(request: &Request) -> Act {

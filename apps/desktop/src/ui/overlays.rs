@@ -90,8 +90,6 @@ pub fn render(
     over.extend(super::screens::stories::render(shell, look, window, cx));
     over.extend(super::screens::post::render(shell, look, window, cx));
     over.extend(super::screens::automation_dialogs(shell, look, window, cx));
-    over.extend(super::screens::repost_question(shell, look, window, cx));
-    over.extend(super::screens::follow_question(shell, look, window, cx));
     over
 }
 
