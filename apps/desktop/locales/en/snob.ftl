@@ -469,7 +469,7 @@ settings-update-fetching = Downloading the new version…
 settings-update-fetching-percent = Downloading the new version… { $percent } %
 settings-update-staged = The new version is ready. It goes in when snob starts again.
 settings-update-not-fetched = The new version could not be downloaded.
-settings-update-elsewhere = A newer version is out. Update snob from where you installed it.
+settings-update-elsewhere = A newer version is out.
 settings-update-keywords = update upgrade new version release download install restart
 settings-about = About
 about-description = A native Instagram client for the desktop.
@@ -589,7 +589,7 @@ notify-expired-title = Your session has expired
 notify-expired-body = Sign in again as { $account } to keep using snob.
 notify-expired-body-unnamed = Sign in again to keep using snob.
 notify-update-title = A new version of snob is available
-notify-update-body = Update it the way you installed it.
+notify-update-body = Update snob to get it.
 notify-update-ready-body = It is put in place the next time snob starts.
 notify-client-asking-title = { $agent ->
     [grok] Grok wants access to snob
@@ -1539,7 +1539,9 @@ mcp-allow-wrong = That is not the code of this request. Check the page in your b
 mcp-allow-confirm = Allow
 
 ## What snob records of its own use: the settings section, the notice.
-telemetry-off-env = Off while SNOB_TELEMETRY=0 or DO_NOT_TRACK=1 is set where snob starts.
+telemetry-off-do-not-track = Off by DO_NOT_TRACK, set where snob starts.
+telemetry-off-snob-telemetry = Off by SNOB_TELEMETRY, set where snob starts.
+telemetry-off-ci = Off by CI, set where snob starts; SNOB_TELEMETRY=1 records there too.
 telemetry-reading = Reading the diagnostic data…
 telemetry-unread = The diagnostic data could not be read.
 telemetry-exported = Written to { $file }.

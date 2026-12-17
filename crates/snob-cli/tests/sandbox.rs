@@ -93,10 +93,11 @@ fn command_of(program: &Path, root: &Path, instagram: Option<&MockServer>) -> Co
         "SSH_CLIENT",
         "SSH_TTY",
         "SNOB_TEST_UPDATE_ORIGIN",
-        "SNOB_TELEMETRY",
-        "DO_NOT_TRACK",
     ] {
         command.env_remove(inherited);
+    }
+    for recording in snob_engine::telemetry::setting::VARIABLES {
+        command.env_remove(recording);
     }
     command
 }
@@ -547,6 +548,46 @@ async fn a_change_reaches_the_receiver_signed_and_only_once() {
         posted(&n8n).await.len(),
         1,
         "nothing changed, so nothing is sent"
+    );
+}
+
+/// `SNOB_SIGNING_KEY` left empty is no key, which is what a container's or a
+/// unit's file holds when nobody filled it in: the run reports unsigned
+/// rather than refusing to start. A key too short is still refused, and says
+/// what to put there.
+#[tokio::test]
+async fn an_empty_signing_key_reports_unsigned_and_a_short_one_is_refused() {
+    let tmp = tempfile::tempdir().unwrap();
+    let n8n = receiver(200).await;
+    let instagram = fake_instagram(3, 2).await;
+    log_in(tmp.path(), &instagram);
+    configure_webhook(tmp.path(), &n8n);
+
+    let out = snob_with(
+        tmp.path(),
+        Some(&instagram),
+        &[("SNOB_SIGNING_KEY", "")],
+        &["watch", "check", "--json"],
+    );
+    assert!(out.status.success(), "{}", stderr(&out));
+    let sent = posted(&n8n).await;
+    assert_eq!(sent.len(), 1, "the probe posts its preflight");
+    assert!(
+        !sent[0].headers.contains_key("x-snob-signature"),
+        "no key, no signature"
+    );
+
+    let out = snob_with(
+        tmp.path(),
+        Some(&instagram),
+        &[("SNOB_SIGNING_KEY", "short")],
+        &["watch", "check"],
+    );
+    assert_eq!(out.status.code(), Some(2), "{}", stderr(&out));
+    assert!(
+        stderr(&out).contains("at least 32 characters"),
+        "{}",
+        stderr(&out)
     );
 }
 
@@ -13695,7 +13736,10 @@ fn telemetry_off_records_nothing_more() {
 
 #[test]
 fn do_not_track_records_nothing() {
-    for env in [("DO_NOT_TRACK", "1"), ("SNOB_TELEMETRY", "0")] {
+    for (env, source) in [
+        (("DO_NOT_TRACK", "1"), "do_not_track"),
+        (("SNOB_TELEMETRY", "0"), "snob_telemetry"),
+    ] {
         let tmp = tempfile::tempdir().unwrap();
         snob_with(tmp.path(), None, &[env], &["whoami", "--offline"]);
         let out = snob_with(tmp.path(), None, &[env], &["telemetry", "--json"]);
@@ -13703,12 +13747,48 @@ fn do_not_track_records_nothing() {
         let told = json(&out);
         assert_eq!(told["enabled"], false, "{env:?}");
         assert_eq!(told["off_by"], "environment", "{env:?}");
+        assert_eq!(told["off_source"], source, "{env:?}");
         assert!(
             !tmp.path().join("data").join("telemetry").exists(),
             "{env:?} made the file"
         );
         let out = snob_with(tmp.path(), None, &[env], &["telemetry", "on"]);
-        assert!(stderr(&out).contains("DO_NOT_TRACK=1"), "{}", stderr(&out));
+        assert!(stderr(&out).contains(env.0), "{}", stderr(&out));
+    }
+}
+
+#[test]
+fn ci_records_nothing_and_says_so() {
+    for env in [&[("CI", "true")][..], &[("GITHUB_ACTIONS", "true")]] {
+        let tmp = tempfile::tempdir().unwrap();
+        snob_with(tmp.path(), None, env, &["whoami", "--offline"]);
+        let out = snob_with(tmp.path(), None, env, &["telemetry", "--json"]);
+        assert!(out.status.success(), "{}", stderr(&out));
+        let told = json(&out);
+        assert_eq!(told["enabled"], false, "{env:?}");
+        assert_eq!(told["off_by"], "environment", "{env:?}");
+        assert_eq!(told["off_source"], "ci", "{env:?}");
+        assert!(
+            !tmp.path().join("data").join("telemetry").exists(),
+            "{env:?} made the file"
+        );
+        let out = snob_with(tmp.path(), None, env, &["telemetry"]);
+        assert!(stdout(&out).contains("off by CI"), "{}", stdout(&out));
+    }
+    for env in [
+        &[("CI", "")][..],
+        &[("CI", "0")],
+        &[("CI", "false")],
+        &[("CI", "true"), ("SNOB_TELEMETRY", "1")],
+    ] {
+        let tmp = tempfile::tempdir().unwrap();
+        snob_with(tmp.path(), None, env, &["whoami", "--offline"]);
+        let out = snob_with(tmp.path(), None, env, &["telemetry", "--json"]);
+        assert_eq!(json(&out)["enabled"], true, "{env:?}");
+        assert!(
+            tmp.path().join("data").join("telemetry").is_dir(),
+            "{env:?} records"
+        );
     }
 }
 
@@ -13884,6 +13964,88 @@ fn an_export_is_one_json_file_of_the_contract() {
         stderr(&out)
     );
     assert_eq!(std::fs::read(&into).unwrap(), before);
+}
+
+/// The preview prints, byte for byte, the file the export would write, and
+/// writes nothing. Both run with recording off, so neither adds to what the
+/// other reads.
+#[test]
+fn a_preview_is_the_file_an_export_would_write() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().join("root");
+    let here = tmp.path().join("here");
+    std::fs::create_dir_all(&here).unwrap();
+    snob(&root, None, &["whoami", "--offline"]);
+    let quiet = [("SNOB_TELEMETRY", "0")];
+
+    for depth in ["stats", "failures", "full"] {
+        for preview in [&["--preview"][..], &["-o", "-"][..]] {
+            let mut args = vec!["telemetry", "export", "--depth", depth];
+            args.extend_from_slice(preview);
+            let out = command(&root, None)
+                .current_dir(&here)
+                .envs(quiet)
+                .args(&args)
+                .output()
+                .expect("the binary runs");
+            assert!(out.status.success(), "{args:?}: {}", stderr(&out));
+            let into = tmp.path().join(format!("{depth}.json"));
+            let _ = std::fs::remove_file(&into);
+            let written = snob_with(
+                &root,
+                None,
+                &quiet,
+                &[
+                    "telemetry",
+                    "export",
+                    "--depth",
+                    depth,
+                    "-o",
+                    into.to_str().unwrap(),
+                ],
+            );
+            assert!(written.status.success(), "{}", stderr(&written));
+            assert!(
+                out.stdout == std::fs::read(&into).unwrap(),
+                "{args:?}: the preview is not the file: {}",
+                stdout(&out)
+            );
+        }
+    }
+    assert_eq!(
+        std::fs::read_dir(&here).unwrap().count(),
+        0,
+        "a preview writes nothing"
+    );
+
+    let out = snob(
+        &root,
+        None,
+        &["telemetry", "export", "--preview", "-o", "x.json"],
+    );
+    assert_eq!(out.status.code(), Some(2), "{}", stderr(&out));
+
+    let out = snob(&root, None, &["telemetry", "export", "--preview"]);
+    assert!(out.status.success(), "{}", stderr(&out));
+    let events = recorded(&root);
+    assert!(
+        events
+            .iter()
+            .any(|record| record["event"]["kind"] == "use_case"
+                && record["event"]["case"] == "telemetry_export_preview"),
+        "the preview is recorded"
+    );
+    assert!(
+        events.iter().any(|record| record["event"]["kind"] == "cli"
+            && record["event"]["flags"] == serde_json::json!(["preview"])),
+        "and its flag"
+    );
+    assert!(
+        !events
+            .iter()
+            .any(|record| record["event"]["kind"] == "exported"),
+        "a preview is no export"
+    );
 }
 
 #[cfg(unix)]

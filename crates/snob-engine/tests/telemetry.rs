@@ -3,7 +3,10 @@
 //! process ended, and nothing left once a purge took the data directory.
 //!
 //! **One test function**: the recorder is the process's, begun by the first
-//! open, and nextest runs each test in a process of its own.
+//! open, and nextest runs each test in a process of its own. Where the
+//! environment turns recording off, it runs again where it does not.
+
+mod common;
 
 use snob_core::outcome::Outcome;
 use snob_core::telemetry::{By, Case, Event, Front, Process, Role};
@@ -15,8 +18,7 @@ use snob_engine::{Engine, EngineConfig, Opened, Transport, telemetry};
 
 #[tokio::test]
 async fn an_engine_records_its_use_cases_and_what_failed() {
-    if telemetry::setting::off_by_env() {
-        eprintln!("skipped: SNOB_TELEMETRY=0 or DO_NOT_TRACK=1 turns it off here");
+    if !common::records_or_ran_again("an_engine_records_its_use_cases_and_what_failed") {
         return;
     }
     let tmp = tempfile::tempdir().unwrap();

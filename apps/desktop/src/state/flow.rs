@@ -52,6 +52,9 @@ pub enum Update {
     None,
     /// There is one and the app replaces itself with it.
     Ready,
+    /// There is one, and the app fetches it when the person asks: its
+    /// automatic updates stop short of applying.
+    OnAsk,
     /// There is one and a package manager installed the app: said in the
     /// band, never applied by the app.
     ByItsManager,
@@ -463,7 +466,7 @@ impl Flow {
                 },
                 vec![Effect::Download { then }],
             ),
-            Update::None | Update::ByItsManager => Self::method(then),
+            Update::None | Update::OnAsk | Update::ByItsManager => Self::method(then),
         }
     }
 

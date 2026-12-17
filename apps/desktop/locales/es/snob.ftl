@@ -468,7 +468,7 @@ settings-update-fetching = Descargando la versión nueva…
 settings-update-fetching-percent = Descargando la versión nueva… { $percent } %
 settings-update-staged = La versión nueva está lista. Se instala cuando snob vuelva a arrancar.
 settings-update-not-fetched = No se pudo descargar la versión nueva.
-settings-update-elsewhere = Hay una versión nueva. Actualiza snob desde donde lo instalaste.
+settings-update-elsewhere = Hay una versión nueva.
 settings-update-keywords = actualizar actualización versión nueva descargar instalar reiniciar
 settings-about = Acerca de
 about-description = Un cliente nativo de Instagram para el escritorio.
@@ -588,7 +588,7 @@ notify-expired-title = Tu sesión ha caducado
 notify-expired-body = Vuelve a iniciar sesión como { $account } para seguir usando snob.
 notify-expired-body-unnamed = Vuelve a iniciar sesión para seguir usando snob.
 notify-update-title = Hay una versión nueva de snob
-notify-update-body = Actualízala como la instalaste.
+notify-update-body = Actualiza snob para tenerla.
 notify-update-ready-body = Se instala la próxima vez que se abra snob.
 notify-client-asking-title = { $agent ->
     [grok] Grok quiere acceder a snob
@@ -1537,7 +1537,9 @@ mcp-allow-wrong = Ese no es el código de esta petición. Revisa la página de t
 mcp-allow-confirm = Permitir
 
 ## Lo que snob registra de su uso: la sección de ajustes, el aviso.
-telemetry-off-env = Desactivados mientras SNOB_TELEMETRY=0 o DO_NOT_TRACK=1 estén definidas donde se inicia snob.
+telemetry-off-do-not-track = Desactivados por DO_NOT_TRACK, definida donde se inicia snob.
+telemetry-off-snob-telemetry = Desactivados por SNOB_TELEMETRY, definida donde se inicia snob.
+telemetry-off-ci = Desactivados por CI, definida donde se inicia snob; con SNOB_TELEMETRY=1 se guardan también ahí.
 telemetry-reading = Leyendo los datos de diagnóstico…
 telemetry-unread = No se han podido leer los datos de diagnóstico.
 telemetry-exported = Escrito en { $file }.

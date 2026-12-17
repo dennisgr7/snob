@@ -554,6 +554,41 @@ fn a_browser_is_installed() -> bool {
     found
 }
 
+/// What the browser says of the machine is handed over while the browser
+/// asked is still closing, so a first sign-in does not wait for that; its
+/// profile goes once it has closed, and the end of the process waits for it.
+#[tokio::test]
+async fn a_probe_answers_before_its_browser_has_closed() {
+    if !a_browser_is_installed() {
+        return;
+    }
+    let browser = crate::browser::detect().unwrap();
+    let tmp = tempfile::tempdir().unwrap();
+    let paths = AppPaths::rooted_at(tmp.path());
+    let profiles = || {
+        std::fs::read_dir(paths.data_dir())
+            .unwrap()
+            .flatten()
+            .filter(|entry| {
+                entry
+                    .file_name()
+                    .to_string_lossy()
+                    .starts_with("browser-probe-")
+            })
+            .count()
+    };
+
+    let said = match identity::ask_without_the_flag(&browser, &paths).await {
+        Ok(said) => said,
+        Err(e) => return skip(&format!("the browser found here will not start ({e})")),
+    };
+    assert!(said.get("brands").is_some(), "{said}");
+    assert_eq!(profiles(), 1, "the answer waited for the browser to close");
+
+    identity::probes_closed().await;
+    assert_eq!(profiles(), 0, "the probe's profile was left behind");
+}
+
 /// How many of snob's requests reached the site.
 async fn asked(server: &wiremock::MockServer) -> usize {
     server

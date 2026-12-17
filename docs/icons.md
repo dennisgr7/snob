@@ -17,7 +17,8 @@ keep the taskbar from plating the icon.
 **Linux.** The desktop entry `dev.dennisgr7.snob.desktop` is named like the window's app
 id (`ui::window::APP_ID`), with `Icon=` and `StartupWMClass` the same: Wayland matches the
 app id to that entry, and X11 sets `WM_CLASS` to it. The app does not install `share/`
-itself; a package or a person copies it from the archive.
+itself; `install.sh` copies it from the archive, and an update copies the new one over the
+entry that starts that install's app (`platform::update::integrate`).
 
 ## Docs
 

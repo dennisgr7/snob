@@ -58,6 +58,10 @@ pub struct Staged {
     /// applied with `app` and `file` or not at all.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ffmpeg: Option<StagedApp>,
+    /// The Linux desktop archive's `share/`: the applications menu's entry
+    /// and icons, refreshed where `install.sh` put them (`integrate`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub share: Option<PathBuf>,
     /// When it was staged, in seconds since the epoch.
     pub at: i64,
 }
@@ -246,6 +250,7 @@ mod tests {
                     file: "/x/ffmpeg.new".into(),
                     sha256: "ef".into(),
                 }),
+                share: Some("/x/share".into()),
                 at: 7,
             });
         })

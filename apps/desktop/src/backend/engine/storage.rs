@@ -179,6 +179,7 @@ impl StorageBackend for EngineBackend {
             match update::check(&paths, cfg!(feature = "testing")).await {
                 Ok(update::Offer::Nothing) => Update::None,
                 Ok(update::Offer::Ready) => Update::Ready,
+                Ok(update::Offer::OnAsk) => Update::OnAsk,
                 Ok(update::Offer::Elsewhere) => Update::ByItsManager,
                 Err(e) => {
                     log::failed(&e.context("the update check failed"));
@@ -197,7 +198,7 @@ impl StorageBackend for EngineBackend {
             }
             match update::look(&paths, sandboxed).await {
                 Ok(update::Offer::Nothing) => Looked::Current,
-                Ok(update::Offer::Ready) => Looked::Ready,
+                Ok(update::Offer::Ready | update::Offer::OnAsk) => Looked::Ready,
                 Ok(update::Offer::Elsewhere) => Looked::ByItsManager,
                 Err(e) => {
                     log::failed(&e.context("the update check failed"));

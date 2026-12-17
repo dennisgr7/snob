@@ -303,9 +303,10 @@ struct State {
     mcp_grants_changes: u64,
     /// What the app recorded, in order, while it records.
     recorded: Vec<snob_core::telemetry::Event>,
-    /// Whether the setting records, and whether the environment says not.
+    /// Whether the setting records, and which variable in the environment
+    /// says not, if one does.
     telemetry_on: bool,
-    telemetry_env_off: bool,
+    telemetry_env_off: Option<snob_core::doc::telemetry::OffSource>,
     /// How much the diagnostic data written to a file holds.
     diagnostics: snob_core::telemetry::Depth,
     /// Whether the app has yet to say that snob records.
@@ -446,7 +447,7 @@ impl Scripted {
             mcp_grants_changes: 0,
             recorded: Vec::new(),
             telemetry_on: true,
-            telemetry_env_off: false,
+            telemetry_env_off: None,
             diagnostics: snob_core::telemetry::Depth::Stats,
             notice_due: false,
             export_fails: false,
