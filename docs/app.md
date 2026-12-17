@@ -336,7 +336,8 @@ with what the app shows instead:
 - **The account's browser starts when the window opens**, not at the first thing the
   person opens: the window's first session check (`SessionCheck::Opening`) is asked
   whatever the day's check said, and its one request, `api::accounts::Whoami`, loads the
-  home document in the account's tab, which the first read would have waited for. A
+  home document in the browser's home tab, which Home is then read from and the first
+  read would have waited for. A
   browser still up loads nothing again. Nothing starts where there is no window (a start
   beside the clock), in a pause, with nobody signed in, or where no browser sends the
   requests, which keeps the day's check; offline it waits for the network, for the

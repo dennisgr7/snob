@@ -725,9 +725,13 @@ pub fn refused_direct(path: &str, navigate: bool) -> Option<String> {
 
 /// Where `tab` may go: [`document`], and for the reels tab a reel's own
 /// document too (`/reels/<code>/`, where `/reel/<code>/` lands), which a like
-/// by link is made from.
+/// by link is made from; the home tab the home page alone.
 pub fn document_of(tab: Tab, path: &str) -> bool {
-    document(path) || (tab == Tab::Reels && crate::web::reels_address(path))
+    match tab {
+        Tab::Home => path == "/",
+        Tab::Reels => document(path) || crate::web::reels_address(path),
+        Tab::Account => document(path),
+    }
 }
 
 /// The home page or a profile's: where the account's tab may go.

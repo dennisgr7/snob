@@ -1549,10 +1549,15 @@ async fn an_intent_is_built_in_the_tab_beside_the_pages_values() {
         bundles,
         ["https://static.cdninstagram.com/rsrc.php/v4/yX/r/invented.js"]
     );
-    // The tab is on the profile, whose document preloads no tray.
+    // The account's tab is on the profile; the home page is read off the
+    // home tab, which the profile left on `/`.
+    let home = Ask::Home {
+        tray: true,
+        feed: false,
+    };
     assert!(matches!(
-        ask(Ask::Tray, "/").await.unwrap(),
-        Told::Tray(None)
+        ask(home, "/").await.unwrap(),
+        Told::Home(home) if home.path == "/"
     ));
 
     let received = server.received_requests().await.unwrap_or_default();
@@ -3441,5 +3446,77 @@ async fn a_signed_out_look_loads_the_document_alone() {
         received.iter().all(|r| !r.url.path().starts_with("/ran")),
         "the document's scripts never ran"
     );
+    headless.release(None).await;
+}
+
+/// How many times `server` served the home document.
+async fn home_documents(server: &wiremock::MockServer) -> usize {
+    server
+        .received_requests()
+        .await
+        .unwrap_or_default()
+        .iter()
+        .filter(|r| r.method.as_str() == "GET" && r.url.path() == "/")
+        .count()
+}
+
+/// The session check and the home page, as the desktop app's window asks
+/// them as it opens, load one home document, in the home tab; a profile
+/// loaded after it goes to the account's tab and leaves the home tab where
+/// it was, so the home page is read again without a load.
+#[tokio::test]
+async fn the_window_opens_on_one_home_document_which_a_profile_leaves_alone() {
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, ResponseTemplate};
+
+    let server = site(None).await;
+    Mock::given(method("GET"))
+        .and(path("/second/"))
+        .respond_with(ResponseTemplate::new(200).set_body_raw(
+            document(42, "me", 1_790_000_002, "relay:two", "abc123:def456:jkl012"),
+            "text/html",
+        ))
+        .mount(&server)
+        .await;
+    answer_the_app(&server).await;
+    let tmp = tempfile::tempdir().unwrap();
+    let headless = Headless::new(never_signed_out(tmp.path()));
+    let session = made("42%3Ahome%3A1", 1_000);
+    if !started(&headless, &session, intent(&server, Ask::Viewer, "/")).await {
+        return;
+    }
+    let home = Ask::Home {
+        tray: true,
+        feed: true,
+    };
+    let told = headless
+        .ask_as(&session, intent(&server, home.clone(), "/"))
+        .await
+        .unwrap();
+    assert!(matches!(&told, Told::Home(h) if h.path == "/"), "{told:?}");
+    assert_eq!(home_documents(&server).await, 1, "one home document");
+    {
+        let account = headless.account(Pk::new(42));
+        let slot = account.live.lock().await;
+        let live = slot.as_ref().expect("the browser");
+        assert!(live.home.is_some(), "the home tab is open");
+        assert_eq!(live.account.origin, "", "the account's tab loaded nothing");
+    }
+
+    let profile = Ask::Document {
+        path: "/second/".into(),
+    };
+    headless
+        .ask_as(&session, intent(&server, profile, ""))
+        .await
+        .unwrap();
+    let told = headless
+        .ask_as(&session, intent(&server, home, "/"))
+        .await
+        .unwrap();
+    assert!(matches!(&told, Told::Home(h) if h.path == "/"), "{told:?}");
+    // The account's tab opened on the home page before its profile: the
+    // one more load the home tab costs a browser that uses both.
+    assert_eq!(home_documents(&server).await, 2);
     headless.release(None).await;
 }

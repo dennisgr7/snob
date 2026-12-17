@@ -178,6 +178,7 @@ pub(super) async fn for_requests(
         mode: None,
         dress,
         reels: None,
+        home: None,
         signed_out_held: false,
         signed_out_context: None,
     })
@@ -236,6 +237,22 @@ async fn attentive(cdp: &Cdp, tab: &str) -> Result<()> {
 /// before it loads anything, listened to as the first is, and closed with
 /// the browser.
 pub(super) async fn open_reels_tab(live: &mut Live) -> Result<()> {
+    let session = open_tab(live, snob_ig::client::page::Tab::Reels).await?;
+    live.reels = Some(ReelsTab::new(session));
+    Ok(())
+}
+
+/// Opens the home tab, a third target dressed and listened to as the
+/// reels tab is ([`open_reels_tab`]).
+pub(super) async fn open_home_tab(live: &mut Live) -> Result<()> {
+    let session = open_tab(live, snob_ig::client::page::Tab::Home).await?;
+    live.home = Some(super::live::TabState::new(session));
+    Ok(())
+}
+
+/// A new target of the browser, on `about:blank`, dressed as the first and
+/// listened to as `tab`'s; its session's id.
+async fn open_tab(live: &mut Live, tab: snob_ig::client::page::Tab) -> Result<String> {
     let created = live
         .cdp
         .browser_call(
@@ -278,14 +295,13 @@ pub(super) async fn open_reels_tab(live: &mut Live) -> Result<()> {
     attentive(&live.cdp, &session).await?;
     listen::listen(
         live.cdp.connection(),
-        snob_ig::client::page::Tab::Reels,
+        tab,
         session.clone(),
         target,
         Arc::clone(&live.listened),
         live.account_paths.clone(),
     );
-    live.reels = Some(ReelsTab::new(session));
-    Ok(())
+    Ok(session)
 }
 
 /// The tab of the browser behind `cdp`, once the browser is dressed as the

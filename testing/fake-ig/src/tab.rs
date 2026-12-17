@@ -8,7 +8,10 @@
 //! but rendered by the world, and the app's boot calls are taken in as the
 //! listener takes them, without being sent. A document hands back no bundle
 //! URLs, so nothing is ever downloaded for one. A write is built only on
-//! the document the last `Ask::Document` loaded at its referrer. The claim
+//! the document the last `Ask::Document` loaded at its referrer. **Each of
+//! the account's tabs is on a document of its own** (`Tab`), as the
+//! headless browser's are, so a load on one leaves the others where they
+//! were. The claim
 //! the app's [`CLAIM_CALL`] is handed is kept as the page keeps it, and
 //! written into a request's `X-IG-WWW-Claim` as the tab's fetch writes it.
 
@@ -21,7 +24,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use snob_core::Pk;
 use snob_core::session::Session;
 use snob_ig::allowlist::Operation;
-use snob_ig::client::page::{AskFuture, Method, Page, PageError, PageRequest, PageResponse};
+use snob_ig::client::page::{AskFuture, Method, Page, PageError, PageRequest, PageResponse, Tab};
 use snob_ig::model::web::{RouteAnswer, document_pk, route_answer, tray_ids};
 use snob_ig::page_values::PageValues;
 use snob_ig::web::{AppCalls, Ask, Call, Seen, Told, build_call, made_from};
@@ -49,15 +52,17 @@ pub struct TestTab {
     http: reqwest::Client,
     sessionid: String,
     pk: Pk,
-    document: Mutex<Option<Document>>,
+    /// The document each tab is on, once it has loaded one.
+    documents: Mutex<HashMap<Tab, Document>>,
     /// The latest variables the app sent with each registry query, from any
     /// document.
     templates: Mutex<HashMap<Operation, String>>,
     /// How many documents the tab has loaded.
     loads: AtomicU64,
-    /// The document the last `Ask::Document` loaded, by its load, and the
-    /// path it was asked for: the only one a write may be built on.
-    asked_document: Mutex<Option<(u64, String)>>,
+    /// The document the last `Ask::Document` of each tab loaded, by its
+    /// load, and the path it was asked for: the only one a write may be
+    /// built on.
+    asked_document: Mutex<HashMap<Tab, (u64, String)>>,
     /// The claim the page keeps (`www-claim-v2`), once an answer handed one
     /// out.
     claim: Mutex<Option<String>>,
@@ -73,10 +78,10 @@ impl TestTab {
                 .expect("a client for the fake"),
             sessionid: session.sessionid.expose().to_string(),
             pk: session.ds_user_id,
-            document: Mutex::new(None),
+            documents: Mutex::new(HashMap::new()),
             templates: Mutex::new(HashMap::new()),
             loads: AtomicU64::new(0),
-            asked_document: Mutex::new(None),
+            asked_document: Mutex::new(HashMap::new()),
             claim: Mutex::new(None),
         }
     }
@@ -122,27 +127,53 @@ impl TestTab {
         }
     }
 
-    /// Runs `with` on the document the tab is on, the home page until it
-    /// has gone anywhere.
-    fn on_document<T>(&self, with: impl FnOnce(&mut Document) -> T) -> T {
-        let mut document = self.document.lock().unwrap();
-        let document = document.get_or_insert_with(|| self.load("/"));
+    /// How many documents the tab has loaded, on all its tabs.
+    pub fn loads(&self) -> u64 {
+        self.loads.load(Ordering::SeqCst)
+    }
+
+    /// The path `tab` is on, if it has loaded a document.
+    pub fn path_of(&self, tab: Tab) -> Option<String> {
+        self.documents
+            .lock()
+            .unwrap()
+            .get(&tab)
+            .map(|d| d.path.clone())
+    }
+
+    /// The tab `call` is answered on: who the document was served to off
+    /// the account's tab once it holds a document, else the home tab, as
+    /// the headless browser reads it.
+    fn tab_of(&self, call: &Call) -> Tab {
+        match call.ask {
+            Ask::Viewer if self.documents.lock().unwrap().contains_key(&Tab::Account) => {
+                Tab::Account
+            }
+            _ => call.ask.tab(),
+        }
+    }
+
+    /// Runs `with` on the document `tab` is on, the home page until it has
+    /// gone anywhere.
+    fn on_document<T>(&self, tab: Tab, with: impl FnOnce(&mut Document) -> T) -> T {
+        let mut documents = self.documents.lock().unwrap();
+        let document = documents.entry(tab).or_insert_with(|| self.load("/"));
         with(document)
     }
 
-    fn navigated(&self, path: &str) -> PageResponse {
+    fn navigated(&self, tab: Tab, path: &str) -> PageResponse {
         let document = self.load(path);
         let answer = PageResponse {
             status: document.status,
             url: path.into(),
             ..Default::default()
         };
-        *self.document.lock().unwrap() = Some(document);
+        self.documents.lock().unwrap().insert(tab, document);
         answer
     }
 
-    fn signed_in(&self) -> Result<snob_ig::page_values::Viewer, PageError> {
-        let values = self.on_document(|d| d.values.clone());
+    fn signed_in(&self, tab: Tab) -> Result<snob_ig::page_values::Viewer, PageError> {
+        let values = self.on_document(tab, |d| d.values.clone());
         Ok(snob_ig::web::viewer_of(&values, self.pk)?.clone())
     }
 
@@ -156,7 +187,7 @@ impl TestTab {
             Ask::Query { operation, .. } => self.templates.lock().unwrap().get(operation).cloned(),
             _ => None,
         };
-        self.on_document(|d| {
+        self.on_document(self.tab_of(call), |d| {
             let call = made_from(call, &d.path);
             let rest_token = d.calls.rest_token_sent().map(str::to_string);
             let seen = Seen {
@@ -170,16 +201,17 @@ impl TestTab {
     }
 
     async fn answer(&self, call: Call) -> Result<Told, PageError> {
+        let tab = self.tab_of(&call);
         match &call.ask {
-            Ask::Viewer => self.signed_in().map(Told::Viewer),
+            Ask::Viewer => self.signed_in(tab).map(Told::Viewer),
             Ask::Tray => {
-                self.signed_in()?;
-                Ok(Told::Tray(self.on_document(|d| tray_ids(&d.html))))
+                self.signed_in(tab)?;
+                Ok(Told::Tray(self.on_document(tab, |d| tray_ids(&d.html))))
             }
             Ask::Home { tray, feed } => {
-                self.signed_in()?;
+                self.signed_in(tab)?;
                 let (tray, feed) = (*tray, *feed);
-                Ok(Told::Home(self.on_document(|d| {
+                Ok(Told::Home(self.on_document(tab, |d| {
                     let from = |wanted: bool, marker: &str| {
                         wanted
                             .then(|| d.html.find(marker).map(|at| d.html[at..].to_string()))
@@ -195,18 +227,21 @@ impl TestTab {
                 })))
             }
             Ask::Document { path } => {
-                *self.asked_document.lock().unwrap() = None;
-                let mut answer = self.navigated(path);
+                self.asked_document.lock().unwrap().remove(&tab);
+                let mut answer = self.navigated(tab, path);
                 answer.url = format!("{}{path}", call.origin);
                 if (200..300).contains(&answer.status) {
-                    self.signed_in()?;
-                    let load = self.on_document(|d| d.load);
-                    *self.asked_document.lock().unwrap() = Some((load, path.clone()));
+                    self.signed_in(tab)?;
+                    let load = self.on_document(tab, |d| d.load);
+                    self.asked_document
+                        .lock()
+                        .unwrap()
+                        .insert(tab, (load, path.clone()));
                 }
                 // A reel's document is the reels tab's, which hands back
                 // the reel it preloads.
-                if call.ask.tab() == snob_ig::client::page::Tab::Reels {
-                    let seed = self.on_document(|d| {
+                if tab == Tab::Reels {
+                    let seed = self.on_document(tab, |d| {
                         snob_ig::model::clips::preloaded(&d.html, Operation::ClipsSeedMedia)
                     });
                     return Ok(Told::Reel {
@@ -235,17 +270,17 @@ impl TestTab {
                 Ok(Told::Pk { answer, pk })
             }
             Ask::Pk { name } => {
-                self.signed_in()?;
+                self.signed_in(tab)?;
                 let route = format!("/{name}/");
-                if self.on_document(|d| d.calls.made_a_route_call()) {
+                if self.on_document(tab, |d| d.calls.made_a_route_call()) {
                     let request = self.build(&call)?;
                     let answer = self.send_now(request).await?;
                     let pk = route_answer(&answer.body, &route);
                     return Ok(Told::Pk { answer, pk });
                 }
-                let mut answer = self.navigated(&route);
+                let mut answer = self.navigated(tab, &route);
                 answer.url = format!("{}{route}", call.origin);
-                let (from_the_document, from_the_app) = self.on_document(|d| {
+                let (from_the_document, from_the_app) = self.on_document(tab, |d| {
                     let app = d
                         .calls
                         .variables_sent(Operation::ProfilePage)
@@ -261,9 +296,9 @@ impl TestTab {
                 Ok(Told::Pk { answer, pk })
             }
             Ask::Write { .. } => {
-                let load = self.on_document(|d| d.load);
-                let made_from = self.asked_document.lock().unwrap().clone();
-                let feed_like = call.ask.tab() == snob_ig::client::page::Tab::Reels
+                let load = self.on_document(tab, |d| d.load);
+                let made_from = self.asked_document.lock().unwrap().get(&tab).cloned();
+                let feed_like = tab == Tab::Reels
                     && call.ask.liked().is_some()
                     && snob_ig::web::reels_address(&call.referrer);
                 if !feed_like && made_from != Some((load, call.referrer.clone())) {
@@ -408,7 +443,11 @@ impl TestTab {
                 let path = url::Url::parse(&url)
                     .map(|u| u.path().to_string())
                     .unwrap_or_default();
-                *self.document.lock().unwrap() = Some(self.load(&path));
+                let document = self.load(&path);
+                self.documents
+                    .lock()
+                    .unwrap()
+                    .insert(Tab::Account, document);
             }
             return Ok(PageResponse {
                 status,

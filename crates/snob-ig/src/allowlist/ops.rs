@@ -335,6 +335,16 @@ impl Operation {
         )
     }
 
+    /// Sent from the home tab alone ([`crate::client::page::Tab::Home`]):
+    /// the feed's next page and the story gallery over the home tray, with
+    /// its next page.
+    pub fn of_home(self) -> bool {
+        matches!(
+            self,
+            Self::HomeFeedPage | Self::ReelGallery | Self::ReelGalleryPage
+        )
+    }
+
     /// Read from a document's preloader and never sent, by anybody.
     pub fn preloaded_only(self) -> bool {
         matches!(self, Self::ClipsSeedMedia)

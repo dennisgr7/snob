@@ -104,6 +104,15 @@ captures of 2026-11-13 to 2026-12-17). Nothing beyond the document is sent for t
 `IgClient::home` reads what the tab holds and loads `/` only when the tab is elsewhere or
 loaded it over a minute ago (`HOME_FRESH`).
 
+**The home page has a tab of its own** in snob's browser (`page::Tab::Home`), which goes
+nowhere but `/`: what it preloads, the feed's next pages and the story gallery over its
+tray go from it, so a scan walking from a profile in the account's tab and the home feed
+never take each other's document away. Who the document was served to is read off the
+account's tab when it holds one, else off the home tab, so the desktop app's session check
+as its window opens loads the one home document Home is then read from. The account's tab
+still opens on `/` the first time it is used, as a person's browser does: in a browser
+that already holds the home tab that is a second home document, once per browser.
+
 **A next page of the feed** is `PolarisFeedRootPaginationCachedQuery_subscribe` on
 `/graphql/query`, as the app asks it while the home page is scrolled: 17 of 17 recorded on
 2026-12-17, each after the `end_cursor` of the page before. Its number appears in no
@@ -113,7 +122,7 @@ document hands out in `PolarisSiteData`, the ads' four switches all `"0"`, ten f
 app's own is refused under any number** (`Operation::never_the_apps`): 16 of the 17 carried
 its report of what it showed and for how long, and a document left in the tab must not page
 by itself. snob's carries no such report (as the first page after a reload did not) and is
-asked only from the tab while it is on `/`; one that has left gives none
+asked only from the home tab while it is on `/`; one that has left gives none
 (`IgClient::home_feed_page`), and the read says to start again from the first page. Each
 page is paced as a page of a grid is, its sitting's rest paid first, and counted in the
 sitting. The recorded pages came 4 to 51 seconds apart, nine in one go before a reload,

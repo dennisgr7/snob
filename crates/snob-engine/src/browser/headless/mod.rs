@@ -51,7 +51,7 @@ use crate::store::paths::AppPaths;
 use snob_core::Pk;
 use snob_core::session::Session;
 use snob_ig::client::page::{PageError, PushedBack, Tab};
-use snob_ig::web::{Call, Told};
+use snob_ig::web::{Ask, Call, Told};
 
 use crate::platform::system::sync::lock;
 
@@ -583,7 +583,11 @@ impl Headless {
             origin: origin.clone(),
             ..call
         };
-        self.on_ready_tab(session, &origin, call.ask.tab(), async |live, _| {
+        let pick = |live: &Live| match call.ask {
+            Ask::Viewer => live.viewer_tab(&origin),
+            _ => call.ask.tab(),
+        };
+        self.on_ready_tab(session, &origin, pick, async |live, _| {
             let told = answer_on(live, session, &call).await;
             // Whatever failed once a push-back was heard, the push-back is
             // the answer.
@@ -592,9 +596,9 @@ impl Headless {
         .await
     }
 
-    /// Runs `step` on the account's own browser as `session`, once its tab
-    /// `tab` is ready on `origin` ([`Self::ready`]), with the world a fetch
-    /// is sent from.
+    /// Runs `step` on the account's own browser as `session`, once the tab
+    /// `tab` picks is ready on `origin` ([`Self::ready`]), with the world a
+    /// fetch is sent from.
     ///
     /// **A session its account was signed out of is refused here too**
     /// (`owner::signed_out`), once the account's browser is this request's: a
@@ -606,7 +610,7 @@ impl Headless {
         &self,
         session: &Session,
         origin: &str,
-        tab: Tab,
+        tab: impl Fn(&Live) -> Tab,
         step: impl AsyncFnOnce(&mut Live, i64) -> Result<T, PageError>,
     ) -> Result<T, PageError> {
         let account = self.account(session.ds_user_id);
@@ -652,6 +656,7 @@ impl Headless {
                 continue;
             }
             let live = slot.as_mut().expect("a browser was started above");
+            let tab = tab(live);
             let ready = self.ready(live, session, origin, tab).await;
             // Whatever failed once a push-back was heard, the push-back is the
             // answer.
@@ -690,7 +695,16 @@ impl Headless {
 
     /// Everything before a request itself is written: the session in the
     /// browser, the tab `tab` on `origin`, and the world a fetch is sent
-    /// from. The reels tab is opened the first time it is asked for.
+    /// from. The reels tab and the home tab are opened the first time each
+    /// is asked for.
+    ///
+    /// **The account's tab loads the home page first too**, as a person's
+    /// browser opens on it, the first time it is asked for: a profile's
+    /// queries go from whatever page the tab is on. Once the home tab holds
+    /// the home document that is a second load of it in the same browser,
+    /// once per browser: the price of a scan's walk and the home feed never
+    /// taking each other's document away (each would otherwise reload its
+    /// own page on every turn).
     async fn ready(
         &self,
         live: &mut Live,
@@ -723,6 +737,9 @@ impl Headless {
                 if let Some(reels) = live.reels.as_mut() {
                     reels.state.origin = String::new();
                 }
+                if let Some(home) = live.home.as_mut() {
+                    home.origin = String::new();
+                }
             }
             live.checked = true;
         } else if !holds_it && live.holds(session).await {
@@ -749,6 +766,27 @@ impl Headless {
                 }
             }
             return tab::isolated_world(&live.cdp, &live.listened, &mut reels.state).await;
+        }
+        if tab == Tab::Home {
+            if live.home.is_none() {
+                launch::open_home_tab(live).await.map_err(broken)?;
+            }
+            let Some(home) = live.home.as_mut() else {
+                return Err(PageError::Browser("the home tab did not open".into()));
+            };
+            if home.origin != origin {
+                *lock(&live.listened.site) = host_of(&origin);
+                navigate(&live.cdp, &home.tab, &format!("{origin}/")).await?;
+                if let (Ok(jar), Some(host)) = (live.cdp.cookies().await, host_of(&origin)) {
+                    let (held, missing) = profile::device_cookies(&jar, &host);
+                    tracing::debug!(?held, ?missing, "the device cookies the profile holds");
+                }
+                home.origin = origin;
+                if let Some(cause) = live.listened.latch.get() {
+                    return Err(PageError::PushedBack(cause));
+                }
+            }
+            return tab::isolated_world(&live.cdp, &live.listened, home).await;
         }
         if live.account.origin != origin {
             // The site the listener counts, when it is not Instagram's own.

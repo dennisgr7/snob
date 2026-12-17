@@ -7,6 +7,8 @@
 //! `account` and the reels tab in `reels`, passing `&mut TabState` to shared
 //! tab operations without swapping fields, and a call of the section's is
 //! built only from where the reels tab's own navigation moved it ([`Entered`]).
+//! **A third is the home page's**, in `home`, opened the first time the home
+//! page is asked for and kept on `/`.
 //!
 //! **A page of the feed, a reel's comments and a play report name only reels
 //! snob's own pages served on the tab's document** ([`Served`]), a thread
@@ -68,6 +70,9 @@ pub(super) struct Live {
     pub(super) dress: Vec<(&'static str, serde_json::Value)>,
     /// The Reels section's tab, once the section has asked for something.
     pub(super) reels: Option<ReelsTab>,
+    /// The home tab, once the home page was asked for
+    /// ([`snob_ig::client::page::Tab::Home`]): on `/` alone.
+    pub(super) home: Option<TabState>,
     /// Whether Instagram refused a signed-out page: then none is loaded
     /// again while this browser runs (`signed_out`).
     pub(super) signed_out_held: bool,
@@ -403,6 +408,7 @@ impl Live {
         match tab {
             Tab::Account => Some(&self.account),
             Tab::Reels => self.reels.as_ref().map(|reels| &reels.state),
+            Tab::Home => self.home.as_ref(),
         }
     }
 
@@ -411,6 +417,29 @@ impl Live {
         match tab {
             Tab::Account => Some(&mut self.account),
             Tab::Reels => self.reels.as_mut().map(|reels| &mut reels.state),
+            Tab::Home => self.home.as_mut(),
+        }
+    }
+
+    /// The home tab's state, or why it cannot be used: it is not open.
+    pub(super) fn open_home(&mut self) -> Result<&mut TabState, PageError> {
+        self.home
+            .as_mut()
+            .ok_or_else(|| PageError::NotReady("the home tab".into()))
+    }
+
+    /// The tab who the document was served to is read off: the account's
+    /// or the home tab, whichever is on `origin` (the account's first), and
+    /// the home tab when neither is, which then loads the home page. **So
+    /// the desktop app's check of the session as its window opens loads
+    /// the one home document the home page is then read off**, and a
+    /// command that has loaded a profile pays nothing more for it.
+    pub(super) fn viewer_tab(&self, origin: &str) -> Tab {
+        let on = |state: &TabState| state.origin == origin;
+        if on(&self.account) {
+            Tab::Account
+        } else {
+            Tab::Home
         }
     }
 
@@ -471,6 +500,10 @@ impl Live {
                     .ok_or_else(|| PageError::NotReady("the reels tab".into()))?
                     .state
             }
+            Tab::Home => self
+                .home
+                .as_mut()
+                .ok_or_else(|| PageError::NotReady("the home tab".into()))?,
         };
         tab::isolated_world(&self.cdp, &self.listened, state).await?;
         let mut values = state.page.clone();
@@ -628,6 +661,12 @@ impl Live {
                     return call.clone();
                 };
                 &mut reels.state
+            }
+            Tab::Home => {
+                let Some(home) = self.home.as_mut() else {
+                    return call.clone();
+                };
+                home
             }
         };
         let Some(path) = tab::path_of(&self.cdp, &self.listened, state).await else {

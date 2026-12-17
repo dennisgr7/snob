@@ -57,18 +57,27 @@ pub(super) async fn answer_on(
 ) -> Result<Told, PageError> {
     match &call.ask {
         Ask::SignedOut { name } => super::signed_out::signed_out(live, call, name).await,
-        Ask::Viewer => signed_in(live, Tab::Account, session)
-            .await
-            .map(Told::Viewer),
+        Ask::Viewer => {
+            let tab = live.viewer_tab(&call.origin);
+            signed_in(live, tab, session).await.map(Told::Viewer)
+        }
         Ask::Tray => {
-            signed_in(live, Tab::Account, session).await?;
-            tab::tray(&live.cdp, &live.listened, &mut live.account)
+            signed_in(live, Tab::Home, session).await?;
+            let home = live
+                .home
+                .as_mut()
+                .ok_or_else(|| PageError::NotReady("the home tab".into()))?;
+            tab::tray(&live.cdp, &live.listened, home)
                 .await
                 .map(Told::Tray)
         }
         Ask::Home { tray, feed } => {
-            signed_in(live, Tab::Account, session).await?;
-            tab::home(&live.cdp, &live.listened, &mut live.account, *tray, *feed)
+            signed_in(live, Tab::Home, session).await?;
+            let home = live
+                .home
+                .as_mut()
+                .ok_or_else(|| PageError::NotReady("the home tab".into()))?;
+            tab::home(&live.cdp, &live.listened, home, *tray, *feed)
                 .await
                 .map(Told::Home)
         }
@@ -94,6 +103,18 @@ pub(super) async fn answer_on(
         }
         Ask::Document { path } if call.ask.tab() == Tab::Reels => {
             reels_document(live, session, call, path).await
+        }
+        Ask::Document { path } if call.ask.tab() == Tab::Home => {
+            live.open_home()?.asked_document = None;
+            let mut answer = loaded_from(live, call, path, Tab::Home).await?;
+            let bundles = snob_ig::graphql::bundles_in(&answer.body);
+            answer.body.clear();
+            if (200..300).contains(&answer.status) {
+                signed_in(live, Tab::Home, session).await?;
+                let home = live.open_home()?;
+                home.asked_document = Some((home.loader(), path.clone()));
+            }
+            Ok(Told::Document { answer, bundles })
         }
         Ask::Document { path } => {
             live.account.asked_document = None;
@@ -430,6 +451,10 @@ async fn built_and_sent(
                     .ok_or_else(|| PageError::NotReady("the reels tab".into()))?
                     .state
             }
+            Tab::Home => live
+                .home
+                .as_mut()
+                .ok_or_else(|| PageError::NotReady("the home tab".into()))?,
         };
         let world = tab::isolated_world(cdp, listened, state).await?;
         (world, state.tab.clone(), state.frame.clone())
@@ -489,6 +514,10 @@ async fn loaded_from(
                     .ok_or_else(|| PageError::NotReady("the reels tab".into()))?
                     .state
             }
+            Tab::Home => live
+                .home
+                .as_mut()
+                .ok_or_else(|| PageError::NotReady("the home tab".into()))?,
         };
         navigate_and_read(cdp, listened, state, &request.url).await?
     };

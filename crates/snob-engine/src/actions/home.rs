@@ -390,8 +390,9 @@ mod tests {
     }
 
     /// Against the fake: pages read on from the first, then from a cursor
-    /// handed out, to the feed's end; none once the tab has left the home
-    /// page the cursor came from, and the read says so.
+    /// handed out, to the feed's end; and on from the same home document
+    /// after a profile was loaded, which the account's tab loads, not the
+    /// home tab.
     #[cfg(feature = "testing")]
     #[tokio::test]
     async fn the_feed_reads_on_page_by_page_from_where_it_came() {
@@ -429,9 +430,17 @@ mod tests {
             cap: 4 << 20,
             timeout_ms: 20_000,
         };
+        // A profile loaded on the account's tab leaves the home tab where
+        // it was: the feed reads on from the same document, loading none.
         tab.ask(away).await.unwrap();
-        let left = feed(&app, Some(&after), 1).await.unwrap_err();
-        assert!(left.to_string().contains("first page"), "{left:#}");
+        let loads = tab.loads();
+        let on = feed(&app, Some(&after), 1).await.unwrap();
+        assert_eq!(on.pages, 1);
+        assert_eq!(tab.loads(), loads, "no document loaded for the page");
+        assert_eq!(
+            tab.path_of(snob_ig::client::page::Tab::Account).as_deref(),
+            Some("/someone/")
+        );
         let audit = world.audit(&server, &[]).await;
         assert!(audit.is_empty(), "{audit:?}");
     }

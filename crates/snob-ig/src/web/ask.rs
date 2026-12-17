@@ -123,13 +123,20 @@ impl Ask {
     }
 
     /// Which tab asks it: the Reels section's calls, a reel's like and its
-    /// undo, and a reel's document the reels tab, everything else the
-    /// account's.
+    /// undo, and a reel's document the reels tab; who the document was
+    /// served to, what the home document preloads, the home document
+    /// itself, the feed's next page and the story gallery over the home
+    /// tray the home tab; everything else the account's. **Who the document
+    /// was served to is read off whichever tab holds one** (the browser's
+    /// owner decides): the home tab only when neither does.
     pub fn tab(&self) -> Tab {
         match self {
             Self::Reels(_) | Self::Played(_) => Tab::Reels,
             Self::Write { mutation, .. } if mutation.of_a_reel() => Tab::Reels,
             Self::Document { path } if reels_address(path) => Tab::Reels,
+            Self::Viewer | Self::Tray | Self::Home { .. } => Tab::Home,
+            Self::Document { path } if path == "/" => Tab::Home,
+            Self::Query { operation, .. } if operation.of_home() => Tab::Home,
             _ => Tab::Account,
         }
     }

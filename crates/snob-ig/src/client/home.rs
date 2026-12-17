@@ -1,6 +1,7 @@
 //! The home page: its stories tray and its feed's first page, read off the
-//! home document the tab holds (`model::home`), which is loaded again when
-//! the tab is elsewhere or its home document is older than [`HOME_FRESH`].
+//! home document the home tab holds (`model::home`, `page::Tab::Home`),
+//! which is loaded again when the tab is elsewhere or its home document is
+//! older than [`HOME_FRESH`].
 //! **From the browser only**: the REST reads that answer the same without
 //! one were never recorded.
 //!
