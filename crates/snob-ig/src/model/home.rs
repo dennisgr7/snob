@@ -53,15 +53,9 @@ pub struct TrayReel {
     pub expiring_at: Option<i64>,
     #[serde(default)]
     pub muted: Option<bool>,
-    /// From 1, the tray's own order in 8 trays of 9.
-    #[serde(default)]
-    pub ranked_position: Option<u32>,
     /// Holds a story for close friends.
     #[serde(default)]
     pub has_besties_media: Option<bool>,
-    /// `user_reel` on every reel of the captures.
-    #[serde(default)]
-    pub reel_type: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -70,14 +64,6 @@ pub struct TrayUser {
     pub username: Option<String>,
     #[serde(default)]
     pub profile_pic_url: Option<String>,
-    #[serde(default)]
-    pub hd_profile_pic_url_info: Option<Url>,
-}
-
-#[derive(Debug, Clone, Deserialize)]
-pub struct Url {
-    #[serde(default)]
-    pub url: Option<String>,
 }
 
 impl TrayReel {
@@ -99,7 +85,11 @@ pub fn stories_tray(text: &str) -> Option<Vec<TrayReel>> {
     Some(
         reels
             .iter()
-            .filter_map(|reel| TrayReel::deserialize(reel).ok())
+            .filter_map(|reel| {
+                TrayReel::deserialize(reel)
+                    .inspect_err(|error| tracing::debug!(%error, "a reel of the tray did not read"))
+                    .ok()
+            })
             .collect(),
     )
 }
@@ -264,14 +254,9 @@ pub(crate) mod tests {
         let user = tray[0].user.as_ref().unwrap();
         assert_eq!(user.username.as_deref(), Some("someone"));
         assert_eq!(
-            user.hd_profile_pic_url_info
-                .as_ref()
-                .unwrap()
-                .url
-                .as_deref(),
-            Some("https://cdn.test/a.jpg")
+            user.profile_pic_url.as_deref(),
+            Some("https://cdn.test/a_s.jpg")
         );
-        assert_eq!(tray[0].ranked_position, Some(1));
         assert_eq!(tray[0].expiring_at, Some(1_795_376_400));
         assert!(tray[1].all_seen());
         assert_eq!(tray[1].has_besties_media, Some(true));

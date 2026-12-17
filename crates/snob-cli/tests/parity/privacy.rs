@@ -97,7 +97,7 @@ async fn call_confirmed(client: &mut McpClient, tool: &str, arguments: Value) ->
     client.call(tool, confirmed).await
 }
 
-/// Calls every tool `tools/list` advertises (all 35) plus failure paths that
+/// Calls every tool `tools/list` advertises (all 37) plus failure paths that
 /// handle local directories, update errors, and sign-out warnings, and checks
 /// what an agent is never told on every answer.
 #[tokio::test]

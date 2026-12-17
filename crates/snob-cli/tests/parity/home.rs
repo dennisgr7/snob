@@ -1,7 +1,14 @@
 //! `tray` and `snob_stories_tray`, `feed` and `snob_home_feed`: the home
 //! page the browser opens, one document on both fronts.
 
-use crate::client::{McpClient, Row, SESSIONID, agree, exit_token, json, stderr, stdout};
+use snob_core::doc::Document;
+use snob_core::doc::home::StoriesTray;
+
+use crate::client::{
+    McpClient, PK, Row, SESSIONID, agree, exit_token, fake_instagram, json, log_in, snob, stderr,
+    stdout,
+};
+use crate::failures::{one_reading, printed};
 use crate::media::{handed, off_the_site_nulled};
 use crate::posts::{a_browser_starts, through_the_browser};
 
@@ -84,12 +91,68 @@ async fn the_tray_and_the_feed_are_one_document_on_both_fronts() {
             "{command:?}: {cli}"
         );
         let agent = handed(&mut client, tool, args).await;
+        let drops = if tool == "snob_stories_tray" {
+            StoriesTray::AGENT_DROPS
+        } else {
+            &[]
+        };
         agree(
             tool,
             &off_the_site_nulled(&cli),
             exit_token(&out),
-            &[],
+            drops,
             &agent,
         );
     }
+}
+
+/// With no session, in a run without snob's browser, and in a cooldown, the
+/// tray and the feed are refused on both fronts as the one error, and
+/// nothing is sent for them.
+#[tokio::test]
+async fn the_tray_and_the_feed_are_refused_alike_on_both_fronts() {
+    let tmp = tempfile::tempdir().unwrap();
+    let instagram = fake_instagram(3, 2).await;
+    let reads = [
+        (&["tray", "--json"][..], "snob_stories_tray"),
+        (&["feed", "--json"][..], "snob_home_feed"),
+    ];
+    let refused = async |client: &mut McpClient, token: &str, reason: Option<&str>| {
+        for (args, tool) in reads {
+            let out = snob(tmp.path(), Some(&instagram), args);
+            assert_eq!(exit_token(&out), token, "{args:?}: {}", stderr(&out));
+            assert_eq!(stdout(&out), "", "{args:?}");
+            let cli = printed(&out);
+            if let Some(reason) = reason {
+                assert_eq!(cli["error"]["reason"], reason, "{args:?}: {cli}");
+            }
+            let agent = client.call(tool, serde_json::json!({})).await;
+            one_reading(tool, &cli, &agent);
+        }
+    };
+
+    let mut client = McpClient::start(tmp.path(), &instagram, &[]).await;
+    refused(&mut client, "no_session", None).await;
+    drop(client);
+
+    log_in(tmp.path(), &instagram);
+    let sent = instagram.received_requests().await.unwrap().len();
+    let mut client = McpClient::start(tmp.path(), &instagram, &[]).await;
+    refused(&mut client, "error", Some("browser_only")).await;
+    drop(client);
+
+    let paths = snob_engine::local::paths::AppPaths::rooted_at(tmp.path()).account(PK);
+    snob_engine::session::budget::start_cooldown_for_test(
+        &paths,
+        "429",
+        std::time::Duration::from_secs(3600),
+    )
+    .unwrap();
+    let mut client = McpClient::start(tmp.path(), &instagram, &[]).await;
+    refused(&mut client, "rate_limited", None).await;
+    assert_eq!(
+        instagram.received_requests().await.unwrap().len(),
+        sent,
+        "nothing was sent for a read refused"
+    );
 }

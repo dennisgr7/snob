@@ -501,6 +501,9 @@ pub fn advice_for(error: &snob_ig::error::IgError) -> Option<&'static str> {
             "run it again later, or with a longer --max-wait; \"snob status --budget\" says \
              when the budget has room",
         ),
+        IgError::BrowserOnly { .. } => {
+            Some("run it again without SNOB_NO_BROWSER, which keeps snob's browser closed")
+        }
         IgError::NoCsrfToken => Some(
             "run \"snob login --browser\", or, with SNOB_NO_BROWSER, pass the token with \
              \"snob login --paste --csrftoken\"",

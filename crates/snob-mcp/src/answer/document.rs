@@ -131,10 +131,8 @@ fn told_with(
     pictures: Vec<Value>,
 ) -> Answer {
     let mut json = json;
-    if let Some(fields) = json.as_object_mut() {
-        for key in about.drops {
-            fields.remove(*key);
-        }
+    for path in about.drops {
+        drop_at(&mut json, &path.split('.').collect::<Vec<_>>());
     }
     let json = match about.addresses {
         Addresses::OwnLinkOnly => super::left_out_everywhere(None, json),
@@ -228,12 +226,12 @@ pub fn schema<D: Described>() -> Value {
         _ => vec![&mut told],
     };
     for shape in shapes {
+        for path in D::AGENT_DROPS {
+            leave_out_at(shape, &path.split('.').collect::<Vec<_>>());
+        }
         let Some(fields) = shape.as_object_mut() else {
             continue;
         };
-        for key in D::AGENT_DROPS {
-            leave_out(fields, key);
-        }
         if let Some(Value::Object(properties)) = fields.get_mut("properties") {
             properties.insert("exit".into(), json!({ "type": "string" }));
             properties.insert("hint".into(), json!({ "type": "string" }));
@@ -329,6 +327,45 @@ fn as_handed(schema: Value) -> Value {
         }
     }
     Value::Object(fields)
+}
+
+/// The key `path` ends in taken out of `json`, the keys before it walked
+/// down and every array on the way walked through: `reels.picture` is each
+/// reel's `picture` (`Document::AGENT_DROPS`).
+fn drop_at(json: &mut Value, path: &[&str]) {
+    match (json, path) {
+        (Value::Array(items), _) => items.iter_mut().for_each(|item| drop_at(item, path)),
+        (Value::Object(fields), [key]) => {
+            fields.remove(*key);
+        }
+        (Value::Object(fields), [key, rest @ ..]) => {
+            if let Some(inner) = fields.get_mut(*key) {
+                drop_at(inner, rest);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// [`drop_at`] for a document's schema.
+fn leave_out_at(schema: &mut Value, path: &[&str]) {
+    let Value::Object(fields) = schema else {
+        return;
+    };
+    if let Some(items) = fields.get_mut("items") {
+        return leave_out_at(items, path);
+    }
+    match path {
+        [key] => leave_out(fields, key),
+        [key, rest @ ..] => {
+            if let Some(Value::Object(properties)) = fields.get_mut("properties")
+                && let Some(inner) = properties.get_mut(*key)
+            {
+                leave_out_at(inner, rest);
+            }
+        }
+        [] => {}
+    }
 }
 
 /// `key` taken out of what an object schema declares and requires.
@@ -709,6 +746,44 @@ mod tests {
             panic!("not text");
         };
         assert_eq!((text.as_str(), uri.as_str()), (left, "ui://snob/card/x"));
+    }
+
+    /// The tray and the feed, their addresses on Meta's CDN as Instagram
+    /// hands them: none reaches an agent, nor a ring's `picture` key, at
+    /// any depth of the answer or its schema.
+    #[test]
+    fn the_tray_and_the_feed_reach_an_agent_without_their_cdn_addresses() {
+        use snob_core::doc::home::{self, HomeFeed, StoriesTray};
+
+        const CDN: &str = "https://scontent-mad1-1.cdninstagram.com/v/t51.2885-15/";
+        fn on_the_cdn(value: Value) -> Value {
+            let text = value.to_string().replace("https://cdn.example/", CDN);
+            serde_json::from_str(&text).unwrap()
+        }
+        fn handed(json: Value, drops: &'static [&'static str]) -> String {
+            let about = Told {
+                drops,
+                ..about(Outcome::Ok, None, Carry::Beside)
+            };
+            told(json, about, &Shape::Whole).body.to_string()
+        }
+
+        let tray = on_the_cdn(home::stories_tray().to_json());
+        assert!(tray.to_string().contains(CDN), "{tray}");
+        let body = handed(tray, StoriesTray::AGENT_DROPS);
+        assert!(
+            !body.contains("cdninstagram") && !body.contains("picture"),
+            "{body}"
+        );
+        assert!(body.contains("\"username\":\"someone\""), "{body}");
+        let declared = schema::<StoriesTray>().to_string();
+        assert!(!declared.contains("picture"), "{declared}");
+
+        let feed = on_the_cdn(home::home_feed().to_json());
+        assert!(feed.to_string().contains(CDN), "{feed}");
+        let body = handed(feed, HomeFeed::AGENT_DROPS);
+        assert!(!body.contains("cdninstagram"), "{body}");
+        assert!(body.contains("/reel/"), "the post's own link stays: {body}");
     }
 
     fn about(outcome: Outcome, reason: Option<Reason>, carry: Carry) -> Told {

@@ -126,6 +126,11 @@ fn feed_note(feed: &HomeFeed) -> String {
         1 => note.push_str("; 1 ad left out"),
         n => note.push_str(&format!("; {n} ads left out")),
     }
+    match feed.unread {
+        0 => {}
+        1 => note.push_str("; 1 entry snob could not read left out"),
+        n => note.push_str(&format!("; {n} entries snob could not read left out")),
+    }
     note.push('.');
     if feed.more {
         note.push_str(
@@ -174,5 +179,10 @@ mod tests {
             ..feed
         };
         assert_eq!(feed_note(&last), "0 posts on 3 pages of your feed.");
+        let unread = HomeFeed { unread: 2, ..last };
+        assert_eq!(
+            feed_note(&unread),
+            "0 posts on 3 pages of your feed; 2 entries snob could not read left out."
+        );
     }
 }

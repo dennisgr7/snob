@@ -91,15 +91,13 @@ pub fn known_divergence() -> impl Iterator<Item = &'static Row> {
 
 /// Requires `agent`, the `structuredContent` of `tool`'s answer, to be the
 /// command line's `cli` document as an agent is handed it: without the keys
-/// in `drops` (the document's `AGENT_DROPS`), without a `pfp_url` and with
+/// in `drops` (the document's `AGENT_DROPS`, dotted for one under a key), without a `pfp_url` and with
 /// every CDN address null, and with `exit` beside it when the command exited
 /// with any other token than `ok`.
 pub fn agree(tool: &str, cli: &Value, exit: &str, drops: &[&str], agent: &Value) {
     let mut expected = cli.clone();
-    if let Some(fields) = expected.as_object_mut() {
-        for key in drops {
-            fields.remove(*key);
-        }
+    for path in drops {
+        drop_at(&mut expected, &path.split('.').collect::<Vec<_>>());
     }
     strip_media(&mut expected);
 
@@ -126,6 +124,23 @@ pub fn agree(tool: &str, cli: &Value, exit: &str, drops: &[&str], agent: &Value)
         told, expected,
         "{tool}: what the agent was handed is not the command's document"
     );
+}
+
+/// The key `path` ends in taken out of `value`, through every array on the
+/// way, as the server takes out a document's `AGENT_DROPS`.
+fn drop_at(value: &mut Value, path: &[&str]) {
+    match (value, path) {
+        (Value::Array(items), _) => items.iter_mut().for_each(|item| drop_at(item, path)),
+        (Value::Object(fields), [key]) => {
+            fields.remove(*key);
+        }
+        (Value::Object(fields), [key, rest @ ..]) => {
+            if let Some(inner) = fields.get_mut(*key) {
+                drop_at(inner, rest);
+            }
+        }
+        _ => {}
+    }
 }
 
 /// The media strip every document passes on its way to an agent.

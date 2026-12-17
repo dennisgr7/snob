@@ -31,7 +31,8 @@ the instructions.
 - **`snob_stories_tray` reads the home page and takes no argument; `snob_home_feed` takes
   `after` and `pages`**: the feed's first page, or the one after the `next` a call before
   handed back, and up to `MOST_FEED_PAGES` (3) in one call where `snob feed` reads ten
-  (docs/instagram.md, "The home page").
+  (docs/instagram.md, "The home page"). A ring's `picture` is not handed to an agent at
+  all (`StoriesTray::AGENT_DROPS`, a key under `reels`), as no `pfp_url` is.
 
 ## The yes
 

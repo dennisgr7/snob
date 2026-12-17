@@ -3262,12 +3262,6 @@ expression: "serde_json::to_string_pretty(&listed).unwrap()"
                   "number": {
                     "type": "integer"
                   },
-                  "picture": {
-                    "type": [
-                      "string",
-                      "null"
-                    ]
-                  },
                   "pk": {
                     "type": [
                       "string",
@@ -3307,7 +3301,6 @@ expression: "serde_json::to_string_pretty(&listed).unwrap()"
                   "seen_at",
                   "latest_at",
                   "expiring_at",
-                  "picture",
                   "close_friends",
                   "muted"
                 ],

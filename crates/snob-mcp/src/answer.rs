@@ -132,6 +132,11 @@ fn agent_hint(reason: &str) -> Option<&'static str> {
              nothing of it to this account, which it blocks: no read of it will answer; do not \
              call this again for it"
         }
+        "browser_only" => {
+            "this server runs snob without its browser, and only the browser makes this read; \
+             nothing was sent: do not call it again here, and tell the person it needs snob \
+             run without SNOB_NO_BROWSER"
+        }
         LIMITED => LIMITED_HINT,
         _ => return None,
     })

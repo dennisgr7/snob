@@ -50,7 +50,9 @@ pub struct ViewerRef {
 pub trait Document: std::fmt::Debug + Send + 'static {
     /// The name the document is known by: its snapshot, its log line.
     const NAME: &'static str;
-    /// Keys an agent is never handed (a path on this computer).
+    /// Keys an agent is never handed (a path on this computer), each a key
+    /// of the document or, dotted, one under it, through any array on the
+    /// way (`reels.picture`).
     const AGENT_DROPS: &'static [&'static str] = &[];
     /// How MCP carries a document whose outcome is not Ok.
     const CARRY: Carry = Carry::Beside;

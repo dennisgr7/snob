@@ -20,7 +20,7 @@
 use anyhow::Result;
 use snob_core::Epoch;
 use snob_core::doc::home as doc;
-use snob_core::model::printable;
+use snob_core::model::{User, printable};
 use snob_core::outcome::Outcome;
 use snob_ig::client::HomePart;
 use snob_ig::error::IgError;
@@ -31,6 +31,7 @@ use crate::actions::posts::{Post, post_document};
 use crate::foundations::exit::ExitError;
 use crate::foundations::host::Wait;
 use crate::session::app::Acting;
+use crate::store::db::users;
 
 /// The stories tray, as the home page shows it.
 pub async fn tray(app: &Acting) -> Result<doc::StoriesTray> {
@@ -38,7 +39,17 @@ pub async fn tray(app: &Acting) -> Result<doc::StoriesTray> {
     let tray = page
         .tray
         .ok_or_else(|| IgError::Decode("the home page held no stories tray".into()))?;
-    Ok(tray_document(&tray))
+    let document = tray_document(&tray);
+    // The names it holds, so reading one's stories next finds its pk here
+    // instead of asking Instagram for it.
+    for (reel, entry) in tray.iter().zip(&document.reels) {
+        if let Some(name) = &entry.username
+            && let Err(error) = users::upsert(app.db().conn(), &User::named(reel.id, name.as_str()))
+        {
+            tracing::debug!(%error, "a name of the tray was not stored");
+        }
+    }
+    Ok(document)
 }
 
 /// The most pages of the feed one read reads: the first and nine after
@@ -250,20 +261,19 @@ mod tests {
         assert!(!first.suggested);
     }
 
-    /// Against the fake: pages read on from the first, then from a cursor
-    /// handed out, to the feed's end; none once the tab has left the home
-    /// page the cursor came from, and the read says so.
+    /// A viewer signed in to `world`, its requests from a tab of the fake.
     #[cfg(feature = "testing")]
-    #[tokio::test]
-    async fn the_feed_reads_on_page_by_page_from_where_it_came() {
+    async fn on_the_fake(
+        world: &snob_fake_ig::world::World,
+    ) -> (
+        Acting,
+        std::sync::Arc<snob_fake_ig::tab::TestTab>,
+        wiremock::MockServer,
+    ) {
         use snob_core::session::{Session, SessionOrigin};
-        use snob_fake_ig::world::{self as ig, FEED_PAGES, ME, World};
-        use snob_ig::client::page::Page;
-        use snob_ig::web::{Ask, Call};
+        use snob_fake_ig::world::ME;
         use std::sync::Arc;
 
-        let world = World::new();
-        world.person(ig::FIRST_USER + 1, |p| p.posts = 12);
         let server = world.serve_web().await;
         let session = Session::from_sessionid(
             &format!("{ME}%3Afeed%3A20"),
@@ -272,7 +282,7 @@ mod tests {
             SessionOrigin::Paste,
         )
         .unwrap();
-        let tab = Arc::new(snob_fake_ig::tab::TestTab::new(&world, &session));
+        let tab = Arc::new(snob_fake_ig::tab::TestTab::new(world, &session));
         let client = snob_ig::client::IgClient::new(session, snob_ig::pace::Pacer::unlimited())
             .unwrap()
             .with_base_url(server.uri().parse().unwrap())
@@ -285,6 +295,42 @@ mod tests {
                 username: Some("me".into()),
             },
         );
+        (app, tab, server)
+    }
+
+    /// Against the fake: the tray's names are kept, so a read of one's
+    /// stories by name finds its pk without asking for it.
+    #[cfg(feature = "testing")]
+    #[tokio::test]
+    async fn the_trays_names_are_kept_with_their_pks() {
+        let world = snob_fake_ig::world::World::new();
+        let (app, _, _server) = on_the_fake(&world).await;
+        let read = tray(&app).await.unwrap();
+        let named: Vec<_> = read
+            .reels
+            .iter()
+            .filter_map(|reel| Some((reel.username.as_deref()?, reel.pk.parse().ok()?)))
+            .collect();
+        assert!(!named.is_empty(), "{read:?}");
+        for (name, pk) in named {
+            let kept = users::pk_named(app.db().conn(), name).unwrap();
+            assert_eq!(kept, Some(snob_core::Pk::new(pk)), "{name}");
+        }
+    }
+
+    /// Against the fake: pages read on from the first, then from a cursor
+    /// handed out, to the feed's end; none once the tab has left the home
+    /// page the cursor came from, and the read says so.
+    #[cfg(feature = "testing")]
+    #[tokio::test]
+    async fn the_feed_reads_on_page_by_page_from_where_it_came() {
+        use snob_fake_ig::world::{self as ig, FEED_PAGES, World};
+        use snob_ig::client::page::Page;
+        use snob_ig::web::{Ask, Call};
+
+        let world = World::new();
+        world.person(ig::FIRST_USER + 1, |p| p.posts = 12);
+        let (app, tab, server) = on_the_fake(&world).await;
 
         let two = feed(&app, None, 2).await.unwrap();
         assert_eq!((two.pages, two.posts.len(), two.ads), (2, 6, 2));

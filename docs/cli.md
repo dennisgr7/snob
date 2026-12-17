@@ -46,7 +46,9 @@ is asked nothing. `crates/snob-cli/tests/parity/config.rs` holds it to `snob_con
   desktop app's. `feed --pages` counts pages, as `posts --pages` does, and `--after` takes
   the `next` of a `--json` before; the lines print no cursor, a few kilobytes of text. An
   account the tray did not name prints `(no name)`, never its pk: `snob stories` takes the
-  username a tray line shows, and a pk would read as one.
+  username a tray line shows, and a pk would read as one. Only snob's browser reads
+  either: a run without it (`SNOB_NO_BROWSER`) is refused with reason `browser_only`,
+  nothing sent.
 - **`stories` and `highlights` are separate commands** because a highlight has a tray
   level and an items level (`snob highlights someone 2`); `posts` has both too.
 

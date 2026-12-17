@@ -3,7 +3,8 @@
 //! is handed for the same calls.
 //!
 //! **A `picture` and a post's item `url` are signed addresses on the CDN**,
-//! which MCP's exit removes for an agent, as every document's.
+//! which MCP's exit removes for an agent, as every document's; a ring's
+//! `picture` is not handed to an agent at all, as no `pfp_url` is.
 
 use serde::Serialize;
 
@@ -122,6 +123,7 @@ pub struct FeedPost {
 
 impl Document for StoriesTray {
     const NAME: &'static str = "stories_tray";
+    const AGENT_DROPS: &'static [&'static str] = &["reels.picture"];
     fn to_json(&self) -> serde_json::Value {
         json(self)
     }
