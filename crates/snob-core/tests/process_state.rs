@@ -26,6 +26,11 @@ const PROCESS_STATE: &[(&str, &str, &str)] = &[
         "numbers each probe's profile, so two probes at once never share one",
     ),
     (
+        "crates/snob-engine/src/browser/headless/identity.rs",
+        "CLOSING",
+        "the probes' browsers still closing, which the process waits for before it ends",
+    ),
+    (
         "crates/snob-engine/src/browser/headless/mod.rs",
         "HEADLESS",
         "the browsers this process runs, made on the first ask",

@@ -198,7 +198,7 @@ impl StorageBackend for Scripted {
             state.looked.unwrap_or(match state.update {
                 Update::Unknown => Looked::Unreached,
                 Update::None => Looked::Current,
-                Update::Ready => Looked::Ready,
+                Update::Ready | Update::OnAsk => Looked::Ready,
                 Update::ByItsManager => Looked::ByItsManager,
             })
         })

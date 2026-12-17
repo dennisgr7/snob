@@ -125,7 +125,7 @@ try {
         # The provenance keeps the name the repository had when it was
         # signed, which was `snob-cli` up to 0.9.0.
         $parts = @($version.Split('.') | ForEach-Object { [int]($_ -replace '\D.*', '') })
-        $signer = if ($parts[0] -eq 0 -and $parts[1] -le 9) { 'dennisgr7/snob-cli' } else { $repo }
+        $signer = if ($parts[0] -eq 0 -and ($parts[1] -lt 9 -or ($parts[1] -eq 9 -and $parts[2] -eq 0))) { 'dennisgr7/snob-cli' } else { $repo }
         & gh attestation verify $zip --repo $signer `
             --signer-workflow "$signer/.github/workflows/release.yml" | Out-Null
         if ($LASTEXITCODE -ne 0) {

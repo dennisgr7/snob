@@ -26,6 +26,7 @@ pub mod apply;
 pub mod edition;
 pub mod github;
 pub mod how;
+mod integrate;
 pub(crate) mod running;
 pub mod state;
 pub mod version;
@@ -317,10 +318,12 @@ fn swaps_for(exe: &Path, staged: &state::Staged) -> anyhow::Result<Vec<apply::Sw
 
 /// Checks the staged binaries are the ones downloaded, and puts them at
 /// `exe` (with `ffmpeg` and the app beside it when the install is the
-/// desktop edition's).
+/// desktop edition's), then what tells the system about them
+/// ([`integrate`]).
 pub fn put_in_place(exe: &Path, staged: &state::Staged) -> anyhow::Result<()> {
     let swaps = swaps_for(exe, staged)?;
     apply::replace_all(&swaps)?;
+    integrate::refresh(exe, staged);
     Ok(())
 }
 
@@ -535,6 +538,7 @@ pub(crate) async fn stage_for(
     std::fs::create_dir_all(&dir)?;
     let mut app = None;
     let mut ffmpeg = None;
+    let mut share = None;
     let (file, sha256) = match method.applies() {
         Applies::Itself => {
             let installed = Edition::of(exe);
@@ -549,6 +553,7 @@ pub(crate) async fn stage_for(
                 stage_unpacked(&held, &dir, installed)?;
             app = staged_app;
             ffmpeg = staged_ffmpeg;
+            share = integrate::stage_share(&held, &dir, installed)?;
             let _ = std::fs::remove_dir_all(dir.join("x"));
             let _ = std::fs::remove_file(&archive);
             (Some(staged), Some(sha256))
@@ -580,6 +585,7 @@ pub(crate) async fn stage_for(
             sha256,
             app,
             ffmpeg,
+            share,
             at: state::now(),
         });
         s.error = None;
@@ -649,12 +655,20 @@ pub fn apply_detached(paths: &AppPaths, exe: &Path) -> anyhow::Result<()> {
     let Some(staged) = state.staged else {
         return Ok(());
     };
-    let method = how::detect(&std::fs::canonicalize(exe)?, &how::System);
+    let real = std::fs::canonicalize(exe)?;
+    let method = how::detect(&real, &how::System);
     let steps = method.apply(&staged.version);
-    let applied = apply::run_steps(&steps, &apply::Output::Log(&files.log()));
+    let applied = apply::run_steps(&steps, &apply::Output::Log(&files.log()))
+        .map(|()| method.missing(&real, &staged.version));
     drop(alone);
     match applied {
-        Ok(()) => note_applied(&files, &staged.version),
+        Ok(None) => note_applied(&files, &staged.version),
+        // Dropped, not kept: the next day's check stages it again, once the
+        // manager's `update` can bring it.
+        Ok(Some(missing)) => {
+            let _ = state::change(&files, |s| s.staged = None);
+            note_failure(&files, &missing);
+        }
         Err(e) => {
             let _ = state::change(&files, |s| s.staged = None);
             note_failure(&files, &format!("{e:#} (see {})", files.log().display()));
@@ -762,6 +776,7 @@ mod tests {
             sha256: Some(new_exe.sha256),
             app: Some(new_app),
             ffmpeg: Some(new_ffmpeg),
+            share: None,
             at: 1,
         };
 
@@ -802,6 +817,7 @@ mod tests {
             sha256: Some(new_exe.sha256),
             app: Some(new_app),
             ffmpeg: Some(new_ffmpeg),
+            share: None,
             at: 1,
         };
 
@@ -832,6 +848,7 @@ mod tests {
             sha256: Some(new_exe.sha256),
             app: Some(new_app),
             ffmpeg: None,
+            share: None,
             at: 1,
         };
 
@@ -866,6 +883,7 @@ mod tests {
             sha256: Some(new_exe.sha256),
             app: Some(new_app),
             ffmpeg: Some(new_ffmpeg),
+            share: None,
             at: 1,
         };
 

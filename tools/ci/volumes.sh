@@ -25,7 +25,8 @@ own_volumes() {
 # Chromium on Docker Desktop's engine 29.9: Docker's default seccomp profile
 # refuses the user namespaces Chromium builds its sandbox from ("No usable
 # sandbox!"), and the setuid sandbox of `chromium-sandbox` aborts in a
-# container. So the profile is seccomp.json: Docker's default (moby/profiles'
+# container. So the profile is packaging/docker/seccomp.json, the one the
+# image asks for too: Docker's default (moby/profiles'
 # seccomp/default.json at 9ee3204, 2026-11-10) and one rule more, before
 # `reboot`'s: `clone`, `unshare` and `setns` with any flags. With it, as the
 # image's user, Chromium starts sandboxed (`--headless --dump-dom`) where
@@ -35,5 +36,5 @@ own_volumes() {
 # keeps its shared memory in /dev/shm, 64 MB in a container unless told.
 browser_options() {
   local root="$1"
-  printf '%s\n' --security-opt "seccomp=$root/tools/ci/seccomp.json" --shm-size=1g
+  printf '%s\n' --security-opt "seccomp=$root/packaging/docker/seccomp.json" --shm-size=1g
 }

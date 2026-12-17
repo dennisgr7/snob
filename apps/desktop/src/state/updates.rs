@@ -102,8 +102,8 @@ impl Updates {
             return Stand::Asking;
         }
         match knows {
-            Update::Ready if self.fetch == Fetch::Failed => Stand::NotFetched,
-            Update::Ready => Stand::Out,
+            Update::Ready | Update::OnAsk if self.fetch == Fetch::Failed => Stand::NotFetched,
+            Update::Ready | Update::OnAsk => Stand::Out,
             Update::ByItsManager => Stand::Elsewhere,
             Update::Unknown | Update::None => match self.looked {
                 Some(Looked::Current) => Stand::Current,
@@ -185,6 +185,15 @@ mod tests {
         let failed = with(false, None, Fetch::Failed);
         assert_eq!(failed.stand(Update::Ready), Stand::NotFetched);
         assert_eq!(Stand::NotFetched.press(), Some(Press::Fetch));
+    }
+
+    #[test]
+    fn a_version_the_start_found_for_a_press_is_offered_for_download() {
+        let stand = Updates::default().stand(Update::OnAsk);
+        assert_eq!(stand, Stand::Out);
+        assert_eq!(stand.press(), Some(Press::Fetch));
+        let failed = with(false, None, Fetch::Failed);
+        assert_eq!(failed.stand(Update::OnAsk), Stand::NotFetched);
     }
 
     #[test]

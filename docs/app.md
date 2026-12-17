@@ -175,9 +175,11 @@ the start what failed or was left waiting while the app was closed.
   the start is, written down as asked for (`asked` in `update.json`), and the button then
   starts the app again into it; the setting is left as it was, and a version
   `--auto download` fetched with no press, or a later one, is not applied at the start.
-  **A copy a package manager owns, the `.deb`, Snob.app, one snob does not recognize, or
-  one with no `snob` beside it is told to update from where it was installed and offered
-  no install.** The update is still no use case of the engine: the app calls
+  With the automatic updates set to notify or download, what the check at the start finds
+  in such a copy is offered for a press the same way (`Offer::OnAsk`). **A copy a package
+  manager owns, the `.deb`, Snob.app, one snob does not recognize, or one with no `snob`
+  beside it is told only that a newer version is out, and offered no install**: how it
+  was installed is no concern of the person reading the row. The update is still no use case of the engine: the app calls
   `platform::update::app` itself.
 - **The settings' rows are drawn in frames of their own** (`screens::settings::apart`),
   and the settings are built before the frame, not inside it: a debug build keeps every
@@ -198,8 +200,9 @@ the start what failed or was left waiting while the app was closed.
 - **The MCP card has no switch**: it is always on in the app, and `api::mcp::Settings`
   still keeps and reports it for `snob mcp settings --card`.
 - **The app has no switch to stop recording**: the counts are the least it keeps, and
-  left off by `snob telemetry off` the section turns it on again on a press; while
-  `SNOB_TELEMETRY=0` or `DO_NOT_TRACK=1` is set it says so and offers nothing.
+  left off by `snob telemetry off` the section turns it on again on a press; while a
+  variable in the environment turns it off (`DO_NOT_TRACK`, `SNOB_TELEMETRY=0`, `CI`) it
+  says which and offers nothing.
 - **Allowed clients** lists the clients of `snob mcp --listen --oauth` and those asking
   (`api::mcp::Grants`): each request with the agent it is and the host its code goes to,
   allowed only with the code its page shows, typed (docs/mcp.md, "OAuth"), or refused;
@@ -327,6 +330,9 @@ with what the app shows instead:
   the tray.
 - **Nothing agents did is listed**: `snob status --agents` and `snob_status` say what each
   did today, and which agent a grant checked it was.
+- **No export previewed**: the list of events draws every line it holds (200 at most) and
+  a `full` export is megabytes; "Export…" writes the file where the person chooses, and
+  `snob telemetry export --preview` prints it.
 - **No capture listed and nobody named who came or went**: Home says how many moved of
   each list since the scan before; `snob snapshots`, `snob changes` and their MCP tools
   list the captures and name who.
@@ -388,6 +394,15 @@ with what the app shows instead:
   opens, so elsewhere, on CI's runners of 4 threads and with `--in-order`, they run one
   after another. In order, the walks after `logic` drive the app as its `cargo test` linked
   it last, not as the test build did.
+- **A scenario or a screen that fails** leaves its picture and its logs in `failures/` under
+  `--out`, which CI keeps: the app's, and the browser owner's beside it
+  (`<name>.browser-owner.log`) when one ran. A wait that ran out on "Checking with
+  Instagram" is explained by the second: it says when each step of a browser's start was
+  reached. `owner-logs/` keeps the same log of every scenario that started a browser,
+  passed or not, to compare with.
+- **The installed browser is started once before the suites**, outside any step's time
+  (`browser_started_once` in `suites.rs`): the first start on a new CI runner can take
+  longer than the 30 s a step is given. The run says how long it took.
 - **`--through-the-browser`** sends the requests to `--instagram` through the headless
   browser's tab, which `/reels/` needs against `testing/fake-ig`.
 

@@ -145,7 +145,10 @@ name = "snob"
 maintainer = "dennisgr7 <70021856+dennisgr7@users.noreply.github.com>"
 section = "utils"
 priority = "optional"
-depends = "$auto"
+# The system's trust store is what the updater verifies GitHub against: without
+# it, on a minimal Debian, `snob update` fails with "No CA certificates were
+# loaded from the system".
+depends = "$auto, ca-certificates"
 # Recommended rather than required: every request is sent from one of these
 # (`headless`), but `SNOB_NO_BROWSER=1` runs without, and a hard dependency
 # would pull a browser onto a server whose owner chose that. Debian's and

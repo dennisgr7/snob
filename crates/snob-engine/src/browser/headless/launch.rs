@@ -92,6 +92,7 @@ pub(super) async fn for_requests(
     let launched = crate::browser::cdp::launch_headless(&browser, &profile, &flags)
         .with_context(|| format!("could not start {} without a window", browser.name))?;
     let cdp = Cdp::connect(launched, &cancel).await?;
+    reached("the browser answers");
     // Read once the profile is this browser's: a login may have put its own
     // in place while this one waited for it (`owner::make_way`).
     let mut mark = ProfileMark::read(&profile);
@@ -129,6 +130,7 @@ pub(super) async fn for_requests(
         }
     };
 
+    reached("its tab is ready");
     told(
         BrowserEvent::Launched,
         Some(&browser),
@@ -194,6 +196,13 @@ pub(super) fn pause_rule(listened: Arc<listen::Shared>, armed: Arc<guard::Armed>
         let documents = lock(&listened.documents);
         guard::judge_heard(pushed_back, params, documents.rediscovered(), &armed)
     })
+}
+
+/// A step of a browser's start, for the owner's log, which keeps these lines
+/// by default (`platform::log::filter`): the time between two says which
+/// step a slow start went to.
+pub(super) fn reached(step: &str) {
+    tracing::info!("{step}");
 }
 
 /// Records what came of a browser: which it is and its major version,

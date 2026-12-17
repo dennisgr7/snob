@@ -74,6 +74,9 @@ legitimately changes, in the same commit, saying so. They read `apps/desktop` to
 - **A test listens on loopback only**: Windows Firewall prompts for every new test binary
   that listens elsewhere. The one wildcard test (`snob-mcp`'s `http.rs`) runs on CI or with
   `SNOB_TEST_WILDCARD=1`.
+- **A test that needs snob to record removes `telemetry::setting::VARIABLES`** from the
+  process it starts; CI sets `CI`, which records nothing. One that records in its own
+  process runs again without them (`snob-engine`'s `tests/common`), never skips.
 - **A new parser of outside input gets a `proptest`** (it never panics on any input).
 - **A changed `.snap` is a contract change** (docs/cli.md, "Output contract"): regenerate
   with `INSTA_UPDATE=always` only on purpose, and read the diff. Not pinned yet: `watch

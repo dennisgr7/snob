@@ -266,7 +266,7 @@ it, and with the flag a server with no key starts.
 `crates/snob-mcp/src/telemetry.rs` maps the server's use to the vocabulary of
 `snob_core::telemetry` (docs/engine.md, "Telemetry").
 
-**The server never shows, exports or forgets what was recorded**: what was recorded of a
+**The server never shows, previews, exports or forgets what was recorded**: what was recorded of a
 person's use is theirs to read and hand over, and an agent never names a file on this
 computer. An agent sees whether snob records and turns it on or off, after a yes
 ("Configuration").

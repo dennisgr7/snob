@@ -16,5 +16,6 @@ expression: "serde_json::to_string_pretty(&told).unwrap()"
     "oldest": null
   },
   "off_by": "environment",
+  "off_source": "ci",
   "offer": null
 }

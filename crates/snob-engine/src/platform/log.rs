@@ -34,7 +34,9 @@ pub fn filter(verbose: bool, spec: Option<&str>, owner: bool) -> (Targets, Optio
     let quiet = || {
         let quiet = Targets::new().with_default(Level::WARN);
         if owner {
-            quiet.with_target("snob_engine::browser::owner::server", Level::INFO)
+            quiet
+                .with_target("snob_engine::browser::owner::server", Level::INFO)
+                .with_target("snob_engine::browser::headless::launch", Level::INFO)
         } else {
             quiet
         }
@@ -967,6 +969,7 @@ mod tests {
         let (owner, _) = filter(false, None, true);
         assert!(owner.would_enable("snob_engine::browser::owner::server", &Level::INFO));
         assert!(!owner.would_enable("snob_engine::browser::owner::server", &Level::DEBUG));
+        assert!(owner.would_enable("snob_engine::browser::headless::launch", &Level::INFO));
         assert!(!owner.would_enable("snob_engine::browser::headless", &Level::INFO));
 
         let (chosen, ignored) = filter(false, Some("snob_store=debug,warn"), false);

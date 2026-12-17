@@ -93,6 +93,7 @@ pub fn entries() -> Vec<Entry> {
         Entry::of::<media::StoriesTray>(),
         Entry::of::<media::StoryViewer>(),
         Entry::of::<telemetry::Export>(),
+        Entry::of::<telemetry::Preview>(),
         Entry::of::<telemetry::Recorded>(),
         Entry::of::<telemetry::Settings>(),
         Entry::of::<writes::Card>(),

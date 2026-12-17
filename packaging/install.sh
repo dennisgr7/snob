@@ -117,7 +117,7 @@ signed_in() {
   # shellcheck disable=SC2086
   set -- $1
   IFS=$old_ifs
-  if [ "${1:-0}" -eq 0 ] && [ "${2:-0}" -le 9 ]; then
+  if [ "${1:-0}" -eq 0 ] && { [ "${2:-0}" -lt 9 ] || { [ "${2:-0}" -eq 9 ] && [ "${3:-0}" -eq 0 ]; }; }; then
     echo "dennisgr7/snob-cli"
   else
     echo "$REPO"

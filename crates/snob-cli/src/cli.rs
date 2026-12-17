@@ -281,6 +281,28 @@ pub(crate) fn signing_secret(value: &str) -> Result<String, String> {
     Ok(value.to_string())
 }
 
+/// What `--sign-with` or `SNOB_SIGNING_KEY` gave: a key, or none for a value
+/// left empty, which is how a container or a unit says "no key" when the
+/// variable is written into its file whatever it holds. The reports then go
+/// out unsigned, as with neither.
+#[derive(Debug, Clone)]
+pub struct SigningKey(Option<String>);
+
+impl SigningKey {
+    pub fn secret(&self) -> Option<String> {
+        self.0.clone()
+    }
+}
+
+/// `--sign-with`'s parser: [`signing_secret`]'s floor for any key given, and
+/// none for an empty one.
+pub(crate) fn signing_key(value: &str) -> Result<SigningKey, String> {
+    if value.trim().is_empty() {
+        return Ok(SigningKey(None));
+    }
+    signing_secret(value).map(|key| SigningKey(Some(key)))
+}
+
 /// An account named on the command line, refused by clap (exit 2) when it
 /// cannot be a username (`snob_core::model::possible_username`), so the
 /// mistake is told before the consent question and before anything is spent.
@@ -376,7 +398,8 @@ Environment:
                     the two secrets a command line would otherwise carry;
                     see \"snob login --help\" and \"snob watch --help\"
   SNOB_TELEMETRY    0 records nothing of how snob runs, whatever \"snob
-                    telemetry\" was told; DO_NOT_TRACK=1 does the same",
+                    telemetry\" was told; DO_NOT_TRACK=1 does the same, and
+                    so does CI unless SNOB_TELEMETRY=1",
     mcp_key_variable!()
 );
 
@@ -860,7 +883,8 @@ pub enum Command {
                       With no subcommand, the same as \"status\". \"off\" records nothing more \
                       and keeps what is there until it ages out or is forgotten; \"forget\" \
                       removes it all and leaves the choice as it is. SNOB_TELEMETRY=0 or \
-                      DO_NOT_TRACK=1 record nothing, whatever was chosen here. \"export\" \
+                      DO_NOT_TRACK=1 record nothing, whatever was chosen here, and so does \
+                      CI or GITHUB_ACTIONS unless SNOB_TELEMETRY=1. \"export\" \
                       writes it to a file you choose, for you to hand over if you want to."
     )]
     Telemetry(TelemetryArgs),
@@ -1070,7 +1094,9 @@ pub enum TelemetryCommand {
                       alone, with days for times; \"failures\" adds what led to each \
                       failure, the Reels player's records and the structure of the answers \
                       they name; \"full\" adds every event. None holds a name, an address, \
-                      a value of an answer or a file; read it before you hand it over."
+                      a value of an answer or a file; read it before you hand it over. \
+                      --preview (or -o -) prints what it would write to standard output \
+                      instead, writing nothing."
     )]
     Export(TelemetryExportArgs),
 }
@@ -1081,9 +1107,14 @@ pub struct TelemetryExportArgs {
     #[arg(long, value_enum, default_value_t = ExportDepth::Failures)]
     pub depth: ExportDepth,
 
-    /// The file to write, which must not be there yet
+    /// The file to write, which must not be there yet; "-" prints it to
+    /// standard output, as --preview does
     #[arg(short = 'o', long, value_name = "FILE")]
     pub output: Option<PathBuf>,
+
+    /// Print what the file would hold, byte for byte, and write nothing
+    #[arg(long, conflicts_with = "output")]
+    pub preview: bool,
 
     #[command(flatten)]
     pub json: StatusOutputArgs,
@@ -2071,15 +2102,16 @@ pub struct WebhookArgs {
     /// Linux every local user can read it for as long as the run lasts; the
     /// SNOB_SIGNING_KEY environment variable is read instead when it is set,
     /// which is also the shape a systemd unit wants. "snob watch setup" puts
-    /// the key in the keyring, and then neither is needed.
+    /// the key in the keyring, and then neither is needed. Set empty, it is
+    /// no key: the reports go out unsigned.
     #[arg(
         long,
         value_name = "SECRET",
-        value_parser = signing_secret,
+        value_parser = signing_key,
         env = "SNOB_SIGNING_KEY",
         hide_env_values = true
     )]
-    pub sign_with: Option<String>,
+    pub sign_with: Option<SigningKey>,
 
     /// Send a report even when nothing changed, so something watching for
     /// silence can tell "nothing happened" from "it stopped running"
@@ -2347,7 +2379,7 @@ pub struct WatchCheckArgs {
     pub no_webhook: bool,
 
     /// Sign the check's message with this secret, as a run given it signs
-    /// its reports. SNOB_SIGNING_KEY is read when it is set.
+    /// its reports. SNOB_SIGNING_KEY is read when it is set; empty, it is no key.
     // The same flag and variable as a run's (`WebhookArgs::sign_with`): a
     // check that ignored the variable a scheduled run signs with posted an
     // unsigned message and said "ok", so the one path a headless machine
@@ -2355,11 +2387,11 @@ pub struct WatchCheckArgs {
     #[arg(
         long,
         value_name = "SECRET",
-        value_parser = signing_secret,
+        value_parser = signing_key,
         env = "SNOB_SIGNING_KEY",
         hide_env_values = true
     )]
-    pub sign_with: Option<String>,
+    pub sign_with: Option<SigningKey>,
 }
 
 #[derive(Args, Debug)]
@@ -3568,6 +3600,16 @@ mod tests {
     /// deliberately absent -- the first's doc-comment in `rate_budget` and the
     /// second's in `platform::system::parent` say why they are not advertised
     /// -- and the assertions hold that down too, in every help there is.
+    /// An empty key is none, a short one the floor's refusal.
+    #[test]
+    fn an_empty_signing_key_is_no_key() {
+        assert!(signing_key("").unwrap().secret().is_none());
+        assert!(signing_key("   ").unwrap().secret().is_none());
+        assert!(signing_key("short").is_err());
+        let key = "a-shared-secret-of-at-least-32-characters";
+        assert_eq!(signing_key(key).unwrap().secret().as_deref(), Some(key));
+    }
+
     #[test]
     fn the_environment_variables_are_announced_together() {
         for name in [

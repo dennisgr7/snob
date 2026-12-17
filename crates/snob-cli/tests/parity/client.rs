@@ -216,6 +216,9 @@ pub fn command_of(program: &Path, root: &Path, instagram: Option<&MockServer>) -
     ] {
         command.env_remove(inherited);
     }
+    for recording in snob_engine::telemetry::setting::VARIABLES {
+        command.env_remove(recording);
+    }
     command
 }
 

@@ -114,12 +114,13 @@ pub fn spawn(exe: &Path, root: &Path, start: &Start) -> anyhow::Result<Child> {
     cmd.args(arguments(root, start))
         // Nothing of the developer's own run reaches the app under test.
         .env_remove("SNOB_LOG")
-        .env_remove("SNOB_TELEMETRY")
-        .env_remove("DO_NOT_TRACK")
         .env_remove("SNOB_FLAGS")
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
+    for recording in snob_engine::telemetry::setting::VARIABLES {
+        cmd.env_remove(recording);
+    }
     if start.unrecorded {
         cmd.env("SNOB_TELEMETRY", "0");
     }
@@ -334,6 +335,26 @@ impl Driven {
             .iter()
             .filter_map(|file| std::fs::read_to_string(file).ok())
             .collect()
+    }
+
+    /// What the owner of its browsers wrote, as `name`.browser-owner.log in
+    /// `folder`, when one ran.
+    pub fn keep_owners_log(&self, folder: &Path, name: &str) {
+        let log = self.paths.data_dir().join("browser-owner.log");
+        if log.exists() && std::fs::create_dir_all(folder).is_ok() {
+            let _ = std::fs::copy(log, folder.join(format!("{name}.browser-owner.log")));
+        }
+    }
+
+    /// Its logs as files in `folder`, for a failure: its own as `name`.log,
+    /// handed back, and beside it the owner's. A request that waited on a
+    /// browser says why only there.
+    pub fn keep_logs(&self, folder: &Path, name: &str) -> Option<PathBuf> {
+        std::fs::create_dir_all(folder).ok()?;
+        self.keep_owners_log(folder, name);
+        let log = folder.join(format!("{name}.log"));
+        std::fs::write(&log, self.log()).ok()?;
+        Some(log)
     }
 
     /// Closes the app and waits for it to be gone.

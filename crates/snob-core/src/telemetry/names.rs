@@ -77,6 +77,7 @@ closed! {
         PostViewer = "post_viewer",
         StoriesTray = "stories_tray",
         HomeFeed = "home_feed",
+        TelemetryExportPreview = "telemetry_export_preview",
         LikePost = "like_post",
         SavePost = "save_post",
     }
@@ -282,6 +283,7 @@ closed! {
         NoInteractive = "no_interactive",
         DryRun = "dry_run",
         Download = "download",
+        Preview = "preview",
     }
 }
 

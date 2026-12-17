@@ -1860,7 +1860,9 @@ impl Shell {
         {
             self.fetch_for_the_next_start(window, cx);
         }
-        if self.flow.update() != before && self.flow.update() == Update::ByItsManager {
+        if self.flow.update() != before
+            && matches!(self.flow.update(), Update::OnAsk | Update::ByItsManager)
+        {
             self.say(Status::UpdateAvailable, cx);
             if !window.is_window_active() {
                 let look = Look::now(cx);

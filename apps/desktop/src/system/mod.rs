@@ -592,6 +592,7 @@ mod tests {
             "https://www.instagram.com/stories/someone/3800000000000000001/",
             "https://www.instagram.com/stories/highlights/17900000000000001/",
             "https://www.instagram.com/stories/",
+            "https://www.instagram.com/stories/a..b/3800000000000000001/",
         ] {
             assert!(opens(opened), "{opened}");
         }
@@ -603,6 +604,8 @@ mod tests {
             "https://www.instagram.com/stories/highlights/highlight:12/",
             "https://www.instagram.com/stories/highlights/12/?next=x",
             "https://www.instagram.com/stories/a%2Fb/12/",
+            "https://www.instagram.com/stories/../12/",
+            "https://www.instagram.com/stories/./12/",
         ] {
             assert!(!opens(refused), "{refused}");
         }
@@ -708,7 +711,8 @@ mod tests {
                 .flatten()
             {
                 assert!(opens(&url), "{url}");
-                assert!(!url.contains('?') && !url.contains('#') && !url.contains(".."));
+                assert!(!url.contains('?') && !url.contains('#'));
+                assert!(url.split('/').all(|part| part != "." && part != ".."), "{url}");
                 assert_eq!(url.matches('/').count(), 6, "{url}");
             }
         }
@@ -724,7 +728,7 @@ mod tests {
                 let rest = url.strip_prefix("https://www.instagram.com/").unwrap();
                 assert!(rest.ends_with('/'));
                 assert!(rest.bytes().all(|b| b.is_ascii_alphanumeric() || b"_./".contains(&b)), "{url}");
-                assert!(!rest.contains("..") || profile_address(rest.trim_end_matches('/')).is_some());
+                assert!(rest.split('/').all(|part| part != "." && part != ".."), "{url}");
             }
         }
     }
