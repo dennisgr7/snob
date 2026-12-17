@@ -816,7 +816,8 @@ jobs:
 
   # The cli edition as a container image, on GitHub's registry beside the
   # release it is built from (`packaging/docker/Dockerfile`, which downloads
-  # the static binary just published and checks it against SHA256SUMS). Two
+  # the static binary just published, and the desktop edition's ffmpeg when
+  # there is one, and checks both against SHA256SUMS). Two
   # platforms, the arm one under QEMU: the image only installs packages and
   # unpacks a file, nothing is compiled there.
   image:

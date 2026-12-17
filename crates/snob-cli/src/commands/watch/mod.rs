@@ -7,7 +7,7 @@ use snob_engine::foundations::sentences;
 use snob_engine::local::paths::{AccountPaths, AppPaths};
 use snob_engine::local::secrets::SecretStore;
 
-use crate::cli::{WatchArgs, WatchCommand, WebhookArgs};
+use crate::cli::{SigningKey, WatchArgs, WatchCommand, WebhookArgs};
 
 pub(super) mod setup;
 pub(super) mod status;
@@ -43,7 +43,7 @@ pub(super) fn webhook_given(args: &WebhookArgs) -> webhook::Given {
     webhook::Given {
         webhook: args.webhook.clone(),
         header: args.header.clone(),
-        sign_with: args.sign_with.clone(),
+        sign_with: args.sign_with.as_ref().and_then(SigningKey::secret),
         heartbeat: args.heartbeat,
         format: args.webhook_format,
     }

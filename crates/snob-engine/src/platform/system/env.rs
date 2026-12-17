@@ -1,13 +1,13 @@
 //! Switches read from the environment.
 
 /// Whether a switch in the environment is on: set, and neither empty nor an
-/// off value (`0`, `false`, `no`).
+/// off value (`0`, `false`, `no`, `off`).
 pub fn flag(name: &str) -> bool {
     is_on(std::env::var_os(name).as_deref())
 }
 
 /// Whether a switch in the environment is turned off on purpose: set to an
-/// off value (`0`, `false`, `no`). Unset or empty is not.
+/// off value (`0`, `false`, `no`, `off`). Unset or empty is not.
 pub fn switched_off(name: &str) -> bool {
     is_off(std::env::var_os(name).as_deref())
 }
@@ -16,9 +16,7 @@ pub(crate) fn is_off(value: Option<&std::ffi::OsStr>) -> bool {
     value
         .and_then(|value| value.to_str())
         .map(str::trim)
-        .is_some_and(|text| {
-            text == "0" || text.eq_ignore_ascii_case("false") || text.eq_ignore_ascii_case("no")
-        })
+        .is_some_and(is_an_off_word)
 }
 
 pub(crate) fn is_on(value: Option<&std::ffi::OsStr>) -> bool {
@@ -31,13 +29,18 @@ pub(crate) fn is_on(value: Option<&std::ffi::OsStr>) -> bool {
     match value.to_str() {
         Some(text) => {
             let trimmed = text.trim();
-            !trimmed.is_empty()
-                && trimmed != "0"
-                && !trimmed.eq_ignore_ascii_case("false")
-                && !trimmed.eq_ignore_ascii_case("no")
+            !trimmed.is_empty() && !is_an_off_word(trimmed)
         }
         None => true,
     }
+}
+
+/// `off` among them because the commands say it too (`snob telemetry off`).
+fn is_an_off_word(text: &str) -> bool {
+    text == "0"
+        || ["false", "no", "off"]
+            .iter()
+            .any(|word| text.eq_ignore_ascii_case(word))
 }
 
 #[cfg(test)]
@@ -52,12 +55,14 @@ mod tests {
         assert!(off(Some("0")));
         assert!(off(Some(" false ")));
         assert!(off(Some("NO")));
+        assert!(off(Some("off")));
+        assert!(off(Some(" OFF ")));
         assert!(!off(Some("1")));
         assert!(!off(Some("")));
         assert!(!off(None));
     }
 
-    /// `=0`, `=false`, `=no` and an empty value leave a switch off, as unset does.
+    /// `=0`, `=false`, `=no`, `=off` and an empty value leave a switch off, as unset does.
     #[test]
     fn a_switch_is_on_only_when_it_says_so() {
         let on = |value: Option<&str>| is_on(value.map(std::ffi::OsStr::new));
@@ -69,6 +74,8 @@ mod tests {
         assert!(!on(Some("FALSE")));
         assert!(!on(Some("no")));
         assert!(!on(Some("No")));
+        assert!(!on(Some("off")));
+        assert!(!on(Some("Off")));
         assert!(!on(Some("  ")));
         assert!(!on(Some("")));
         assert!(!on(None));

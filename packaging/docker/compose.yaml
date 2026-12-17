@@ -18,7 +18,11 @@ services:
     shm_size: 1g
     # A webhook's signing key goes in as SNOB_SIGNING_KEY under
     # `environment`: `snob watch setup` would keep it in a keyring, and a
-    # container has none. Never set it empty: that is a key too short.
+    # container has none. Left empty, the reports go out unsigned.
+    environment:
+      SNOB_SIGNING_KEY: ${SNOB_SIGNING_KEY:-}
+    # Or a folder of the host, `./snob:/data`: snob runs as whoever owns it,
+    # or as PUID and PGID under `environment` when they are set.
     volumes:
       - snob-data:/data
     # `snob watch status` exits 1, and the container turns unhealthy, when
