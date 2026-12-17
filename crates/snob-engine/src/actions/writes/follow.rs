@@ -238,6 +238,37 @@ pub(crate) fn clear_ahead(gate: &Gate<'_>, verb: Verb) -> Result<Cleared> {
     gate.clear(verb.present(), None, WaitKind::Write)
 }
 
+/// **A follow or an unfollow a person pressed in the app is never held for
+/// the write bucket**: one it would hold longer than
+/// [`snob_ig::pace::PRESSED_WRITE_WAIT`] is refused before anything is read
+/// ([`not_held`]). Asked of the budget alone, which charges nothing; the
+/// CLI's follow waits as it always has.
+pub(crate) fn refuse_a_long_wait(paths: &AccountPaths) -> Result<()> {
+    let now = snob_core::clock::now_ms();
+    let (_, budget) = crate::session::app::standing(paths, now)?;
+    let owed = budget.next_write_at.get().saturating_sub(now.get());
+    let wait = Duration::from_millis(u64::try_from(owed).unwrap_or(0));
+    if wait > snob_ig::pace::PRESSED_WRITE_WAIT {
+        return Err(not_held(wait, "follow or unfollow"));
+    }
+    Ok(())
+}
+
+/// A write a person pressed that the write bucket would hold `wait`, past
+/// what a press may wait: said as when it could go (`retry_at`, under the
+/// `budget_wait` reason), with nothing sent or charged.
+pub(crate) fn not_held(wait: Duration, what: &str) -> anyhow::Error {
+    let at = snob_core::clock::now_ms() + wait;
+    let minutes = wait.as_secs().div_ceil(60);
+    ExitError::new(
+        snob_core::outcome::Outcome::Interrupted,
+        format!("Instagram's pace allows the next {what} in {minutes} min, so nothing was sent"),
+    )
+    .with_reason("budget_wait")
+    .with_retry_at(at)
+    .into()
+}
+
 /// The question a write is asked with: snob's words, the validated
 /// username, and what `stored` and `budget` say in snob's words
 /// (`facts::stored_said`, `facts::budget_said`), **never a name or anything

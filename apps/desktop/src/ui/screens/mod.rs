@@ -23,6 +23,7 @@ mod comments;
 mod failed;
 mod feed;
 pub(crate) use feed::repost_question;
+pub(crate) use profile::follow_question;
 mod home;
 mod paste;
 pub mod people;

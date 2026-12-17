@@ -390,7 +390,7 @@ const STDERR_LINES: usize = 40;
 
 /// The screens a picture is taken of and an audit made of, and how each is
 /// reached from the screen before it.
-const SCREENS: [&str; 93] = [
+const SCREENS: [&str; 95] = [
     "start",
     "paste",
     "failed",
@@ -443,6 +443,8 @@ const SCREENS: [&str; 93] = [
     "people-selecting",
     "list-question",
     "people-theirs",
+    "profile-requested",
+    "unfollow-question",
     "people-filters",
     "people-filters-narrowed",
     "scan-question",
@@ -1104,12 +1106,60 @@ async fn reach(stage: &mut Stage<'_>, screen: &str) -> anyhow::Result<()> {
             .await?;
             pictures_settled(stage).await;
         }
+        "profile-requested" => {
+            // The private `ghost`'s profile, opened from their followers:
+            // the viewer asked to follow it, and the button says so.
+            let app = stage.app()?;
+            let seen = app.look().await?;
+            let row = seen
+                .nodes
+                .iter()
+                .find(|node| {
+                    node.id.starts_with("person#")
+                        && node
+                            .label
+                            .as_deref()
+                            .is_some_and(|said| said.contains("ghost"))
+                })
+                .map(|node| node.id.clone())
+                .context("ghost's row")?;
+            app.click(&row).await?;
+            app.until_screen("profile").await?;
+            app.until("the profile read, and its button", |seen| {
+                scenarios::profile_read(seen)
+                    && label(seen, "profile-follow").is_ok_and(|said| said == "Requested")
+            })
+            .await?;
+            pictures_settled(stage).await;
+        }
+        "unfollow-question" => {
+            // "Requested" pressed: the question a withdrawal asks before
+            // anything is sent, as an unfollow's, focus on "Cancel".
+            let app = stage.app()?;
+            app.click("profile-follow").await?;
+            pointer_away(app).await?;
+            app.until("the question a withdrawal asks", |seen| {
+                shown(seen, "profile-follow-question")
+            })
+            .await?;
+        }
         "people-filters" => {
             // The own profile, its following read: with its followers
             // read a few minutes before, a pair of one moment, so its
             // scan's details open the scan's sets, read from what is
             // stored. The filters open beside the rows, on the fans.
+            // From their followers, where `ghost`'s profile was opened.
             let app = stage.app()?;
+            if shown(&app.look().await?, "profile-follow-question") {
+                app.click("profile-follow-cancel").await?;
+                app.until("the question closed", |seen| {
+                    !shown(seen, "profile-follow-question")
+                })
+                .await?;
+                app.click("band-back").await?;
+                app.until("their followers again", scenarios::list_read)
+                    .await?;
+            }
             app.click("account").await?;
             app.click("menu-profile").await?;
             app.until("the own profile read", scenarios::profile_read)

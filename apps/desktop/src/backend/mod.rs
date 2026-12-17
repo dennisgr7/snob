@@ -28,6 +28,7 @@ use snob_engine::local::disk::{Size, Volume};
 use snob_engine::local::storage::Kind;
 use tokio::sync::{mpsc, oneshot, watch};
 
+use self::feed::FeedUnread;
 use crate::state::flow::{Found, Method, Named, Update};
 use crate::state::prefs::{Appearance, Placement};
 use crate::state::profile::{Side, Tab};
@@ -330,6 +331,21 @@ pub trait ProfileBackend: Send + Sync + 'static {
     /// system's downloads or one the person chose**, under a name of its
     /// own that replaces nothing, and answers the file made.
     fn save_picture(&self, who: Named, viewer: Pk, folder: PathBuf) -> Answer<Option<PathBuf>>;
+
+    /// Follows `who` when `wanted`, else unfollows it, which also withdraws
+    /// a request it has not answered: **the person's press, one read of the
+    /// profile and one write** (`snob_engine::api::writes::Follow`). How the
+    /// viewer stands with it now, as Instagram answered; a write the bucket
+    /// would hold past half a minute is not sent ([`FeedUnread::Later`]).
+    fn follow(&self, who: Named, wanted: bool, viewer: Pk) -> Answer<Result<Standing, FeedUnread>>;
+}
+
+/// How the viewer stands with an account after a follow or an unfollow:
+/// none where the answer did not say.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Standing {
+    pub following: Option<bool>,
+    pub requested: Option<bool>,
 }
 
 /// Lists, scan jobs, stored scan crossings and scan rows.
@@ -1069,6 +1085,9 @@ pub struct Profile {
     /// How the viewer and the account stand, for another's.
     pub you_follow: Option<bool>,
     pub follows_you: Option<bool>,
+    /// The viewer asked to follow it and it has not answered: known from a
+    /// read alone.
+    pub you_requested: Option<bool>,
     /// Read now, rather than what was kept from an earlier read.
     pub read: bool,
 }

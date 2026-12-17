@@ -27,11 +27,6 @@ use super::IgClient;
 use super::page::PageResponse;
 use super::transport::{Answer, MAX_BODY_BYTES, REQUEST_TIMEOUT};
 
-/// The longest a repost a person pressed may wait for the write bucket
-/// before it is refused at once, saying when it could go: a press is never
-/// held for the quarter of an hour a spent bucket owes.
-pub(crate) const PRESSED_WRITE_WAIT: std::time::Duration = std::time::Duration::from_secs(30);
-
 impl IgClient {
     /// Asks the tab for `ask`, made from `referrer`, a path such as
     /// `/<user>/`. Needs a page. A request's answer comes back already read
@@ -95,7 +90,7 @@ impl IgClient {
                 ..
             } => {
                 self.pacer
-                    .clear_to_send_pressed_write(PRESSED_WRITE_WAIT)
+                    .clear_to_send_pressed_write(crate::pace::PRESSED_WRITE_WAIT)
                     .await?
             }
             Ask::Write { .. } => self.pacer.clear_to_send_write().await?,

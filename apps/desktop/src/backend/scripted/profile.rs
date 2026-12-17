@@ -7,9 +7,10 @@ use snob_engine::api::CancelToken;
 use tokio::sync::{mpsc, watch};
 
 use super::{Asked, Script, Scripted, State};
+use crate::backend::feed::FeedUnread;
 use crate::backend::{
-    Account, Answer, Cursor, Highlight, MOST_PICTURES, Profile, ProfileBackend, Tile, TileKind,
-    Tiles, Unread, answered,
+    Account, Answer, Cursor, Highlight, MOST_PICTURES, Profile, ProfileBackend, Standing, Tile,
+    TileKind, Tiles, Unread, answered,
 };
 use crate::state::flow::Named;
 use crate::state::profile::Tab;
@@ -59,6 +60,7 @@ pub fn profile_of(who: &Named, accounts: &[Account], private: Option<Pk>) -> Pro
         visible: Some(!hidden),
         you_follow: here.is_none().then_some(!hidden),
         follows_you: here.is_none().then_some(true),
+        you_requested: here.is_none().then_some(false),
         read: true,
     }
 }
@@ -143,6 +145,19 @@ impl Script<'_> {
         self
     }
 
+    /// The viewer follows `pk` when `following`, and has asked to and not
+    /// been answered when `requested`.
+    pub fn standing(&mut self, pk: u64, following: bool, requested: bool) -> &mut Self {
+        self.0.follows.insert(pk.into(), (following, requested));
+        self
+    }
+
+    /// From now on a follow or an unfollow is refused so.
+    pub fn follows_refused(&mut self, why: FeedUnread) -> &mut Self {
+        self.0.follow_refused = Some(why);
+        self
+    }
+
     /// The posts tab has `pages` pages of twelve past its first, read on
     /// from the cursor each hands out. **None by default**: a first page
     /// hands out no cursor.
@@ -207,6 +222,7 @@ impl ProfileBackend for Scripted {
                 story_up: false,
                 highlights: state.kept_trays.get(&who.pk).cloned().unwrap_or_default(),
                 visible: None,
+                you_requested: None,
                 ..profile_of(&who, &state.accounts, state.private)
             });
         answered(kept)
@@ -218,6 +234,10 @@ impl ProfileBackend for Scripted {
                 return Err(Unread::NoSession);
             }
             let mut profile = profile_of(&who, &state.accounts, state.private);
+            if let Some(&(following, requested)) = state.follows.get(&who.pk) {
+                profile.you_follow = Some(following);
+                profile.you_requested = Some(requested);
+            }
             for highlight in &mut profile.highlights {
                 highlight.cover.clone_from(&state.highlight_cover);
             }
@@ -376,6 +396,25 @@ impl ProfileBackend for Scripted {
         let name = format!("{}.jpg", who.username.as_deref().unwrap_or("picture"));
         self.answer(Asked::SavePicture(who.pk), move |state| {
             (state.viewer() == viewer).then(|| folder.join(name))
+        })
+    }
+
+    /// A private account is asked; any other is followed.
+    fn follow(&self, who: Named, wanted: bool, viewer: Pk) -> Answer<Result<Standing, FeedUnread>> {
+        self.answer(Asked::Follow(who.pk, wanted), move |state| {
+            if state.viewer() != viewer {
+                return Err(FeedUnread::NoSession);
+            }
+            if let Some(why) = state.follow_refused.clone() {
+                return Err(why);
+            }
+            let private = state.private == Some(who.pk);
+            let now = (wanted && !private, wanted && private);
+            state.follows.insert(who.pk, now);
+            Ok(Standing {
+                following: Some(now.0),
+                requested: Some(now.1),
+            })
         })
     }
 }

@@ -48,6 +48,11 @@ that kind goes in this list in the same change:
   served, with the token it was served with, which only snob's browser keeps
   (`api::writes::{LikePost, SavePost, Repost}`). A repost publishes to the person's
   followers, so it waits for a repost from a link besides.
+- **A write a person presses in the app is never held for the write bucket**: a repost or
+  a follow it would hold past `snob_ig::pace::PRESSED_WRITE_WAIT` is refused at once,
+  `budget_wait` with `retry_at`, nothing charged or sent. A repost's is checked as it is
+  sent; a follow's before anything is read (`follow::Request::pressed`), since the
+  CLI's and an agent's follow keep the wait they have.
 - **MCP never offers `update`**: it replaces the binary the server runs, which then
   refuses every call (`upgraded`); `snob_status` says whether one is waiting.
 

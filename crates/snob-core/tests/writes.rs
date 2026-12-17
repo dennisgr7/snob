@@ -141,27 +141,33 @@ const NON_WRITE_FOLLOW: [(&str, &str, &str); 3] = [
 /// Write use-case names confined to listed front call sites, including the
 /// import forms that name no use case by its path (`api::writes::{Follow, Like}`,
 /// a glob, a rename).
-const FRONT_WRITE_NAMES: [&str; 12] = [
+const FRONT_WRITE_NAMES: [&str; 14] = [
     "writes::Follow",
     "writes::Like",
     "writes::LikePost",
     "writes::SavePost",
+    "writes::Repost",
     "api::writes::follow",
     "api::writes::like",
     "api::writes::like_post",
     "api::writes::save_post",
+    "api::writes::repost",
     "api::writes::{",
     "api::writes::*",
     "api::writes as",
     "api::writes;",
 ];
 
-/// Front files that may name `api::writes::{Follow, Like, LikePost, SavePost}`,
-/// each tied to a person's act.
-const FRONT_WRITE_SITES: [(&str, &str); 5] = [
+/// Front files that may name `api::writes::{Follow, Like, LikePost, SavePost,
+/// Repost}`, each tied to a person's act.
+const FRONT_WRITE_SITES: [(&str, &str); 6] = [
     (
         "apps/desktop/src/backend/engine/feed.rs",
         "a person's press on one post of the app's home feed",
+    ),
+    (
+        "apps/desktop/src/backend/engine/profile.rs",
+        "a person's press of the follow button on one profile, an unfollow asked first",
     ),
     (
         "crates/snob-cli/src/commands/follow.rs",

@@ -57,7 +57,9 @@ post's like and save from the home feed, and taking a repost back are paced by t
 alone (`Pacer::clear_for_the_person`, `persons_pace.rs`). A repost publishes, so it pays the
 write bucket as a follow does; one the bucket would hold longer than half a minute is
 refused at once, saying when, with nothing sent or charged
-(`Pacer::clear_to_send_pressed_write`).
+(`Pacer::clear_to_send_pressed_write`). A follow or an unfollow pressed in the app is
+held to the same half minute before anything is read (`follow::refuse_a_long_wait`); the
+CLI's waits for the bucket.
 
 `--max-wait` refuses a wait for the budget before anything is charged; it never cuts a
 sitting's rest. No test pins the second half.

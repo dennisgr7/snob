@@ -36,6 +36,13 @@ use snob_core::budget::{AnswerTime, RateBudget, RateBudgetError, Sitting, Sittin
 use crate::error::IgError;
 use crate::observe::Observer;
 
+/// The longest a write a person pressed in the app may wait for the write
+/// bucket before it is refused at once, saying when it could go: a press is
+/// never held for the quarter of an hour a spent bucket owes. A repost's is
+/// checked as it is sent; a follow's, which the CLI sends at today's pace, by
+/// the engine before anything is read.
+pub const PRESSED_WRITE_WAIT: Duration = Duration::from_secs(30);
+
 /// What the web app asks for, `count=12` on both lists, of which it gets
 /// eight to twelve back. A list endpoint serves up to fifty when asked, so
 /// this makes two to four times the requests, on the owner's decision that a

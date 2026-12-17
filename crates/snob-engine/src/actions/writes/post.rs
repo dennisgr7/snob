@@ -66,22 +66,13 @@ pub async fn write(app: &Acting, verb: Verb, post: MediaPk) -> Result<Done> {
     Ok(done(verb, post, now))
 }
 
-/// A repost the write bucket would hold past what a press may wait, said
-/// as when it could go (`retry_at`, under the `budget_wait` reason), with
-/// nothing sent or charged. Any other error as it came.
+/// A repost the write bucket would hold past what a press may wait
+/// (`follow::not_held`). Any other error as it came.
 fn held_for_the_bucket(error: IgError) -> anyhow::Error {
     let IgError::WaitTooLong { wait, .. } = error else {
         return error.into();
     };
-    let at = snob_core::clock::now_ms() + wait;
-    let minutes = wait.as_secs().div_ceil(60);
-    ExitError::new(
-        snob_core::outcome::Outcome::Interrupted,
-        format!("Instagram's pace allows the next repost in {minutes} min, so nothing was sent"),
-    )
-    .with_reason("budget_wait")
-    .with_retry_at(at)
-    .into()
+    super::follow::not_held(wait, "repost")
 }
 
 /// Sends `verb` made to `post` from the home tab **on a task of its own**,

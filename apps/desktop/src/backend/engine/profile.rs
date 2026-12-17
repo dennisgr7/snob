@@ -15,9 +15,10 @@ use snob_engine::session::cache::Drawing;
 use tokio::sync::{mpsc, watch};
 
 use super::{Engine, acting_as, in_use, opened_as, unread};
+use crate::backend::feed::FeedUnread;
 use crate::backend::{
-    Account, Answer, Cursor, Highlight, MOST_PICTURES, Profile, ProfileBackend, Tile, TileKind,
-    Tiles, Unread,
+    Account, Answer, Cursor, Highlight, MOST_PICTURES, Profile, ProfileBackend, Standing, Tile,
+    TileKind, Tiles, Unread,
 };
 use crate::state::flow::Named;
 use crate::state::profile::Tab;
@@ -208,6 +209,8 @@ impl ProfileBackend for Engine {
                 visible: None,
                 you_follow: shown.you_follow,
                 follows_you: shown.follows_you,
+                // Not kept: the button waits for the read.
+                you_requested: None,
                 read: false,
             })
         })
@@ -268,6 +271,7 @@ impl ProfileBackend for Engine {
                 visible: Some(visible),
                 you_follow: read.relation.map(|relation| relation.you_follow),
                 follows_you: read.relation.map(|relation| relation.follows_you),
+                you_requested: read.relation.map(|relation| relation.you_requested),
                 read: true,
             })
         })
@@ -507,6 +511,30 @@ impl ProfileBackend for Engine {
                     None
                 }
             }
+        })
+    }
+
+    fn follow(&self, who: Named, wanted: bool, viewer: Pk) -> Answer<Result<Standing, FeedUnread>> {
+        use snob_engine::actions::writes::follow::Verb;
+        use snob_engine::api::{self, Call, Who, Yes};
+        let paths = self.paths.clone();
+        let engine = self.engine().clone();
+        self.runtime.run(move || async move {
+            let target = who.username.ok_or(FeedUnread::Failed(String::new()))?;
+            let request = api::writes::follow::Request {
+                verb: if wanted { Verb::Follow } else { Verb::Unfollow },
+                target,
+                pressed: true,
+            };
+            let call = Call::quiet(Who::Pk(viewer)).with_yes(Yes::Person);
+            let followed = engine
+                .run::<api::writes::Follow>(call, request)
+                .await
+                .map_err(|failure| super::feed::unread_of(&paths, viewer, &failure))?;
+            Ok(Standing {
+                following: followed.following,
+                requested: followed.requested,
+            })
         })
     }
 }

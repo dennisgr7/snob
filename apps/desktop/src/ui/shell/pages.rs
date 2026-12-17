@@ -197,6 +197,8 @@ pub(crate) struct ProfilePage {
     /// Its scan stored, read again each time the page is shown: **nothing
     /// is sent for it** (`Backend::scan_kept`).
     pub scan: Option<Scan>,
+    /// A follow or an unfollow of it is on its way: the button waits.
+    pub following_sent: bool,
     backend: Arc<dyn Backend>,
     shell: WeakEntity<Shell>,
 }
@@ -236,6 +238,7 @@ impl ProfilePage {
             highlights_drawn: RefCell::default(),
             over: super::tiles::TilesOver::default(),
             scan: None,
+            following_sent: false,
             backend,
             shell,
         }
@@ -1621,6 +1624,8 @@ pub(crate) struct Pages {
     pub leaving: Option<LeavingPicture>,
     pub popup: Option<Popup>,
     pub asking: Option<ListQuestion>,
+    /// The question an unfollow or a withdrawal asks first.
+    pub unfollowing: Option<super::FollowQuestion>,
     pub about: Option<AboutAccount>,
     pub scan_details: Option<ScanDetails>,
     /// How profiles are laid out and their posts shown, the same for every
@@ -2876,6 +2881,8 @@ impl Shell {
             self.keep_the_list_closed(window, cx);
         } else if self.home.read(cx).repost_question.is_some() {
             self.keep_from_reposting(window, cx);
+        } else if self.pages.unfollowing.is_some() {
+            self.keep_following(window, cx);
         } else if self.pages.popup.is_some() {
             self.close_the_popup(window, cx);
         } else if let Some(list) = self.people_list().filter(|_| self.menu.is_none()) {
@@ -2894,6 +2901,7 @@ impl Shell {
             || self.post.is_some()
             || self.pages.asking.is_some()
             || self.home.read(cx).repost_question.is_some()
+            || self.pages.unfollowing.is_some()
             || self.scans.read(cx).asking.is_some()
             || self.pages.popup.is_some()
             || self.pages.about.is_some()

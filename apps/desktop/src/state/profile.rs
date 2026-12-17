@@ -437,6 +437,36 @@ pub fn marks(
     .collect()
 }
 
+/// What the button by an account's names says, and what a press of it does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Follow {
+    /// Follows it; a private account is asked.
+    Follow,
+    /// The same, for an account that follows the viewer.
+    FollowBack,
+    /// Asks before unfollowing it.
+    Following,
+    /// Asks before withdrawing the request it has not answered.
+    Requested,
+}
+
+/// The button by another account's names, from how the viewer stands with
+/// it: **none until a read said both whether the viewer follows it and
+/// whether a request waits**, since a button guessed wrong would send the
+/// opposite of what it says.
+pub fn follow(
+    you_follow: Option<bool>,
+    you_requested: Option<bool>,
+    follows_you: Option<bool>,
+) -> Option<Follow> {
+    Some(match (you_follow?, you_requested?) {
+        (true, _) => Follow::Following,
+        (false, true) => Follow::Requested,
+        (false, false) if follows_you == Some(true) => Follow::FollowBack,
+        (false, false) => Follow::Follow,
+    })
+}
+
 /// What "About this account" tells of an account, as Instagram's own app
 /// shows it. **The engine reads none of it yet**: each stays `None` until it
 /// does, and a row that is `None` says it is not read. Nothing is made up.
@@ -725,6 +755,30 @@ mod tests {
         assert_eq!(share_read(25, Some(100)), Some(0.25));
         // Instagram's count can be under what a walk reads.
         assert_eq!(share_read(130, Some(100)), Some(1.0));
+    }
+
+    #[test]
+    fn the_follow_button_says_how_the_viewer_stands_and_waits_for_a_read() {
+        assert_eq!(
+            follow(Some(true), Some(false), Some(true)),
+            Some(Follow::Following)
+        );
+        assert_eq!(
+            follow(Some(false), Some(true), None),
+            Some(Follow::Requested)
+        );
+        assert_eq!(
+            follow(Some(false), Some(false), Some(true)),
+            Some(Follow::FollowBack)
+        );
+        assert_eq!(
+            follow(Some(false), Some(false), Some(false)),
+            Some(Follow::Follow)
+        );
+        assert_eq!(follow(Some(false), Some(false), None), Some(Follow::Follow));
+        // What the cache kept, or the viewer's own profile: no button.
+        assert_eq!(follow(Some(true), None, Some(true)), None);
+        assert_eq!(follow(None, None, None), None);
     }
 
     #[test]

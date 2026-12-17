@@ -449,6 +449,7 @@ mod tests {
             visible,
             you_follow: None,
             follows_you: None,
+            you_requested: None,
             read: true,
         }
     }

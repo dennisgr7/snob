@@ -72,6 +72,8 @@ pub enum Asked {
     TellOfRuns(bool),
     RememberOfferedStartWithSystem,
     Profile(Pk),
+    /// A follow of an account, by its pk, or its unfollow.
+    Follow(Pk, bool),
     Tiles(Pk, Tab),
     /// A page past the first, by its number: the second is 2.
     MoreTiles(Pk, Tab, u32),
@@ -224,6 +226,11 @@ struct State {
     list_size: usize,
     /// The account whose profile answers as kept from the viewer.
     private: Option<Pk>,
+    /// How the viewer stands with an account a follow changed, or a test
+    /// set: following, and asked to.
+    follows: HashMap<Pk, (bool, bool)>,
+    /// Why a follow or an unfollow is refused, when it is.
+    follow_refused: Option<super::feed::FeedUnread>,
     /// The highlights and first pages answered, which the cache keeps.
     kept_trays: HashMap<Pk, Vec<Highlight>>,
     kept_tiles: HashMap<(Pk, Tab), Tiles>,
@@ -409,6 +416,8 @@ impl Scripted {
             posts: Arc::new(posts::ScriptedPosts::default()),
             list_size: 30,
             private: None,
+            follows: HashMap::new(),
+            follow_refused: None,
             kept_trays: HashMap::new(),
             kept_tiles: HashMap::new(),
             more_pages: 0,

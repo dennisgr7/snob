@@ -43,7 +43,7 @@ use crate::backend::{Answer, Cursor, Tile, TileKind, Unread, answered};
 use crate::state::flow::Named;
 
 /// The engine's failure, in the feed's words.
-fn unread_of(paths: &AppPaths, viewer: Pk, failure: &api::Failure) -> FeedUnread {
+pub(super) fn unread_of(paths: &AppPaths, viewer: Pk, failure: &api::Failure) -> FeedUnread {
     if failure.doc.reason == Some(snob_core::doc::error::Reason::BudgetWait)
         && let Some(at) = failure.doc.retry_at
     {

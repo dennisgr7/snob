@@ -45,6 +45,7 @@ use crate::theme::motion;
 use crate::ui::input::act;
 use snob_core::telemetry::AppAction;
 
+mod follow;
 mod home;
 mod pages;
 mod post;
@@ -54,6 +55,7 @@ mod settings;
 mod stories;
 mod tiles;
 
+pub(crate) use follow::{FollowQuestion, button_of as follow_button};
 pub(crate) use home::{FeedDue, FeedMeasured, FeedPress, Load, unread_words};
 pub(crate) use pages::{
     Further, Measured, Pages, PictureDrawn, PopupKind, ProfilePage, ReadDue, TabRead, eased,

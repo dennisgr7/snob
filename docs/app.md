@@ -136,6 +136,21 @@ the start what failed or was left waiting while the app was closed.
 - **On Windows a toast is pressed only while the app runs**: no COM activator is
   registered, so what says a run goes is taken away when the app leaves.
 
+### Following from a profile
+
+- **One button by another account's names says how the viewer stands**: Follow, Follow
+  back, Following or Requested (`state::profile::follow`). It waits for a read of the
+  profile, which alone says whether a request is pending: what the cache kept shows no
+  button, and the own profile has none.
+- **A follow goes at once; an unfollow and a withdrawal ask first** (`profile-follow-question`),
+  saying for a private account or a request that following again means asking again.
+  Each is the person's press of `api::writes::Follow`: one read of the profile and the
+  write. **The button is then set from Instagram's answer, with no read of its own**.
+- **A follow or an unfollow Instagram's pace would hold longer than half a minute goes
+  back at once**, nothing sent, saying when the next can go
+  (`snob_ig::pace::PRESSED_WRITE_WAIT`); `snob follow` waits as it always has. In a pause
+  or with no network the button is held back with the reads.
+
 ### A scan and its results
 
 - **The app offers no yes for a list past one walk's cap** (the engine's
@@ -323,8 +338,9 @@ tooltip and in what a screen reader hears.
 Each is a use case's `Offer::No` (docs/engine.md, "One engine, every front"), said here
 with what the app shows instead:
 
-- **No follow or unfollow**: rows chosen are only copied. The app's one write is a reel's
-  like in the Reels section.
+- **No follow or unfollow from a list**: rows chosen are only copied, since following
+  many is what the write regime forbids. One account is followed from its profile
+  ("Following from a profile").
 - **No post's likers, and no like or comment on a post**: the viewer says who liked it as
   far as the post's own line does ("Liked by"); `snob likers` and `snob_post_likers` read
   the likers.
