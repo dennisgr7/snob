@@ -13,6 +13,8 @@ expression: "serde_json::to_string_pretty(&stories_tray().to_json()).unwrap()"
       "number": 1,
       "picture": "https://cdn.example/someone.jpg",
       "pk": "1000000001",
+      "seen_at": 1795200000,
+      "state": "unseen",
       "username": "someone"
     },
     {
@@ -24,6 +26,8 @@ expression: "serde_json::to_string_pretty(&stories_tray().to_json()).unwrap()"
       "number": 2,
       "picture": null,
       "pk": "1000000002",
+      "seen_at": 1795280000,
+      "state": "seen",
       "username": null
     }
   ]

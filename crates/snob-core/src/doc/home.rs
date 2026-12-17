@@ -8,7 +8,7 @@
 use serde::Serialize;
 
 use super::posts::post_schema;
-use super::schema::{Described, array, boolean, integer, nullable, object, string};
+use super::schema::{Described, array, boolean, integer, nullable, object, string, tokens};
 use super::{Document, json};
 use crate::Epoch;
 use crate::model::post::Post;
@@ -33,6 +33,12 @@ pub struct TrayReel {
     /// Every story up is one the viewer has seen: the ring without its
     /// color.
     pub all_seen: bool,
+    /// The same, as a word: `unseen` or `seen`.
+    pub state: SeenState,
+    /// When the newest story of the account the viewer saw was posted;
+    /// `null` when they saw none. Before `latest_at` while `unseen`, and it
+    /// may be before every story up now.
+    pub seen_at: Option<Epoch>,
     /// When its newest story was posted.
     pub latest_at: Option<Epoch>,
     pub expiring_at: Option<Epoch>,
@@ -42,6 +48,41 @@ pub struct TrayReel {
     pub close_friends: Option<bool>,
     /// The viewer muted its stories.
     pub muted: Option<bool>,
+}
+
+/// Whether the viewer has seen what an account has up, as the tray says.
+/// There is no "partly seen": the tray tells only the newest story seen
+/// (`seen_at`), which was older than every story up for 23 of the 67
+/// recorded rings that had a newer one (docs/instagram.md, "The home page").
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SeenState {
+    /// Its newest story is one the viewer has not seen: the ring with its
+    /// color.
+    Unseen,
+    /// Every story up is one the viewer has seen.
+    Seen,
+}
+
+impl SeenState {
+    pub const ALL: [Self; 2] = [Self::Unseen, Self::Seen];
+
+    /// The word, as the document writes it.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Unseen => "unseen",
+            Self::Seen => "seen",
+        }
+    }
+
+    /// The state `word` names, as the document writes it.
+    pub fn named(word: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|state| state.as_str() == word)
+    }
+
+    pub fn of(all_seen: bool) -> Self {
+        if all_seen { Self::Seen } else { Self::Unseen }
+    }
 }
 
 /// The home feed's pages read, as the home page shows them scrolled: the
@@ -103,6 +144,8 @@ impl Described for StoriesTray {
                                     pk: _,
                                     username: _,
                                     all_seen: _,
+                                    state: _,
+                                    seen_at: _,
                                     latest_at: _,
                                     expiring_at: _,
                                     picture: _,
@@ -116,6 +159,8 @@ impl Described for StoriesTray {
                 ("pk", string()),
                 ("username", nullable(string())),
                 ("all_seen", boolean()),
+                ("state", tokens(&SeenState::ALL)),
+                ("seen_at", nullable(integer())),
                 ("latest_at", nullable(integer())),
                 ("expiring_at", nullable(integer())),
                 ("picture", nullable(string())),
@@ -171,6 +216,8 @@ pub fn stories_tray() -> StoriesTray {
                 pk: "1000000001".into(),
                 username: Some("someone".into()),
                 all_seen: false,
+                state: SeenState::Unseen,
+                seen_at: Some(Epoch::new(1_795_200_000)),
                 latest_at: Some(Epoch::new(1_795_290_000)),
                 expiring_at: Some(Epoch::new(1_795_376_400)),
                 picture: Some("https://cdn.example/someone.jpg".into()),
@@ -182,6 +229,8 @@ pub fn stories_tray() -> StoriesTray {
                 pk: "1000000002".into(),
                 username: None,
                 all_seen: true,
+                state: SeenState::Seen,
+                seen_at: Some(Epoch::new(1_795_280_000)),
                 latest_at: Some(Epoch::new(1_795_280_000)),
                 expiring_at: None,
                 picture: None,

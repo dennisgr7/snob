@@ -122,7 +122,13 @@ page's preloads still hold on that build: their markers, `first: 3` and the same
 (the 2026-12-07 flag `PolarisDSA16EntrypointEnabled` is gone), and snob reads only the
 markers. **Reading the tray marks nothing as seen**: the captures mark a story
 seen only with `PolarisStoriesV3SeenMutation`, from `/stories/`, which snob never sends
-(`no_seen.rs`). In the feed an `ad` is left out and counted, an `explore_story` (a post of
+(`no_seen.rs`). **A ring's state is `unseen` or `seen`, never "partly seen"**: a reel's
+`seen` is when the newest story the viewer saw of it was posted, and nothing else in the
+tray says which of the stories up those were. Of the 962 rings of the captures' trays, 492
+had `seen` 0, 349 at least `latest_reel_media` and 121 in between; of the 67 of those 121
+whose stories were read in the same capture, 23 had a `seen` older than every story up,
+so a ring between the two may hold nothing the viewer saw. A `seen` of 0 says only that
+none was seen, which `unseen` already says. In the feed an `ad` is left out and counted, an `explore_story` (a post of
 an account not followed) is kept and marked `suggested`, and every post carries
 `following` as the answer says it. `snob_ig::model::home` holds the shapes, with the
 captures' counts.

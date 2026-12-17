@@ -305,8 +305,9 @@ pub fn specs(offer: Offer<'_>) -> Vec<Spec> {
             name: "snob_stories_tray",
             title: "Who has stories up",
             description: "The accounts the person follows with stories up, in their home \
-                          page's tray order, unseen first: each one's username, all_seen, and \
-                          latest_at, when its newest was posted. One request at most; it marks \
+                          page's tray order, unseen first: each one's username, state (unseen: \
+                          something new since the person last looked; or seen) and latest_at, \
+                          when its newest was posted. One request at most; it marks \
                           no story as seen. To read one's stories, pass its username to \
                           snob_stories as account. One with username null cannot be read that \
                           way: say so, and never pass or offer its pk as a name. number is a \

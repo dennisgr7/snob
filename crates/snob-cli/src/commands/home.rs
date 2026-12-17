@@ -53,14 +53,14 @@ fn tray_lines(tray: &StoriesTray) -> String {
         .join("\n")
 }
 
-/// `1. @someone  new  close friends  Dec 3 at 14:05`; an account the tray
+/// `1. @someone  unseen  close friends  Dec 3 at 14:05`; an account the tray
 /// did not name is `(no name)`, never its pk, which `snob stories` does not
 /// take.
 fn tray_line(reel: &TrayReel) -> String {
     let name = named(reel.username.as_deref());
     let mut parts = vec![
         format!("{}. {name}", reel.number),
-        if reel.all_seen { "seen" } else { "new" }.to_string(),
+        reel.state.as_str().to_string(),
     ];
     if reel.close_friends == Some(true) {
         parts.push("close friends".into());
@@ -146,7 +146,7 @@ mod tests {
         let mut lines = lines.lines();
         let first = lines.next().unwrap();
         assert!(
-            first.starts_with("1. @someone  new  close friends  "),
+            first.starts_with("1. @someone  unseen  close friends  "),
             "{first}"
         );
         let second = lines.next().unwrap();

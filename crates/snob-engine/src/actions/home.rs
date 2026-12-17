@@ -143,6 +143,8 @@ pub fn tray_document(tray: &[TrayReel]) -> doc::StoriesTray {
                         .map(printable)
                         .filter(|name| !name.trim().is_empty()),
                     all_seen: reel.all_seen(),
+                    state: doc::SeenState::of(reel.all_seen()),
+                    seen_at: reel.seen.filter(|at| *at > 0).map(Epoch::new),
                     latest_at: reel.latest_reel_media.map(Epoch::new),
                     expiring_at: reel.expiring_at.map(Epoch::new),
                     picture: user.and_then(|u| u.profile_pic_url.clone()),
@@ -211,12 +213,17 @@ mod tests {
         assert_eq!((first.number, first.pk.as_str()), (1, "7"));
         assert_eq!(first.username.as_deref(), Some("a"));
         assert!(!first.all_seen);
+        assert_eq!((first.state, first.seen_at), (doc::SeenState::Unseen, None));
         assert_eq!(first.latest_at, Some(Epoch::new(9)));
         assert_eq!(first.expiring_at, Some(Epoch::new(99)));
         assert_eq!(first.picture.as_deref(), Some("https://cdn.test/a.jpg"));
         assert_eq!(first.close_friends, Some(true));
         let second = &document.reels[1];
         assert!(second.all_seen);
+        assert_eq!(
+            (second.state, second.seen_at),
+            (doc::SeenState::Seen, Some(Epoch::new(9)))
+        );
         assert_eq!(second.username, None);
     }
 
