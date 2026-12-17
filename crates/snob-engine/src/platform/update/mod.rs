@@ -649,12 +649,20 @@ pub fn apply_detached(paths: &AppPaths, exe: &Path) -> anyhow::Result<()> {
     let Some(staged) = state.staged else {
         return Ok(());
     };
-    let method = how::detect(&std::fs::canonicalize(exe)?, &how::System);
+    let real = std::fs::canonicalize(exe)?;
+    let method = how::detect(&real, &how::System);
     let steps = method.apply(&staged.version);
-    let applied = apply::run_steps(&steps, &apply::Output::Log(&files.log()));
+    let applied = apply::run_steps(&steps, &apply::Output::Log(&files.log()))
+        .map(|()| method.missing(&real, &staged.version));
     drop(alone);
     match applied {
-        Ok(()) => note_applied(&files, &staged.version),
+        Ok(None) => note_applied(&files, &staged.version),
+        // Dropped, not kept: the next day's check stages it again, once the
+        // manager's `update` can bring it.
+        Ok(Some(missing)) => {
+            let _ = state::change(&files, |s| s.staged = None);
+            note_failure(&files, &missing);
+        }
         Err(e) => {
             let _ = state::change(&files, |s| s.staged = None);
             note_failure(&files, &format!("{e:#} (see {})", files.log().display()));
