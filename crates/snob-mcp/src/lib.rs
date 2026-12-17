@@ -2232,6 +2232,8 @@ mod tests {
             "snob_config",
             "snob_config_change",
             "snob_highlights",
+            // A page of its posts, as snob_posts hands a grid's.
+            "snob_home_feed",
             "snob_job",
             "snob_job_cancel",
             "snob_list",
@@ -2316,9 +2318,11 @@ mod tests {
             ("snob_stories_tray", whole(&home::stories_tray())),
             (
                 "snob_stories_tray",
-                whole(&home::StoriesTray { reels: Vec::new() }),
+                whole(&home::StoriesTray {
+                    reels: Vec::new(),
+                    total: 0,
+                }),
             ),
-            ("snob_home_feed", whole(&home::home_feed())),
             ("snob_follow", whole(&writes::ran())),
             ("snob_unfollow", whole(&writes::already())),
             ("snob_follow", whole(&writes::as_stored())),
@@ -2572,14 +2576,15 @@ mod tests {
     };
 
     /// What the tools' descriptions cost an agent's context in every session,
-    /// with everything on offer: 26,031 bytes once the tray and snob_stories
-    /// say how one leads to the other (2026-12-17); 25,728 with the tray and
+    /// with everything on offer: 26,210 bytes once the tray says what it is
+    /// kept to and the feed how it is paged (2026-12-17); 26,031 once the
+    /// tray and snob_stories say how one leads to the other; 25,728 with the tray and
     /// the home feed (2026-12-16); 25,064 when measured (2026-12-11), of
     /// which `snob_login` is 707 and the two configuration tools most of the
     /// rest; 24,317 before them (2026-12-04), from 28,748 before the mechanics
     /// of a call moved into its arguments' descriptions and what lies between
     /// the tools into the instructions.
-    const DESCRIBED_AT_MOST: usize = 26_100;
+    const DESCRIBED_AT_MOST: usize = 26_300;
 
     /// The most one description takes, and the most each of the four that
     /// were longest (2,978, 2,399, 2,117 and 1,604 bytes) takes now.

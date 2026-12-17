@@ -15,13 +15,21 @@ use snob_engine::foundations::sentences;
 use crate::cli::{FeedArgs, HomeArgs};
 
 pub async fn tray(args: HomeArgs) -> Result<Outcome> {
-    let tray =
-        crate::case::run::<api::media::StoriesTray>(api::media::stories_tray::Request {}, None)
-            .await?;
+    let request = api::media::stories_tray::Request {
+        state: args.state.map(|state| state.read()),
+        name: args.name,
+        limit: args.limit.map(|n| usize::try_from(n).unwrap_or(usize::MAX)),
+    };
+    let tray = crate::case::run::<api::media::StoriesTray>(request, None).await?;
     if args.output.json {
         crate::case::print_json(&tray)?;
-    } else if tray.reels.is_empty() {
+    } else if tray.total == 0 {
         eprintln!("Nobody you follow has a story up right now.");
+    } else if tray.reels.is_empty() {
+        eprintln!(
+            "None of the {} accounts with stories up is one you asked for.",
+            tray.total
+        );
     } else {
         crate::ui::say!("{}", tray_lines(&tray));
     }
@@ -32,6 +40,7 @@ pub async fn feed(args: FeedArgs) -> Result<Outcome> {
     let request = api::content::home_feed::Request {
         after: args.after,
         pages: args.pages,
+        no_suggested: args.no_suggested,
     };
     let feed = crate::case::run::<api::content::HomeFeed>(request, None).await?;
     if args.output.json {
@@ -125,6 +134,11 @@ fn feed_note(feed: &HomeFeed) -> String {
         0 => {}
         1 => note.push_str("; 1 ad left out"),
         n => note.push_str(&format!("; {n} ads left out")),
+    }
+    match feed.suggested_left_out {
+        0 => {}
+        1 => note.push_str("; 1 suggestion left out"),
+        n => note.push_str(&format!("; {n} suggestions left out")),
     }
     match feed.unread {
         0 => {}

@@ -28,10 +28,13 @@ the instructions.
   lists or a walk past the day's accounts need a yes; what is only read from storage
   (`mode: "stored"`, a page past the first, the stored list a cooldown serves) needs none.
 - **`snob watch library` is not offered either**: every result is a path on this computer.
-- **`snob_stories_tray` reads the home page and takes no argument; `snob_home_feed` takes
-  `after` and `pages`**: the feed's first page, or the one after the `next` a call before
-  handed back, and up to `MOST_FEED_PAGES` (3) in one call where `snob feed` reads ten
-  (docs/instagram.md, "The home page"). A ring's `picture` is not handed to an agent at
+- **`snob_stories_tray` reads the home page and takes `state`, `name` and `limit`, as `snob
+  tray` does; `snob_home_feed` takes `after`, `pages` and `suggested`**: the feed's first
+  page, or the one after the `next` a call before handed back, and up to `MOST_FEED_PAGES`
+  (3) in one call where `snob feed` reads ten (docs/instagram.md, "The home page"). **The
+  feed is handed back as `snob_posts` hands a grid**: its posts under `items` a page of
+  the answer at a time (`offset`, `brief`), the rest of its document beside, and no
+  `outputSchema`. The tray stays whole: what an agent asks for keeps it small. A ring's `picture` is not handed to an agent at
   all (`StoriesTray::AGENT_DROPS`, a key under `reels`), as no `pfp_url` is.
 
 ## The yes

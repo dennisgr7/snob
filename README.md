@@ -139,7 +139,9 @@ snob post <link> --replies-of <comment-pk>  # the replies under one comment, by 
 snob reel <link> -d all          # the same for a reel
 snob likers <link>               # who liked a post, as many as Instagram shows
 snob tray                        # who you follow has stories up, unseen first; marks nothing seen
+snob tray --state unseen         # only those with something new since you last looked
 snob feed --pages 3              # your home feed, three pages of it, ads left out
+snob feed --no-suggested         # only the posts of accounts you follow
 snob fetch <cdn-address>         # one file by its address, no account needed
 snob follow someone
 snob unfollow someone

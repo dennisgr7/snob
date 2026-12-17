@@ -142,7 +142,7 @@ async fn with_threads(server: &MockServer) {
 /// (`answer::paged_object_list`): its posts under `items`, with `total`,
 /// `count`, `offset` and `next_offset` beside the rest. A grid whose posts are
 /// not shown (`null`) is handed back whole.
-fn as_a_page(cli: &Value) -> Value {
+pub(crate) fn as_a_page(cli: &Value) -> Value {
     let mut page = cli.clone();
     let Some(fields) = page.as_object_mut() else {
         return page;

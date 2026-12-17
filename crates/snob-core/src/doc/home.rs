@@ -18,8 +18,11 @@ use crate::model::post::Post;
 /// order: those with a story not seen first, as Instagram lists them.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct StoriesTray {
-    /// Empty when nobody the viewer follows has anything up.
+    /// Empty when nobody the viewer follows has anything up, or none is
+    /// in what was asked for (`snob tray --state`, `--name`, `--limit`).
     pub reels: Vec<TrayReel>,
+    /// How many rings the tray holds, whatever was asked for.
+    pub total: usize,
 }
 
 /// One account's ring in the tray.
@@ -98,6 +101,9 @@ pub struct HomeFeed {
     pub ads: usize,
     /// How many entries of no kind snob reads, left out.
     pub unread: usize,
+    /// How many of Instagram's suggestions were left out, when asked to
+    /// be (`snob feed --no-suggested`); 0 otherwise.
+    pub suggested_left_out: usize,
     /// Instagram says there is more after the last page read.
     pub more: bool,
     /// How many pages were read: the first, or the one after the cursor
@@ -140,7 +146,7 @@ impl Described for StoriesTray {
     fn schema() -> serde_json::Value {
         // Every field named: one added does not compile until it is
         // declared below.
-        let _: fn(&StoriesTray) = |StoriesTray { reels: _ }| {};
+        let _: fn(&StoriesTray) = |StoriesTray { reels: _, total: _ }| {};
         let _: fn(&TrayReel) = |TrayReel {
                                     number: _,
                                     pk: _,
@@ -154,22 +160,25 @@ impl Described for StoriesTray {
                                     close_friends: _,
                                     muted: _,
                                 }| {};
-        object(&[(
-            "reels",
-            array(object(&[
-                ("number", integer()),
-                ("pk", string()),
-                ("username", nullable(string())),
-                ("all_seen", boolean()),
-                ("state", tokens(&SeenState::ALL)),
-                ("seen_at", nullable(integer())),
-                ("latest_at", nullable(integer())),
-                ("expiring_at", nullable(integer())),
-                ("picture", nullable(string())),
-                ("close_friends", nullable(boolean())),
-                ("muted", nullable(boolean())),
-            ])),
-        )])
+        object(&[
+            (
+                "reels",
+                array(object(&[
+                    ("number", integer()),
+                    ("pk", string()),
+                    ("username", nullable(string())),
+                    ("all_seen", boolean()),
+                    ("state", tokens(&SeenState::ALL)),
+                    ("seen_at", nullable(integer())),
+                    ("latest_at", nullable(integer())),
+                    ("expiring_at", nullable(integer())),
+                    ("picture", nullable(string())),
+                    ("close_friends", nullable(boolean())),
+                    ("muted", nullable(boolean())),
+                ])),
+            ),
+            ("total", integer()),
+        ])
     }
 }
 
@@ -180,6 +189,7 @@ impl Described for HomeFeed {
                                     posts: _,
                                     ads: _,
                                     unread: _,
+                                    suggested_left_out: _,
                                     more: _,
                                     pages: _,
                                     next: _,
@@ -200,6 +210,7 @@ impl Described for HomeFeed {
             ),
             ("ads", integer()),
             ("unread", integer()),
+            ("suggested_left_out", integer()),
             ("more", boolean()),
             ("pages", integer()),
             ("next", nullable(string())),
@@ -240,6 +251,7 @@ pub fn stories_tray() -> StoriesTray {
                 muted: None,
             },
         ],
+        total: 2,
     }
 }
 
@@ -269,6 +281,7 @@ pub fn home_feed() -> HomeFeed {
         ],
         ads: 1,
         unread: 0,
+        suggested_left_out: 0,
         more: true,
         pages: 1,
         next: Some("KCEAexamplecursor".into()),
@@ -281,7 +294,10 @@ pub fn samples() -> Vec<super::Sample> {
         (StoriesTray::NAME, json(&stories_tray())),
         (
             "stories_tray_empty",
-            json(&StoriesTray { reels: Vec::new() }),
+            json(&StoriesTray {
+                reels: Vec::new(),
+                total: 0,
+            }),
         ),
         (HomeFeed::NAME, json(&home_feed())),
     ]

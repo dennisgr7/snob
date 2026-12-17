@@ -30,5 +30,6 @@ expression: "serde_json::to_string_pretty(&stories_tray().to_json()).unwrap()"
       "state": "seen",
       "username": null
     }
-  ]
+  ],
+  "total": 2
 }

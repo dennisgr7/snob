@@ -10,7 +10,7 @@ use crate::client::{
 };
 use crate::failures::{one_reading, printed};
 use crate::media::{handed, off_the_site_nulled};
-use crate::posts::{a_browser_starts, through_the_browser};
+use crate::posts::{a_browser_starts, as_a_page, through_the_browser};
 
 /// Where the two fronts differ on purpose, and why.
 pub const DIFFERS: &[Row] = &[];
@@ -74,6 +74,19 @@ async fn the_tray_and_the_feed_are_one_document_on_both_fronts() {
             ("snob_home_feed", serde_json::json!({"pages": 2})),
             "posts",
         ),
+        (
+            &["feed", "--no-suggested"],
+            ("snob_home_feed", serde_json::json!({"suggested": false})),
+            "posts",
+        ),
+        (
+            &["tray", "--state", "unseen", "--limit", "1"],
+            (
+                "snob_stories_tray",
+                serde_json::json!({"state": "unseen", "limit": 1}),
+            ),
+            "reels",
+        ),
     ] {
         let (tool, args) = tool;
         let mut argv = command.to_vec();
@@ -91,10 +104,11 @@ async fn the_tray_and_the_feed_are_one_document_on_both_fronts() {
             "{command:?}: {cli}"
         );
         let agent = handed(&mut client, tool, args).await;
-        let drops = if tool == "snob_stories_tray" {
-            StoriesTray::AGENT_DROPS
+        // The feed comes to an agent a page at a time, as a grid does.
+        let (drops, cli) = if tool == "snob_stories_tray" {
+            (StoriesTray::AGENT_DROPS, cli)
         } else {
-            &[]
+            (&[][..], as_a_page(&cli))
         };
         agree(
             tool,

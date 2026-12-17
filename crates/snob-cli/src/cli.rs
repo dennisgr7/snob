@@ -2917,11 +2917,40 @@ pub struct PostArgs {
     pub video: VideoArgs,
 }
 
-/// `snob tray`: nothing to choose, the home page is yours.
+/// `snob tray`: which of its rings to show; the tray is read whole.
 #[derive(Args, Debug)]
 pub struct HomeArgs {
+    /// Only the accounts whose stories are in this state: unseen (something
+    /// new since you last looked) or seen
+    #[arg(long, value_enum, value_name = "STATE")]
+    pub state: Option<TrayState>,
+
+    /// Only the accounts whose username holds this text, any case
+    #[arg(long, value_name = "TEXT")]
+    pub name: Option<String>,
+
+    /// At most N accounts, the first in the tray's order
+    #[arg(long, value_name = "N", value_parser = clap::value_parser!(u64).range(1..))]
+    pub limit: Option<u64>,
+
     #[command(flatten)]
     pub output: StatusOutputArgs,
+}
+
+/// A ring's state, as `tray --state` names it.
+#[derive(ValueEnum, Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TrayState {
+    Unseen,
+    Seen,
+}
+
+impl TrayState {
+    pub fn read(self) -> snob_core::doc::home::SeenState {
+        match self {
+            Self::Unseen => snob_core::doc::home::SeenState::Unseen,
+            Self::Seen => snob_core::doc::home::SeenState::Seen,
+        }
+    }
 }
 
 /// `snob feed`: where the feed is read from, and how far.
@@ -2938,6 +2967,11 @@ pub struct FeedArgs {
     /// handed out
     #[arg(long, value_name = "CURSOR")]
     pub after: Option<String>,
+
+    /// Leave out the posts Instagram suggests from accounts you do not
+    /// follow
+    #[arg(long)]
+    pub no_suggested: bool,
 
     #[command(flatten)]
     pub output: StatusOutputArgs,

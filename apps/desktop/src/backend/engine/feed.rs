@@ -204,7 +204,7 @@ impl FeedBackend for EngineBackend {
         self.runtime.run(move || async move {
             let call = Call::quiet(Who::Pk(viewer)).stopped_by(stop);
             match engine
-                .run::<api::media::StoriesTray>(call, api::media::stories_tray::Request {})
+                .run::<api::media::StoriesTray>(call, api::media::stories_tray::Request::default())
                 .await
             {
                 Ok(tray) => Ok(tray_of(&paths, viewer, tray)),
@@ -255,7 +255,7 @@ impl FeedBackend for EngineBackend {
             call.front.progress = Arc::new(Resting(resting.clone()));
             let request = api::content::home_feed::Request {
                 after: at.as_ref().map(|(_, at)| at.clone()),
-                pages: None,
+                ..Default::default()
             };
             let read = engine.run::<api::content::HomeFeed>(call, request).await;
             resting.send_replace(None);

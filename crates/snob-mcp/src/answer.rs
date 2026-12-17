@@ -1050,11 +1050,20 @@ fn shaped(items: &[String], brief: bool) -> std::borrow::Cow<'_, [String]> {
 }
 
 /// One item, as its compact JSON, with only the keys of [`BRIEF`] and how many
-/// items it holds (`item_count`).
+/// items it holds (`item_count`); a feed's, its `post` so and what the feed
+/// says of it beside (`suggested`, `following`).
 fn briefly(item: &str) -> String {
-    let Ok(Value::Object(fields)) = serde_json::from_str::<Value>(item) else {
+    let Ok(Value::Object(mut fields)) = serde_json::from_str::<Value>(item) else {
         return item.to_string();
     };
+    if let Some(Value::Object(post)) = fields.remove("post") {
+        let post = briefly(&Value::Object(post).to_string());
+        fields.insert(
+            "post".into(),
+            serde_json::from_str(&post).unwrap_or(Value::Null),
+        );
+        return Value::Object(fields).to_string();
+    }
     let mut kept: serde_json::Map<String, Value> = BRIEF
         .iter()
         .filter_map(|key| Some(((*key).to_string(), fields.get(*key)?.clone())))
@@ -1121,7 +1130,7 @@ pub fn next_page(body: &Value, tool: &str) -> Option<String> {
     };
     // What a page is of: a grid's are posts.
     let what = match tool {
-        "snob_posts" => "Posts",
+        "snob_posts" | "snob_home_feed" => "Posts",
         "snob_snapshots" => "Captures",
         "snob_scans" => "Scans",
         _ => "Accounts",

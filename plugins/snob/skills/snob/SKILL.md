@@ -104,8 +104,8 @@ to call again with, the other arguments the same. That sends nothing and asks no
 | One post or reel, its comments and replies | `snob_post` |
 | Who liked a post | `snob_post_likers` (asks first) |
 | Stories and highlights | `snob_stories`, `snob_highlights` |
-| Who has stories up | `snob_stories_tray`, then an entry's `username` as `account` to `snob_stories` |
-| What their feed shows | `snob_home_feed`; to read on, hand back its `next` as `after` |
+| Who has stories up | `snob_stories_tray` (`state: "unseen"` for those with something new, `name`, `limit`), then an entry's `username` as `account` to `snob_stories` |
+| What their feed shows | `snob_home_feed` (`suggested: false` for only the accounts they follow, `brief`); to read on, hand back its `next` as `after` |
 | To see what was posted | `pictures: true`; no picture or video address is ever handed back |
 | To keep the files | `snob_post_download`, `snob_stories_download`, `snob_highlights_download`, when the person set a downloads folder; you never choose a path |
 | The automations and their runs | `snob_automations`; setting one up is the person's |

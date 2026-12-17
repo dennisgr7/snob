@@ -374,6 +374,9 @@ closed! {
         Recording = "recording",
         App = "app",
         After = "after",
+        State = "state",
+        Name = "name",
+        Suggested = "suggested",
     }
 }
 

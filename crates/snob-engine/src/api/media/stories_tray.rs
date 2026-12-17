@@ -5,16 +5,25 @@
 //! (`WhenHeld::Refuse`).
 
 use serde::Serialize;
-use snob_core::doc::home::StoriesTray as Tray;
+use snob_core::doc::home::{SeenState, StoriesTray as Tray};
 
 use crate::actions::home;
 use crate::api::{Cx, Failure, Fronts, Offer, Run, Sends, Spec, UseCase, WhenHeld};
 
 pub struct StoriesTray;
 
-/// Nothing to choose: the tray is the viewer's.
-#[derive(Debug, Clone, Serialize)]
-pub struct Request {}
+/// Which of the tray's rings are handed back: all of them when nothing is
+/// chosen. The tray is read whole whatever is chosen, one request at most.
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct Request {
+    /// Only the rings in this state.
+    pub state: Option<SeenState>,
+    /// Only the accounts whose username holds this text, any case; one the
+    /// tray did not name never matches.
+    pub name: Option<String>,
+    /// At most this many, the first in the tray's order, after the others.
+    pub limit: Option<usize>,
+}
 
 impl UseCase for StoriesTray {
     const SPEC: Spec = Spec {
@@ -30,14 +39,19 @@ impl UseCase for StoriesTray {
     type Request = Request;
     type Out = Tray;
 
-    fn run(mut cx: Cx, _request: Request) -> Run<Tray> {
+    fn run(mut cx: Cx, request: Request) -> Run<Tray> {
         Box::pin(async move {
             let app = cx.account()?;
             let tray = home::tray(&app).await?;
             if app.cancel().is_canceled() {
                 return Err(Failure::interrupted());
             }
-            Ok(tray)
+            Ok(home::kept(
+                tray,
+                request.state,
+                request.name.as_deref(),
+                request.limit,
+            ))
         })
     }
 }
@@ -116,7 +130,7 @@ mod tests {
         let sandbox = sandbox("no-session", false).await;
         let refused = sandbox
             .engine
-            .run::<StoriesTray>(Call::quiet(Who::Active), Request {})
+            .run::<StoriesTray>(Call::quiet(Who::Active), Request::default())
             .await
             .expect_err("no session");
         assert_eq!(refused.kind(), Outcome::NoSession);
@@ -141,7 +155,7 @@ mod tests {
             };
             let refused = sandbox
                 .engine
-                .run::<StoriesTray>(call, Request {})
+                .run::<StoriesTray>(call, Request::default())
                 .await
                 .expect_err("refused in cooldown before spend.lock");
             assert_eq!(refused.kind(), Outcome::RateLimited);

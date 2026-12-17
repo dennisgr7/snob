@@ -276,19 +276,52 @@ fn a_posts_comments_and_replies_are_held_to_what_one_read_takes() {
 fn the_home_feed_reads_on_from_a_cursor_up_to_three_pages() {
     assert_eq!(
         request("snob_home_feed", json!({})),
-        json!({"after": null, "pages": null})
+        json!({"after": null, "pages": null, "no_suggested": false})
     );
     assert_eq!(
-        request("snob_home_feed", json!({"after": "KCEAcursor", "pages": 3})),
-        json!({"after": "KCEAcursor", "pages": 3})
+        request(
+            "snob_home_feed",
+            json!({"after": "KCEAcursor", "pages": 3, "suggested": false, "brief": true, "offset": 2})
+        ),
+        json!({"after": "KCEAcursor", "pages": 3, "no_suggested": true})
     );
     for (args, says) in [
         (json!({"pages": 4}), "more than the 3"),
         (json!({"pages": 0}), "at least 1"),
         (json!({"after": 5}), "not a cursor"),
+        (json!({"suggested": "no"}), "not true or false"),
+        (json!({"brief": 1}), "not true or false"),
+        (json!({"offset": -1}), "at least 0"),
         (json!({"account": "me"}), "no argument"),
     ] {
         let why = refusal("snob_home_feed", args.clone());
+        assert!(why.contains(says), "{args}: {why}");
+    }
+}
+
+/// The tray's call takes a state, a name and a limit, each refused when it
+/// is not one, before a request is made.
+#[test]
+fn the_tray_is_kept_to_a_state_a_name_and_a_limit() {
+    assert_eq!(
+        request("snob_stories_tray", json!({})),
+        json!({"state": null, "name": null, "limit": null})
+    );
+    assert_eq!(
+        request(
+            "snob_stories_tray",
+            json!({"state": "unseen", "name": "ali", "limit": 5})
+        ),
+        json!({"state": "unseen", "name": "ali", "limit": 5})
+    );
+    for (args, says) in [
+        (json!({"state": "partly"}), "not unseen or seen"),
+        (json!({"state": true}), "not unseen or seen"),
+        (json!({"name": 3}), "not text"),
+        (json!({"limit": 0}), "at least 1"),
+        (json!({"account": "me"}), "no argument"),
+    ] {
+        let why = refusal("snob_stories_tray", args.clone());
         assert!(why.contains(says), "{args}: {why}");
     }
 }

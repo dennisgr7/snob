@@ -22,6 +22,9 @@ pub struct Request {
     pub after: Option<String>,
     /// How many pages, from 1 to [`home::MOST_FEED_PAGES`]; `None` is one.
     pub pages: Option<u32>,
+    /// Leave Instagram's suggestions out, counted (`suggested_left_out`):
+    /// only the posts of the accounts followed.
+    pub no_suggested: bool,
 }
 
 impl UseCase for HomeFeed {
@@ -41,10 +44,13 @@ impl UseCase for HomeFeed {
     fn run(mut cx: Cx, request: Request) -> Run<Pages> {
         Box::pin(async move {
             let app = cx.account()?;
-            let feed =
+            let mut feed =
                 home::feed(&app, request.after.as_deref(), request.pages.unwrap_or(1)).await?;
             if app.cancel().is_canceled() {
                 return Err(Failure::interrupted());
+            }
+            if request.no_suggested {
+                home::without_suggestions(&mut feed);
             }
             Ok(feed)
         })

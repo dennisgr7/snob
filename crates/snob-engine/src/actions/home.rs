@@ -141,6 +141,7 @@ fn checked_pages(pages: u32) -> Result<u32> {
 
 pub fn tray_document(tray: &[TrayReel]) -> doc::StoriesTray {
     doc::StoriesTray {
+        total: tray.len(),
         reels: tray
             .iter()
             .enumerate()
@@ -167,6 +168,39 @@ pub fn tray_document(tray: &[TrayReel]) -> doc::StoriesTray {
     }
 }
 
+/// The rings of `tray` in `state` whose username holds `name`, any case,
+/// at most `limit` of them; each keeps its place in the tray (`number`).
+pub fn kept(
+    mut tray: doc::StoriesTray,
+    state: Option<doc::SeenState>,
+    name: Option<&str>,
+    limit: Option<usize>,
+) -> doc::StoriesTray {
+    let name = name
+        .map(|name| name.trim().trim_start_matches('@').to_lowercase())
+        .filter(|name| !name.is_empty());
+    tray.reels.retain(|reel| {
+        state.is_none_or(|state| reel.state == state)
+            && name.as_deref().is_none_or(|name| {
+                reel.username
+                    .as_deref()
+                    .is_some_and(|username| username.to_lowercase().contains(name))
+            })
+    });
+    if let Some(limit) = limit {
+        tray.reels.truncate(limit);
+    }
+    tray
+}
+
+/// `feed` without Instagram's suggestions, counted; each post keeps its
+/// place in the pages read (`number`).
+pub fn without_suggestions(feed: &mut doc::HomeFeed) {
+    let before = feed.posts.len();
+    feed.posts.retain(|entry| !entry.suggested);
+    feed.suggested_left_out += before - feed.posts.len();
+}
+
 pub fn feed_document(feed: &HomeFeed) -> doc::HomeFeed {
     doc::HomeFeed {
         posts: feed
@@ -177,6 +211,7 @@ pub fn feed_document(feed: &HomeFeed) -> doc::HomeFeed {
             .collect(),
         ads: feed.ads,
         unread: feed.unread,
+        suggested_left_out: 0,
         more: feed.next.is_some(),
         pages: 1,
         next: feed.next.clone(),
@@ -236,6 +271,42 @@ mod tests {
             (doc::SeenState::Seen, Some(Epoch::new(9)))
         );
         assert_eq!(second.username, None);
+    }
+
+    #[test]
+    fn a_tray_is_kept_to_a_state_a_name_and_a_limit_each_ring_in_its_place() {
+        let tray = tray_document(&tray_of(
+            r#"[{"id":"1","seen":0,"latest_reel_media":9,"user":{"username":"Alice"}},
+                {"id":"2","seen":9,"latest_reel_media":9,"user":{"username":"malik"}},
+                {"id":"3","seen":0,"latest_reel_media":9},
+                {"id":"4","seen":3,"latest_reel_media":9,"user":{"username":"bob"}}]"#,
+        ));
+        let numbers = |kept: doc::StoriesTray| -> Vec<usize> {
+            assert_eq!(kept.total, 4);
+            kept.reels.iter().map(|reel| reel.number).collect()
+        };
+        let unseen = Some(doc::SeenState::Unseen);
+        assert_eq!(numbers(kept(tray.clone(), None, None, None)), [1, 2, 3, 4]);
+        assert_eq!(numbers(kept(tray.clone(), unseen, None, None)), [1, 3, 4]);
+        let seen = Some(doc::SeenState::Seen);
+        assert_eq!(numbers(kept(tray.clone(), seen, None, None)), [2]);
+        assert_eq!(
+            numbers(kept(tray.clone(), None, Some(" @ALI"), None)),
+            [1, 2]
+        );
+        assert_eq!(numbers(kept(tray.clone(), unseen, Some("ali"), None)), [1]);
+        assert_eq!(numbers(kept(tray.clone(), unseen, None, Some(2))), [1, 3]);
+        assert_eq!(numbers(kept(tray.clone(), None, Some(" "), Some(1))), [1]);
+        assert!(numbers(kept(tray, None, Some("nobody"), None)).is_empty());
+    }
+
+    #[test]
+    fn a_feed_without_suggestions_counts_them_each_post_in_its_place() {
+        let mut feed = doc::home_feed();
+        without_suggestions(&mut feed);
+        assert_eq!(feed.suggested_left_out, 1);
+        let numbers: Vec<_> = feed.posts.iter().map(|p| p.post.number).collect();
+        assert_eq!(numbers, [Some(1)]);
     }
 
     #[test]

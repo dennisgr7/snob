@@ -328,6 +328,9 @@ McpArg
   recording
   app
   after
+  state
+  name
+  suggested
 Screen
   splash
   start

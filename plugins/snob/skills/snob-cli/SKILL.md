@@ -100,8 +100,8 @@ for the account: only on the person's own request.
 | A profile and its picture | `snob profile <account>`, `snob pfp <account>` |
 | Posts, one post or reel, its comments | `snob posts <account>`, `snob post <link>` |
 | Stories and highlights | `snob stories <account>`, `snob highlights <account>` |
-| Who has stories up | `snob tray --json`, then `snob stories <username>` with an entry's `username`; one whose `username` is null cannot be opened that way, and its `pk` is not a name |
-| The home feed | `snob feed --json`; `--pages` reads further, `--after <next>` reads on |
+| Who has stories up | `snob tray --json` (`--state unseen`, `--name <text>`, `--limit <n>`), then `snob stories <username>` with an entry's `username`; one whose `username` is null cannot be opened that way, and its `pk` is not a name |
+| The home feed | `snob feed --json`; `--no-suggested` keeps only the accounts followed, `--pages` reads further, `--after <next>` reads on |
 | The accounts signed in here | `snob account list --json` |
 | The automations | `snob watch automations` |
 

@@ -44,7 +44,10 @@ is asked nothing. `crates/snob-cli/tests/parity/config.rs` holds it to `snob_con
   presses every key it names: change both together. `h j k l` are the arrows.
 - **`tray` and `feed` print lines or `--json` and draw no view**: the Home screen is the
   desktop app's. `feed --pages` counts pages, as `posts --pages` does, and `--after` takes
-  the `next` of a `--json` before; the lines print no cursor, a few kilobytes of text. An
+  the `next` of a `--json` before; the lines print no cursor, a few kilobytes of text.
+  `tray --state`, `--name` and `--limit` choose the rings shown from the tray read whole,
+  each keeping its `number`, and `total` counts them all; `feed --no-suggested` leaves
+  Instagram's suggestions out, counted (`suggested_left_out`). An
   account the tray did not name prints `(no name)`, never its pk: `snob stories` takes the
   username a tray line shows, and a pk would read as one. Only snob's browser reads
   either: a run without it (`SNOB_NO_BROWSER`) is refused with reason `browser_only`,
