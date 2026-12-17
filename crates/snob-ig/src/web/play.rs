@@ -76,6 +76,12 @@ pub struct Played {
 }
 
 impl Played {
+    /// A report of the media `pk`, for this crate's builders alone
+    /// ([`played`], `super::story_played`).
+    pub(super) fn of(pk: MediaPk, start: PlayStart, play: PlayId) -> Self {
+        Self { pk, start, play }
+    }
+
     pub fn pk(&self) -> MediaPk {
         self.pk
     }

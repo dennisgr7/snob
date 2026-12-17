@@ -137,6 +137,11 @@ pub const BITMAPS: [(&str, &str); 5] = [
 ];
 
 const REVISION: &str = "1000000001";
+/// The device id a signed-in document hands out (`PolarisSiteData`), the
+/// value of the `ig_did` cookie on Instagram.
+pub const DEVICE_ID: &str = "0A1B2C3D-0000-4000-8000-00000000000F";
+/// The pages of the home feed: the first, preloaded, and two more after it.
+pub const FEED_PAGES: usize = 3;
 const HASTE: &str = "20000.HYP:instagram_web_pkg.2.1...0";
 const HSI: &str = "7000000000000000001";
 const SPIN_B: &str = "trunk";
@@ -363,6 +368,10 @@ struct State {
     post_reads: Vec<String>,
     /// The reels feed's calls answered ([`World::clips_calls`]).
     clips: crate::clips::Clips,
+    /// A post's writes answered ([`World::post_writes`]).
+    posts: crate::posts::Posts,
+    /// A story's likes answered ([`World::story_writes`]).
+    stories: crate::stories::StoryLikes,
     base: String,
 }
 
@@ -461,6 +470,8 @@ impl World {
             post_shows: HashMap::new(),
             post_reads: Vec::new(),
             clips: crate::clips::Clips::default(),
+            posts: crate::posts::Posts::default(),
+            stories: crate::stories::StoryLikes::default(),
             base: String::new(),
         })))
     }
@@ -612,6 +623,52 @@ impl World {
     /// Every like and unlike answered, snob's and the app's, in order.
     pub fn likes(&self) -> Vec<crate::clips::Like> {
         self.state().clips.likes.clone()
+    }
+
+    /// Every post's like, save, repost and their undoing answered, snob's
+    /// and the app's, in order.
+    pub fn post_writes(&self) -> Vec<crate::posts::PostWrite> {
+        self.state().posts.writes.clone()
+    }
+
+    /// Whether the post of pk `pk` is liked and saved, as the fake keeps it.
+    pub fn post_is(&self, pk: u64) -> (bool, bool) {
+        let state = self.state();
+        (
+            state.posts.liked.contains(&pk),
+            state.posts.saved.contains(&pk),
+        )
+    }
+
+    /// Every story's like and its undo answered, in order.
+    pub fn story_writes(&self) -> Vec<crate::stories::StoryWrite> {
+        self.state().stories.writes.clone()
+    }
+
+    /// Every story's seen answered, in order.
+    pub fn story_seens(&self) -> Vec<crate::stories::StorySeenSent> {
+        self.state().stories.seens.clone()
+    }
+
+    /// Every story video's play report answered, in order.
+    pub fn story_reports(&self) -> Vec<crate::clips::PlayReport> {
+        self.state().stories.reports.clone()
+    }
+
+    /// Whether the story of pk `pk` is liked, as the fake keeps it.
+    pub fn story_is_liked(&self, pk: &str) -> bool {
+        self.state().stories.liked.contains(pk)
+    }
+
+    /// Whether the post of pk `pk` is reposted, as the fake keeps it.
+    pub fn is_reposted(&self, pk: u64) -> bool {
+        self.state().posts.reposted.contains(&pk)
+    }
+
+    /// Whether a post's write is answered with a throttle, once judged and
+    /// kept.
+    pub fn push_back_on_post_writes(&self, push_back: bool) {
+        self.state().posts.push_back = push_back;
     }
 
     /// Whether the reel of pk `pk` is liked, as the fake keeps it.
@@ -1038,11 +1095,14 @@ impl World {
                 cap: 0,
                 timeout_ms: 0,
             };
-            // The fake cannot tell the two tabs apart: a call the account's
-            // tab may not send passes as the reels tab's when that tab may.
+            // The fake cannot tell the tabs apart: a call the account's tab
+            // may not send passes as the reels or the home tab's when that
+            // tab may.
+            let found_none = allowlist::Rediscovered::default();
             if let Some(what) = allowlist::refused(&page)
-                && allowlist::refused_from(Tab::Reels, &page, &allowlist::Rediscovered::default())
-                    .is_some()
+                && [Tab::Reels, Tab::Home]
+                    .into_iter()
+                    .all(|tab| allowlist::refused_from(tab, &page, &found_none).is_some())
             {
                 found.push(format!("refused: {what}"));
             }
@@ -1246,16 +1306,33 @@ impl State {
                                 "reel_type": "user_reel",
                                 "latest_reel_media": latest,
                                 "seen": seen,
-                                "user": { "pk": pk.to_string() },
+                                "expiring_at": latest.map(|at| at + 86_400),
+                                "muted": false,
+                                "has_besties_media": false,
+                                "user": {
+                                    "pk": pk.to_string(),
+                                    "id": pk.to_string(),
+                                    "username": person.username,
+                                    "profile_pic_url": self.picture(pk, "small"),
+                                    "hd_profile_pic_url_info": { "url": self.picture(pk, "hd") },
+                                },
                             }),
                         )
                     })
                     .collect();
                 tray.sort_by_key(|(seen, _)| *seen);
-                let tray: Vec<Value> = tray.into_iter().map(|(_, reel)| reel).collect();
+                let tray: Vec<Value> = tray
+                    .into_iter()
+                    .enumerate()
+                    .map(|(place, (_, mut reel))| {
+                        reel["ranked_position"] = json!(place + 1);
+                        reel
+                    })
+                    .collect();
                 extra_json = format!(
-                    r#"<script type="application/json">{{"require":[["RelayPrefetchedStreamCache","next",[],["adp_PolarisStoriesV3TrayContainerQueryRelayPreloader",{{"__bbox":{{"complete":true,"result":{{"data":{{"xdt_api__v1__feed__reels_tray":{}}}}}}}}}]]]}}</script>"#,
-                    json!({ "tray": tray })
+                    r#"<script type="application/json">{{"require":[["RelayPrefetchedStreamCache","next",[],["adp_PolarisStoriesV3TrayContainerQueryRelayPreloader",{{"__bbox":{{"complete":true,"result":{{"data":{{"xdt_api__v1__feed__reels_tray":{}}}}}}}}}]]]}}</script><script type="application/json">{{"require":[["RelayPrefetchedStreamCache","next",[],["adp_PolarisFeedTimelineRootV2QueryRelayPreloader",{{"__bbox":{{"complete":true,"result":{{"data":{{"xdt_api__v1__feed__timeline__connection":{}}}}}}}}}]]]}}</script>"#,
+                    json!({ "broadcasts": [], "tray": tray }),
+                    self.home_feed(viewer, 0),
                 );
             }
             Some(Some(pk)) => {
@@ -1309,6 +1386,7 @@ fn shaped(
     between: &str,
     extra_script: &str,
 ) -> String {
+    let signed_in = viewer.is_some();
     let (polaris, lsd, relay, session) = match viewer {
         Some((p, picture, larger)) => (
             json!({
@@ -1354,6 +1432,15 @@ fn shaped(
         ["WebBloksVersioningID", [], { "versioningID": bloks() }, 6013],
         ["PolarisViewer", [], polaris, 1508],
     ]);
+    let mut define = define;
+    if signed_in {
+        define.as_array_mut().unwrap().push(json!([
+            "PolarisSiteData",
+            [],
+            { "country_code": "ES", "device_id": DEVICE_ID },
+            7372
+        ]));
+    }
     let modules = json!({
         "require": [["ScheduledServerJS", "handle", null, [{ "__bbox": { "define": define } }]]]
     });
@@ -1702,7 +1789,8 @@ fn field<'a>(form: &'a Form, name: &str) -> Option<&'a str> {
 /// and the highlights page's the same on 2026-11-13 and 2026-11-14): the
 /// reel opened, the reels opened over, a window of three after and two
 /// before, and the flag; the standalone viewer's one reel and the flag. The
-/// reel opened may be anywhere in the reels opened over.
+/// gallery closes with the legal report's flag too since the recording of
+/// 2026-12-17. The reel opened may be anywhere in the reels opened over.
 /// `None` for any other operation, and for a viewer's query that is the
 /// app's.
 fn viewer_variables_wrong(operation: Operation, variables: Option<&str>) -> Option<String> {
@@ -1711,13 +1799,17 @@ fn viewer_variables_wrong(operation: Operation, variables: Option<&str>) -> Opti
     let flag =
         r#""__relay_internal__pv__PolarisCommunityNoteStoriesLabelEnabledrelayprovider":true"#;
     let reel_ids = parsed.get("reel_ids").cloned().unwrap_or(Value::Null);
+    let legal = r#""__relay_internal__pv__PolarisLegalReportEnabledrelayprovider":false"#;
+    let initial = parsed
+        .get("initial_reel_id")
+        .cloned()
+        .unwrap_or(Value::Null);
     let expected = match operation {
-        Operation::ReelGallery | Operation::HighlightsPage => format!(
-            r#"{{"initial_reel_id":{},"reel_ids":{reel_ids},"first":3,"last":2,{flag}}}"#,
-            parsed
-                .get("initial_reel_id")
-                .cloned()
-                .unwrap_or(Value::Null)
+        Operation::HighlightsPage => format!(
+            r#"{{"initial_reel_id":{initial},"reel_ids":{reel_ids},"first":3,"last":2,{flag}}}"#,
+        ),
+        Operation::ReelGallery => format!(
+            r#"{{"initial_reel_id":{initial},"reel_ids":{reel_ids},"first":3,"last":2,{flag},{legal}}}"#,
         ),
         Operation::ReelStandalone => {
             let asked = parsed.get("reel_ids_arr").cloned().unwrap_or(Value::Null);
@@ -1734,6 +1826,72 @@ fn viewer_variables_wrong(operation: Operation, variables: Option<&str>) -> Opti
             operation.friendly_name()
         )
     })
+}
+
+/// The cursor the home feed's page `page` ends on.
+fn feed_cursor(page: usize) -> String {
+    match page {
+        0 => "KCEAfakecursor".into(),
+        _ => format!("KCEAfakepage{page}"),
+    }
+}
+
+/// Why a next page of the home feed is not the one the app asks while it
+/// is scrolled, written out here from the recording of 2026-12-17 (17 of
+/// 17): every key in its order, the device id of the document, twelve
+/// posts, the ten flags, from the home page on its route. The cursor is
+/// the call's only value. snob's carries no report of what was seen, which
+/// 16 of the 17 did; the app's is refused.
+/// `None` for any other operation.
+fn feed_page_wrong(
+    operation: Operation,
+    variables: Option<&str>,
+    route: Option<&str>,
+    referrer: &str,
+    apps: bool,
+) -> Option<String> {
+    if operation != Operation::HomeFeedPage {
+        return None;
+    }
+    if apps {
+        return Some("the app's own next page of the home feed".into());
+    }
+    let variables = variables.unwrap_or_default();
+    let parsed: Value = serde_json::from_str(variables).unwrap_or(Value::Null);
+    let after = parsed.get("after").cloned().unwrap_or(Value::Null);
+    let flags = [
+        ("PolarisShortDramaEnabled", true),
+        ("PolarisProductTagIndicatorEnabled", false),
+        ("PolarisLinksInMediaEnabled", true),
+        ("PolarisMultiCaptionCarouselEnabled", true),
+        ("PolarisFeaturesViewCountEnabled", true),
+        ("PolarisThreadsStyleCommentsEnabled", false),
+        ("PolarisReelsRecoDebugOverlayEnabled", false),
+        ("PolarisLegalReportEnabled", false),
+        ("PolarisAdDebugToolEnabled", false),
+        ("PolarisSuggestedUserFeedUnitCardsEnabled", true),
+    ]
+    .map(|(name, on)| format!(r#""__relay_internal__pv__{name}relayprovider":{on}"#))
+    .join(",");
+    let expected = format!(
+        r#"{{"after":{after},"before":null,"data":{{"device_id":"{DEVICE_ID}","is_async_ads_double_request":"0","is_async_ads_in_headload_enabled":"0","is_async_ads_rti":"0","rti_delivery_backend":"0"}},"first":12,"last":null,"variant":"home",{flags}}}"#
+    );
+    if !after.is_string() || variables != expected {
+        return Some(format!(
+            "the home feed's next page is not the app's: {variables}"
+        ));
+    }
+    if route != Some("comet.igweb.PolarisFeedRoute") {
+        return Some("the home feed's next page off the feed's route".into());
+    }
+    if url::Url::parse(referrer)
+        .ok()
+        .map(|url| url.path().to_string())
+        != Some("/".into())
+    {
+        return Some("the home feed's next page asked from another page than home".into());
+    }
+    None
 }
 
 /// The Relay endpoints.
@@ -1858,6 +2016,58 @@ fn relay_answered(
     }
     if operation
         .write()
+        .is_some_and(snob_ig::graphql::Mutation::of_a_story)
+    {
+        let referrer = header(request, "referer").unwrap_or_default().to_string();
+        state
+            .stories
+            .written(operation, &variables, field(&form, "__crn"), &referrer);
+        return json_answer(crate::stories::answer(operation));
+    }
+    if operation == Operation::StorySeen {
+        let referrer = header(request, "referer").unwrap_or_default().to_string();
+        state.stories.seens.push(crate::stories::StorySeenSent {
+            media_id: variables[snob_ig::web::SEEN_KEYS[1]]
+                .as_str()
+                .unwrap_or_default()
+                .to_string(),
+            seen_at: variables[snob_ig::web::SEEN_KEYS[4]]
+                .as_i64()
+                .unwrap_or_default(),
+            route: field(&form, "__crn").map(str::to_string),
+            referrer,
+        });
+        return json_answer(crate::stories::seen_answer());
+    }
+    if operation
+        .write()
+        .is_some_and(snob_ig::graphql::Mutation::of_a_post)
+    {
+        let referrer = header(request, "referer").unwrap_or_default().to_string();
+        state.posts.written(
+            operation,
+            &variables,
+            is_the_apps(request),
+            field(&form, "__crn"),
+            &referrer,
+        );
+        if state.posts.push_back {
+            return ResponseTemplate::new(429).set_body_raw(
+                r#"{"message":"Please wait a few minutes before you try again.","status":"fail"}"#,
+                "application/json",
+            );
+        }
+        let owner = variables
+            .get("input")
+            .and_then(|input| input.get("media_id"))
+            .and_then(Value::as_str)
+            .and_then(|pk| pk.parse().ok())
+            .and_then(|pk| state.owner_of_post(pk))
+            .unwrap_or_default();
+        return json_answer(crate::posts::answer(operation, &variables, owner));
+    }
+    if operation
+        .write()
         .is_some_and(snob_ig::graphql::Mutation::of_a_reel)
     {
         let referrer = header(request, "referer").unwrap_or_default().to_string();
@@ -1954,7 +2164,11 @@ impl State {
         viewer: u64,
     ) -> Result<Operation, String> {
         let name = field(form, "fb_api_req_friendly_name").ok_or("no friendly name")?;
-        let operation = Operation::named(name).ok_or("an operation the registry does not hold")?;
+        // A post's like is a reel's by name: told apart by its number.
+        let operation = Operation::all_named(name)
+            .find(|operation| field(form, "doc_id") == Some(operation.doc_id()))
+            .or_else(|| Operation::named(name))
+            .ok_or("an operation the registry does not hold")?;
         if header(request, "x-fb-friendly-name") != Some(name) {
             return Err("X-FB-Friendly-Name is not the form's".into());
         }
@@ -1990,7 +2204,9 @@ impl State {
         if field(form, "av") != Some(fbid(viewer).as_str()) {
             return Err("av is not the viewer's fbid".into());
         }
-        let of_an_account = operation.write().is_some_and(|write| !write.of_a_reel());
+        let of_an_account = operation
+            .write()
+            .is_some_and(|write| !write.of_a_reel() && !write.of_a_post() && !write.of_a_story());
         if of_an_account && field(form, "__crn") != Some(PROFILE_ROUTE) {
             return Err("a write off the profile's route".into());
         }
@@ -1998,6 +2214,68 @@ impl State {
             crate::clips::like_wrong(operation, field(form, "variables"), &fbid(viewer))
         {
             return Err(why);
+        }
+        if operation.write().is_some_and(|write| write.of_a_story()) {
+            if field(form, "__crn") != Some(snob_ig::web::STORIES_ROUTE) {
+                return Err("a story's like off the story viewer's route".into());
+            }
+            let liked = field(form, "variables")
+                .and_then(|v| serde_json::from_str::<Value>(v).ok())
+                .map(|v| crate::stories::story_of(&v))
+                .unwrap_or_default();
+            let Some(owner) = self.owner_of_story(&liked) else {
+                return Err("a story's like of no story the gallery serves".into());
+            };
+            let address = format!("{}/stories/{owner}/{liked}/", self.base);
+            if header(request, "referer") != Some(address.as_str()) {
+                return Err("a story's like from another page than the story's own".into());
+            }
+            if let Some(why) =
+                crate::stories::story_wrong(operation, field(form, "variables"), &fbid(viewer))
+            {
+                return Err(why);
+            }
+        }
+        if operation == Operation::StorySeen {
+            if field(form, "__crn") != Some(snob_ig::web::STORIES_ROUTE) {
+                return Err("a story's seen off the story viewer's route".into());
+            }
+            let story = field(form, "variables")
+                .and_then(|v| serde_json::from_str::<Value>(v).ok())
+                .and_then(|v| {
+                    v.get(snob_ig::web::SEEN_KEYS[1])?
+                        .as_str()
+                        .map(str::to_string)
+                })
+                .unwrap_or_default();
+            let Some((owner, name, taken_at)) = self.story_named(&story) else {
+                return Err("a story's seen of no story the gallery serves".into());
+            };
+            let address = format!("{}/stories/{name}/{story}/", self.base);
+            if header(request, "referer") != Some(address.as_str()) {
+                return Err("a story's seen from another page than the story's own".into());
+            }
+            let now = snob_core::clock::now_ms().get() / 1_000;
+            if let Some(why) =
+                crate::stories::seen_wrong(field(form, "variables"), &story, owner, taken_at, now)
+            {
+                return Err(why);
+            }
+        }
+        if operation.write().is_some_and(|write| write.of_a_post()) {
+            if field(form, "__crn") != Some(snob_ig::web::FEED_ROUTE) {
+                return Err("a post's write off the home feed's route".into());
+            }
+            let home = format!("{}/", self.base);
+            if header(request, "referer") != Some(home.as_str()) {
+                return Err("a post's write from another page than the home page".into());
+            }
+            let known = |pk: u64| self.owner_of_post(pk).is_some();
+            if let Some(why) =
+                crate::posts::post_wrong(operation, field(form, "variables"), &fbid(viewer), known)
+            {
+                return Err(why);
+            }
         }
         let fixed = [
             ("__d", "www"),
@@ -2034,6 +2312,15 @@ impl State {
             return Err(why);
         }
         if let Some(why) = viewer_variables_wrong(operation, field(form, "variables")) {
+            return Err(why);
+        }
+        if let Some(why) = feed_page_wrong(
+            operation,
+            field(form, "variables"),
+            field(form, "__crn"),
+            header(request, "referer").unwrap_or_default(),
+            is_the_apps(request),
+        ) {
             return Err(why);
         }
         if let Some(why) = crate::clips::variables_wrong(operation, field(form, "variables")) {
@@ -2178,6 +2465,14 @@ impl State {
             Operation::LikeReel | Operation::UnlikeReel => {
                 crate::clips::like_answer(operation, variables)
             }
+            Operation::LikePost
+            | Operation::UnlikePost
+            | Operation::SavePost
+            | Operation::UnsavePost
+            | Operation::Repost
+            | Operation::UndoRepost => crate::posts::answer(operation, variables, 0),
+            Operation::LikeStory | Operation::UnlikeStory => crate::stories::answer(operation),
+            Operation::StorySeen => crate::stories::seen_answer(),
             // Refused before it is answered (`clips::route_wrong`).
             Operation::ClipsSeedMedia => json!({ "data": null }),
             Operation::ReelCommentsHeader
@@ -2305,6 +2600,15 @@ impl State {
                 }}})
             }
             Operation::StoriesTray => json!({ "data": null }),
+            Operation::HomeFeedPage => {
+                let after = variables.get("after").and_then(Value::as_str);
+                match after.and_then(|after| (0..FEED_PAGES).find(|k| feed_cursor(*k) == after)) {
+                    Some(page) if page + 1 < FEED_PAGES => json!({ "data": {
+                        "xdt_api__v1__feed__timeline__connection": self.home_feed(viewer, page + 1),
+                    }}),
+                    _ => json!({ "errors": [{ "message": "a cursor no page handed out" }] }),
+                }
+            }
             Operation::NoteBubble => {
                 json!({ "data": { "xdt_get_inbox_tray_items": { "inbox_tray_items": [] } } })
             }
@@ -2667,6 +2971,80 @@ impl State {
             "friendship_status": relationship,
             "fbid_v2": fbid(pk),
             "id": pk.to_string(),
+        })
+    }
+
+    /// The home feed's page `page` of [`FEED_PAGES`], the first as the home
+    /// document preloads it: three posts of the accounts `viewer` follows,
+    /// newest first, with an ad third, as most home documents of the
+    /// captures held them (2026-11-13 to 2026-12-07: four edges, one an
+    /// ad), and the cursor of the next page, none on the last.
+    /// The account whose post `pk` is, when it is one of the world's.
+    /// The name of the account whose story is `pk`: never a highlight's.
+    /// The owner of the story of pk `pk`, by pk and by name, and when it
+    /// was taken.
+    fn story_named(&self, pk: &str) -> Option<(u64, String, i64)> {
+        self.people.iter().find_map(|(owner, person)| {
+            let story = person.stories.iter().find(|story| story.pk == pk)?;
+            Some((*owner, person.username.clone(), story.taken_at))
+        })
+    }
+
+    fn owner_of_story(&self, pk: &str) -> Option<String> {
+        self.people
+            .values()
+            .find(|person| person.stories.iter().any(|story| story.pk == pk))
+            .map(|person| person.username.clone())
+    }
+
+    fn owner_of_post(&self, pk: u64) -> Option<u64> {
+        let owner = pk.checked_sub(FIRST_POST)? / POST_STRIDE;
+        self.posts_of(owner)
+            .iter()
+            .any(|post| post["pk"].as_str() == Some(pk.to_string().as_str()))
+            .then_some(owner)
+    }
+
+    fn home_feed(&self, viewer: u64, page: usize) -> Value {
+        let mut posts: Vec<Value> = self
+            .following(viewer)
+            .into_iter()
+            .filter(|pk| self.may_see(viewer, *pk))
+            .flat_map(|pk| self.posts_of(pk))
+            .collect();
+        posts.sort_by_key(|post| std::cmp::Reverse(post["taken_at"].as_i64()));
+        let mut edges: Vec<Value> = posts
+            .into_iter()
+            .skip(page * 3)
+            .take(3)
+            .map(|mut post| {
+                post["user"]["friendship_status"] =
+                    json!({ "following": true, "is_feed_favorite": false });
+                post["inventory_source"] = json!("media_or_ad");
+                if let Some(pk) = post["pk"].as_str().and_then(|pk| pk.parse::<u64>().ok()) {
+                    post["organic_tracking_token"] = json!(crate::posts::token_of(pk));
+                    post["has_liked"] = json!(self.posts.liked.contains(&pk));
+                }
+                json!({ "node": { "__typename": "XDTFeedItem", "media": post, "explore_story": null, "ad": null } })
+            })
+            .collect();
+        let ad = json!({ "node": {
+            "__typename": "XDTFeedItem",
+            "media": null,
+            "explore_story": null,
+            "ad": { "ad_id": "1", "label": "Ad", "items": [] },
+        }});
+        edges.insert(edges.len().min(2), ad);
+        let more = page + 1 < FEED_PAGES;
+        json!({
+            "pagination_source": null,
+            "edges": edges,
+            "page_info": {
+                "has_next_page": more,
+                "end_cursor": more.then(|| feed_cursor(page)),
+                "has_previous_page": false,
+                "start_cursor": null,
+            },
         })
     }
 
@@ -3144,6 +3522,7 @@ impl State {
                 }
                 if graph {
                     self.shows_of(item, &mut shaped);
+                    shaped["has_liked"] = json!(self.stories.liked.contains(&item.pk));
                 }
                 shaped
             })
@@ -3367,7 +3746,13 @@ impl Respond for Reports {
         }
         let apps = is_the_apps(request);
         let referrer = header(request, "referer").unwrap_or_default();
-        let report = match crate::clips::report_of(&form, referrer, apps) {
+        let of_a_story = field(&form, "__crn") == Some(snob_ig::web::STORIES_ROUTE);
+        let report = if of_a_story {
+            crate::clips::story_report_of(&form, referrer, |pk| state.owner_of_story(pk))
+        } else {
+            crate::clips::report_of(&form, referrer, apps)
+        };
+        let report = match report {
             Ok(report) => report,
             Err(why) => return wrong(why),
         };
@@ -3375,6 +3760,10 @@ impl Respond for Reports {
             return wrong(reason);
         }
         let answer = crate::clips::report_answer(&report);
+        if of_a_story {
+            state.stories.reports.push(report);
+            return ResponseTemplate::new(200).set_body_raw(answer, "application/x-javascript");
+        }
         state.clips.reports.push(report);
         if state.clips.push_back_on_reports {
             return ResponseTemplate::new(429).set_body_raw(

@@ -261,6 +261,8 @@ pub(crate) struct PostPage {
     column: (u32, u32),
     from_tile: FromTile,
     viewer: Pk,
+    /// Opened from Home's feed.
+    from_home: bool,
     player: Option<Player>,
     visit: u64,
     prepare_gen: u64,
@@ -285,6 +287,9 @@ pub(crate) struct Opening {
     pub visible: bool,
     pub looked_at: bool,
     pub visit: u64,
+    /// Opened from Home's feed, over no profile: its owner is a way to
+    /// their profile.
+    pub from_home: bool,
 }
 
 impl PostPage {
@@ -350,6 +355,7 @@ impl PostPage {
                 ai_label: opening.tile.ai_label,
             },
             viewer: opening.viewer,
+            from_home: opening.from_home,
             player: None,
             visit: opening.visit,
             prepare_gen: 0,
@@ -379,10 +385,12 @@ impl PostPage {
 
     /// Whose post it is, as a way to their profile: **only when it is not
     /// the profile it was opened over** (a post of the tab of those it is
-    /// mentioned in), and the answer named their id.
+    /// mentioned in, or one of Home's feed), and the answer named their id.
     pub(crate) fn owner_elsewhere(&self) -> Option<Named> {
         let post = self.state.post.as_ref()?;
-        let pk = post.owner_pk.filter(|pk| *pk != self.who.pk)?;
+        let pk = post
+            .owner_pk
+            .filter(|pk| self.from_home || *pk != self.who.pk)?;
         Some(Named {
             pk,
             username: Some(post.owner.clone()),
@@ -1360,8 +1368,20 @@ impl Shell {
                 visible: self.window_visible,
                 looked_at: window.is_window_active(),
                 visit: self.post_visit + 1,
+                from_home: false,
             }
         };
+        self.open_post_with(opening, window, cx);
+    }
+
+    /// Opens the viewer `opening` says: two requests as its viewer.
+    pub(crate) fn open_post_with(
+        &mut self,
+        opening: Opening,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let tab = opening.tab;
         act!(cx, self.backend, AppAction::OpenPost, ?tab);
         self.leave_post(window, cx);
         self.post_visit += 1;

@@ -35,15 +35,29 @@ pub fn profile_variables(pk: Pk) -> String {
     )
 }
 
-/// The variables of the app's story and highlight viewers: `reel` opened over
-/// `reel_ids`, a window of three after and two before (every gallery and
-/// highlights page call of the captures of 2026-11-13, 2026-11-14 and
-/// 2026-11-21).
-pub fn reel_variables(reel: &str, reel_ids: &[String]) -> String {
+/// The variables of the app's highlights viewer: `reel` opened over
+/// `reel_ids`, a window of three after and two before (every highlights page
+/// call of the captures of 2026-11-13, 2026-11-14 and 2026-11-21; none since).
+pub fn highlight_variables(reel: &str, reel_ids: &[String]) -> String {
     format!(
         concat!(
             r#"{{"initial_reel_id":{},"reel_ids":{},"first":3,"last":2,"#,
             r#""__relay_internal__pv__PolarisCommunityNoteStoriesLabelEnabledrelayprovider":true}}"#
+        ),
+        serde_json::Value::from(reel),
+        serde_json::Value::from(reel_ids.to_vec()),
+    )
+}
+
+/// The variables of the story viewer opened from the home tray: the
+/// highlights viewer's window, with the legal report's flag last (both
+/// gallery calls of the capture of 2026-12-17).
+pub fn gallery_variables(reel: &str, reel_ids: &[String]) -> String {
+    format!(
+        concat!(
+            r#"{{"initial_reel_id":{},"reel_ids":{},"first":3,"last":2,"#,
+            r#""__relay_internal__pv__PolarisCommunityNoteStoriesLabelEnabledrelayprovider":true,"#,
+            r#""__relay_internal__pv__PolarisLegalReportEnabledrelayprovider":false}}"#
         ),
         serde_json::Value::from(reel),
         serde_json::Value::from(reel_ids.to_vec()),
@@ -169,6 +183,108 @@ pub fn reposts_page_variables(pk: Pk, max_id: &str) -> String {
 /// the post's pk as text, and the rings flag.
 pub fn likers_variables(media: MediaPk) -> String {
     format!(r#"{{"media_id":"{media}","show_story_rings":true}}"#)
+}
+
+/// The flags that close the home feed's queries, in their order: every next
+/// page of the capture of 2026-12-17 (17 of 17) and the first page both
+/// home documents preloaded, on build 1059551679. The first page's flag of
+/// 2026-12-07 (`PolarisDSA16EntrypointEnabled`) is gone from both.
+pub const HOME_PAGE_FLAGS: [(&str, bool); 10] = [
+    (
+        "__relay_internal__pv__PolarisShortDramaEnabledrelayprovider",
+        true,
+    ),
+    (
+        "__relay_internal__pv__PolarisProductTagIndicatorEnabledrelayprovider",
+        false,
+    ),
+    (
+        "__relay_internal__pv__PolarisLinksInMediaEnabledrelayprovider",
+        true,
+    ),
+    (
+        "__relay_internal__pv__PolarisMultiCaptionCarouselEnabledrelayprovider",
+        true,
+    ),
+    (
+        "__relay_internal__pv__PolarisFeaturesViewCountEnabledrelayprovider",
+        true,
+    ),
+    (
+        "__relay_internal__pv__PolarisThreadsStyleCommentsEnabledrelayprovider",
+        false,
+    ),
+    (
+        "__relay_internal__pv__PolarisReelsRecoDebugOverlayEnabledrelayprovider",
+        false,
+    ),
+    (
+        "__relay_internal__pv__PolarisLegalReportEnabledrelayprovider",
+        false,
+    ),
+    (
+        "__relay_internal__pv__PolarisAdDebugToolEnabledrelayprovider",
+        false,
+    ),
+    (
+        "__relay_internal__pv__PolarisSuggestedUserFeedUnitCardsEnabledrelayprovider",
+        true,
+    ),
+];
+
+/// How many posts a next page asks for: twelve on all 17 of 2026-12-17,
+/// answered with five to ten entries.
+const HOME_PAGE_FIRST: u32 = 12;
+
+/// The home feed's next page after `after`, as the app asked it from `/`
+/// (2026-12-17, 12 of 12 on the home feed): `data` the document's device id
+/// (`PolarisSiteData`'s, the `ig_did` cookie's value) and four switches of
+/// the ads' delivery, all `"0"`, then twelve, `variant` `home`, and the
+/// flags. **Without the report of what was on screen and for how long**,
+/// which the app left out of 1 page of 12 (the first after a reload) and
+/// snob always leaves out. `device` `None` is the asked
+/// half, which the tab completes with the page's ([`super::Context`]).
+pub fn home_page_variables(after: &str, device: Option<&str>) -> String {
+    let device = device
+        .map(|device| format!(r#""device_id":{},"#, serde_json::Value::from(device)))
+        .unwrap_or_default();
+    format!(
+        concat!(
+            r#"{{"after":{},"before":null,"data":{{{}"is_async_ads_double_request":"0","#,
+            r#""is_async_ads_in_headload_enabled":"0","is_async_ads_rti":"0","#,
+            r#""rti_delivery_backend":"0"}},"first":{},"last":null,"variant":"home",{}}}"#
+        ),
+        serde_json::Value::from(after),
+        device,
+        HOME_PAGE_FIRST,
+        flags_of(&HOME_PAGE_FLAGS)
+    )
+}
+
+/// The cursor of variables [`home_page_variables`] wrote, asked half or
+/// whole: `None` when they are not exactly its shape, so nothing else ever
+/// passes as the feed's next page.
+pub fn home_page_after(variables: &str, whole: bool) -> Option<String> {
+    use serde_json::Value;
+
+    let Ok(Value::Object(fields)) = serde_json::from_str::<Value>(variables) else {
+        return None;
+    };
+    let after = fields
+        .get("after")
+        .and_then(Value::as_str)
+        .filter(|after| crate::model::home::cursor_has_its_shape(after))?;
+    let device = if whole {
+        let device = fields
+            .get("data")
+            .and_then(|data| data.get("device_id"))
+            .and_then(Value::as_str)
+            .filter(|device| crate::page_values::device_id(device).is_some())?;
+        Some(device)
+    } else {
+        None
+    };
+    (home_page_variables(after, device) == variables).then(|| after.to_string())
 }
 
 /// `template`, a JSON object the app sent, with the values of `keys` replaced
@@ -332,6 +448,7 @@ mod tests {
                 variables: Some(seen),
                 doc_id: None,
                 rest_token: None,
+                served_token: None,
             },
         )
         .unwrap();
@@ -367,6 +484,7 @@ mod tests {
                     variables: Some(seen),
                     doc_id: None,
                     rest_token: None,
+                    served_token: None,
                 },
             )
             .unwrap();
@@ -383,6 +501,7 @@ mod tests {
                 variables: Some(seen),
                 doc_id: None,
                 rest_token: None,
+                served_token: None,
             },
         )
         .unwrap();
@@ -439,6 +558,7 @@ mod tests {
                 variables: Some(theirs),
                 doc_id: None,
                 rest_token: None,
+                served_token: None,
             },
         )
         .unwrap();
@@ -454,7 +574,15 @@ mod tests {
     #[test]
     fn the_viewers_queries_carry_their_flag_and_copy_the_apps() {
         let tray = vec!["2345678901".to_string(), "7".to_string()];
-        let ours = reel_variables("2345678901", &tray);
+        assert_eq!(
+            gallery_variables("2345678901", &tray),
+            concat!(
+                r#"{"initial_reel_id":"2345678901","reel_ids":["2345678901","7"],"first":3,"last":2,"#,
+                r#""__relay_internal__pv__PolarisCommunityNoteStoriesLabelEnabledrelayprovider":true,"#,
+                r#""__relay_internal__pv__PolarisLegalReportEnabledrelayprovider":false}"#
+            )
+        );
+        let ours = highlight_variables("2345678901", &tray);
         assert_eq!(
             ours,
             concat!(
@@ -477,6 +605,7 @@ mod tests {
                     variables: Some(theirs),
                     doc_id: None,
                     rest_token: None,
+                    served_token: None,
                 },
             )
             .unwrap();
@@ -502,6 +631,7 @@ mod tests {
                 variables: Some(theirs),
                 doc_id: None,
                 rest_token: None,
+                served_token: None,
             },
         )
         .unwrap();
@@ -530,6 +660,7 @@ mod tests {
                 variables: Some(theirs),
                 doc_id: None,
                 rest_token: None,
+                served_token: None,
             },
         )
         .unwrap();

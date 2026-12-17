@@ -85,6 +85,7 @@ pub fn op_of(ask: &Ask) -> Op {
     match ask {
         Ask::Viewer => Op::Viewer,
         Ask::Tray => Op::Tray,
+        Ask::Home { .. } => Op::Home,
         Ask::Pk { .. } => Op::PkOfName,
         Ask::Document { .. } => Op::Document,
         Ask::Query { operation, .. } => op_of_operation(*operation),
@@ -98,7 +99,8 @@ pub fn op_of(ask: &Ask) -> Op {
         Ask::Reels(ReelsAsk::Navigation) => Op::ReelsNavigation,
         Ask::Reels(ReelsAsk::Info(_)) => Op::MediaInfo,
         Ask::Reels(ReelsAsk::Comments(comments)) => op_of_operation(comments.operation()),
-        Ask::Played(_) => Op::PlayReport,
+        Ask::Played(_) | Ask::StoryPlayed(_) => Op::PlayReport,
+        Ask::StorySeen(_) => Op::StorySeen,
         Ask::SignedOut { .. } => Op::SignedOutProfile,
     }
 }
@@ -137,6 +139,16 @@ pub fn op_of_operation(operation: Operation) -> Op {
         Operation::Unfollow => Op::Unfollow,
         Operation::LikeReel => Op::LikeReel,
         Operation::UnlikeReel => Op::UnlikeReel,
+        Operation::HomeFeedPage => Op::HomeFeedPage,
+        Operation::LikePost => Op::LikePost,
+        Operation::UnlikePost => Op::UnlikePost,
+        Operation::SavePost => Op::SavePost,
+        Operation::UnsavePost => Op::UnsavePost,
+        Operation::Repost => Op::Repost,
+        Operation::UndoRepost => Op::UndoRepost,
+        Operation::LikeStory => Op::LikeStory,
+        Operation::StorySeen => Op::StorySeen,
+        Operation::UnlikeStory => Op::UnlikeStory,
     }
 }
 
@@ -198,7 +210,13 @@ mod tests {
             let op = op_of_operation(operation);
             assert_ne!(op, Op::Other, "{operation:?}");
             assert!(named.insert(op), "{operation:?} shares {op:?}");
-            assert_eq!(op_named(Some(operation.friendly_name())), op);
+            // A post's like and its undo go by a reel's names, and are
+            // sent only from snob's browser, where the ask names them.
+            let first = Operation::named(operation.friendly_name()).expect("named");
+            assert_eq!(
+                op_named(Some(operation.friendly_name())),
+                op_of_operation(first)
+            );
         }
         let media = MediaPk::new(7);
         for read in [
@@ -216,6 +234,10 @@ mod tests {
         for ask in [
             Ask::Viewer,
             Ask::Tray,
+            Ask::Home {
+                tray: true,
+                feed: false,
+            },
             Ask::Pk { name: "x".into() },
             Ask::Document { path: "/".into() },
             Ask::Navigation { route: "/".into() },

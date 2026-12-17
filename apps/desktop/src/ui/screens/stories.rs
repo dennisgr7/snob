@@ -9,7 +9,8 @@
 //! and a press on one goes to it.
 //!
 //! **Nothing here replies, reacts or marks a story as seen**, and a mention
-//! is a label, not a way to a profile.
+//! is a label, not a way to a profile. The mask says whether Incognito is
+//! on, and opens the setting.
 //!
 //! What moves: the stage's veil and the card, which grows from what opened
 //! it and goes back there (`leaving`); the cards beside it, one after the
@@ -515,7 +516,7 @@ fn own(entity: &Entity<StoriesPage>) -> Div {
 }
 
 /// How old something is, in words.
-fn age_words(age: Age, look: &Look) -> String {
+pub(crate) fn age_words(age: Age, look: &Look) -> String {
     let counted = |id: &str, n: u64| look.tr_with(id, &[("n", &n.to_string())]);
     match age {
         Age::Now => look.tr("stories-age-now"),
@@ -951,6 +952,57 @@ fn above(
     )
     .aria_toggled(toggled(state.advance))
     .on_click(acts(StoriesPage::toggle_advance));
+    let heart = page.heart().map(|liked| {
+        let label = look.tr(if liked { "home-unlike" } else { "reels-like" });
+        let mut glyph = Lively::over(INK).round().glyph(
+            if liked {
+                assets::HEART_FILLED
+            } else {
+                assets::HEART
+            },
+            16.,
+            color(if liked { look.palette.error } else { INK }),
+        );
+        glyph = glyph.on(liked);
+        Button::new("stories-like")
+            .accessibility_label(label.clone())
+            .aria_keyshortcuts("l")
+            .tooltip(parts::tip(label))
+            .size(px(32.))
+            .rounded_full()
+            .relative()
+            .flex()
+            .items_center()
+            .justify_center()
+            .focus_visible(parts::focus_ring(&look.palette))
+            .child(glyph)
+            .aria_toggled(toggled(liked))
+            .on_click(acts(StoriesPage::toggle_like))
+    });
+    let mask = page.mask().map(|(said, words)| {
+        let label = look.tr(words);
+        let glyph = Lively::over(INK).round().glyph(
+            if said {
+                assets::SHOW
+            } else {
+                assets::INCOGNITO
+            },
+            16.,
+            color(INK),
+        );
+        Button::new("stories-incognito")
+            .accessibility_label(label.clone())
+            .tooltip(parts::tip(label))
+            .size(px(32.))
+            .rounded_full()
+            .relative()
+            .flex()
+            .items_center()
+            .justify_center()
+            .focus_visible(parts::focus_ring(&look.palette))
+            .child(glyph)
+            .on_click(acts(StoriesPage::open_incognito))
+    });
     let options = parts::drawn_at(
         &page.menu_drawn,
         state.menu_open,
@@ -970,6 +1022,8 @@ fn above(
         .flex()
         .items_center()
         .gap(px(2.))
+        .children(mask)
+        .children(heart)
         .children(sound)
         .child(play)
         .child(advance)

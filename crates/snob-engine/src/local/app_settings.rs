@@ -62,6 +62,19 @@ pub struct Stored {
     /// The program the app was last started as.
     #[serde(default)]
     pub program: Option<PathBuf>,
+    /// Whether the desktop app keeps what its person looks at to itself:
+    /// on unless turned off (`Stored::incognito`). Only the app reads it
+    /// (`crate::looked`); nothing else ever tells Instagram what was seen.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub incognito: Option<bool>,
+}
+
+impl Stored {
+    /// Incognito is on unless the file says off: a missing field, and a
+    /// file that does not read or parse ([`read`]), say on.
+    pub fn incognito(&self) -> bool {
+        self.incognito != Some(false)
+    }
 }
 
 impl Default for Stored {
@@ -72,6 +85,7 @@ impl Default for Stored {
             keep_in_tray: true,
             diagnostics: least(),
             program: None,
+            incognito: None,
         }
     }
 }
@@ -133,6 +147,7 @@ fn moved(paths: &AppPaths) -> Stored {
         keep_in_tray: before.keeps_in_tray.unwrap_or(true),
         diagnostics: before.diagnostics.unwrap_or_else(least),
         program: None,
+        incognito: None,
     };
     if held && let Err(e) = keep(paths, &stored) {
         tracing::warn!(error = %format!("{e:#}"), "the app's settings were not moved out of desktop.json");
@@ -266,6 +281,7 @@ mod tests {
                 keep_in_tray: false,
                 diagnostics: Depth::Full,
                 program: None,
+                incognito: None,
             }
         );
         assert!(file(&paths).is_file(), "moved");

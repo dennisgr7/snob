@@ -1,15 +1,19 @@
 //! Home, driven in process on the scripted backend: the scans stored, the
-//! account in use's own first with its counts and what moved, then the
-//! others'; the row of a scan going with how far it is and its Stop; and
-//! how to make the first scan. **What was asked of the backend**: the scans
-//! and the job going, read from files, and no list.
+//! account in use's last as the summary's card with its counts and what
+//! moved, then the others'; the card of a scan going with how far it is and
+//! its Stop; how to make the first scan; and the stories tray and the feed
+//! beside the summary, or the summary alone while they cannot be read.
+//! **What was asked of the backend**: the scans and the job going, read
+//! from files, the tray and the feed's pages, no list, and a like or a save
+//! only from a press of its heart or its bookmark, one in flight at a time.
 
 #![cfg(feature = "testing")]
 
 use crate::common::{App, open};
-use gpui_kit::TestAppContext;
 use gpui_kit::test::TestWindowExt as _;
+use gpui_kit::{PlatformInput, ScrollDelta, ScrollEvent, TestAppContext, point, px, size};
 use snob_core::{Epoch, Pk};
+use snob_desktop::backend::feed::FeedUnread;
 use snob_desktop::backend::scripted::{Asked, Scripted, account};
 use snob_desktop::backend::{Account, ScanProgress, ScanRow, Tally};
 use snob_desktop::state::flow::{Named, Screen};
@@ -108,7 +112,11 @@ async fn home_lists_the_own_scan_first_with_its_counts_and_what_moved_then_the_o
         "@someone. Last scan today at 14:13. Lists of different moments."
     );
     app.in_window(cx, |window, _| {
-        assert_eq!(window.find("home-yours").label(), Some("Your account"));
+        assert_eq!(window.find("home-last-scan").label(), Some("Last scan"));
+        assert_eq!(
+            window.find(("home-count", 2usize)).label(),
+            Some("260 not following you back, open the list")
+        );
         assert_eq!(window.find("home-others").label(), Some("Other accounts"));
         assert!(window.try_find("home-empty").is_none());
         assert!(window.try_find(("home-scan-stop", 0usize)).is_none());
@@ -200,7 +208,7 @@ async fn home_with_no_scan_says_how_to_make_one(cx: &mut TestAppContext) {
     assert_eq!(app.label_of(cx, "home-open-profile"), "Open your profile");
     app.in_window(cx, |window, _| {
         assert!(window.try_find(("home-scan", 0usize)).is_none());
-        assert!(window.try_find("home-yours").is_none());
+        assert_eq!(window.find("home-last-scan").label(), Some("Last scan"));
     });
     app.click(cx, "home-open-profile");
     app.until_screen(
@@ -230,4 +238,652 @@ async fn home_greets_by_the_first_name_or_without_one_and_keeps_its_greeting(
     let app = open(cx, Scripted::with(vec![nameless]));
     app.until_screen(cx, |screen| *screen == Screen::Home).await;
     assert_eq!(app.title(cx).0, "Hello there");
+}
+
+/// The feed's posts, as Home shows them.
+fn posts_shown(app: &App, cx: &mut TestAppContext) -> usize {
+    app.in_window(cx, |window, _| {
+        (0..64usize)
+            .take_while(|n| window.try_find(("home-feed-post", *n)).is_some())
+            .count()
+    })
+}
+
+/// Home in a window `width` by `height`, its feed read.
+async fn feed_at(cx: &mut TestAppContext, backend: Scripted, width: f32, height: f32) -> App {
+    let app = open(cx, backend);
+    app.until_screen(cx, |screen| *screen == Screen::Home).await;
+    cx.simulate_window_resize(app.window, size(px(width), px(height)));
+    app.until(cx, |window, _| {
+        window.try_find(("home-feed-post", 0usize)).is_some()
+    })
+    .await;
+    app
+}
+
+/// Turns the wheel far down over the window.
+fn scroll_to_the_end(app: &App, cx: &mut TestAppContext) {
+    app.in_window(cx, |window, cx| {
+        let seen = window.viewport_size();
+        window.dispatch_event(
+            PlatformInput::Scroll(ScrollEvent {
+                position: point(seen.width * 0.4, seen.height * 0.9),
+                delta: ScrollDelta::Pixels(point(px(0.), px(-100_000.))),
+                ..ScrollEvent::default()
+            }),
+            cx,
+        );
+    });
+}
+
+fn feed_pages_asked(backend: &Scripted) -> Vec<u32> {
+    backend
+        .asked()
+        .iter()
+        .filter_map(|asked| match asked {
+            Asked::HomeFeed(page) => Some(*page),
+            _ => None,
+        })
+        .collect()
+}
+
+#[gpui_kit::test]
+async fn home_shows_the_stories_not_seen_first_and_the_feed_beside_its_summary(
+    cx: &mut TestAppContext,
+) {
+    the_day_of_the_scan(cx);
+    let backend = me();
+    backend.script(|script| {
+        script.feed(None);
+    });
+    let app = open(cx, backend.clone());
+    app.until_screen(cx, |screen| *screen == Screen::Home).await;
+    app.until(cx, |window, _| {
+        window.try_find(("home-feed-post", 0usize)).is_some()
+    })
+    .await;
+
+    app.in_window(cx, |window, _| {
+        assert_eq!(
+            window.find(("home-story", 0usize)).label(),
+            Some("Story of @user1, not seen yet")
+        );
+        assert_eq!(
+            window.find(("home-story", 6usize)).label(),
+            Some("Story of @user7")
+        );
+        assert_eq!(
+            window.find(("home-post-author", 0usize)).label(),
+            Some("Open the profile of @user3")
+        );
+        assert!(window.try_find("home-summary").is_some());
+        assert!(window.try_find("home-last-scan").is_some());
+    });
+    let asked = backend.asked();
+    assert!(asked.contains(&Asked::StoriesTray));
+    assert_eq!(feed_pages_asked(&backend)[0], 1);
+    assert!(
+        !asked
+            .iter()
+            .any(|asked| matches!(asked, Asked::LikeFeedPost(..))),
+        "nothing is liked unless a heart is pressed"
+    );
+    assert_eq!(lists_read(&backend), 0);
+
+    // Home shown again reads neither again.
+    app.click(cx, "rail-automations");
+    app.click(cx, "rail-home");
+    app.until(cx, |window, _| {
+        window.try_find(("home-feed-post", 0usize)).is_some()
+    })
+    .await;
+    let trays = backend
+        .asked()
+        .iter()
+        .filter(|asked| **asked == Asked::StoriesTray)
+        .count();
+    assert_eq!(trays, 1);
+    assert_eq!(
+        feed_pages_asked(&backend)
+            .iter()
+            .filter(|page| **page == 1)
+            .count(),
+        1
+    );
+}
+
+#[gpui_kit::test]
+async fn a_heart_sends_its_like_only_when_pressed(cx: &mut TestAppContext) {
+    let backend = me();
+    backend.script(|script| {
+        script.feed(None);
+    });
+    let app = feed_at(cx, backend.clone(), 1400., 1600.).await;
+    app.in_window(cx, |window, _| {
+        assert_eq!(
+            action_word(window.find(("home-post-like", 0usize)).label()),
+            Some("Like")
+        );
+        // Named with its post, as the rows of several are on the screen.
+        let like = window.find(("home-post-like", 0usize));
+        let named = like.label();
+        assert!(
+            named.is_some_and(|said| said.ends_with("'s post")),
+            "{named:?}"
+        );
+    });
+
+    app.in_window(cx, |window, cx| {
+        window.click(("home-post-like", 0usize), cx)
+    });
+    app.until(cx, |window, _| {
+        action_word(window.find(("home-post-like", 0usize)).label()) == Some("Unlike")
+    })
+    .await;
+    let likes: Vec<_> = backend
+        .asked()
+        .into_iter()
+        .filter(|asked| matches!(asked, Asked::LikeFeedPost(..)))
+        .collect();
+    assert_eq!(likes, vec![Asked::LikeFeedPost("FeedPost00".into(), true)]);
+}
+
+/// The writes of the feed's posts asked so far: a like as `(code, true)`
+/// or its undo, a save as `(code, true)` or its undo.
+fn presses_asked(backend: &Scripted) -> (Vec<bool>, Vec<bool>) {
+    let (mut likes, mut saves) = (Vec::new(), Vec::new());
+    for asked in backend.asked() {
+        match asked {
+            Asked::LikeFeedPost(_, wanted) => likes.push(wanted),
+            Asked::SaveFeedPost(_, wanted) => saves.push(wanted),
+            _ => {}
+        }
+    }
+    (likes, saves)
+}
+
+fn label_of(app: &App, cx: &mut TestAppContext, id: &'static str) -> String {
+    app.in_window(cx, |window, _| {
+        action_word(window.find((id, 0usize)).label())
+            .unwrap_or_default()
+            .to_string()
+    })
+}
+
+/// What a post's action says it does, without the post it is named with.
+fn action_word(label: Option<&str>) -> Option<&str> {
+    label.map(|said| said.split_once(": ").map_or(said, |(word, _)| word))
+}
+
+fn press_on(app: &App, cx: &mut TestAppContext, id: &'static str) {
+    app.in_window(cx, |window, cx| window.click((id, 0usize), cx));
+}
+
+#[gpui_kit::test]
+async fn one_like_is_in_flight_at_a_time_and_presses_meanwhile_come_to_one(
+    cx: &mut TestAppContext,
+) {
+    let backend = me();
+    backend.script(|script| {
+        script.feed(None);
+    });
+    let app = feed_at(cx, backend.clone(), 1400., 1600.).await;
+
+    backend.hold();
+    press_on(&app, cx, "home-post-like");
+    press_on(&app, cx, "home-post-like");
+    press_on(&app, cx, "home-post-like");
+    assert_eq!(label_of(&app, cx, "home-post-like"), "Unlike");
+    assert_eq!(presses_asked(&backend).0, [true], "one in flight");
+    backend.release();
+    cx.run_until_parked();
+    assert_eq!(
+        presses_asked(&backend).0,
+        [true],
+        "what was pressed for last is what was sent"
+    );
+
+    backend.hold();
+    press_on(&app, cx, "home-post-like");
+    press_on(&app, cx, "home-post-like");
+    assert_eq!(presses_asked(&backend).0, [true, false]);
+    backend.release();
+    cx.run_until_parked();
+    app.until(cx, |_, _| presses_asked(&backend).0.len() == 3)
+        .await;
+    assert_eq!(
+        presses_asked(&backend).0,
+        [true, false, true],
+        "a press meanwhile for another state goes once the one in flight answered"
+    );
+    assert_eq!(label_of(&app, cx, "home-post-like"), "Unlike");
+}
+
+#[gpui_kit::test]
+async fn a_bookmark_saves_and_unsaves_only_when_pressed(cx: &mut TestAppContext) {
+    let backend = me();
+    backend.script(|script| {
+        script.feed(None);
+    });
+    let app = feed_at(cx, backend.clone(), 1400., 1600.).await;
+    assert_eq!(label_of(&app, cx, "home-post-bookmark"), "Save");
+    assert!(
+        presses_asked(&backend).1.is_empty(),
+        "nothing is saved unasked"
+    );
+
+    press_on(&app, cx, "home-post-bookmark");
+    app.until(cx, |window, _| {
+        action_word(window.find(("home-post-bookmark", 0usize)).label())
+            == Some("Remove from saved")
+    })
+    .await;
+    cx.run_until_parked();
+    press_on(&app, cx, "home-post-bookmark");
+    app.until(cx, |window, _| {
+        action_word(window.find(("home-post-bookmark", 0usize)).label()) == Some("Save")
+    })
+    .await;
+    let asked: Vec<_> = backend
+        .asked()
+        .into_iter()
+        .filter(|asked| matches!(asked, Asked::SaveFeedPost(..)))
+        .collect();
+    assert_eq!(
+        asked,
+        [
+            Asked::SaveFeedPost("FeedPost00".into(), true),
+            Asked::SaveFeedPost("FeedPost00".into(), false),
+        ]
+    );
+    assert!(presses_asked(&backend).0.is_empty(), "a save likes nothing");
+}
+
+#[gpui_kit::test]
+async fn a_refused_like_or_save_goes_back(cx: &mut TestAppContext) {
+    let backend = me();
+    backend.script(|script| {
+        script
+            .feed(None)
+            .feed_likes_refused(FeedUnread::Failed("7K2Q-LIKE".into()))
+            .feed_saves_refused(FeedUnread::Failed("7K2Q-SAVE".into()));
+    });
+    let app = feed_at(cx, backend.clone(), 1400., 1600.).await;
+
+    backend.hold();
+    press_on(&app, cx, "home-post-like");
+    press_on(&app, cx, "home-post-bookmark");
+    assert_eq!(label_of(&app, cx, "home-post-like"), "Unlike");
+    assert_eq!(
+        label_of(&app, cx, "home-post-bookmark"),
+        "Remove from saved"
+    );
+    backend.release();
+    app.until(cx, |window, _| {
+        action_word(window.find(("home-post-like", 0usize)).label()) == Some("Like")
+            && action_word(window.find(("home-post-bookmark", 0usize)).label()) == Some("Save")
+    })
+    .await;
+    cx.run_until_parked();
+    assert_eq!(
+        presses_asked(&backend),
+        (vec![true], vec![true]),
+        "nothing again"
+    );
+}
+
+/// The reposts asked of the backend, each wanted or taken back.
+fn reposts_asked(backend: &Scripted) -> Vec<bool> {
+    backend
+        .asked()
+        .into_iter()
+        .filter_map(|asked| match asked {
+            Asked::RepostFeedPost(_, wanted) => Some(wanted),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The press is the yes: a repost and its undo go at once, nothing asked.
+#[gpui_kit::test]
+async fn a_repost_goes_on_the_press(cx: &mut TestAppContext) {
+    let backend = me();
+    backend.script(|script| {
+        script.feed(None);
+    });
+    let app = feed_at(cx, backend.clone(), 1400., 1600.).await;
+    assert_eq!(label_of(&app, cx, "home-post-repost"), "Repost");
+
+    press_on(&app, cx, "home-post-repost");
+    app.until(cx, |window, _| {
+        action_word(window.find(("home-post-repost", 0usize)).label()) == Some("Remove repost")
+    })
+    .await;
+    app.until(cx, |_, cx| app.shell.read(cx).announced == "Reposted")
+        .await;
+    assert_eq!(reposts_asked(&backend), [true]);
+
+    press_on(&app, cx, "home-post-repost");
+    app.until(cx, |window, _| {
+        action_word(window.find(("home-post-repost", 0usize)).label()) == Some("Repost")
+    })
+    .await;
+    assert_eq!(reposts_asked(&backend), [true, false]);
+    assert_eq!(presses_asked(&backend), (vec![], vec![]), "nothing else");
+}
+
+#[gpui_kit::test]
+async fn a_repost_instagram_would_hold_goes_back_saying_when(cx: &mut TestAppContext) {
+    let backend = me();
+    backend.script(|script| {
+        script
+            .feed(None)
+            .feed_reposts_refused(FeedUnread::Later(Epoch::new(1_790_010_600)));
+    });
+    let app = feed_at(cx, backend.clone(), 1400., 1600.).await;
+
+    press_on(&app, cx, "home-post-repost");
+    app.until(cx, |_, cx| {
+        app.shell
+            .read(cx)
+            .announced
+            .starts_with("Instagram's pace allows the next repost after")
+    })
+    .await;
+    assert_eq!(label_of(&app, cx, "home-post-repost"), "Repost");
+    assert_eq!(reposts_asked(&backend), [true], "asked once, never again");
+    // No pause: the heart still answers.
+    assert_eq!(label_of(&app, cx, "home-post-like"), "Like");
+}
+
+#[gpui_kit::test]
+async fn a_pause_leaves_the_heart_and_the_bookmark_unavailable(cx: &mut TestAppContext) {
+    let backend = me();
+    backend.script(|script| {
+        script
+            .feed(None)
+            .feed_likes_refused(FeedUnread::Paused(Some(Epoch::new(4_000_000_000))));
+    });
+    let app = feed_at(cx, backend.clone(), 1400., 1600.).await;
+
+    press_on(&app, cx, "home-post-like");
+    app.until(cx, |window, _| {
+        action_word(window.find(("home-post-like", 0usize)).label())
+            == Some("Like unavailable while paused")
+    })
+    .await;
+    assert_eq!(
+        label_of(&app, cx, "home-post-bookmark"),
+        "Save unavailable while paused"
+    );
+    press_on(&app, cx, "home-post-like");
+    press_on(&app, cx, "home-post-bookmark");
+    cx.run_until_parked();
+    assert_eq!(
+        presses_asked(&backend),
+        (vec![true], vec![]),
+        "nothing is sent while paused"
+    );
+}
+
+#[gpui_kit::test]
+async fn a_story_of_the_tray_opens_the_story_viewer_and_a_post_its_viewer(cx: &mut TestAppContext) {
+    let backend = me();
+    backend.script(|script| {
+        script.feed(None);
+    });
+    let app = open(cx, backend.clone());
+    app.until_screen(cx, |screen| *screen == Screen::Home).await;
+    app.until(cx, |window, _| {
+        window.try_find(("home-story", 0usize)).is_some()
+    })
+    .await;
+    app.in_window(cx, |window, cx| window.click(("home-story", 0usize), cx));
+    app.until(cx, |window, _| window.try_find("stories-viewer").is_some())
+        .await;
+    app.press(cx, "escape");
+    app.until(cx, |window, _| window.try_find("stories-viewer").is_none())
+        .await;
+
+    app.in_window(cx, |window, cx| window.click(("home-post", 0usize), cx));
+    app.until(cx, |window, _| window.try_find("post-viewer").is_some())
+        .await;
+    assert!(
+        !backend
+            .asked()
+            .iter()
+            .any(|asked| matches!(asked, Asked::LikeFeedPost(..)))
+    );
+}
+
+/// **A story of the tray on screen is told to the backend once**, which
+/// marks it seen only with Incognito off (here, answering it marked), and
+/// once every story of its account is, the account's ring loses its color.
+/// The mask says Incognito is on, as the app ships.
+#[gpui_kit::test]
+async fn a_story_of_the_tray_shown_is_told_once_and_its_ring_greys_once_marked(
+    cx: &mut TestAppContext,
+) {
+    use snob_desktop::backend::scripted::stories::{Kind, StoriesAsked};
+
+    let backend = me();
+    backend.script(|script| {
+        script.feed(None);
+    });
+    let stories = backend.stories_script();
+    stories.with_stories(&[Kind::Photo]).seen_sent(true);
+    let app = open(cx, backend.clone());
+    app.until_screen(cx, |screen| *screen == Screen::Home).await;
+    app.until(cx, |window, _| {
+        window.try_find(("home-story", 0usize)).is_some()
+    })
+    .await;
+    let before = app
+        .in_window(cx, |window, _| {
+            window
+                .find(("home-story", 0usize))
+                .label()
+                .map(str::to_string)
+        })
+        .unwrap_or_default();
+    let name = before
+        .strip_prefix("Story of ")
+        .and_then(|rest| rest.strip_suffix(", not seen yet"))
+        .unwrap_or_else(|| panic!("{before}"))
+        .to_string();
+
+    app.in_window(cx, |window, cx| window.click(("home-story", 0usize), cx));
+    app.until(cx, |window, _| {
+        window.try_find("stories-incognito").is_some()
+    })
+    .await;
+    cx.run_until_parked();
+    let told = stories
+        .asked()
+        .into_iter()
+        .filter(|asked| matches!(asked, StoriesAsked::LookedAt(_, None)))
+        .count();
+    assert_eq!(told, 1, "{:?}", stories.asked());
+    assert_eq!(
+        app.in_window(cx, |window, _| {
+            window.find("stories-incognito").label().map(str::to_string)
+        })
+        .as_deref(),
+        Some("Incognito: nobody is told you saw their story")
+    );
+
+    // The mask opens the settings where Incognito is.
+    app.in_window(cx, |window, cx| window.click("stories-incognito", cx));
+    app.until(cx, |window, _| {
+        window.try_find("settings-incognito").is_some()
+    })
+    .await;
+    app.press(cx, "escape");
+    app.until(cx, |window, _| {
+        window.try_find("settings-incognito").is_none()
+    })
+    .await;
+    if app.in_window(cx, |window, _| window.try_find("stories-viewer").is_some()) {
+        app.press(cx, "escape");
+    }
+    app.until(cx, |window, _| window.try_find("stories-viewer").is_none())
+        .await;
+    let seen = format!("Story of {name}");
+    app.in_window(cx, |window, _| {
+        assert!(
+            (0..12usize).any(|at| window
+                .try_find(("home-story", at))
+                .is_some_and(|ring| ring.label() == Some(seen.as_str()))),
+            "{seen}"
+        );
+    });
+}
+
+/// **A story opened from Home's tray is liked on a press of its heart or
+/// of `l`**, one like in flight at a time, and taken back the same way; a
+/// like refused says so and leaves the heart as it was.
+#[gpui_kit::test]
+async fn a_story_of_the_tray_is_liked_on_a_press_and_taken_back(cx: &mut TestAppContext) {
+    use snob_desktop::backend::scripted::stories::StoriesAsked;
+
+    let backend = me();
+    backend.script(|script| {
+        script.feed(None);
+    });
+    let stories = backend.stories_script();
+    let app = open(cx, backend.clone());
+    app.until_screen(cx, |screen| *screen == Screen::Home).await;
+    app.until(cx, |window, _| {
+        window.try_find(("home-story", 0usize)).is_some()
+    })
+    .await;
+    app.in_window(cx, |window, cx| window.click(("home-story", 0usize), cx));
+    app.until(cx, |window, _| window.try_find("stories-like").is_some())
+        .await;
+    let likes = || {
+        stories
+            .asked()
+            .into_iter()
+            .filter_map(|asked| match asked {
+                StoriesAsked::Like(_, wanted) => Some(wanted),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    let heart = |app: &App, cx: &mut TestAppContext| {
+        app.in_window(cx, |window, _| {
+            window.find("stories-like").label().map(str::to_string)
+        })
+    };
+    assert!(likes().is_empty(), "nothing is liked by opening it");
+    assert_eq!(heart(&app, cx).as_deref(), Some("Like"));
+
+    app.click(cx, "stories-like");
+    app.until(cx, |window, _| {
+        window.find("stories-like").label() == Some("Unlike")
+    })
+    .await;
+    cx.run_until_parked();
+    assert_eq!(likes(), [true]);
+    app.press(cx, "l");
+    app.until(cx, |window, _| {
+        window.find("stories-like").label() == Some("Like")
+    })
+    .await;
+    cx.run_until_parked();
+    assert_eq!(likes(), [true, false]);
+
+    stories.like_refused(Some(FeedUnread::Failed(String::new())));
+    app.click(cx, "stories-like");
+    cx.run_until_parked();
+    assert_eq!(likes(), [true, false, true]);
+    assert_eq!(heart(&app, cx).as_deref(), Some("Like"), "as it was");
+}
+
+#[gpui_kit::test]
+async fn the_feed_reads_its_next_page_near_its_end_says_when_one_failed_and_where_it_ends(
+    cx: &mut TestAppContext,
+) {
+    let backend = me();
+    backend.script(|script| {
+        script.feed(None).feed_pages_fail(1);
+    });
+    let app = feed_at(cx, backend.clone(), 1400., 1000.).await;
+    assert_eq!(
+        feed_pages_asked(&backend),
+        vec![1],
+        "nothing more while far from the end"
+    );
+    scroll_to_the_end(&app, cx);
+    app.until(cx, |window, _| {
+        window.try_find("home-feed-more-again").is_some()
+    })
+    .await;
+    assert_eq!(posts_shown(&app, cx), 4);
+
+    app.click(cx, "home-feed-more-again");
+    app.until(cx, |window, _| {
+        window.try_find(("home-feed-post", 7usize)).is_some()
+    })
+    .await;
+    for _ in 0..40 {
+        scroll_to_the_end(&app, cx);
+        cx.run_until_parked();
+        if posts_shown(&app, cx) == 12 {
+            break;
+        }
+    }
+    assert_eq!(posts_shown(&app, cx), 12);
+    assert_eq!(feed_pages_asked(&backend), vec![1, 2, 2, 3]);
+    scroll_to_the_end(&app, cx);
+    app.until(cx, |window, _| window.try_find("home-feed-end").is_some())
+        .await;
+    assert_eq!(app.label_of(cx, "home-feed-end"), "That's all for now.");
+}
+
+#[gpui_kit::test]
+async fn home_left_before_its_stories_came_reads_them_again_when_shown(cx: &mut TestAppContext) {
+    let backend = me();
+    backend.script(|script| {
+        script.feed(None);
+    });
+    backend.hold_the_tray();
+    let app = open(cx, backend.clone());
+    app.until_screen(cx, |screen| *screen == Screen::Home).await;
+    app.until(cx, |window, _| {
+        window.try_find("home-feed-reading").is_some()
+    })
+    .await;
+    app.click(cx, "rail-automations");
+    app.until_screen(cx, |screen| *screen == Screen::Automations)
+        .await;
+    // What came for the Home left is not shown, nor is its page read.
+    backend.release();
+    app.click(cx, "rail-home");
+    app.until(cx, |window, _| {
+        window.try_find(("home-feed-post", 0usize)).is_some()
+    })
+    .await;
+    let trays = backend
+        .asked()
+        .iter()
+        .filter(|asked| matches!(asked, Asked::StoriesTray))
+        .count();
+    assert_eq!(trays, 2);
+    assert_eq!(feed_pages_asked(&backend), vec![1]);
+}
+
+#[gpui_kit::test]
+async fn home_shows_its_summary_alone_while_the_feed_cannot_be_read(cx: &mut TestAppContext) {
+    let backend = me();
+    let app = open(cx, backend.clone());
+    app.until_screen(cx, |screen| *screen == Screen::Home).await;
+    app.until(cx, |window, _| window.try_find("home-last-scan").is_some())
+        .await;
+    app.in_window(cx, |window, _| {
+        assert!(window.try_find("home-summary").is_some());
+        assert!(window.try_find("home-feed-column").is_none());
+        assert!(window.try_find(("home-story", 0usize)).is_none());
+    });
+    assert!(backend.asked().contains(&Asked::StoriesTray));
 }

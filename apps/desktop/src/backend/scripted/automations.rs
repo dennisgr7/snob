@@ -234,6 +234,16 @@ impl AutomationsBackend for Scripted {
         state.keeps_in_tray = on;
     }
 
+    fn incognito(&self) -> Answer<bool> {
+        answered(self.state().incognito)
+    }
+
+    fn remember_incognito(&self, on: bool) {
+        let mut state = self.state();
+        state.asked.push(Asked::RememberIncognito(on));
+        state.incognito = on;
+    }
+
     fn offered_start_with_system(&self) -> Answer<bool> {
         answered(self.state().offered_start_with_system)
     }

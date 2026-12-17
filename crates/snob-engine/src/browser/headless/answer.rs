@@ -13,7 +13,10 @@
 //! the app's own refused. **A reel's like is the reels tab's too**
 //! ([`a_like`]): from the feed's reel's address, or from a reel's own
 //! document the tab loaded for it ([`reels_document`]), which hands back
-//! the reel it preloads and never its HTML.
+//! the reel it preloads and never its HTML. **A story's like is the home
+//! tab's** ([`a_story_like`]): from the story's own address, which the tab's
+//! own `pushState` moves it to, and back to `/` before the tab is asked
+//! anything else.
 
 use serde_json::Value;
 use snob_core::Pk;
@@ -55,16 +58,42 @@ pub(super) async fn answer_on(
     session: &Session,
     call: &Call,
 ) -> Result<Told, PageError> {
+    let liking_a_story = matches!(&call.ask, Ask::Write { mutation, .. } if mutation.of_a_story());
+    let at_a_story = liking_a_story || matches!(call.ask, Ask::StorySeen(_) | Ask::StoryPlayed(_));
+    if live.home_moved && call.ask.tab() == Tab::Home && !at_a_story {
+        home_moved_to(live, "/").await?;
+    }
     match &call.ask {
         Ask::SignedOut { name } => super::signed_out::signed_out(live, call, name).await,
-        Ask::Viewer => signed_in(live, Tab::Account, session)
-            .await
-            .map(Told::Viewer),
+        Ask::Viewer => {
+            let tab = live.viewer_tab(&call.origin);
+            signed_in(live, tab, session).await.map(Told::Viewer)
+        }
         Ask::Tray => {
-            signed_in(live, Tab::Account, session).await?;
-            tab::tray(&live.cdp, &live.listened, &mut live.account)
+            signed_in(live, Tab::Home, session).await?;
+            let home = live
+                .home
+                .as_mut()
+                .ok_or_else(|| PageError::NotReady("the home tab".into()))?;
+            tab::tray(&live.cdp, &live.listened, home)
                 .await
                 .map(Told::Tray)
+        }
+        Ask::Home { tray, feed } => {
+            signed_in(live, Tab::Home, session).await?;
+            let home = live
+                .home
+                .as_mut()
+                .ok_or_else(|| PageError::NotReady("the home tab".into()))?;
+            let read = tab::home(&live.cdp, &live.listened, home, *tray, *feed).await?;
+            if let Some(feed) = read
+                .feed
+                .as_deref()
+                .and_then(snob_ig::model::home::home_feed)
+            {
+                live.posts.took(&feed);
+            }
+            Ok(Told::Home(read))
         }
         Ask::Pk { name } => {
             signed_in(live, Tab::Account, session).await?;
@@ -88,6 +117,18 @@ pub(super) async fn answer_on(
         }
         Ask::Document { path } if call.ask.tab() == Tab::Reels => {
             reels_document(live, session, call, path).await
+        }
+        Ask::Document { path } if call.ask.tab() == Tab::Home => {
+            live.open_home()?.asked_document = None;
+            let mut answer = loaded_from(live, call, path, Tab::Home).await?;
+            let bundles = snob_ig::graphql::bundles_in(&answer.body);
+            answer.body.clear();
+            if (200..300).contains(&answer.status) {
+                signed_in(live, Tab::Home, session).await?;
+                let home = live.open_home()?;
+                home.asked_document = Some((home.loader(), path.clone()));
+            }
+            Ok(Told::Document { answer, bundles })
         }
         Ask::Document { path } => {
             live.account.asked_document = None;
@@ -119,6 +160,30 @@ pub(super) async fn answer_on(
             asset(live, call, url).await.map(Told::Asset)
         }
         Ask::Write { .. } if call.ask.tab() == Tab::Reels => a_like(live, session, call).await,
+        Ask::Write { .. } if liking_a_story => a_story_like(live, session, call).await,
+        Ask::StorySeen(_) | Ask::StoryPlayed(_) => a_story_looked(live, session, call).await,
+        Ask::Query {
+            operation: Operation::ReelGallery | Operation::ReelGalleryPage,
+            ..
+        } => {
+            let answer = built_and_sent(live, session, call).await?;
+            if (200..300).contains(&answer.status) {
+                live.stories.took(&answer.body);
+            }
+            Ok(Told::Answer(answer))
+        }
+        Ask::Query {
+            operation: Operation::HomeFeedPage,
+            ..
+        } => {
+            let answer = built_and_sent(live, session, call).await?;
+            if (200..300).contains(&answer.status)
+                && let Some(feed) = feed_page_of(&answer.body)
+            {
+                live.posts.took(&feed);
+            }
+            Ok(Told::Answer(answer))
+        }
         Ask::Query { .. }
         | Ask::Rest { .. }
         | Ask::Navigation { .. }
@@ -127,6 +192,77 @@ pub(super) async fn answer_on(
         Ask::Reels(asked) => section(live, session, call, asked).await,
         Ask::Played(_) => from_a_reel(live, session, call).await,
     }
+}
+
+/// Moves the home tab to `path` with its own `pushState`, which sends
+/// nothing, and says whether it is off `/` now.
+async fn home_moved_to(live: &mut Live, path: &str) -> Result<(), PageError> {
+    let home = live
+        .home
+        .as_mut()
+        .ok_or_else(|| PageError::NotReady("the home tab".into()))?;
+    let at = tab::push_state(&live.cdp, &live.listened, home, path).await?;
+    live.home_moved = at != "/";
+    Ok(())
+}
+
+/// A story's like or its undo, sent from the home tab at the story's own
+/// address, a story the tab's gallery served (`Live::build`), as the story
+/// viewer sends it.
+async fn a_story_like(live: &mut Live, session: &Session, call: &Call) -> Result<Told, PageError> {
+    if let Some(why) = live.stories.refused(call) {
+        tracing::error!(request = %why, "refused a call snob may not send");
+        return Err(PageError::NotAllowed(why));
+    }
+    home_moved_to(live, &call.referrer).await?;
+    built_and_sent(live, session, call).await.map(Told::Answer)
+}
+
+/// A story's seen or its video's play report, sent from the home tab at the
+/// story's own address, of a story the tab's gallery served: **rebuilt
+/// whole from what was served**, nothing of the call's kept but which story
+/// and how a play started, the seen stamped now.
+async fn a_story_looked(
+    live: &mut Live,
+    session: &Session,
+    call: &Call,
+) -> Result<Told, PageError> {
+    let asked = match &call.ask {
+        Ask::StorySeen(seen) => seen.story(),
+        Ask::StoryPlayed(played) => played.story(),
+        _ => return Err(PageError::NotAllowed("not a story's seen".into())),
+    };
+    let refuse = |why: &str| {
+        tracing::error!(request = %why, "refused a call snob may not send");
+        Err(PageError::NotAllowed(why.to_string()))
+    };
+    let Some(served) = live.stories.served(asked.pk()).cloned() else {
+        return refuse("a story the home tray did not serve: open it again");
+    };
+    if served != *asked || call.referrer != served.address() {
+        return refuse("a story's seen of another story than the one served, or from another page");
+    }
+    let ask = match &call.ask {
+        Ask::StorySeen(_) => match snob_ig::web::story_seen(&served) {
+            Ask::StorySeen(seen) => Ask::StorySeen(seen.stamped(snob_core::clock::now().get())),
+            _ => unreachable!("story_seen makes a seen"),
+        },
+        Ask::StoryPlayed(played) => snob_ig::web::story_played(
+            &served,
+            played.played().start(),
+            played.played().play().clone(),
+        ),
+        _ => unreachable!("matched above"),
+    };
+    let rebuilt = Call {
+        ask,
+        referrer: served.address(),
+        ..call.clone()
+    };
+    home_moved_to(live, &rebuilt.referrer).await?;
+    built_and_sent(live, session, &rebuilt)
+        .await
+        .map(Told::Answer)
 }
 
 /// The reels tab's answer to one of the Reels section's calls, sent from
@@ -362,6 +498,15 @@ async fn a_like(live: &mut Live, session: &Session, call: &Call) -> Result<Told,
     built_and_sent(live, session, call).await.map(Told::Answer)
 }
 
+/// The page of the home feed a next page's answer holds.
+fn feed_page_of(body: &str) -> Option<snob_ig::model::home::HomeFeed> {
+    let answer: Value = serde_json::from_str(body).ok()?;
+    let connection = answer
+        .get("data")?
+        .get(Operation::HomeFeedPage.root_field())?;
+    snob_ig::model::home::feed_page(connection)
+}
+
 /// What a call of the feed asked of a tab whose visit ended is told.
 fn visit_over() -> PageError {
     PageError::NotReady("the reels tab's visit, which is over".into())
@@ -424,26 +569,45 @@ async fn built_and_sent(
                     .ok_or_else(|| PageError::NotReady("the reels tab".into()))?
                     .state
             }
+            Tab::Home => live
+                .home
+                .as_mut()
+                .ok_or_else(|| PageError::NotReady("the home tab".into()))?,
         };
         let world = tab::isolated_world(cdp, listened, state).await?;
         (world, state.tab.clone(), state.frame.clone())
     };
-    // The guard refuses every follow, unfollow and like, every call of the
-    // feed, every comment call of a reel and every play report, but the one
-    // it expects from this tab's frame, until the fetch has answered or is
-    // given up.
-    let held = matches!(
-        call.ask,
-        Ask::Write { .. }
-            | Ask::Reels(
-                ReelsAsk::Home | ReelsAsk::Navigation | ReelsAsk::Page(_) | ReelsAsk::Comments(_)
-            )
-            | Ask::Played(_)
-    );
-    let expecting = held.then(|| live.armed.expect_from(&request, from, frame.as_deref()));
+    let expecting =
+        armed_first(&call.ask).then(|| live.armed.expect_from(&request, from, frame.as_deref()));
     let response = fetch(&live.cdp, &tab_id, world, &request).await;
     drop(expecting);
     own_answer(live, from, &request, response?).await
+}
+
+/// Whether the guard refuses `ask` but as snob armed it, from its tab's
+/// frame, until the fetch has answered or is given up: every follow,
+/// unfollow and like, every call of the reels feed, every comment call of a
+/// reel, every play report, a story's seen and every next page of the home
+/// feed. **No arm is a wildcard**: a new kind of call is decided here.
+fn armed_first(ask: &Ask) -> bool {
+    match ask {
+        Ask::Write { .. } | Ask::Played(_) | Ask::StorySeen(_) | Ask::StoryPlayed(_) => true,
+        Ask::Reels(
+            ReelsAsk::Home | ReelsAsk::Navigation | ReelsAsk::Page(_) | ReelsAsk::Comments(_),
+        ) => true,
+        Ask::Reels(ReelsAsk::Info(_)) => false,
+        Ask::Query { operation, .. } => operation.never_the_apps(),
+        Ask::Viewer
+        | Ask::Tray
+        | Ask::Home { .. }
+        | Ask::Pk { .. }
+        | Ask::Document { .. }
+        | Ask::Rest { .. }
+        | Ask::Navigation { .. }
+        | Ask::Statuses { .. }
+        | Ask::Asset { .. }
+        | Ask::SignedOut { .. } => false,
+    }
 }
 
 /// The tab goes to `path` on the call's origin, a navigation the allowlist
@@ -483,6 +647,10 @@ async fn loaded_from(
                     .ok_or_else(|| PageError::NotReady("the reels tab".into()))?
                     .state
             }
+            Tab::Home => live
+                .home
+                .as_mut()
+                .ok_or_else(|| PageError::NotReady("the home tab".into()))?,
         };
         navigate_and_read(cdp, listened, state, &request.url).await?
     };

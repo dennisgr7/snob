@@ -1,4 +1,5 @@
-//! `like` and `unlike`: one reel, by its link or its code, asked first. **A
+//! `like` and `unlike`: one reel, by its link or its code, asked first, an
+//! agent's as what agents may do says. **A
 //! reel alone**: a link that cannot be a reel's is refused before anything is
 //! read, and an item that is not one once its page is read, before the like
 //! is armed. Checked from files first (the session, its CSRF token, the
@@ -8,6 +9,7 @@
 //! person's pace and no write bucket** (`actions::writes::like`).
 
 use serde::Serialize;
+use snob_core::doc::mcp::AgentAction;
 use snob_core::doc::writes::Liked;
 
 use crate::actions::writes::like::{self, Verb};
@@ -49,6 +51,10 @@ impl UseCase for Like {
     type Request = Request;
     type Out = Liked;
 
+    fn agents_actions(_: &Request) -> &'static [AgentAction] {
+        &[AgentAction::LikeReel]
+    }
+
     /// `mcp_acts` counts a write by its verb, and names a like by its code.
     fn act(request: &Request) -> Act {
         Act {
@@ -81,7 +87,7 @@ impl UseCase for Like {
             let code = request.code()?;
             let mut app = cx.account()?;
             let reel = like::reel_by_link(&app, &code).await?;
-            let done = like::write(&mut app, request.verb, reel, cx.given()).await?;
+            let done = like::write(&mut app, request.verb, reel, cx.confirmed()).await?;
             Ok(like::liked(request.verb, &done, app.viewer()))
         })
     }

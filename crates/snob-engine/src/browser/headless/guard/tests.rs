@@ -943,6 +943,50 @@ fn snobs_armed_clips_page_goes_once_and_the_apps_never() {
     assert!(fails(&judged(Some(ACCOUNT_FRAME))));
 }
 
+/// snob's next page of the home feed goes on once, armed for the account's
+/// tab and paused from its frame; the app's own fails from any frame, and
+/// so does snob's once spent.
+#[test]
+fn snobs_armed_home_feed_page_goes_once_and_the_apps_never() {
+    let page = Operation::HomeFeedPage;
+    let variables = snob_ig::web::home_page_variables(
+        "KCEAinvented",
+        Some("0A1B2C3D-0000-4000-8000-00000000000F"),
+    );
+    let form = url::form_urlencoded::Serializer::new(String::new())
+        .extend_pairs([
+            ("fb_dtsg", "relay:token"),
+            ("__crn", snob_ig::web::FEED_ROUTE),
+            ("fb_api_req_friendly_name", page.friendly_name()),
+            ("variables", variables.as_str()),
+            ("doc_id", page.doc_id()),
+        ])
+        .finish();
+    let (request, params) = posted_as(page.path(), Some(page.friendly_name()), &form);
+    let found = Rediscovered::default();
+    let armed = Arc::new(Armed::default());
+    let judged = |frame: Option<&str>| {
+        let params = match frame {
+            Some(frame) => from_frame(params.clone(), frame),
+            None => params.clone(),
+        };
+        super::judge(&params, &found, &armed)
+    };
+
+    for frame in [Some(ACCOUNT_FRAME), Some(REELS_FRAME), None] {
+        assert!(fails(&judged(frame)), "the app's own, from {frame:?}");
+    }
+    let expecting = armed.expect_from(&request, Tab::Account, Some(ACCOUNT_FRAME));
+    assert!(fails(&judged(Some(REELS_FRAME))), "from the reels tab");
+    assert_eq!(
+        judged(Some(ACCOUNT_FRAME)),
+        Paused::Continue,
+        "snob's, armed"
+    );
+    assert!(fails(&judged(Some(ACCOUNT_FRAME))), "spent");
+    drop(expecting);
+}
+
 /// A play report in the web's form, every value invented.
 fn play_report_form() -> String {
     let d = concat!(
@@ -1318,4 +1362,115 @@ fn only_facebook_and_the_pixels_are_named_by_host() {
             "*://*.googletagmanager.com/*",
         ]
     );
+}
+
+/// A story's like as the story viewer sends it, from the home tab.
+fn story_like_form(media_id: &str) -> String {
+    let like = Operation::LikeStory;
+    let variables = snob_ig::graphql::story_with_the_actor(
+        snob_ig::graphql::Mutation::LikeStory,
+        &format!(r#"{{"input":{{"media_id":"{media_id}"}}}}"#),
+        "17841400000000001",
+        1,
+    )
+    .expect("a story's like");
+    url::form_urlencoded::Serializer::new(String::new())
+        .extend_pairs([
+            ("av", "17841400000000001"),
+            ("fb_dtsg", "relay:token"),
+            ("__crn", snob_ig::web::STORIES_ROUTE),
+            ("fb_api_req_friendly_name", like.friendly_name()),
+            ("variables", variables.as_str()),
+            ("doc_id", like.doc_id()),
+        ])
+        .finish()
+}
+
+/// A story's like armed on the home tab goes on from the story's own
+/// address, which the browser says in its `Referer` or, when it does not,
+/// the request armed said; from any other page it fails.
+#[test]
+fn a_storys_like_armed_goes_on_only_from_the_storys_address() {
+    let like = Operation::LikeStory;
+    let story = "3200000000000000001";
+    let address = format!("{SITE}/stories/someone/{story}/");
+    let (mut request, bare) = posted_as(
+        like.path(),
+        Some(like.friendly_name()),
+        &story_like_form(story),
+    );
+    let referred = |referer: &str| {
+        let mut params = bare.clone();
+        params["request"]["headers"]["Referer"] = json!(referer);
+        params
+    };
+    let found = Rediscovered::default();
+    let armed = Arc::new(Armed::default());
+    let judged = |params: &Value| super::judge(params, &found, &armed);
+    request.referrer = address.clone();
+
+    let _expecting = armed.expect_from(&request, Tab::Home, None);
+    assert_eq!(
+        judged(&referred(&address)),
+        Paused::Continue,
+        "from its address"
+    );
+    let _expecting = armed.expect_from(&request, Tab::Home, None);
+    assert_eq!(judged(&bare), Paused::Continue, "its address as armed");
+    let _expecting = armed.expect_from(&request, Tab::Home, None);
+    assert!(
+        fails(&judged(&referred(&format!("{SITE}/")))),
+        "from the home page"
+    );
+    let _expecting = armed.expect_from(&request, Tab::Home, None);
+    let another = format!("{SITE}/stories/someone/3200000000000000002/");
+    assert!(fails(&judged(&referred(&another))), "from another story");
+    let _expecting = armed.expect_from(&request, Tab::Account, None);
+    assert!(
+        fails(&judged(&referred(&address))),
+        "from the account's tab"
+    );
+}
+
+/// A story's seen as the story viewer sends it, from the home tab.
+fn story_seen_form(owner: &str, story: &str) -> String {
+    let seen = Operation::StorySeen;
+    let [reel, media, of, taken, at] = snob_ig::web::SEEN_KEYS;
+    let variables = format!(
+        r#"{{"{reel}":"{owner}","{media}":"{story}","{of}":"{owner}","{taken}":1700000000,"{at}":1700000100}}"#
+    );
+    url::form_urlencoded::Serializer::new(String::new())
+        .extend_pairs([
+            ("av", "17841400000000001"),
+            ("fb_dtsg", "relay:token"),
+            ("__crn", snob_ig::web::STORIES_ROUTE),
+            ("fb_api_req_friendly_name", seen.friendly_name()),
+            ("variables", variables.as_str()),
+            ("doc_id", seen.doc_id()),
+        ])
+        .finish()
+}
+
+/// **A story's seen goes on only as snob armed it**, once, from the story's
+/// own address on the home tab: the page's own never does.
+#[test]
+fn a_storys_seen_goes_on_only_as_armed_and_once() {
+    let seen = Operation::StorySeen;
+    let story = "3200000000000000001";
+    let address = format!("{SITE}/stories/someone/{story}/");
+    let (mut request, mut params) = posted_as(
+        seen.path(),
+        Some(seen.friendly_name()),
+        &story_seen_form("1000", story),
+    );
+    params["request"]["headers"]["Referer"] = json!(address);
+    let found = Rediscovered::default();
+    let armed = Arc::new(Armed::default());
+    let judged = |params: &Value| super::judge(params, &found, &armed);
+
+    assert!(fails(&judged(&params)), "the page's own");
+    request.referrer = address;
+    let _expecting = armed.expect_from(&request, Tab::Home, None);
+    assert_eq!(judged(&params), Paused::Continue, "snob's own");
+    assert!(fails(&judged(&params)), "a second one like it");
 }

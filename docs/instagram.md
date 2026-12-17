@@ -4,12 +4,19 @@
 
 Each is held by the code named, in `crates/snob-core/tests/` unless a path says otherwise.
 
-- **Three writes, ever: follow, unfollow, and a reel's like with taking it back.**
-  `snob_ig::graphql::Mutation` has four variants and `client/write.rs` is the only file
-  that writes. A like goes out only on a person's act, never from an automation, the
-  monitor, a webhook or a schedule (`writes.rs`).
-- **Nothing marks anything as seen but a reel the app's Reels viewer showed**
-  (`no_seen.rs`).
+- **Five writes, ever: follow, unfollow, a like of a reel or of a post of the home feed,
+  a post's save, and a post's repost to the person's followers, a like, a save and a
+  repost each with taking it back.** `snob_ig::graphql::Mutation` has ten variants and
+  `client/write.rs` is the only file that writes. A like, a save or a repost goes out only
+  on a person's act, or an agent's under the person's own setting in "What agents may do"
+  (docs/mcp.md), never from an automation, the monitor, a webhook or a schedule
+  (`writes.rs`).
+- **Nothing marks anything as seen but a reel the app's Reels viewer showed, and, with
+  Incognito off, a story of Home's tray the app's story viewer showed** (`no_seen.rs`,
+  `layers.rs`). Only the engine the desktop app opens may make what says so
+  (`snob_engine::looked`), and Incognito is on unless the person turned it off; the
+  command line, MCP, the automations and the monitor never mark a story, whatever
+  `app.json` says.
 - **The user's own browser is never touched**, its cookie store included
   (`no_user_browser.rs`).
 - **A human pace, and a hard stop on the first push-back** (`persons_pace.rs`,
@@ -23,7 +30,7 @@ The writes claim is stated in five places that move together: the `.deb`
 `extended-description` in `crates/snob-cli/Cargo.toml`, the winget locale manifest
 `packaging/render.sh` renders from it, `crates/snob-ig/src/lib.rs`, `README.md`, and
 `web/src/lib/content.ts`. Nothing checks it. **`render.sh`'s still says two writes until
-1.0.0** (docs/release.md, "Release and packaging").
+1.0.0**, when it takes the `.deb`'s words (docs/release.md, "Release and packaging").
 
 ## Talking to Instagram
 
@@ -50,8 +57,14 @@ HTTP/2 settings and header order are never imitated.
 
 The numbers are in `snob_ig::pace` and `snob_core::budget`, each with its source,
 pinned by `the_default_pace_is_the_documented_one` and
-`the_budget_numbers_are_the_documented_ones`. The Reels section and a reel's like are
-paced by the person alone (`Pacer::clear_for_the_person`, `persons_pace.rs`).
+`the_budget_numbers_are_the_documented_ones`. The Reels section, a reel's like, a
+post's like and save from the home feed, and taking a repost back are paced by the person
+alone (`Pacer::clear_for_the_person`, `persons_pace.rs`). A repost publishes, so it pays the
+write bucket as a follow does; one the bucket would hold longer than half a minute is
+refused at once, saying when, with nothing sent or charged
+(`Pacer::clear_to_send_pressed_write`). A follow or an unfollow pressed in the app is
+held to the same half minute before anything is read (`follow::refuse_a_long_wait`); the
+CLI's waits for the bucket.
 
 `--max-wait` refuses a wait for the budget before anything is charged; it never cuts a
 sitting's rest. No test pins the second half.
@@ -74,7 +87,25 @@ hold it, with `consent_confinement.rs`.
 `client/write.rs` is the only file that sends a write, and its `//!` header holds the
 regime. A follow, an unfollow, a reel's like and its undo take one account or one reel per
 invocation on every front, with no flag that batches. MCP's write tools are held to one
-target; nothing holds the command line's `follow`, `unfollow`, `like` and `unlike`.
+target; nothing holds the command line's `follow`, `unfollow`, `like` and `unlike`. A
+post's like, save and repost, and their undoes, take one post the home feed served, from
+snob's browser's home tab alone, at the person's pace but for a repost's: the token the feed served the post with
+stays in the engine (`headless::live`), and a post it did not serve is refused with
+nothing sent. A story's like and its undo take one story the home tray's gallery served,
+from the home tab at the person's pace, sent from the story's own address
+(`/stories/<owner>/<story pk>/`, under the story viewer's route): the tab's own
+`pushState` moves it there, which sends nothing, and back to `/` before it is asked
+anything else. The like goes alone: the web sends the story's seen beside it, which snob
+sends only as the app shows a story with Incognito off, never with the like.
+
+A story's seen is the web's (`PolarisStoriesV3SeenMutation`, recorded on 2026-12-17):
+the story, its owner and when it was taken, and the moment, in seconds, the tab stamps
+as it sends; a video's play goes after it as a reel's play report does, under the story
+viewer's route. Both go from the home tab, from the story's own address, for a story
+the tray's gallery served (`snob_ig::web::ServedStory`), at the person's pace, and are
+never tried again. The recording sent them from `/stories/<owner>/`; snob uses the
+story's own address, as for its like. The web adds `qpl_active_flow_ids` and
+`fb_api_analytics_tags` to the form, which snob leaves out.
 
 ### Identity is the pk
 
@@ -94,6 +125,53 @@ its webhook included, show captures as they were. No check keeps `actions/histor
 ### The monitor's posts
 
 `automation/monitor/posts.rs` holds it.
+
+### The home page
+
+The stories tray and the home feed's first page are read off the signed-in home document
+`/`, which preloads both (`adp_PolarisStoriesV3TrayContainerQueryRelayPreloader`,
+`adp_PolarisFeedTimelineRootV2QueryRelayPreloader`: 11 of 11 home documents in the
+captures of 2026-11-13 to 2026-12-17). Nothing beyond the document is sent for them:
+`IgClient::home` reads what the tab holds and loads `/` only when the tab is elsewhere or
+loaded it over a minute ago (`HOME_FRESH`).
+
+**The home page has a tab of its own** in snob's browser (`page::Tab::Home`), which goes
+nowhere but `/`: what it preloads, the feed's next pages and the story gallery over its
+tray go from it, so a scan walking from a profile in the account's tab and the home feed
+never take each other's document away. Who the document was served to is read off the
+account's tab when it holds one, else off the home tab, so the desktop app's session check
+as its window opens loads the one home document Home is then read from. The account's tab
+still opens on `/` the first time it is used, as a person's browser does: in a browser
+that already holds the home tab that is a second home document, once per browser.
+
+**A next page of the feed** is `PolarisFeedRootPaginationCachedQuery_subscribe` on
+`/graphql/query`, as the app asks it while the home page is scrolled: 17 of 17 recorded on
+2026-12-17, each after the `end_cursor` of the page before. Its number appears in no
+document or route definition, so it is pinned and never vouched; its variables are written
+out in `web::home_page_variables` (`first: 12`, `variant: "home"`, the device id the
+document hands out in `PolarisSiteData`, the ads' four switches all `"0"`, ten flags). **The
+app's own is refused under any number** (`Operation::never_the_apps`): 16 of the 17 carried
+its report of what it showed and for how long, and a document left in the tab must not page
+by itself. snob's carries no such report (as the first page after a reload did not) and is
+asked only from the home tab while it is on `/`; one that has left gives none
+(`IgClient::home_feed_page`), and the read says to start again from the first page. Each
+page is paced as a page of a grid is, its sitting's rest paid first, and counted in the
+sitting. The recorded pages came 4 to 51 seconds apart, nine in one go before a reload,
+which is why a read takes ten pages at most (`actions::home::MOST_FEED_PAGES`). The first
+page's preloads still hold on that build: their markers, `first: 3` and the same ten flags
+(the 2026-12-07 flag `PolarisDSA16EntrypointEnabled` is gone), and snob reads only the
+markers. **Reading the tray marks nothing as seen**: the captures mark a story
+seen only with `PolarisStoriesV3SeenMutation`, from `/stories/`, which snob sends only
+for a story the app showed with Incognito off (`no_seen.rs`). **A ring's state is `unseen` or `seen`, never "partly seen"**: a reel's
+`seen` is when the newest story the viewer saw of it was posted, and nothing else in the
+tray says which of the stories up those were. Of the 962 rings of the captures' trays, 492
+had `seen` 0, 349 at least `latest_reel_media` and 121 in between; of the 67 of those 121
+whose stories were read in the same capture, 23 had a `seen` older than every story up,
+so a ring between the two may hold nothing the viewer saw. A `seen` of 0 says only that
+none was seen, which `unseen` already says. In the feed an `ad` is left out and counted, an `explore_story` (a post of
+an account not followed) is kept and marked `suggested`, and every post carries
+`following` as the answer says it. `snob_ig::model::home` holds the shapes, with the
+captures' counts.
 
 ## Known walls
 
@@ -137,6 +215,26 @@ and a push-back. And by hand, outside the recorder: snob's own tab with the
 realtime hosts unresolved, its `navigator.maxTouchPoints` on a touch screen,
 and one comparison of the REST and Relay tokens' hashes.
 
+- **Whether a cursor of the feed holds on another home document.** Each page of 2026-12-17
+  went after the cursor of the page before on the same document; after the reload the
+  chain began again from the new document's first page. snob asks a next page only from the
+  document it came from, and does not know what Instagram answers otherwise.
+- **The feed's "Following" view** (`/?variant=following`, opened inside the app on
+  2026-12-17): its route definition preloads the same first-page query with
+  `variant: "following"` and `"pagination_source": "following"` in its `data`, and the tray
+  with `{"is_following_feed": true, "reason": "web_following"}` (Home's says `false`,
+  `"web_home"`). Its next pages are the same pagination query with those two values; they
+  answered `pagination_source: "following"` and plain posts only, no ad and no suggestion.
+  snob reads Home's feed alone.
+- **The separate tray query** (`PolarisStoriesV3TrayContainerQuery`, sent once on
+  2026-12-17): it went out from `/accounts/onetap/`, the page after a two-factor sign-in
+  that offers to save the login, with the first page's query, as the app moved to Home on
+  its own before `/` was loaded. Home's document preloads the tray, so snob never needs it.
+- what the tray holds for a live broadcast or a story of several authors: the four trays of
+  2026-12-17 held only `user_reel`s and an empty `broadcasts`; their reels gained
+  `latest_wearables_reel_media_long` and `unseen_wearables_media_igids`, which snob does not
+  read; and why some plain `media` nodes of the feed say `following: false` (a
+  collaboration?)
 - the paths and thresholds the listener counts as push-back
   (`headless/listen.rs`): no capture has drawn one;
 - whether Instagram varies on `Sec-Fetch-*` (`client/headers.rs`);
@@ -193,6 +291,9 @@ and one comparison of the REST and Relay tokens' hashes.
   2026-11-14 and none between that morning's build and the evening's; the
   likers dialog's is one click's, and the tagged tab's next page and the
   standalone viewer were not sent in the evening (`Operation::doc_id`).
+  The gallery's two moved again by the recording of 2026-12-17 and gained
+  the legal report's flag; the standalone viewer and the highlights page
+  were not sent there, so theirs are still 2026-11-21's.
   Where the app keeps them: no document, route definition, navigation or API
   answer holds one, the bootloader hands out a tab's content module
   (`PolarisProfile<Tab>TabContent.react`) before its first query, and the

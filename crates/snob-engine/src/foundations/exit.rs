@@ -262,6 +262,7 @@ impl Failure {
             .or(match instagram {
                 Some(IgError::WaitTooLong { .. }) => Some(Reason::BudgetWait),
                 Some(IgError::NotFound { what: Some(_) }) => Some(Reason::NoSuchAccount),
+                Some(IgError::BrowserOnly { .. }) => Some(Reason::BrowserOnly),
                 _ => None,
             });
         ErrorDoc {

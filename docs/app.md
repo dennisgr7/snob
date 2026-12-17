@@ -56,6 +56,45 @@ whether or not it is enabled.
   entry in `SCREENS` (`examples/harness/suites.rs`), with its step; the harness starts the
   app without `SNOB_FLAGS`, and the app has no page or control for the flags.
 
+### Home
+
+- **Two columns where both fit whole** (`state::home::columns`): the feed, 540 wide with
+  the stories over it, and the summary, 320, beside it, centered; narrower, or under
+  larger text, the summary stands above the feed. While the tray and the feed cannot be
+  read Home is the summary alone, as wide as its cards were. The crash card, the way in's
+  progress and the telemetry notice stay over both columns; the other accounts' scans are
+  listed under the summary's automations.
+- **The tray and the feed are read once an account while the app runs**
+  (`ui::shell::home`), the tray first and the feed after it, never both at once: Home
+  shown again sends nothing. Home left before they answered lets them go, so the engine
+  is free for the screen shown, and reads them when shown next. The summary's profile is its cache's and the automations
+  their files: nothing is sent for them.
+- **The engine reads the tray and the feed's pages** (`api::media::StoriesTray`,
+  `api::content::HomeFeed`), through `backend::feed`'s seam: the feed reads its next page
+  as a profile's posts do (`state::profile::reads_on`), one at a time, none while a rest
+  or a pause is said, and says it is all for now only when Instagram says nothing follows.
+  Instagram's cursor stays with the engine's backend, a view holding only its number, let
+  go of on a sign-in, a sign-out or a switch. The rings' pictures come as the profiles'
+  do; a post's picture is fetched to a scratch folder
+  under the stories', a video's has none, and Instagram's suggested posts are left out.
+  A refusal or a pause is said, with its end, and nothing is retried. The testing
+  build's `--feed-fixtures` answers with `backend::feed::invented`, which the harness's
+  `home-feed` pictures, and `home-feed-pressed` with its first post liked and saved.
+- **A like, a save or a repost goes out only from a press of a post's heart, bookmark or
+  repost** (`api::writes::{LikePost, SavePost, Repost}`), one at a time a post
+  (`actions::writes::like::HeartState`, the one state machine of the app's presses):
+  presses while one is in flight come to what was pressed last, sent once it answers. Each
+  changes at the press and goes back, with one quiet line, if Instagram refuses; a pause
+  leaves all three unavailable until it ends. **The press is the yes**: nothing is asked
+  before a repost or its undo, the person's own account and act. A repost Instagram's pace
+  would hold longer than half a minute goes back at once, saying when the next can go. **The bookmark and the repost know only this run's
+  presses**: no read says whether a post is saved or reposted, so both start unpressed
+  whatever was done before.
+  The download keeps nothing yet, and says so.
+- **The last scan's card names nobody**: it says how many came and went, as Home did, with
+  no faces. **No line of AI agents or downloads today**: the app reads neither; the
+  settings' MCP section lists the clients set up.
+
 ### Automations
 
 The automations run in the command line's scheduler, never in the app's process: the app
@@ -94,6 +133,20 @@ the start what failed or was left waiting while the app was closed.
   "Notify me" stays quiet too while the app is open.
 - **On Windows a toast is pressed only while the app runs**: no COM activator is
   registered, so what says a run goes is taken away when the app leaves.
+
+### Following from a profile
+
+- **One button by another account's names says how the viewer stands**: Follow, Follow
+  back, Following or Requested (`state::profile::follow`). It waits for a read of the
+  profile, which alone says whether a request is pending: what the cache kept shows no
+  button, and the own profile has none.
+- **A follow, an unfollow and a withdrawal go at once**: the press is the yes, nothing
+  asked first. Each is the person's press of `api::writes::Follow`: one read of the
+  profile and the write. **The button is then set from Instagram's answer, with no read of its own**.
+- **A follow or an unfollow Instagram's pace would hold longer than half a minute goes
+  back at once**, nothing sent, saying when the next can go
+  (`snob_ig::pace::PRESSED_WRITE_WAIT`); `snob follow` waits as it always has. In a pause
+  or with no network the button is held back with the reads.
 
 ### A scan and its results
 
@@ -163,6 +216,9 @@ the start what failed or was left waiting while the app was closed.
   read when it starts; the rest each time it is needed.
 - **The MCP card has no switch**: it is always on in the app, and `api::mcp::Settings`
   still keeps and reports it for `snob mcp settings --card`.
+- **What agents may do** is a line an action under the agents' permissions: ask first,
+  always allow or block, each a segment (docs/mcp.md, "What agents may do"). It is said to
+  govern agents alone: nothing the app does reads it.
 - **The app has no switch to stop recording**: the counts are the least it keeps, and
   left off by `snob telemetry off` the section turns it on again on a press; while a
   variable in the environment turns it off (`DO_NOT_TRACK`, `SNOB_TELEMETRY=0`, `CI`) it
@@ -181,8 +237,15 @@ highlight's cover opens it: the viewer lies over the page under the band
 (`ui/screens/stories.rs`, `ui/shell/stories.rs`). Closed, it goes back to what opened
 it, or to the cover of the highlight it shows by then, which takes focus.
 
-- **Nothing it sends marks a story as seen.** The one way that does is its own row,
-  "Open on Instagram", which says so: the person's browser is Instagram's own app.
+- **Incognito, on as the app ships, keeps what it shows to itself**: nothing it sends
+  marks a story as seen, and the mask beside the heart says so. Turned off in the
+  settings, which the mask opens, a story of Home's tray is marked seen once a showing,
+  once its first frame is on screen and the window is seen, and a video's play is
+  reported after it (`crate::looked`, `backend::stories::Stories::looked_at`); once all of
+  an account's are, its ring in the tray greys. A profile's stories and a highlight's
+  never are: the mask says nothing is sent from there. "Open on Instagram", a row of its
+  own, says that Instagram counts it as seen there: the person's browser is Instagram's
+  own app.
 - **One request opens it, and the profile is not read again** (`api::media::StoryViewer`):
   the stories up, or a highlight with those the same window holds, in the order of the
   tray the page already has. A highlight outside what was read is one more request, when
@@ -205,6 +268,10 @@ it, or to the cover of the highlight it shows by then, which takes focus.
   pauses it: no story goes by unseen.
 - **A video needs `ffmpeg`**, as a reel does; without it the viewer shows the video's
   cover and the command that installs it, and photos as ever.
+- **A story opened from Home's tray has a heart**, pressed or `l`: one like in flight at a
+  time, as a reel's, and nothing else is sent with it, no seen. A viewer opened from a
+  profile has none, nor has a highlight's item: only a story the tray's gallery served to
+  snob's home tab can be liked (`api::writes::LikeStory`).
 
 ### Posts and reels
 
@@ -282,15 +349,17 @@ tooltip and in what a screen reader hears.
 Each is a use case's `Offer::No` (docs/engine.md, "One engine, every front"), said here
 with what the app shows instead:
 
-- **No follow or unfollow**: rows chosen are only copied. The app's one write is a reel's
-  like in the Reels section.
+- **No follow or unfollow from a list**: rows chosen are only copied, since following
+  many is what the write regime forbids. One account is followed from its profile
+  ("Following from a profile").
 - **No post's likers, and no like or comment on a post**: the viewer says who liked it as
   far as the post's own line does ("Liked by"); `snob likers` and `snob_post_likers` read
   the likers.
 - **No post's files kept**: `snob post -d` saves a post's, `snob posts -d` a tab's, and
   `snob_post_download` one post's.
-- **No reply or reaction to a story, and none of the home tray's stories**: the viewer
-  opens the stories and highlights of the profile shown. `snob stories` reads the tray.
+- **No reply to a story, and no reaction but a like**: the viewer opens the stories and highlights of the
+  profile shown, and from Home's tray those of the account pressed. `snob stories` reads
+  the tray.
 - **Nothing agents did is listed**: `snob status --agents` and `snob_status` say what each
   did today, and which agent a grant checked it was.
 - **No export previewed**: the list of events draws every line it holds (200 at most) and
@@ -310,7 +379,8 @@ with what the app shows instead:
 - **The account's browser starts when the window opens**, not at the first thing the
   person opens: the window's first session check (`SessionCheck::Opening`) is asked
   whatever the day's check said, and its one request, `api::accounts::Whoami`, loads the
-  home document in the account's tab, which the first read would have waited for. A
+  home document in the browser's home tab, which Home is then read from and the first
+  read would have waited for. A
   browser still up loads nothing again. Nothing starts where there is no window (a start
   beside the clock), in a pause, with nobody signed in, or where no browser sends the
   requests, which keeps the day's check; offline it waits for the network, for the

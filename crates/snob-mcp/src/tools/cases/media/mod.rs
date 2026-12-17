@@ -7,6 +7,7 @@ pub mod fetch;
 pub mod highlights;
 pub mod pfp;
 pub mod stories;
+pub mod stories_tray;
 
 use std::path::PathBuf;
 
@@ -26,6 +27,7 @@ pub fn parse(
     offer: Offer<'_>,
 ) -> Option<Result<Found, Unplannable>> {
     stories::parse(name, args, offer)
+        .or_else(|| stories_tray::parse(name, args, offer))
         .or_else(|| highlights::parse(name, args, offer))
         .or_else(|| pfp::parse(name, args, offer))
         .or_else(|| fetch::parse(name, args, offer))

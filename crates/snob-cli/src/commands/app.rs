@@ -17,6 +17,7 @@ pub async fn run(args: AppArgs) -> Result<Outcome> {
         keep_in_tray: args.keep_in_tray.map(OnOff::on),
         start_with_system: args.start_with_system.map(OnOff::on),
         diagnostics: args.diagnostics.map(Into::into),
+        incognito: args.incognito.map(OnOff::on),
     };
     let request = if change.is_empty() {
         Request::Show
@@ -62,6 +63,7 @@ fn describe(told: &AppSettings) -> String {
             on(told.start_with_system).to_string(),
         ),
         ("Diagnostic data handed over:", diagnostics.to_string()),
+        ("Incognito:", on(told.incognito).to_string()),
     ]
     .into_iter()
     .map(|(what, value)| format!("{what:<32} {value}"))
@@ -92,6 +94,11 @@ mod tests {
             "{said}"
         );
         assert!(!said.contains("not installed"), "{said}");
+        assert!(
+            said.lines()
+                .any(|line| line.starts_with("Incognito:") && line.ends_with(" off")),
+            "{said}"
+        );
         let none = describe(&AppSettings {
             installed: false,
             ..changed

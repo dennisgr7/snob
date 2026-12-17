@@ -5,5 +5,7 @@
 //! Instagram because this is what a client is pointed at instead.
 
 pub mod clips;
+pub mod posts;
+pub mod stories;
 pub mod tab;
 pub mod world;

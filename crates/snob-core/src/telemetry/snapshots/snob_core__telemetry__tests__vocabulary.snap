@@ -64,7 +64,13 @@ Case
   mcp_grant_change
   app_settings
   post_viewer
+  stories_tray
+  home_feed
   telemetry_export_preview
+  like_post
+  save_post
+  repost
+  like_story
 Op
   profile_page
   hover_card
@@ -115,6 +121,17 @@ Op
   graphql
   other
   signed_out_profile
+  home
+  home_feed_page
+  like_post
+  unlike_post
+  save_post
+  unsave_post
+  repost
+  undo_repost
+  like_story
+  unlike_story
+  story_seen
 ErrorClass
   session_expired
   signed_out_here
@@ -220,6 +237,8 @@ CliCommand
   mcp_grants_deny
   mcp_grants_revoke
   app
+  tray
+  feed
 CliFlag
   json
   format
@@ -274,6 +293,8 @@ McpTool
   snob_config
   snob_config_change
   snob_login
+  snob_stories_tray
+  snob_home_feed
 McpArg
   account
   address
@@ -321,6 +342,10 @@ McpArg
   flags
   recording
   app
+  after
+  state
+  name
+  suggested
 Screen
   splash
   start
@@ -1072,3 +1097,23 @@ KEYS
   wearable_attribution_info
   attribution_title
   attribution_type
+  ranked_position
+  muted
+  has_besties_media
+  reel_type
+  explore_story
+  ad
+  seen
+  xdt_api__v1__feed__timeline__connection
+  pagination_source
+  ad_id
+  label
+  hidden_likes_string_variant
+  xdt_create_media_note_v2
+  audience
+  note_style
+  viewer_has_liked
+  reactions
+  xig_delete_repost
+  xig_send_story_like
+  xig_unsend_story_like

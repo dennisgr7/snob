@@ -17,15 +17,22 @@ use crate::web::{Call, Told, Unbuilt};
 /// Which of the account's tabs a request is of. **The reels tab alone sends
 /// the Reels section's calls** ([`crate::web::ReelsAsk`]): the reels
 /// navigation and the clips connection are refused from the account's tab.
+/// **The home tab alone goes to the home page**: what it preloads, the
+/// feed's next pages and the story gallery over its tray go from it, so a
+/// scan's walk on the account's tab and the home feed never take each
+/// other's document away.
 #[derive(
     Debug, Clone, Copy, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize,
 )]
 pub enum Tab {
-    /// The tab every other call goes out from: the home page or a profile.
+    /// The tab every other call goes out from: a profile, or the home page
+    /// only as the first page it loads.
     #[default]
     Account,
     /// The desktop app's Reels section, on `/reels/<code>/` once it entered.
     Reels,
+    /// The home page, `/`, and nothing else it navigates to.
+    Home,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]

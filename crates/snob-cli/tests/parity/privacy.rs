@@ -97,7 +97,7 @@ async fn call_confirmed(client: &mut McpClient, tool: &str, arguments: Value) ->
     client.call(tool, confirmed).await
 }
 
-/// Calls every tool `tools/list` advertises (all 35) plus failure paths that
+/// Calls every tool `tools/list` advertises (all 37) plus failure paths that
 /// handle local directories, update errors, and sign-out warnings, and checks
 /// what an agent is never told on every answer.
 #[tokio::test]
@@ -210,8 +210,8 @@ async fn every_mcp_tool_keeps_media_addresses_and_local_paths_out_of_its_answers
         .collect();
     assert_eq!(
         advertised.len(),
-        35,
-        "expected all 35 tools: {advertised:?}"
+        37,
+        "expected all 37 tools: {advertised:?}"
     );
 
     let mut called = BTreeSet::new();
@@ -267,6 +267,8 @@ async fn every_mcp_tool_keeps_media_addresses_and_local_paths_out_of_its_answers
     )
     .await;
     exercise(&mut client, "snob_stories", json!({})).await;
+    exercise(&mut client, "snob_stories_tray", json!({})).await;
+    exercise(&mut client, "snob_home_feed", json!({})).await;
     exercise(&mut client, "snob_highlights", json!({})).await;
     exercise(
         &mut client,

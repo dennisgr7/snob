@@ -36,6 +36,13 @@ use snob_core::budget::{AnswerTime, RateBudget, RateBudgetError, Sitting, Sittin
 use crate::error::IgError;
 use crate::observe::Observer;
 
+/// The longest a write a person pressed in the app may wait for the write
+/// bucket before it is refused at once, saying when it could go: a press is
+/// never held for the quarter of an hour a spent bucket owes. A repost's is
+/// checked as it is sent; a follow's, which the CLI sends at today's pace, by
+/// the engine before anything is read.
+pub const PRESSED_WRITE_WAIT: Duration = Duration::from_secs(30);
+
 /// What the web app asks for, `count=12` on both lists, of which it gets
 /// eight to twelve back. A list endpoint serves up to fifty when asked, so
 /// this makes two to four times the requests, on the owner's decision that a
@@ -569,6 +576,26 @@ impl Pacer {
     /// bucket. A separate method, not a flag a caller could pass wrongly.
     pub(crate) async fn clear_to_send_write(&self) -> Result<(), IgError> {
         self.clear(true, true).await
+    }
+
+    /// As [`Self::clear_to_send_write`] for a write a person pressed, which
+    /// is never held for the bucket: one that would wait longer than
+    /// `limit` is refused with [`IgError::WaitTooLong`], nothing charged
+    /// and the run's token left alone, as a refusal of this press alone.
+    /// Another process can still take a slot between the question and the
+    /// charge; that wait is slept through.
+    pub(crate) async fn clear_to_send_pressed_write(&self, limit: Duration) -> Result<(), IgError> {
+        if self.cancel.is_canceled() {
+            return Err(IgError::Canceled);
+        }
+        if let Some(until_ms) = self.cooldown_off_thread().await? {
+            return Err(IgError::InCooldown { until_ms });
+        }
+        let owed = self.off_thread(|budget| budget.write_wait()).await?;
+        if owed > limit {
+            return Err(IgError::WaitTooLong { wait: owed, limit });
+        }
+        self.clear_to_send_write().await
     }
 
     /// Waits until a write would be sent without waiting, and spends nothing:

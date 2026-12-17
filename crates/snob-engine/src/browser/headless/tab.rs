@@ -631,6 +631,66 @@ pub(super) async fn tray(
     Ok(found.as_str().and_then(snob_ig::model::web::tray_ids))
 }
 
+/// How much of the home feed's preload is handed back, from its marker: a
+/// first page of four posts was 140 to 900 KB as an answer of the app's own
+/// query (captures of 2026-11-13 to 2026-12-07), with room to spare.
+const FEED_REACH: usize = 2 * 1024 * 1024;
+
+/// What the tab's document preloads of the home page
+/// (`snob_ig::model::home`), the stories tray and the feed's first page as
+/// asked, the path the tab is at and when its document began loading. Each
+/// part is measured as it travels ([`WIRE_LENGTH`]) and one past half of
+/// [`PAGE_WIRE_CAP`] is handed back as none, said `too_large`: its reach
+/// counts characters, and one outside printable ASCII is six bytes on the
+/// pipe. Read from the isolated world; nothing is sent.
+pub(super) async fn home(
+    cdp: &Cdp,
+    listened: &listen::Shared,
+    state: &mut TabState,
+    tray: bool,
+    feed: bool,
+) -> Result<snob_ig::web::Home, PageError> {
+    use snob_ig::model::home::{FEED_MARKER, TRAY_MARKER};
+    let world = isolated_world(cdp, listened, state).await?;
+    // The one script that reads a document's inline scripts, once per
+    // marker asked, for its own reach.
+    let part = |wanted: bool, marker: &str, reach: usize| {
+        if wanted {
+            format!("{DEFINITIONS}({}, {reach})[0]", json!([marker]))
+        } else {
+            "null".to_string()
+        }
+    };
+    let expression = format!(
+        "(() => {{ {WIRE_LENGTH} \
+         const cut = (t) => t == null ? [null, false] : wire(t) > {} ? [null, true] : [t, false]; \
+         const tray = cut({}); const feed = cut({}); \
+         return {{ path: location.pathname, loaded: Math.floor(performance.timeOrigin), \
+         tray: tray[0], feed: feed[0], tooLarge: tray[1] || feed[1] }}; }})()",
+        PAGE_WIRE_CAP / 2,
+        part(tray, TRAY_MARKER, TRAY_REACH),
+        part(feed, FEED_MARKER, FEED_REACH),
+    );
+    let found = evaluate_in(cdp, &state.tab, Some(world), &expression, COMMAND_TIMEOUT)
+        .await
+        .map_err(broken)?;
+    let text = |key: &str| found.get(key).and_then(|v| v.as_str()).map(str::to_string);
+    let too_large = found
+        .get("tooLarge")
+        .and_then(serde_json::Value::as_bool)
+        .unwrap_or(false);
+    if too_large {
+        tracing::warn!("a preload of the home page was longer than the tab hands back");
+    }
+    Ok(snob_ig::web::Home {
+        path: text("path").unwrap_or_default(),
+        loaded_ms: found.get("loaded").and_then(serde_json::Value::as_u64),
+        tray: text("tray"),
+        feed: text("feed"),
+        too_large,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

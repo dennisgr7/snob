@@ -12,6 +12,12 @@
 
 ## A use case
 
+- **An agent's call meets what agents may do before its yes** (`Engine::permitted`,
+  docs/mcp.md, "What agents may do"): a use case that writes names its actions
+  (`UseCase::agents_actions`), and `Cx::confirmed` is true for an act let go there with no
+  yes, which `Cx::account` records as `via: "allowed"`. The app's and the command line's
+  calls pass by it.
+
 - **Every `Document` is serialized through `snob_core::doc::json`**, so its keys sort the
   same way each time.
 
@@ -43,6 +49,24 @@ that kind goes in this list in the same change:
   own on `accounts::login`, which draws each step and takes a pasted session too.
 - **MCP never offers `import dyi`**: its argument is a path, and an agent never names a
   file.
+- **A post's like, save and repost, and their undoes, are the app's home feed's** until
+  a like of a post opened by its address is recorded: each is sent for a post the feed
+  served, with the token it was served with, which only snob's browser keeps
+  (`api::writes::{LikePost, SavePost, Repost}`). A repost publishes to the person's
+  followers, so it waits for a repost from a link besides.
+- **A story's like and its undo are the app's story viewer's** (`api::writes::LikeStory`):
+  a story is liked from the viewer that shows it, which only the app has, and only one
+  the home tray's gallery served to snob's home tab.
+- **What the app's person looked at is the app's alone** (`looked/`): a story of Home's
+  tray shown with Incognito off is marked seen, and its video's play reported, only
+  through a pass the engine gives the host that opened it as `HostKind::DesktopApp`.
+  It is no use case, so no front can offer it, and the setting is read again as each
+  goes out (`crates/snob-core/tests/layers.rs`).
+- **A write a person presses in the app is never held for the write bucket**: a repost or
+  a follow it would hold past `snob_ig::pace::PRESSED_WRITE_WAIT` is refused at once,
+  `budget_wait` with `retry_at`, nothing charged or sent. A repost's is checked as it is
+  sent; a follow's before anything is read (`follow::Request::pressed`), since the
+  CLI's and an agent's follow keep the wait they have.
 - **MCP never offers `update`**: it replaces the binary the server runs, which then
   refuses every call (`upgraded`); `snob_status` says whether one is waiting.
 
@@ -105,7 +129,8 @@ The engine is their one owner (`api::app::Settings`): `app.json`, moved once fro
 app's `desktop.json`, and the entry that starts the app with the system
 (`platform::system::autostart`), which replaces or removes only what snob wrote. Whether
 the app is installed, and why that check holds on each system, is the header of
-`local/app_settings.rs`.
+`local/app_settings.rs`. `incognito` is on unless `app.json` says `false`, a file that
+does not read included; only `looked/` acts on it, reading it again as each signal goes.
 
 ## Flags
 

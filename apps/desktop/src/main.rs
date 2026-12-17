@@ -350,6 +350,10 @@ fn main() -> anyhow::Result<()> {
     // Deterministic Reels frames without spawning ffmpeg, for visual tests.
     #[cfg(feature = "testing")]
     let still_reels = args.iter().any(|arg| arg == "--still-reels");
+    // Home's tray and feed answered with invented ones, which the engine
+    // cannot read yet.
+    #[cfg(feature = "testing")]
+    let feed_fixtures = args.iter().any(|arg| arg == "--feed-fixtures");
     // Where the window was.
     let prefs = Prefs::load(&paths);
     let simulated = simulated(&args)?;
@@ -438,6 +442,12 @@ fn main() -> anyhow::Result<()> {
         #[cfg(feature = "testing")]
         let backend = if still_reels {
             backend.still_reels()
+        } else {
+            backend
+        };
+        #[cfg(feature = "testing")]
+        let backend = if feed_fixtures {
+            backend.feed_fixtures()
         } else {
             backend
         };

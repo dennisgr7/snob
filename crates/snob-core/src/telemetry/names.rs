@@ -75,7 +75,13 @@ closed! {
         McpGrantChange = "mcp_grant_change",
         AppSettings = "app_settings",
         PostViewer = "post_viewer",
+        StoriesTray = "stories_tray",
+        HomeFeed = "home_feed",
         TelemetryExportPreview = "telemetry_export_preview",
+        LikePost = "like_post",
+        SavePost = "save_post",
+        Repost = "repost",
+        LikeStory = "like_story",
     }
 }
 
@@ -134,6 +140,17 @@ closed! {
         Graphql = "graphql",
         Other = "other",
         SignedOutProfile = "signed_out_profile",
+        Home = "home",
+        HomeFeedPage = "home_feed_page",
+        LikePost = "like_post",
+        UnlikePost = "unlike_post",
+        SavePost = "save_post",
+        UnsavePost = "unsave_post",
+        Repost = "repost",
+        UndoRepost = "undo_repost",
+        LikeStory = "like_story",
+        UnlikeStory = "unlike_story",
+        StorySeen = "story_seen",
     }
 }
 
@@ -251,6 +268,8 @@ closed! {
         McpGrantsDeny = "mcp_grants_deny",
         McpGrantsRevoke = "mcp_grants_revoke",
         App = "app",
+        Tray = "tray",
+        Feed = "feed",
     }
 }
 
@@ -315,6 +334,8 @@ closed! {
         Config = "snob_config",
         ConfigChange = "snob_config_change",
         Login = "snob_login",
+        StoriesTray = "snob_stories_tray",
+        HomeFeed = "snob_home_feed",
     }
 }
 
@@ -367,6 +388,10 @@ closed! {
         Flags = "flags",
         Recording = "recording",
         App = "app",
+        After = "after",
+        State = "state",
+        Name = "name",
+        Suggested = "suggested",
     }
 }
 

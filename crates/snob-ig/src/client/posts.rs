@@ -197,7 +197,7 @@ impl IgClient {
     /// Counts a page of a grid or of comments in the account's sitting, as a
     /// list page is (`Pacer::page_walked`). The rest a full sitting owes is
     /// paid before the next page (`IgClient::rest_before_a_page`), not here.
-    async fn count_in_the_sitting(&self) -> Result<(), IgError> {
+    pub(super) async fn count_in_the_sitting(&self) -> Result<(), IgError> {
         self.pacer
             .page_walked(&crate::pace::Pace::default(), snob_core::clock::now_ms())
             .await

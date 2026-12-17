@@ -6,7 +6,8 @@ use crate::client::page::{Method, PageRequest, Tab};
 use crate::graphql::{CLIPS_ROUTE, Mutation};
 use crate::shortcode::CommentPk;
 use crate::web::{
-    Ask, BULK_ROUTE_DEFINITIONS, NAVIGATION, PlayId, SEEN_REELS, SHOW_MANY, UNIFIED_CVC,
+    Ask, BULK_ROUTE_DEFINITIONS, NAVIGATION, PlayId, SEEN_REELS, SHOW_MANY, STORIES_ROUTE,
+    UNIFIED_CVC,
 };
 
 use super::ops::{
@@ -22,9 +23,25 @@ fn posted(tab: Tab, request: &PageRequest, path: &str, found: &Rediscovered) -> 
         BULK_ROUTE_DEFINITIONS => true,
         NAVIGATION => navigation(tab, request),
         SHOW_MANY => show_many(request),
-        UNIFIED_CVC => tab == Tab::Reels && play_report(request),
+        UNIFIED_CVC => {
+            (tab == Tab::Reels && play_report(request, CLIPS_ROUTE))
+                || (tab == Tab::Home
+                    && play_report(request, STORIES_ROUTE)
+                    && from_the_story(request, played_story(request)))
+        }
         _ => operation_posted(request, path, found).is_some_and(|operation| {
             let of_a_reel = operation.write().is_some_and(Mutation::of_a_reel);
+            let of_a_post = operation.write().is_some_and(Mutation::of_a_post);
+            if of_a_post {
+                return tab == Tab::Home;
+            }
+            if operation.write().is_some_and(Mutation::of_a_story) {
+                return tab == Tab::Home && story_referred(request);
+            }
+            if operation == Operation::StorySeen {
+                let seen = field(&form_of(request), "variables").and_then(seen_story);
+                return tab == Tab::Home && from_the_story(request, seen);
+            }
             !(operation.armed_only() || of_a_reel) || tab == Tab::Reels
         }),
     }
@@ -218,6 +235,163 @@ pub fn like_variables_hold(operation: Operation, variables: &str, asked: bool) -
         && crate::graphql::reel_input(mutation, actor, media_id, token) == variables
 }
 
+/// Whether `variables` are a post's like, its undo, its save or its undo
+/// exactly as [`crate::graphql::post_input`] writes them: the asked half
+/// (`asked`), its post alone, or the whole the home tab sends, with the
+/// page's actor, a count from 1 and, for a like and its undo, a tracking
+/// token. **Rebuilt and compared whole.**
+pub fn post_variables_hold(operation: Operation, variables: &str, asked: bool) -> bool {
+    use serde_json::Value;
+
+    let Some(mutation) = operation.write().filter(|write| write.of_a_post()) else {
+        return false;
+    };
+    let Ok(Value::Object(fields)) = serde_json::from_str::<Value>(variables) else {
+        return false;
+    };
+    let Some(input) = fields.get("input").and_then(Value::as_object) else {
+        return false;
+    };
+    let text = |key: &str| input.get(key).and_then(Value::as_str);
+    let digits = |value: &str, most: usize| {
+        (1..=most).contains(&value.len()) && value.bytes().all(|b| b.is_ascii_digit())
+    };
+    let Some(media_id) = text("media_id").filter(|id| digits(id, 20)) else {
+        return false;
+    };
+    let rebuilt = if asked {
+        crate::graphql::post_input(mutation, None, media_id, None)
+    } else {
+        let (Some(actor), Some(counted)) = (text("actor_id"), text("client_mutation_id")) else {
+            return false;
+        };
+        if !(digits(actor, 20) && digits(counted, 10) && !counted.starts_with('0')) {
+            return false;
+        }
+        let token = text("tracking_token");
+        if token.is_some_and(|token| token.len() > crate::model::clips::LONGEST_TOKEN) {
+            return false;
+        }
+        crate::graphql::post_input(mutation, Some((actor, counted)), media_id, token)
+    };
+    rebuilt.is_some_and(|rebuilt| rebuilt == variables)
+}
+
+/// Whether `variables` are a story's like or its undo exactly as
+/// [`crate::graphql::story_input`] writes them: the asked half (`asked`),
+/// its story alone, or the whole the home tab sends, with the page's actor
+/// and a count from 1. **Rebuilt and compared whole.**
+pub fn story_variables_hold(operation: Operation, variables: &str, asked: bool) -> bool {
+    use serde_json::Value;
+
+    if !operation.write().is_some_and(Mutation::of_a_story) {
+        return false;
+    }
+    let Ok(Value::Object(fields)) = serde_json::from_str::<Value>(variables) else {
+        return false;
+    };
+    let Some(input) = fields.get("input").and_then(Value::as_object) else {
+        return false;
+    };
+    let text = |key: &str| input.get(key).and_then(Value::as_str);
+    let digits = |value: &str, most: usize| {
+        (1..=most).contains(&value.len()) && value.bytes().all(|b| b.is_ascii_digit())
+    };
+    let Some(media_id) = text("media_id").filter(|id| digits(id, 20)) else {
+        return false;
+    };
+    let rebuilt = if asked {
+        crate::graphql::story_input(None, media_id)
+    } else {
+        let (Some(actor), Some(counted)) = (text("actor_id"), text("client_mutation_id")) else {
+            return false;
+        };
+        if !(digits(actor, 20) && digits(counted, 10) && !counted.starts_with('0')) {
+            return false;
+        }
+        crate::graphql::story_input(Some((actor, counted)), media_id)
+    };
+    rebuilt == variables
+}
+
+/// Whether a story's like or its undo is made from its story's own address,
+/// `/stories/<owner>/<story pk>/`, the story the one its variables name.
+fn story_referred(request: &PageRequest) -> bool {
+    let Ok(url) = Url::parse(&request.referrer) else {
+        return false;
+    };
+    let Some(liked) = form_of(request)
+        .iter()
+        .find(|(name, _)| name == "variables")
+        .and_then(|(_, variables)| serde_json::from_str::<serde_json::Value>(variables).ok())
+        .and_then(|variables| {
+            variables
+                .get("input")?
+                .get("media_id")?
+                .as_str()
+                .map(str::to_string)
+        })
+    else {
+        return false;
+    };
+    story_address(url.path()).is_some_and(|(_, pk)| pk == liked) && url.query().is_none()
+}
+
+/// The story a play report names, its `d`'s `vi`.
+fn played_story(request: &PageRequest) -> Option<String> {
+    let d = field(&form_of(request), "d")?.to_string();
+    let read: serde_json::Value = serde_json::from_str(&d).ok()?;
+    read.get("vi")?.as_str().map(str::to_string)
+}
+
+/// Whether `request` is made from the story `story`'s own address,
+/// `/stories/<owner>/<story pk>/`, with no query.
+fn from_the_story(request: &PageRequest, story: Option<String>) -> bool {
+    let (Ok(url), Some(story)) = (Url::parse(&request.referrer), story) else {
+        return false;
+    };
+    story_address(url.path()).is_some_and(|(_, pk)| pk == story) && url.query().is_none()
+}
+
+/// The story a seen names, when `variables` are exactly as
+/// [`crate::web::StorySeen::variables`] writes them: rebuilt and compared
+/// whole, its reel its owner's.
+pub fn seen_story(variables: &str) -> Option<String> {
+    use serde_json::Value;
+
+    let Ok(Value::Object(fields)) = serde_json::from_str::<Value>(variables) else {
+        return None;
+    };
+    let [reel, story, owner, taken, at] = crate::web::SEEN_KEYS;
+    let digits = |key: &str| {
+        fields
+            .get(key)?
+            .as_str()
+            .filter(|value| !value.is_empty() && value.bytes().all(|b| b.is_ascii_digit()))
+    };
+    let (Some(reel), Some(story), Some(owner)) = (digits(reel), digits(story), digits(owner))
+    else {
+        return None;
+    };
+    let (Some(taken), Some(at)) = (
+        fields.get(taken).and_then(Value::as_i64),
+        fields.get(at).and_then(Value::as_i64),
+    ) else {
+        return None;
+    };
+    (reel == owner && crate::web::looked_variables(owner, story, taken, at) == variables)
+        .then(|| story.to_string())
+}
+
+/// The owner and the story of a story's own address,
+/// `/stories/<owner>/<story pk>/`.
+pub fn story_address(path: &str) -> Option<(&str, &str)> {
+    let rest = path.strip_prefix("/stories/")?.strip_suffix('/')?;
+    let (owner, pk) = rest.split_once('/')?;
+    let pk_held = (1..=20).contains(&pk.len()) && pk.bytes().all(|b| b.is_ascii_digit());
+    (profile_name(owner) && pk_held).then_some((owner, pk))
+}
+
 /// Whether `list` is a list of reels shown as the app writes one: compact
 /// JSON, objects of one `id` each, the id a pk as text, none twice, at most
 /// [`MOST_SHOWN`], and at least one.
@@ -282,7 +456,7 @@ const PLAY_REPORT: [&str; 24] = [
 /// ([`play_holds`]), the fields the app fixes at their values, `__crn` the
 /// reels feed's route, and none of the headers a report never carried (the
 /// CSRF token, the app id, an operation's name).
-fn play_report(request: &PageRequest) -> bool {
+fn play_report(request: &PageRequest, route: &str) -> bool {
     let form = form_of(request);
     let names: Vec<&str> = form.iter().map(|(name, _)| name.as_str()).collect();
     let fixed = [
@@ -290,7 +464,7 @@ fn play_report(request: &PageRequest) -> bool {
         ("__user", "0"),
         ("__a", "1"),
         ("__comet_req", "7"),
-        ("__crn", CLIPS_ROUTE),
+        ("__crn", route),
     ]
     .iter()
     .all(|(name, value)| field(&form, name) == Some(*value));
@@ -387,35 +561,71 @@ pub fn list_route(route: &str) -> bool {
             .any(|tab| under_a_profile(&format!("{tab}/")))
 }
 
+/// The operation `request` is, of those its name names (a post's like is a
+/// reel's by name), when one holds whole.
 fn operation_posted(request: &PageRequest, path: &str, found: &Rediscovered) -> Option<Operation> {
     let form = form_of(request);
-    let operation = named_on(request, &form, path)?;
-    let doc_id = field(&form, "doc_id")?;
-    let number = operation.write().is_some()
+    named_on(request, &form, path).find(|operation| operation_holds(*operation, &form, found))
+}
+
+/// Whether `form` is `operation` as snob sends it: under its number (a
+/// write's that is looked for again under any), its variables held whole
+/// where they are snob's own.
+fn operation_holds(operation: Operation, form: &[(String, String)], found: &Rediscovered) -> bool {
+    let Some(doc_id) = field(form, "doc_id") else {
+        return false;
+    };
+    let number = operation.write().is_some_and(Mutation::rediscovered)
         || doc_id == operation.doc_id()
         || found.get(operation) == Some(doc_id);
-    let like = operation.write().filter(|write| write.of_a_reel());
-    let variables = match like {
+    let variables = match operation.write() {
         // Under the reels feed's route alone, as both were recorded.
-        Some(like) => {
-            field(&form, "variables").is_some_and(|v| like_variables_hold(operation, v, false))
-                && field(&form, "__crn") == Some(like.route())
+        Some(like) if like.of_a_reel() => {
+            field(form, "variables").is_some_and(|v| like_variables_hold(operation, v, false))
+                && field(form, "__crn") == Some(like.route())
+        }
+        // Under the home feed's route alone, as the four were recorded.
+        Some(write) if write.of_a_post() => {
+            field(form, "variables").is_some_and(|v| post_variables_hold(operation, v, false))
+                && field(form, "__crn") == Some(write.route())
+        }
+        // Under the story viewer's route alone, as both were recorded.
+        Some(write) if write.of_a_story() => {
+            field(form, "variables").is_some_and(|v| story_variables_hold(operation, v, false))
+                && field(form, "__crn") == Some(write.route())
+        }
+        Some(_) => true,
+        // Exactly snob's, with the document's device id and no report of
+        // what was shown.
+        // Under the story viewer's route alone, as every one was recorded.
+        None if operation == Operation::StorySeen => {
+            field(form, "variables").is_some_and(|v| seen_story(v).is_some())
+                && field(form, "__crn") == Some(STORIES_ROUTE)
+        }
+        None if operation == Operation::HomeFeedPage => {
+            field(form, "variables").is_some_and(|v| crate::web::home_page_after(v, true).is_some())
         }
         None => {
             !operation.armed_only()
-                || field(&form, "variables").is_some_and(|v| clips_variables_hold(operation, v))
+                || field(form, "variables").is_some_and(|v| clips_variables_hold(operation, v))
         }
     };
-    (number && variables && !operation.preloaded_only()).then_some(operation)
+    number && variables && !operation.preloaded_only()
 }
 
-/// The registry's operation a Relay form names, in its form and its header
-/// alike, on that operation's endpoint: under any number.
-fn named_on(request: &PageRequest, form: &[(String, String)], path: &str) -> Option<Operation> {
-    let name = field(form, "fb_api_req_friendly_name")?;
-    let operation = Operation::named(name)?;
-    (operation.path() == path && header(request, "x-fb-friendly-name") == Some(name))
-        .then_some(operation)
+/// The registry's operations a Relay form names, in its form and its header
+/// alike, on that operation's endpoint: under any number. Two for a like
+/// and for its undo, a post's and a reel's.
+fn named_on<'a>(
+    request: &PageRequest,
+    form: &'a [(String, String)],
+    path: &'a str,
+) -> impl Iterator<Item = Operation> + 'a {
+    let name = field(form, "fb_api_req_friendly_name")
+        .filter(|name| header(request, "x-fb-friendly-name") == Some(*name));
+    name.into_iter()
+        .flat_map(Operation::all_named)
+        .filter(move |operation| operation.path() == path)
 }
 
 /// One to thirty ASCII letters, digits, dots and underscores: every name
@@ -431,7 +641,14 @@ pub fn profile_name(name: &str) -> bool {
 /// path, so a refused `Pk` does not print its name.
 pub fn refused_ask(ask: &Ask) -> Option<String> {
     match ask {
-        Ask::Viewer | Ask::Tray => None,
+        Ask::Viewer | Ask::Tray | Ask::Home { .. } => None,
+        // The home feed's next page in its asked half alone.
+        Ask::Query {
+            operation: Operation::HomeFeedPage,
+            variables,
+        } => crate::web::home_page_after(variables, false)
+            .is_none()
+            .then(|| format!("POST {}", Operation::HomeFeedPage.path())),
         // The feed's calls go out as the reels tab's asks alone.
         Ask::Query { operation, .. } => {
             (operation.write().is_some() || operation.armed_only() || operation.preloaded_only())
@@ -441,6 +658,13 @@ pub fn refused_ask(ask: &Ask) -> Option<String> {
         Ask::Reels(_) => None,
         // Crossed to the tab as data: held to the web's form again.
         Ask::Played(played) => (!play_holds(&played.d())).then(|| format!("POST {UNIFIED_CVC}")),
+        Ask::StoryPlayed(played) => (!play_holds(&played.played().d())
+            || !profile_name(played.story().owner_name()))
+        .then(|| format!("POST {UNIFIED_CVC}")),
+        // Its variables are the home tab's to write, from the story it
+        // served.
+        Ask::StorySeen(seen) => (!profile_name(seen.story().owner_name()))
+            .then(|| format!("POST {}", Operation::StorySeen.path())),
         // A write under its own route, a like in its asked half's form.
         Ask::Write {
             mutation,
@@ -450,7 +674,9 @@ pub fn refused_ask(ask: &Ask) -> Option<String> {
         } => {
             let operation = Operation::of_write(*mutation);
             let held = route == mutation.route()
-                && (!mutation.of_a_reel() || like_variables_hold(operation, variables, true));
+                && (!mutation.of_a_reel() || like_variables_hold(operation, variables, true))
+                && (!mutation.of_a_post() || post_variables_hold(operation, variables, true))
+                && (!mutation.of_a_story() || story_variables_hold(operation, variables, true));
             (!held).then(|| format!("POST {}", operation.path()))
         }
         // The host is [`refused_asset`]'s to judge, where the site is known.
@@ -562,9 +788,9 @@ pub fn refused_app(request: &PageRequest, found: &Rediscovered) -> Option<String
 }
 
 /// [`refused_app`] for the app of `tab`: **a write, the reels feed's
-/// container and pages, the navigation to [`REELS`] and a play report are
-/// refused whatever their number**, from either tab
-/// ([`Operation::armed_only`]).
+/// container and pages, the home feed's next page, the navigation to
+/// [`REELS`] and a play report are refused whatever their number**, from
+/// either tab ([`Operation::never_the_apps`]).
 pub fn refused_app_from(tab: Tab, request: &PageRequest, found: &Rediscovered) -> Option<String> {
     if let Some(held) = a_held_call(request) {
         return Some(held);
@@ -585,7 +811,8 @@ pub fn held_in_a_get(request: &PageRequest) -> Option<String> {
 }
 
 /// `POST <path>` (or `GET <path>`) when `request` is one of the registry's
-/// writes or the reels feed's calls, under any number, the navigation to
+/// writes, the reels feed's calls or the home feed's next page, under any
+/// number, the navigation to
 /// [`REELS`], in a POST's form or a GET's query, or a play report by its
 /// path. **Any one of its marks holds it**: a held call named in its form
 /// or its header, a feed's call by its pinned number, or variables or a
@@ -609,11 +836,12 @@ fn a_held_call(request: &PageRequest) -> Option<String> {
     let by_name = all("fb_api_req_friendly_name")
         .chain(header(request, "x-fb-friendly-name"))
         .filter_map(Operation::named)
-        .any(|operation| operation.write().is_some() || operation.armed_only());
+        .any(|operation| operation.write().is_some() || operation.never_the_apps());
     // A write's seed number too: the app's own like goes out under it.
     let by_number = all("doc_id").any(|doc_id| {
         Operation::ALL.into_iter().any(|operation| {
-            (operation.armed_only() || operation.write().is_some()) && operation.doc_id() == doc_id
+            (operation.never_the_apps() || operation.write().is_some())
+                && operation.doc_id() == doc_id
         })
     });
     let names_shown = all("variables").any(|variables| variables.contains(SEEN_REELS))
@@ -712,9 +940,13 @@ pub fn refused_direct(path: &str, navigate: bool) -> Option<String> {
 
 /// Where `tab` may go: [`document`], and for the reels tab a reel's own
 /// document too (`/reels/<code>/`, where `/reel/<code>/` lands), which a like
-/// by link is made from.
+/// by link is made from; the home tab the home page alone.
 pub fn document_of(tab: Tab, path: &str) -> bool {
-    document(path) || (tab == Tab::Reels && crate::web::reels_address(path))
+    match tab {
+        Tab::Home => path == "/",
+        Tab::Reels => document(path) || crate::web::reels_address(path),
+        Tab::Account => document(path),
+    }
 }
 
 /// The home page or a profile's: where the account's tab may go.

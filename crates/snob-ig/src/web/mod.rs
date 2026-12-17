@@ -20,6 +20,7 @@
 
 mod ask;
 mod comments;
+mod looked;
 mod play;
 mod reels;
 mod relay;
@@ -31,17 +32,23 @@ pub use comments::{
     CommentsAsk, CommentsRead, comments_variables, reel_comments, reel_comments_after,
     reel_comments_header, reel_replies,
 };
+pub(crate) use looked::seen_variables as looked_variables;
+pub use looked::{
+    SEEN_DOC_ID, SEEN_KEYS, SEEN_NAME, ServedStory, StoryPlayed, StorySeen, story_played,
+    story_seen,
+};
 pub use play::{PlayId, PlayStart, Played, UNIFIED_CVC, played};
 pub use reels::{
     NextPage, ReelInfo, SEEN_REELS, clips_home, clips_home_variables, clips_page, reel_info,
     reels_address, reels_navigation,
 };
-pub use relay::{AppCalls, Context, FEED_ROUTE, SentToken, route_of};
+pub use relay::{AppCalls, Context, FEED_ROUTE, STORIES_ROUTE, SentToken, route_of};
 pub use signed_out::signed_out_verdict;
 pub use vars::{
+    HOME_PAGE_FLAGS, gallery_variables, highlight_variables, home_page_after, home_page_variables,
     keys_each_lacks, likers_variables, posts_page_variables, posts_variables, profile_variables,
-    reel_variables, reels_page_variables, reels_variables, reposts_page_variables,
-    reposts_variables, standalone_variables, tagged_page_variables, tagged_variables,
+    reels_page_variables, reels_variables, reposts_page_variables, reposts_variables,
+    standalone_variables, tagged_page_variables, tagged_variables,
 };
 
 use std::fmt;
@@ -87,6 +94,7 @@ pub enum Told {
     Viewer(Viewer),
     /// `None` when the document holds no tray.
     Tray(Option<Vec<String>>),
+    Home(Home),
     /// A document's answer comes without its body.
     Pk {
         answer: PageResponse,
@@ -108,6 +116,24 @@ pub enum Told {
     },
     /// **The body is base64**; a file past the cap is `too_large`, with none.
     Asset(PageResponse),
+}
+
+/// What the tab's document preloads of the home page ([`Ask::Home`]).
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct Home {
+    /// The path the tab is at.
+    pub path: String,
+    /// When its document began loading, in milliseconds since the epoch
+    /// (`performance.timeOrigin`); `None` when it cannot be read.
+    pub loaded_ms: Option<u64>,
+    /// The text of the stories tray's preload from its marker
+    /// (`model::home::TRAY_MARKER`), `None` when it preloads none.
+    pub tray: Option<String>,
+    /// The same of the feed's first page (`model::home::FEED_MARKER`).
+    pub feed: Option<String>,
+    /// A part asked was longer than the tab hands back, and is `None`.
+    #[serde(default)]
+    pub too_large: bool,
 }
 
 /// Why no request was built for a [`Call`]. Nothing was sent.
@@ -147,7 +173,12 @@ pub fn build_call(
     viewer_of(page, account)?;
     if matches!(
         call.ask,
-        Ask::Viewer | Ask::Tray | Ask::Document { .. } | Ask::Asset { .. } | Ask::SignedOut { .. }
+        Ask::Viewer
+            | Ask::Tray
+            | Ask::Home { .. }
+            | Ask::Document { .. }
+            | Ask::Asset { .. }
+            | Ask::SignedOut { .. }
     ) {
         return Err(Unbuilt::NotAllowed(ANSWERED_BY_THE_TAB.into()));
     }
@@ -208,6 +239,9 @@ pub struct Seen<'a> {
     pub doc_id: Option<&'a str>,
     /// The token the app's own REST POSTs carry ([`AppCalls::rest_token_sent`]).
     pub rest_token: Option<&'a str>,
+    /// The tracking token the home tab's feed served with the post a post's
+    /// like or its undo names: kept by the tab, never asked.
+    pub served_token: Option<&'a str>,
 }
 
 /// Who the tab's document was served to, when that is `account`. A signed-out
@@ -378,6 +412,7 @@ pub(crate) mod fixtures {
             relay_dtsg: Some(Secret::new("relay:token")),
             session_dtsg: Some(Secret::new("session:token")),
             bloks_version: Some("0123456789abcdef".repeat(4)),
+            device_id: Some(Secret::new("0A1B2C3D-0000-4000-8000-00000000000F")),
             web_session: Some("abc123:def456:ghi789".into()),
             touch_points: Some("10".into()),
             signed_out: false,

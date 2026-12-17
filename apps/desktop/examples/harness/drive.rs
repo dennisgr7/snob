@@ -39,6 +39,9 @@ pub struct Start {
     pub hidden: bool,
     /// Deterministic Reels frames without spawning ffmpeg.
     pub still_reels: bool,
+    /// Home's stories tray and feed are the app's invented ones, which the
+    /// engine cannot read yet.
+    pub feed_fixtures: bool,
     /// Send requests to `--instagram` through the headless browser's page
     /// (required for Reels feed & play reports against the fake server).
     pub through_the_browser: bool,
@@ -86,6 +89,7 @@ fn arguments(root: &Path, start: &Start) -> Vec<String> {
         (start.fixed_storage, "--fixed-storage"),
         (start.hidden, "--hidden-window"),
         (start.still_reels, "--still-reels"),
+        (start.feed_fixtures, "--feed-fixtures"),
         (start.through_the_browser, "--through-the-browser"),
     ] {
         if on {

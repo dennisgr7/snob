@@ -50,8 +50,10 @@ fn relay(path: &str, name: &str, doc_id: &str) -> PageRequest {
 fn every_operation_of_the_registry_goes_out_on_its_own_endpoint() {
     for operation in Operation::ALL {
         // Held to their tab and their variables, below.
-        let like = operation.write().is_some_and(Mutation::of_a_reel);
-        if operation.armed_only() || operation.preloaded_only() || like {
+        let held = operation
+            .write()
+            .is_some_and(|write| write.of_a_reel() || write.of_a_post() || write.of_a_story());
+        if operation.never_the_apps() || operation.preloaded_only() || held {
             continue;
         }
         let sent = relay(
@@ -67,6 +69,80 @@ fn every_operation_of_the_registry_goes_out_on_its_own_endpoint() {
         let elsewhere = relay(other, operation.friendly_name(), operation.doc_id());
         assert!(refused(&elsewhere).is_some(), "{operation:?} on {other}");
     }
+}
+
+/// The home feed's next page goes out from the account's tab as snob's own,
+/// on `/graphql/query` with exactly its variables; the app's own is refused
+/// under any number and with any variables, its report of what it showed
+/// or none.
+#[test]
+fn the_home_feeds_next_page_is_snobs_alone() {
+    let operation = Operation::HomeFeedPage;
+    let after = "KCEAt-IyNt-mLDgLEqB96iZBOJf8Ahx9-xA4VWuNA097QDgWiq_Xs9BoMhYCgnaokp2yDQA=";
+    let device = "0A1B2C3D-0000-4000-8000-00000000000F";
+    let page = |path: &str, variables: &str, doc_id: &str| {
+        let body = url::form_urlencoded::Serializer::new(String::new())
+            .extend_pairs([
+                ("fb_dtsg", "relay:token"),
+                ("fb_api_req_friendly_name", operation.friendly_name()),
+                ("variables", variables),
+                ("doc_id", doc_id),
+            ])
+            .finish();
+        request(
+            Method::Post,
+            path,
+            &[("X-FB-Friendly-Name", operation.friendly_name())],
+            Some(&body),
+        )
+    };
+    let snobs = crate::web::home_page_variables(after, Some(device));
+    let sent = page("/graphql/query", &snobs, operation.doc_id());
+    assert_eq!(refused(&sent), None);
+    assert!(refused_app(&sent, &Rediscovered::default()).is_some());
+    assert!(refused(&page("/api/graphql", &snobs, operation.doc_id())).is_some());
+    // The app's report of what it showed, its key built from pieces:
+    // `crates/snob-core/tests/no_seen.rs` refuses it written whole.
+    let reported = snobs.replace(
+        r#""rti_delivery_backend":"0""#,
+        &format!(
+            r#""rti_delivery_backend":"0","{}":"[]""#,
+            ["feed", "view", "info"].join("_")
+        ),
+    );
+    let asked = crate::web::home_page_variables(after, None);
+    for wrong in [reported.as_str(), asked.as_str(), r#"{"id":"2345678901"}"#] {
+        assert!(
+            refused(&page("/graphql/query", wrong, operation.doc_id())).is_some(),
+            "{wrong}"
+        );
+    }
+    // The app's own, under another number, by its name alone or by the
+    // number alone.
+    let found = Rediscovered::of(operation, "1000000000000009");
+    for apps in [
+        page("/graphql/query", &reported, "1000000000000009"),
+        page("/graphql/query", &snobs, operation.doc_id()),
+        relay("/api/graphql", "SomeQuery", operation.doc_id()),
+    ] {
+        assert!(refused_app(&apps, &found).is_some());
+    }
+    // Its intent is refused unless it is the asked half.
+    let ask = |variables: &str| Ask::Query {
+        operation,
+        variables: variables.into(),
+    };
+    assert_eq!(refused_ask(&ask(&asked)), None);
+    for wrong in [snobs.as_str(), reported.as_str(), "{}"] {
+        assert!(refused_ask(&ask(wrong)).is_some(), "{wrong}");
+    }
+    assert!(!vouched(
+        operation,
+        "/graphql/query",
+        "1000000000000009",
+        &snobs,
+        Some(operation.root_field())
+    ));
 }
 
 /// An operation sent to `/graphql/query`, as the gallery's were until
@@ -316,6 +392,10 @@ fn an_ask_is_held_to_the_registry() {
     let allowed = [
         Ask::Viewer,
         Ask::Tray,
+        Ask::Home {
+            tray: true,
+            feed: false,
+        },
         Ask::Pk {
             name: "someone".into(),
         },
@@ -988,6 +1068,182 @@ fn a_like_shaped_otherwise_is_refused() {
     assert!(like_variables_hold(Operation::LikeReel, &like, false));
     assert!(!like_variables_hold(Operation::Follow, &like, false));
     assert!(!like_variables_hold(Operation::LikeReel, &like, true));
+}
+
+/// A post's write's whole variables, as the home tab builds them.
+fn post_variables(write: Operation, counted: u32) -> String {
+    let mutation = write.write().expect("a write");
+    let token = mutation.sends_the_token().then_some("invented-token");
+    crate::graphql::post_input(
+        mutation,
+        Some(("17841400000000001", &counted.to_string())),
+        "3100000000000000011",
+        token,
+    )
+    .expect("a post's write")
+}
+
+/// **A post's like, save, repost and their undoes go out from the home tab
+/// alone**, under the home feed's route, in their recorded form; the app's
+/// own is refused under any number, and one shaped otherwise is refused.
+#[test]
+fn a_posts_write_goes_out_from_the_home_tab_alone() {
+    let found = Rediscovered::default();
+    let feed = crate::web::FEED_ROUTE;
+    for write in [
+        Operation::LikePost,
+        Operation::UnlikePost,
+        Operation::SavePost,
+        Operation::UnsavePost,
+        Operation::Repost,
+        Operation::UndoRepost,
+    ] {
+        let variables = post_variables(write, 3);
+        let sent = like_sent(write, write.doc_id(), feed, &variables);
+        assert_eq!(refused_from(Tab::Home, &sent, &found), None, "{write:?}");
+        for tab in [Tab::Account, Tab::Reels] {
+            assert!(
+                refused_from(tab, &sent, &found).is_some(),
+                "{write:?} from {tab:?}"
+            );
+        }
+        for tab in [Tab::Account, Tab::Reels, Tab::Home] {
+            assert!(
+                refused_app_from(tab, &sent, &found).is_some(),
+                "the app's {write:?} from {tab:?}"
+            );
+        }
+        for route in [
+            crate::graphql::CLIPS_ROUTE,
+            crate::graphql::PROFILE_ROUTE,
+            "",
+        ] {
+            let elsewhere = like_sent(write, write.doc_id(), route, &variables);
+            assert!(
+                refused_from(Tab::Home, &elsewhere, &found).is_some(),
+                "{write:?} under {route:?}"
+            );
+        }
+        let other_number = like_sent(write, "1000000000000003", feed, &variables);
+        assert!(
+            refused_from(Tab::Home, &other_number, &found).is_some(),
+            "{write:?}"
+        );
+        for changed in [
+            variables.replace(
+                r#""client_mutation_id":"3""#,
+                r#""client_mutation_id":"03""#,
+            ),
+            variables.replace("3100000000000000011", "DAbCdEfGhIj"),
+            variables.replacen(r#"{"#, r#"{"extra":1,"#, 1),
+            format!("{variables} "),
+        ] {
+            let sent = like_sent(write, write.doc_id(), feed, &changed);
+            assert!(
+                refused_from(Tab::Home, &sent, &found).is_some(),
+                "{write:?}: {changed}"
+            );
+        }
+        assert!(post_variables_hold(write, &variables, false));
+        assert!(!post_variables_hold(write, &variables, true));
+        assert!(!post_variables_hold(Operation::LikeReel, &variables, false));
+    }
+    let like = post_variables(Operation::LikePost, 1);
+    let tokenless = like.replace(r#","tracking_token":"invented-token""#, "");
+    assert_ne!(like, tokenless);
+    assert!(!post_variables_hold(Operation::LikePost, &tokenless, false));
+    let save = post_variables(Operation::SavePost, 1);
+    assert!(!post_variables_hold(
+        Operation::SavePost,
+        &save.replace("feed_timeline", "reels_tab"),
+        false
+    ));
+}
+
+/// **A story's like and its undo go out from the home tab alone**, from
+/// the story's own address, under the story viewer's route, in their
+/// recorded form; the app's own is refused under any number, and one
+/// shaped otherwise, or from another page, is refused.
+#[test]
+fn a_storys_like_goes_out_from_its_own_address_on_the_home_tab_alone() {
+    let found = Rediscovered::default();
+    let route = crate::web::STORIES_ROUTE;
+    let story = "3200000000000000001";
+    let from = |write: Operation, route: &str, variables: &str, referrer: &str| {
+        let mut sent = like_sent(write, write.doc_id(), route, variables);
+        sent.referrer = format!("{BASE}{referrer}");
+        sent
+    };
+    let address = format!("/stories/someone/{story}/");
+    for write in [Operation::LikeStory, Operation::UnlikeStory] {
+        let mutation = write.write().expect("a write");
+        let variables = crate::graphql::story_input(Some(("17841400000000001", "3")), story);
+        let sent = from(write, route, &variables, &address);
+        assert_eq!(refused_from(Tab::Home, &sent, &found), None, "{write:?}");
+        for tab in [Tab::Account, Tab::Reels] {
+            assert!(
+                refused_from(tab, &sent, &found).is_some(),
+                "{write:?} from {tab:?}"
+            );
+        }
+        for tab in [Tab::Account, Tab::Reels, Tab::Home] {
+            assert!(
+                refused_app_from(tab, &sent, &found).is_some(),
+                "the app's {write:?} from {tab:?}"
+            );
+        }
+        for elsewhere in [crate::web::FEED_ROUTE, crate::graphql::CLIPS_ROUTE, ""] {
+            let sent = from(write, elsewhere, &variables, &address);
+            assert!(
+                refused_from(Tab::Home, &sent, &found).is_some(),
+                "{write:?} under {elsewhere:?}"
+            );
+        }
+        for page in [
+            "/".to_string(),
+            "/stories/someone/".to_string(),
+            "/stories/someone/3200000000000000002/".to_string(),
+            format!("/stories/some%20one/{story}/"),
+            format!("/stories/someone/{story}/?x=1"),
+        ] {
+            let sent = from(write, route, &variables, &page);
+            assert!(
+                refused_from(Tab::Home, &sent, &found).is_some(),
+                "{write:?} from {page}"
+            );
+        }
+        let other_number = like_sent(write, "1000000000000003", route, &variables);
+        assert!(refused_from(Tab::Home, &other_number, &found).is_some());
+        for changed in [
+            variables.replace(
+                r#""client_mutation_id":"3""#,
+                r#""client_mutation_id":"03""#,
+            ),
+            variables.replacen(r#"{"#, r#"{"extra":1,"#, 1),
+            format!("{variables} "),
+        ] {
+            let sent = from(write, route, &changed, &address);
+            assert!(
+                refused_from(Tab::Home, &sent, &found).is_some(),
+                "{write:?}: {changed}"
+            );
+        }
+        assert!(story_variables_hold(write, &variables, false));
+        assert!(!story_variables_hold(write, &variables, true));
+        let half = crate::graphql::story_input(None, story);
+        assert!(story_variables_hold(write, &half, true));
+        assert_eq!(
+            crate::graphql::story_with_the_actor(mutation, &half, "17841400000000001", 3),
+            Some(variables.clone())
+        );
+        assert!(!story_variables_hold(
+            Operation::LikePost,
+            &variables,
+            false
+        ));
+    }
+    assert_eq!(story_address(&address), Some(("someone", story)));
+    assert_eq!(story_address("/stories/someone/"), None);
 }
 
 /// A reel's own document is the reels tab's alone, as the address of a

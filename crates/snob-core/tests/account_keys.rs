@@ -33,7 +33,7 @@ const NAMES: [&str; 4] = ["username", "user_name", "handle", "screen_name"];
 /// count of today and its reason: **no row keys an account in the store**.
 /// Rows marked "under review" key accounts by a name on purpose today, and are
 /// the places to move to `Pk`.
-const HOLDS: [(&str, usize, &str); 34] = [
+const HOLDS: [(&str, usize, &str); 36] = [
     (
         "apps/desktop/src/backend/engine/stories.rs",
         1,
@@ -121,6 +121,17 @@ const HOLDS: [(&str, usize, &str); 34] = [
         "apps/desktop/src/ui/notices.rs",
         2,
         "the automations whose run going is being told, by the automation's id",
+    ),
+    (
+        "apps/desktop/src/ui/screens/feed.rs",
+        3,
+        "Home's feed by its posts' codes: each one's heart, repost and bookmark, as drawn",
+    ),
+    (
+        "apps/desktop/src/ui/shell/home.rs",
+        6,
+        "Home's feed by its posts' codes: each one's heart, repost and bookmark, the copies being \
+         kept, each one's focus",
     ),
     (
         "apps/desktop/src/ui/shell/pages.rs",

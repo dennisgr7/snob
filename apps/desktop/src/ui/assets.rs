@@ -29,6 +29,7 @@ icons! {
     ERROR = "error.svg";
     SHOW = "show.svg";
     HIDE = "hide.svg";
+    INCOGNITO = "incognito.svg";
     CHEVRON = "chevron.svg";
     BACK = "back.svg";
     ADD = "add.svg";
@@ -98,6 +99,8 @@ icons! {
     LOOP = "loop.svg";
     HEART = "heart.svg";
     HEART_FILLED = "heart-filled.svg";
+    BOOKMARK = "bookmark.svg";
+    BOOKMARK_FILLED = "bookmark-filled.svg";
     COMMENT = "comment.svg";
     SHARE = "share.svg";
     TRASH = "trash.svg";
@@ -156,7 +159,7 @@ mod tests {
 
     #[test]
     fn every_drawing_named_is_built_in_and_is_a_drawing() {
-        assert_eq!(ALL.len(), 84);
+        assert_eq!(ALL.len(), 87);
         for (name, bytes) in ALL {
             let loaded = Assets.load(name).unwrap().expect("built in");
             assert_eq!(&*loaded, *bytes);

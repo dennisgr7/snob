@@ -7,12 +7,13 @@
 use std::sync::Arc;
 
 use super::{
-    About, Ahead, AskAt, Before, By, Call, Cx, Document, Engine, Failure, Question, UseCase,
+    About, Ahead, AskAt, Before, By, Call, Cx, Document, Engine, Failure, Question, Sends, UseCase,
     Viewer, Yes,
 };
 use crate::actions::lists::cross::Incomplete;
 use crate::foundations::exit::ExitError;
 use snob_core::doc::error::Reason;
+use snob_core::doc::mcp::{AgentAction, Permission};
 use snob_core::outcome::Outcome;
 use snob_core::telemetry::{self, YesAnswer};
 
@@ -25,14 +26,72 @@ impl Engine {
         request: &U::Request,
     ) -> Result<Ahead<U::Out>, Failure> {
         let viewer = self.resolve(&U::who(request, call.who.clone()))?;
-        U::ahead(
+        let ahead = U::ahead(
             &Before {
                 engine: self,
                 viewer: viewer.as_ref(),
                 call,
             },
             request,
-        )
+        )?;
+        Ok(self.permitted::<U>(call, request, ahead)?.0)
+    }
+
+    /// An agent's call held to what agents may do, once its use case has
+    /// decided ahead, with whether it goes on allowed with no yes: **a
+    /// write names its action or is refused**; blocked, it is refused;
+    /// allowed, its question goes; asked, a question is asked where none
+    /// was. With two actions (an unfollow that may withdraw a request) it
+    /// is blocked when both are, allowed when both are, else asked. A
+    /// person's call is not held to it.
+    fn permitted<U: UseCase>(
+        &self,
+        call: &Call,
+        request: &U::Request,
+        ahead: Ahead<U::Out>,
+    ) -> Result<(Ahead<U::Out>, bool), Failure> {
+        if call.by != By::Agent {
+            return Ok((ahead, false));
+        }
+        let actions = U::agents_actions(request);
+        let Some(first) = actions.first() else {
+            if U::SPEC.sends == Sends::Writes {
+                return Err(anyhow::anyhow!(
+                    "{} names no action of what agents may do, so an agent may not call it",
+                    U::SPEC.name
+                )
+                .into());
+            }
+            return Ok((ahead, false));
+        };
+        let states: Vec<Permission> = actions
+            .iter()
+            .map(|action| crate::agents::mcp_server::permission(self.paths(), *action))
+            .collect();
+        let all = |state| states.iter().all(|kept| *kept == state);
+        if all(Permission::Block) {
+            return Err(blocked(*first));
+        }
+        let allowed = all(Permission::Allow);
+        Ok(match ahead {
+            Ahead::Ask { .. } if allowed => (Ahead::Go, true),
+            Ahead::Go if !allowed => (
+                Ahead::Ask {
+                    question: Question {
+                        text: format!("Let an agent {}?", what_it_does(*first)),
+                        warning: None,
+                        about: match U::SPEC.sends {
+                            Sends::Writes => About::Write,
+                            _ => About::Settings,
+                        },
+                    },
+                    at: AskAt::OfAnAgent,
+                },
+                false,
+            ),
+            Ahead::Go => (Ahead::Go, true),
+            other => (other, false),
+        })
     }
 
     /// Runs one use case in the order every call takes, with its notices
@@ -102,6 +161,7 @@ impl Engine {
             },
             &request,
         )?;
+        let (ahead, allowed) = self.permitted::<U>(&call, &request, ahead)?;
         let given = match ahead {
             Ahead::Go => false,
             Ahead::Settled(out) => return Ok(out),
@@ -111,7 +171,7 @@ impl Engine {
         };
         let act = U::act(&request);
         U::run(
-            Cx::new(self.clone(), U::SPEC, viewer, call, given, act),
+            Cx::new(self.clone(), U::SPEC, viewer, call, given, act).allowing(allowed),
             request,
         )
         .await
@@ -198,6 +258,40 @@ fn about(about: About) -> telemetry::About {
         About::Accounts => telemetry::About::Accounts,
         About::Automation => telemetry::About::Automation,
         About::Settings => telemetry::About::Settings,
+    }
+}
+
+/// What an agent is told of `action`, blocked: nothing was sent, and where
+/// the person changes it.
+pub(crate) fn blocked(action: AgentAction) -> Failure {
+    ExitError::new(
+        Outcome::Error,
+        format!(
+            "the person has blocked agents from doing this ({}); nothing was sent",
+            action.as_str()
+        ),
+    )
+    .with_reason("blocked_for_agents")
+    .with_hint(
+        "it is the person's to change, in the app's settings under \"What agents may do\" or \
+         with \"snob mcp --permission\"",
+    )
+    .into()
+}
+
+/// `action` in a few words, after "Let an agent".
+fn what_it_does(action: AgentAction) -> &'static str {
+    match action {
+        AgentAction::LikePost => "like or unlike a post",
+        AgentAction::LikeStory => "like or unlike a story",
+        AgentAction::LikeReel => "like or unlike a reel",
+        AgentAction::Save => "save or unsave a post",
+        AgentAction::Repost => "repost a post to your followers",
+        AgentAction::UndoRepost => "take a repost back",
+        AgentAction::Follow => "follow an account",
+        AgentAction::Unfollow => "unfollow an account",
+        AgentAction::Withdraw => "withdraw a follow request",
+        AgentAction::IncognitoOff => "turn the desktop app's Incognito off",
     }
 }
 
@@ -366,6 +460,29 @@ mod tests {
 
     fake!(Reads, Sends::Reads, WhenHeld::Refuse);
     fake!(Stored, Sends::Nothing, WhenHeld::Answer);
+    fake!(Unnamed, Sends::Writes, WhenHeld::Refuse);
+
+    /// A write that names its action, a follow.
+    struct Writes;
+    impl UseCase for Writes {
+        const SPEC: Spec = Spec {
+            name: "follow",
+            sends: Sends::Writes,
+            held: WhenHeld::Refuse,
+            fronts: Fronts::ALL,
+        };
+        type Request = Request;
+        type Out = Done;
+        fn agents_actions(_: &Request) -> &'static [snob_core::doc::mcp::AgentAction] {
+            &[snob_core::doc::mcp::AgentAction::Follow]
+        }
+        fn ahead(_: &Before<'_>, request: &Request) -> Result<Ahead<Done>, Failure> {
+            ahead_of(request)
+        }
+        fn run(cx: Cx, request: Request) -> Run<Done> {
+            run_of(cx, request)
+        }
+    }
 
     /// A person who answers `yes` to every question, writing it down.
     struct Person {
@@ -711,5 +828,117 @@ mod tests {
             ..ListOutcome::for_test(Provenance::Walked, StopReason::Truncated)
         };
         assert_eq!(short(limited), (Outcome::Error, Some(Reason::ListLimited)));
+    }
+
+    /// **An agent's write meets what agents may do**: blocked, it is
+    /// refused before it runs; allowed, it runs with no yes and is recorded;
+    /// asked, a yes is needed as ever. A person's call is held to none of it.
+    mod what_agents_may_do {
+        use super::*;
+        use crate::agents::mcp_server;
+        use snob_core::doc::mcp::{AgentAction, Permission};
+
+        fn set(sandbox: &Sandbox, action: AgentAction, state: Permission) {
+            let mut kept = mcp_server::stored(sandbox.engine.paths()).unwrap();
+            kept.permissions.insert(action, state);
+            mcp_server::keep(sandbox.engine.paths(), &kept).unwrap();
+        }
+
+        fn asking(log: &Log, sandbox: &Sandbox) -> Request {
+            Request {
+                ask: Some(AskAt::OfAnAgent),
+                ..Request::new(log, &sandbox.me, Opens::Account)
+            }
+        }
+
+        #[tokio::test]
+        async fn blocked_an_agents_write_is_refused_and_a_persons_goes() {
+            let sandbox = sandbox("blocked", false).await;
+            set(&sandbox, AgentAction::Follow, Permission::Block);
+            let log = Log::default();
+
+            let refused = sandbox
+                .engine
+                .run::<Writes>(agent(Some(agents_yes(ME))), asking(&log, &sandbox))
+                .await
+                .expect_err("blocked");
+            assert_eq!(reason(&refused), Some(Reason::BlockedForAgents));
+            assert_eq!(log.lines(), ["ahead"]);
+            assert_eq!(acts(&sandbox.me), 0);
+            let Err(ahead) = sandbox
+                .engine
+                .ahead::<Writes>(&agent(None), &asking(&log, &sandbox))
+            else {
+                panic!("blocked ahead of the question too");
+            };
+            assert_eq!(reason(&ahead), Some(Reason::BlockedForAgents));
+
+            sandbox
+                .engine
+                .run::<Writes>(person_asked(&log, true), asking(&log, &sandbox))
+                .await
+                .expect("the person's own goes");
+        }
+
+        #[tokio::test]
+        async fn allowed_an_agents_write_runs_with_no_yes_and_is_recorded() {
+            let sandbox = sandbox("allowed", false).await;
+            set(&sandbox, AgentAction::Follow, Permission::Allow);
+            let log = Log::default();
+
+            let ahead = sandbox
+                .engine
+                .ahead::<Writes>(&agent(None), &asking(&log, &sandbox))
+                .unwrap();
+            assert!(matches!(ahead, Ahead::Go), "no question");
+            sandbox
+                .engine
+                .run::<Writes>(agent(None), asking(&log, &sandbox))
+                .await
+                .expect("allowed");
+            assert_eq!(
+                log.lines(),
+                ["ahead", "ahead", "run, given false", "opened, 1 acts"]
+            );
+            let store = crate::store::db::Store::open(&sandbox.me).unwrap();
+            let recorded =
+                crate::store::db::mcp_acts::last_day(store.conn(), snob_core::clock::now_ms())
+                    .unwrap();
+            assert_eq!(recorded[0].via, "allowed");
+        }
+
+        #[tokio::test]
+        async fn asked_as_it_ships_an_agents_write_needs_its_yes() {
+            let sandbox = sandbox("asked", false).await;
+            let log = Log::default();
+            let refused = sandbox
+                .engine
+                .run::<Writes>(agent(None), asking(&log, &sandbox))
+                .await
+                .expect_err("no yes");
+            assert_eq!(reason(&refused), Some(Reason::ConsentRequired));
+            sandbox
+                .engine
+                .run::<Writes>(agent(Some(agents_yes(ME))), asking(&log, &sandbox))
+                .await
+                .expect("its yes");
+        }
+
+        #[tokio::test]
+        async fn a_write_that_names_no_action_is_refused_to_an_agent_alone() {
+            let sandbox = sandbox("unnamed", false).await;
+            let log = Log::default();
+            sandbox
+                .engine
+                .run::<Unnamed>(agent(Some(agents_yes(ME))), asking(&log, &sandbox))
+                .await
+                .expect_err("an agent's");
+            assert_eq!(log.lines(), ["ahead"]);
+            sandbox
+                .engine
+                .run::<Unnamed>(person_asked(&log, true), asking(&log, &sandbox))
+                .await
+                .expect("the person's own goes");
+        }
     }
 }

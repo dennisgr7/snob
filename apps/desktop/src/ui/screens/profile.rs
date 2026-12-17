@@ -35,7 +35,9 @@ use gpui_kit::{
 use super::handle;
 use crate::backend::{Account, Profile, Scan, Tile, TileKind, Tiles, Unread};
 use crate::state::flow::Named;
-use crate::state::profile::{self, Ending, Layout, Mark, Over, Showing, Side, Tab, TabLook};
+use crate::state::profile::{
+    self, Ending, Follow, Layout, Mark, Over, Showing, Side, Tab, TabLook,
+};
 use crate::theme::motion;
 use crate::theme::tokens::{Rgb, frame, shape};
 use crate::ui::assets;
@@ -206,6 +208,8 @@ struct Shown {
     /// holds it back (a pause, no network).
     further: Further,
     held_back: bool,
+    /// A follow or an unfollow is on its way.
+    following_sent: bool,
     shown_since: Instant,
     read_at: Option<Instant>,
     highlights_since: Option<Instant>,
@@ -252,6 +256,7 @@ pub fn render(
             scan: page.scan.clone(),
             further: page.further.get(&page.tab).cloned().unwrap_or_default(),
             held_back: shell.reads_held_back(),
+            following_sent: page.following_sent,
             shown_since: page.shown_since,
             read_at: page.read_at,
             highlights_since: page.highlights_since,
@@ -942,7 +947,7 @@ fn picture(
 /// A small menu under what opened it, over everything else, walked with
 /// the arrows: the story or the picture, or the options: the profile in
 /// the person's own browser, "About this account", and what can be copied
-/// of the account. **No follow, no write, and nothing read**. The
+/// of the account. **No write, and nothing read**. The
 /// picture's starts at its left edge and the options' ends at their right
 /// one.
 fn popup_menu(
@@ -1108,6 +1113,7 @@ fn names(
     .on_click(cx.listener(|shell, _, window, cx| {
         shell.copy_of_the_profile("username", window, cx);
     }));
+    let follow = follow_button(shown, named, look, cx);
     let marks: Vec<Div> = shown
         .profile
         .as_ref()
@@ -1154,10 +1160,72 @@ fn names(
                 }))
                 .child(username),
         )
-        .when(!marks.is_empty(), |names| {
-            names.child(div().flex().flex_wrap().gap(sp(6.)).children(marks))
+        .when(follow.is_some() || !marks.is_empty(), |names| {
+            names.child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap(sp(6.))
+                    .children(follow)
+                    .children(marks),
+            )
         })
         .into_any_element()
+}
+
+/// The button by another account's names: Follow, Follow back, Following
+/// or Requested, once a read said how the viewer stands
+/// (`profile::follow`). **Following and Requested ask before anything is
+/// sent** (`Shell::press_follow`). Held back with every read in a pause or
+/// with no network.
+fn follow_button(
+    shown: &Shown,
+    named: &Named,
+    look: &Look,
+    cx: &mut Context<Shell>,
+) -> Option<Button> {
+    use crate::ui::parts::Kind;
+    let button = shown
+        .profile
+        .as_ref()
+        .and_then(crate::ui::shell::follow_button)?;
+    let (words, kind, tip) = match button {
+        Follow::Follow => ("profile-button-follow", Kind::Primary, "profile-follow-tip"),
+        Follow::FollowBack => (
+            "profile-button-follow-back",
+            Kind::Primary,
+            "profile-follow-tip",
+        ),
+        Follow::Following => (
+            "profile-button-following",
+            Kind::Secondary,
+            "profile-unfollow-tip",
+        ),
+        Follow::Requested => (
+            "profile-button-requested",
+            Kind::Secondary,
+            "profile-withdraw-tip",
+        ),
+    };
+    let tip = if shown.held_back {
+        look.tr("profile-follow-paused")
+    } else {
+        look.tr_with(tip, &[("account", &handle(named))])
+    };
+    Some(
+        parts::button(
+            "profile-follow",
+            look.tr(words),
+            kind,
+            !shown.held_back,
+            look,
+        )
+        .tooltip(parts::tip(tip))
+        // On its way: dimmed, and a press waits for its answer.
+        .when(shown.following_sent, |button| button.opacity(0.6))
+        .on_click(cx.listener(|shell, _, window, cx| shell.press_follow(window, cx))),
+    )
 }
 
 /// The @username, drawn `size` large, as what copies it once the profile is

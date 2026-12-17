@@ -52,6 +52,12 @@ pub enum Reason {
     /// A change of the desktop app's settings on a computer without the
     /// app.
     AppNotInstalled,
+    /// A read only snob's browser makes, in a run without it
+    /// (`SNOB_NO_BROWSER`): nothing was sent.
+    BrowserOnly,
+    /// An agent's call of an action the person blocked in what agents may
+    /// do: nothing was sent.
+    BlockedForAgents,
 }
 
 impl Reason {
@@ -84,6 +90,8 @@ impl Reason {
         Self::FlagsFixed,
         Self::BlocksViewer,
         Self::AppNotInstalled,
+        Self::BrowserOnly,
+        Self::BlockedForAgents,
     ];
 
     /// The token, as the JSON failure's `reason` writes it.
@@ -117,6 +125,8 @@ impl Reason {
             Self::FlagsFixed => "flags_fixed",
             Self::BlocksViewer => "blocks_viewer",
             Self::AppNotInstalled => "app_not_installed",
+            Self::BrowserOnly => "browser_only",
+            Self::BlockedForAgents => "blocked_for_agents",
         }
     }
 

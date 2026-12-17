@@ -30,9 +30,11 @@ const FRONTS: [&str; 3] = [
 ];
 
 /// A way to send, a pace of its own, a browser by hand, an account opened
-/// past the door, and the engine's start-up. `foundations::pace` holds the pace's
-/// numbers alone since the seal, so naming it is no longer counted.
-const NAMES: [&str; 19] = [
+/// past the door, the engine's start-up, and what a person looked at
+/// (`snob_engine::looked`, the app's story viewer's alone). `foundations::pace`
+/// holds the pace's numbers alone since the seal, so naming it is no longer
+/// counted.
+const NAMES: [&str; 20] = [
     ".client()",
     "client_shared",
     "IgClient",
@@ -52,6 +54,7 @@ const NAMES: [&str; 19] = [
     "interrupt::install",
     "like::Heart",
     "like::send",
+    "looked::",
 ];
 
 /// A client, its pacer, a browser driven by hand, or a way to reach them:
@@ -74,7 +77,7 @@ const JSON_IN: [&str; 2] = [
 
 /// What a front may name forever: a path (a file, or a directory ending in
 /// `/`), a name, and why.
-const PERMANENT: [(&str, &str, &str); 9] = [
+const PERMANENT: [(&str, &str, &str); 10] = [
     (
         "apps/desktop/src/player/pace.rs",
         "Pacer",
@@ -94,6 +97,11 @@ const PERMANENT: [(&str, &str, &str); 9] = [
         "apps/desktop/src/backend/engine/reels.rs",
         "like::send",
         "a like from the app's feed goes on its own task, so leaving the screen does not abandon it",
+    ),
+    (
+        "apps/desktop/src/backend/engine/stories.rs",
+        "looked::",
+        "what the person looked at is the app's alone to say, and the layers guard keeps its pass there",
     ),
     (
         "apps/desktop/src/backend/engine/reels.rs",

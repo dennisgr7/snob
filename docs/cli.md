@@ -30,11 +30,19 @@ What the command line says and records of itself is `crates/snob-cli/src/telemet
 `snob flags` is `api::flags` (docs/engine.md, "Flags"); `crates/snob-cli/tests/parity/flags.rs`
 holds its exits.
 
+## What agents may do
+
+`snob mcp settings --permission ACTION=STATE` (repeated) keeps what agents may do
+(docs/mcp.md, "What agents may do"); `snob mcp settings` lists it. It never governs the
+command line itself.
+
 ## The desktop app's settings
 
 `snob app` is `api::app::Settings` (docs/engine.md, "The desktop app's settings"): it
 shows them, and changes them only where the app is installed; a person at the terminal
 is asked nothing. `crates/snob-cli/tests/parity/config.rs` holds it to `snob_config`.
+`--incognito` changes only what the desktop app sends of what its person looks at; the
+command line never marks anything as seen, whatever it says, and its help says so.
 
 ## Terminal UI
 
@@ -42,6 +50,16 @@ is asked nothing. `crates/snob-cli/tests/parity/config.rs` holds it to `snob_con
   profile card never call `ui::stories::browse` or `ui::highlights::browse`.
 - **A view's keys are in a table beside its binding** (`KEYS`, shown by `?`), and a test
   presses every key it names: change both together. `h j k l` are the arrows.
+- **`tray` and `feed` print lines or `--json` and draw no view**: the Home screen is the
+  desktop app's. `feed --pages` counts pages, as `posts --pages` does, and `--after` takes
+  the `next` of a `--json` before; the lines print no cursor, a few kilobytes of text.
+  `tray --state`, `--name` and `--limit` choose the rings shown from the tray read whole,
+  each keeping its `number`, and `total` counts them all; `feed --no-suggested` leaves
+  Instagram's suggestions out, counted (`suggested_left_out`). An
+  account the tray did not name prints `(no name)`, never its pk: `snob stories` takes the
+  username a tray line shows, and a pk would read as one. Only snob's browser reads
+  either: a run without it (`SNOB_NO_BROWSER`) is refused with reason `browser_only`,
+  nothing sent.
 - **`stories` and `highlights` are separate commands** because a highlight has a tray
   level and an items level (`snob highlights someone 2`); `posts` has both too.
 

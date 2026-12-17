@@ -12,8 +12,8 @@ use crate::shortcode::{CommentPk, MediaPk};
 pub enum Family {
     /// `POST /api/graphql`.
     Relay,
-    /// `POST /graphql/query`, which names the answer's root field in a header.
-    /// None of the registry's goes there since the capture of 2026-11-21.
+    /// `POST /graphql/query`, which names the answer's root field in a header:
+    /// the home feed's next page alone since the capture of 2026-11-21.
     RelayQuery,
 }
 
@@ -81,10 +81,31 @@ pub enum Operation {
     /// refused under any number.
     LikeReel,
     UnlikeReel,
+    /// A post's like, its undo, its save and its undo, from the home tab:
+    /// snob's own alone, the app's refused under any number.
+    LikePost,
+    UnlikePost,
+    SavePost,
+    UnsavePost,
+    /// A post's repost to the person's followers and its undo, from the
+    /// home tab: snob's own alone, the app's refused under any number.
+    Repost,
+    UndoRepost,
+    /// The home feed's next page, after the cursor the page before handed
+    /// out, from the home page: snob's own alone ([`Operation::never_the_apps`]).
+    HomeFeedPage,
+    /// A story's like and its undo, from the home tab on the story's own
+    /// address: snob's own alone, the app's refused under any number.
+    LikeStory,
+    UnlikeStory,
+    /// A story of Home's tray seen, with Incognito off: snob's own alone
+    /// ([`Operation::armed_only`]), from the home tab on the story's own
+    /// address, built by `crate::web::story_seen` alone.
+    StorySeen,
 }
 
 impl Operation {
-    pub const ALL: [Self; 30] = [
+    pub const ALL: [Self; 40] = [
         Self::ProfilePage,
         Self::HoverCard,
         Self::HighlightsTray,
@@ -115,12 +136,29 @@ impl Operation {
         Self::Unfollow,
         Self::LikeReel,
         Self::UnlikeReel,
+        Self::HomeFeedPage,
+        Self::LikePost,
+        Self::UnlikePost,
+        Self::SavePost,
+        Self::UnsavePost,
+        Self::Repost,
+        Self::UndoRepost,
+        Self::LikeStory,
+        Self::UnlikeStory,
+        Self::StorySeen,
     ];
 
+    /// The first operation named `name`. **A post's like and its undo are
+    /// a reel's by name**: [`Operation::all_named`] gives both.
     pub fn named(name: &str) -> Option<Self> {
+        Self::all_named(name).next()
+    }
+
+    /// Every operation named `name`, in [`Operation::ALL`]'s order.
+    pub fn all_named(name: &str) -> impl Iterator<Item = Self> + '_ {
         Self::ALL
             .into_iter()
-            .find(|operation| operation.friendly_name() == name)
+            .filter(move |operation| operation.friendly_name() == name)
     }
 
     pub fn friendly_name(self) -> &'static str {
@@ -155,6 +193,16 @@ impl Operation {
             Self::Unfollow => Mutation::Unfollow.friendly_name(),
             Self::LikeReel => Mutation::LikeReel.friendly_name(),
             Self::UnlikeReel => Mutation::UnlikeReel.friendly_name(),
+            Self::LikePost => Mutation::LikePost.friendly_name(),
+            Self::UnlikePost => Mutation::UnlikePost.friendly_name(),
+            Self::SavePost => Mutation::SavePost.friendly_name(),
+            Self::UnsavePost => Mutation::UnsavePost.friendly_name(),
+            Self::Repost => Mutation::Repost.friendly_name(),
+            Self::UndoRepost => Mutation::UndoRepost.friendly_name(),
+            Self::LikeStory => Mutation::LikeStory.friendly_name(),
+            Self::UnlikeStory => Mutation::UnlikeStory.friendly_name(),
+            Self::StorySeen => crate::web::SEEN_NAME,
+            Self::HomeFeedPage => "PolarisFeedRootPaginationCachedQuery_subscribe",
         }
     }
 
@@ -169,28 +217,31 @@ impl Operation {
     /// `/reels/<code>/` document preloads, from the evening of 2026-11-21;
     /// the four of a reel's comments on the feed, the same that morning and
     /// evening (every call: 2 headers, 3 first pages, 4 next pages, 2
-    /// threads). A write's is the seed its discovery starts from.
+    /// threads); the home feed's next page, from 2026-12-17 (17 of 17). A
+    /// write's is the seed its discovery starts from.
     ///
     /// A moved one goes out under the number the app's own call vouches for
     /// ([`vouched`]). **The grid's next page, the six of the reels, tagged
     /// and reposts tabs, the four of the story and highlight viewers, a
-    /// post's likers and the four of a reel's comments never are**: the app
-    /// sends them only on a person's click (a tab, a story ring, a
-    /// highlight, a like count, a reel's comments), never from a document
-    /// the tab loads, so they go out under these numbers alone and stop
-    /// answering when one moves.
+    /// post's likers, the four of a reel's comments and the home feed's next
+    /// page never are**: the app sends them only on a person's click or
+    /// scroll (a tab, a story ring, a highlight, a like count, a reel's
+    /// comments, the end of the feed), never from a document the tab loads,
+    /// so they go out under these numbers alone and stop answering when one
+    /// moves.
     /// Eight of them had moved by the capture of 2026-11-21: the gallery's two
     /// and the four of the tagged and reposts tabs since 2026-11-14, the
     /// grid's next page since 2026-11-13, and the highlights page since
-    /// 2026-09-29 (docs/instagram.md, "Open questions").
+    /// 2026-09-29 (docs/instagram.md, "Open questions"). The gallery's two
+    /// moved again by the recording of 2026-12-17.
     pub fn doc_id(self) -> &'static str {
         match self {
             Self::ProfilePage => "40158838120366999",
             Self::HoverCard => "28949219061332276",
             Self::HighlightsTray => "26970053832668570",
             Self::HighlightsPage => "29095961123359686",
-            Self::ReelGallery => "30276333305287704",
-            Self::ReelGalleryPage => "41115181571413845",
+            Self::ReelGallery => "29558612610465144",
+            Self::ReelGalleryPage => "29356035377394398",
             Self::ReelStandalone => "39989351314045574",
             Self::StoriesTray => "38657722893875056",
             Self::NoteBubble => "38260824646898178",
@@ -215,6 +266,16 @@ impl Operation {
             Self::Unfollow => Mutation::Unfollow.seed_doc_id(),
             Self::LikeReel => Mutation::LikeReel.seed_doc_id(),
             Self::UnlikeReel => Mutation::UnlikeReel.seed_doc_id(),
+            Self::LikePost => Mutation::LikePost.seed_doc_id(),
+            Self::UnlikePost => Mutation::UnlikePost.seed_doc_id(),
+            Self::SavePost => Mutation::SavePost.seed_doc_id(),
+            Self::UnsavePost => Mutation::UnsavePost.seed_doc_id(),
+            Self::Repost => Mutation::Repost.seed_doc_id(),
+            Self::UndoRepost => Mutation::UndoRepost.seed_doc_id(),
+            Self::LikeStory => Mutation::LikeStory.seed_doc_id(),
+            Self::UnlikeStory => Mutation::UnlikeStory.seed_doc_id(),
+            Self::StorySeen => crate::web::SEEN_DOC_ID,
+            Self::HomeFeedPage => "41260003833613225",
         }
     }
 
@@ -222,14 +283,17 @@ impl Operation {
     /// grid's two went from `/graphql/query` to `/api/graphql` between the
     /// captures of 2026-10-01 and 2026-11-13 (13 calls of 13), and the
     /// highlights page and the gallery's two between 2026-11-14 and
-    /// 2026-11-21 (5 calls of 5), which left none of the registry's on
-    /// `/graphql/query`.
+    /// 2026-11-21 (5 calls of 5), which left the home feed's next page the
+    /// registry's one on `/graphql/query` (17 of 17 on 2026-12-17).
     pub fn family(self) -> Family {
         #[cfg(test)]
         if ON_QUERY.get() == Some(self) {
             return Family::RelayQuery;
         }
-        Family::Relay
+        match self {
+            Self::HomeFeedPage => Family::RelayQuery,
+            _ => Family::Relay,
+        }
     }
 
     pub fn path(self) -> &'static str {
@@ -275,9 +339,18 @@ impl Operation {
             Self::Follow => "xdt_create_friendship",
             Self::Unfollow => "xdt_destroy_friendship",
             // The openings of `crates/snob-core/tests/no_seen.rs`: every other
-            // file names them through this.
-            Self::LikeReel => "xig_media_like",
-            Self::UnlikeReel => "xig_media_unlike",
+            // file names them through this. A post's like answers as a
+            // reel's (the recording of 2026-12-17).
+            Self::LikeReel | Self::LikePost => "xig_media_like",
+            Self::UnlikeReel | Self::UnlikePost => "xig_media_unlike",
+            Self::SavePost => "xig_media_save",
+            Self::UnsavePost => "xig_media_unsave",
+            Self::Repost => "xdt_create_media_note_v2",
+            Self::UndoRepost => "xig_delete_repost",
+            Self::LikeStory => "xig_send_story_like",
+            Self::UnlikeStory => "xig_unsend_story_like",
+            Self::StorySeen => "xdt_mark_story_reel_seen",
+            Self::HomeFeedPage => "xdt_api__v1__feed__timeline__connection",
         }
     }
 
@@ -287,6 +360,14 @@ impl Operation {
             Self::Unfollow => Some(Mutation::Unfollow),
             Self::LikeReel => Some(Mutation::LikeReel),
             Self::UnlikeReel => Some(Mutation::UnlikeReel),
+            Self::LikePost => Some(Mutation::LikePost),
+            Self::UnlikePost => Some(Mutation::UnlikePost),
+            Self::SavePost => Some(Mutation::SavePost),
+            Self::UnsavePost => Some(Mutation::UnsavePost),
+            Self::Repost => Some(Mutation::Repost),
+            Self::UndoRepost => Some(Mutation::UndoRepost),
+            Self::LikeStory => Some(Mutation::LikeStory),
+            Self::UnlikeStory => Some(Mutation::UnlikeStory),
             _ => None,
         }
     }
@@ -307,6 +388,7 @@ impl Operation {
                 | Self::ReelComments
                 | Self::ReelCommentsPage
                 | Self::ReelReplies
+                | Self::StorySeen
         )
     }
 
@@ -322,9 +404,28 @@ impl Operation {
         )
     }
 
+    /// Sent from the home tab alone ([`crate::client::page::Tab::Home`]):
+    /// the feed's next page and the story gallery over the home tray, with
+    /// its next page.
+    pub fn of_home(self) -> bool {
+        matches!(
+            self,
+            Self::HomeFeedPage | Self::ReelGallery | Self::ReelGalleryPage | Self::StorySeen
+        )
+    }
+
     /// Read from a document's preloader and never sent, by anybody.
     pub fn preloaded_only(self) -> bool {
         matches!(self, Self::ClipsSeedMedia)
+    }
+
+    /// **The app's own is refused under any number**, while snob's goes out
+    /// from the account's tab: the home feed's next page, which the app
+    /// sends with its report of what it showed and for how long, on 16 of
+    /// the 17 recorded (2026-12-17), and which a document left alone in the
+    /// tab must not page by itself. The armed calls are held the same way.
+    pub fn never_the_apps(self) -> bool {
+        self.armed_only() || matches!(self, Self::HomeFeedPage)
     }
 
     pub fn of_write(mutation: Mutation) -> Self {
@@ -333,6 +434,14 @@ impl Operation {
             Mutation::Unfollow => Self::Unfollow,
             Mutation::LikeReel => Self::LikeReel,
             Mutation::UnlikeReel => Self::UnlikeReel,
+            Mutation::LikePost => Self::LikePost,
+            Mutation::UnlikePost => Self::UnlikePost,
+            Mutation::SavePost => Self::SavePost,
+            Mutation::UnsavePost => Self::UnsavePost,
+            Mutation::Repost => Self::Repost,
+            Mutation::UndoRepost => Self::UndoRepost,
+            Mutation::LikeStory => Self::LikeStory,
+            Mutation::UnlikeStory => Self::UnlikeStory,
         }
     }
 
@@ -382,6 +491,15 @@ impl Operation {
             Self::ReelReplies => &["after", "before", "parent_comment_id", "first", "last"],
             Self::Follow | Self::Unfollow => &["target_user_id"],
             Self::LikeReel | Self::UnlikeReel => &["input"],
+            Self::LikePost | Self::UnlikePost => &["include_hidden_likes_string_variant", "input"],
+            Self::SavePost
+            | Self::UnsavePost
+            | Self::Repost
+            | Self::UndoRepost
+            | Self::LikeStory
+            | Self::UnlikeStory => &["input"],
+            Self::StorySeen => &crate::web::SEEN_KEYS,
+            Self::HomeFeedPage => &["after", "before", "data", "first", "last", "variant"],
         }
     }
 }
@@ -416,7 +534,7 @@ pub fn vouched(
         Family::Relay => root_field.is_none(),
     };
     operation.write().is_none()
-        && !operation.armed_only()
+        && !operation.never_the_apps()
         && !operation.preloaded_only()
         && path == operation.path()
         && is_doc_id(doc_id)
@@ -723,7 +841,8 @@ mod tests {
         let listed: Vec<_> = Operation::ALL
             .map(|op| (op.friendly_name(), op.doc_id(), op.path(), op.root_field()))
             .into();
-        let (listed, likes) = listed.split_at(28);
+        let (listed, rest) = listed.split_at(28);
+        let (likes, listed_after) = rest.split_at(2);
         // The like's spellings are openings of
         // `crates/snob-core/tests/no_seen.rs`, which lets them stand on
         // their one line alone: written out here from pieces.
@@ -779,13 +898,13 @@ mod tests {
                 ),
                 (
                     "PolarisStoriesV3ReelPageGalleryQuery",
-                    "30276333305287704",
+                    "29558612610465144",
                     "/api/graphql",
                     "xdt_api__v1__feed__reels_media__connection"
                 ),
                 (
                     "PolarisStoriesV3ReelPageGalleryPaginationQuery",
-                    "41115181571413845",
+                    "29356035377394398",
                     "/api/graphql",
                     "xdt_api__v1__feed__reels_media__connection"
                 ),
@@ -923,14 +1042,85 @@ mod tests {
                 ),
             ]
         );
+        let (feed, posts) = listed_after.split_at(1);
+        assert_eq!(
+            feed,
+            [(
+                "PolarisFeedRootPaginationCachedQuery_subscribe",
+                "41260003833613225",
+                "/graphql/query",
+                "xdt_api__v1__feed__timeline__connection"
+            )]
+        );
+        // A post's six, the like's and the save's from pieces as the reel
+        // like's are: the recording of 2026-12-17.
+        let save = |verb: &str, number: [&str; 2], root: &str| {
+            (
+                format!("usePolarisSaveMedia{verb}Mutation"),
+                number.concat(),
+                "/api/graphql".to_string(),
+                format!("xig_media_{root}"),
+            )
+        };
+        assert_eq!(
+            posts
+                .iter()
+                .map(|(name, number, path, root)| (
+                    name.to_string(),
+                    number.to_string(),
+                    path.to_string(),
+                    root.to_string()
+                ))
+                .collect::<Vec<_>>(),
+            [
+                like("Like", ["29239450", "962377927"], "like"),
+                like("Unlike", ["29985658", "267787028"], "unlike"),
+                save("Save", ["27365486", "596441074"], "save"),
+                save("Unsave", ["27371251", "859134880"], "unsave"),
+                (
+                    "usePolarisCreateMediaRepostMutation".to_string(),
+                    "27933176649688558".to_string(),
+                    "/api/graphql".to_string(),
+                    "xdt_create_media_note_v2".to_string()
+                ),
+                (
+                    "usePolarisDeleteMediaRepostByMediaIDMutation".to_string(),
+                    "40277763751837685".to_string(),
+                    "/api/graphql".to_string(),
+                    "xig_delete_repost".to_string()
+                ),
+                (
+                    "usePolarisStoriesV4LikeMutationLikeMutation".to_string(),
+                    ["26938887", "309082050"].concat(),
+                    "/api/graphql".to_string(),
+                    "xig_send_story_like".to_string()
+                ),
+                (
+                    "usePolarisStoriesV4LikeMutationUnlikeMutation".to_string(),
+                    ["26510485", "515280697"].concat(),
+                    "/api/graphql".to_string(),
+                    "xig_unsend_story_like".to_string()
+                ),
+                // In pieces, as each is spelled once (`no_seen.rs`).
+                (
+                    ["PolarisStoriesV3", "Seen", "Mutation"].concat(),
+                    ["26234228", "992942885"].concat(),
+                    "/api/graphql".to_string(),
+                    ["xdt_mark_story_reel", "_seen"].concat()
+                ),
+            ]
+        );
         // Every read is a query, the grid's next page under the app's name
-        // for a query's connection, and the only writes are the three there
-        // are, carried by the four mutations.
+        // for a query's connection and the feed's under its name for a
+        // subscription to one, and the only writes are the twelve mutations
+        // and a story's seen.
         for operation in Operation::ALL {
             let name = operation.friendly_name();
             assert_eq!(
-                operation.write().is_some(),
-                !(name.ends_with("Query") || name.ends_with("Query_connection")),
+                operation.write().is_some() || operation == Operation::StorySeen,
+                !["Query", "Query_connection", "Query_subscribe"]
+                    .iter()
+                    .any(|end| name.ends_with(end)),
                 "{name}"
             );
         }
@@ -941,8 +1131,8 @@ mod tests {
                 .collect::<Vec<_>>(),
             Mutation::ALL
         );
-        // The feed's two and a reel's comments are held as writes are; the
-        // seed is never sent.
+        // The feed's two, a reel's comments and a story's seen are held as
+        // writes are; the seed is never sent.
         let held: Vec<_> = Operation::ALL
             .into_iter()
             .filter(|op| op.armed_only())
@@ -956,6 +1146,7 @@ mod tests {
                 Operation::ReelComments,
                 Operation::ReelCommentsPage,
                 Operation::ReelReplies,
+                Operation::StorySeen,
             ]
         );
         let preloaded: Vec<_> = Operation::ALL
@@ -963,6 +1154,13 @@ mod tests {
             .filter(|op| op.preloaded_only())
             .collect();
         assert_eq!(preloaded, [Operation::ClipsSeedMedia]);
+        // And the feed's next page is snob's alone, sent from the account's
+        // tab.
+        let snobs: Vec<_> = Operation::ALL
+            .into_iter()
+            .filter(|op| op.never_the_apps() && !op.armed_only())
+            .collect();
+        assert_eq!(snobs, [Operation::HomeFeedPage]);
 
         let pk = Pk::new(2_345_678_901);
         let rest = [
@@ -1008,7 +1206,25 @@ mod tests {
     #[test]
     fn an_operation_is_found_by_its_friendly_name() {
         for operation in Operation::ALL {
-            assert_eq!(Operation::named(operation.friendly_name()), Some(operation));
+            assert!(
+                Operation::all_named(operation.friendly_name()).any(|named| named == operation),
+                "{operation:?}"
+            );
+            assert!(Operation::named(operation.friendly_name()).is_some());
+        }
+        // A post's like and a reel's share their names, and nothing else does.
+        for operation in Operation::ALL {
+            let named: Vec<_> = Operation::all_named(operation.friendly_name()).collect();
+            let shared = match operation {
+                Operation::LikeReel | Operation::LikePost => {
+                    vec![Operation::LikeReel, Operation::LikePost]
+                }
+                Operation::UnlikeReel | Operation::UnlikePost => {
+                    vec![Operation::UnlikeReel, Operation::UnlikePost]
+                }
+                _ => vec![operation],
+            };
+            assert_eq!(named, shared, "{operation:?}");
         }
         assert_eq!(Operation::named("SomeBadgeQuery"), None);
         assert_eq!(Operation::named(""), None);

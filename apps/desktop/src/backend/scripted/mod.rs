@@ -23,6 +23,7 @@ use crate::state::profile::{Side, Tab};
 
 mod auth;
 mod automations;
+mod feed;
 mod mcp;
 pub mod posts;
 mod profile;
@@ -67,10 +68,13 @@ pub enum Asked {
     RunDueAutomations,
     StartWithSystem(bool),
     RememberKeepsInTray(bool),
+    RememberIncognito(bool),
     RememberQuietAutomation(String, bool),
     TellOfRuns(bool),
     RememberOfferedStartWithSystem,
     Profile(Pk),
+    /// A follow of an account, by its pk, or its unfollow.
+    Follow(Pk, bool),
     Tiles(Pk, Tab),
     /// A page past the first, by its number: the second is 2.
     MoreTiles(Pk, Tab, u32),
@@ -129,6 +133,19 @@ pub enum Asked {
         window: bool,
     },
     PrepareShutdown,
+    /// Home's stories tray.
+    StoriesTray,
+    /// A page of Home's feed, by its number: the first is 1.
+    HomeFeed(u32),
+    /// A like of a post of the feed, by its code, or its undo.
+    LikeFeedPost(String, bool),
+    /// A save of a post of the feed (Instagram's bookmark), by its code, or
+    /// its undo.
+    SaveFeedPost(String, bool),
+    /// A repost of a post of the feed, by its code, or its undo.
+    RepostFeedPost(String, bool),
+    /// A copy of a post of the feed kept, by its code.
+    KeepFeedPost(String),
 }
 
 type Held = Box<dyn FnOnce() + Send>;
@@ -174,6 +191,8 @@ struct State {
     holding_kept: bool,
     /// Whether a list's walk does, alone.
     holding_lists: bool,
+    /// Whether Home's stories tray does, alone.
+    holding_tray: bool,
     held: Vec<Held>,
     /// The token of the window login in flight, to see it stopped.
     window: Option<CancelToken>,
@@ -194,6 +213,8 @@ struct State {
     starts_with_system: bool,
     /// Whether closing the window leaves the app in the notification area.
     keeps_in_tray: bool,
+    /// Whether the app is incognito.
+    incognito: bool,
     /// Whether starting with the system was offered after a first
     /// automation.
     offered_start_with_system: bool,
@@ -208,6 +229,11 @@ struct State {
     list_size: usize,
     /// The account whose profile answers as kept from the viewer.
     private: Option<Pk>,
+    /// How the viewer stands with an account a follow changed, or a test
+    /// set: following, and asked to.
+    follows: HashMap<Pk, (bool, bool)>,
+    /// Why a follow or an unfollow is refused, when it is.
+    follow_refused: Option<super::feed::FeedUnread>,
     /// The highlights and first pages answered, which the cache keeps.
     kept_trays: HashMap<Pk, Vec<Highlight>>,
     kept_tiles: HashMap<(Pk, Tab), Tiles>,
@@ -307,6 +333,8 @@ struct State {
     offer_shown: bool,
     /// A new value each time an offer is raised.
     offers: tokio::sync::watch::Sender<u64>,
+    /// What Home's tray and feed answer.
+    feed: feed::FeedScript,
 }
 
 impl State {
@@ -372,6 +400,7 @@ impl Scripted {
             holding_work: false,
             holding_kept: false,
             holding_lists: false,
+            holding_tray: false,
             held: Vec::new(),
             window: None,
             storage: Storage::default(),
@@ -383,6 +412,7 @@ impl Scripted {
             flags: Flags::shipped(Build::Development),
             starts_with_system: false,
             keeps_in_tray: true,
+            incognito: true,
             offered_start_with_system: false,
             scheduler_alive: false,
             reels: Arc::new(reels::ScriptedReels::default()),
@@ -390,6 +420,8 @@ impl Scripted {
             posts: Arc::new(posts::ScriptedPosts::default()),
             list_size: 30,
             private: None,
+            follows: HashMap::new(),
+            follow_refused: None,
             kept_trays: HashMap::new(),
             kept_tiles: HashMap::new(),
             more_pages: 0,
@@ -440,6 +472,7 @@ impl Scripted {
             offer: None,
             offer_shown: false,
             offers: tokio::sync::watch::Sender::new(0),
+            feed: feed::FeedScript::default(),
         })))
     }
 
@@ -483,6 +516,11 @@ impl Scripted {
         self.state().holding_lists = true;
     }
 
+    /// From now on Home's stories tray alone waits until [`Self::release`].
+    pub fn hold_the_tray(&self) {
+        self.state().holding_tray = true;
+    }
+
     /// Lets every answer held go, and stops holding; a scan scripted to go
     /// ([`Script::scan_goes`]) goes one step on.
     pub fn release(&self) {
@@ -492,6 +530,7 @@ impl Scripted {
             state.holding_work = false;
             state.holding_kept = false;
             state.holding_lists = false;
+            state.holding_tray = false;
             for steps in state.scan_steps.values_mut() {
                 if steps.len() > 1 {
                     steps.remove(0);
@@ -523,13 +562,19 @@ impl Scripted {
                     | Asked::ForgetHistory(_)
                     | Asked::List(..)
                     | Asked::MoreTiles(..)
+                    | Asked::HomeFeed(2..)
                     | Asked::Pictures(_)
                     | Asked::ScanCost(_)
                     | Asked::StartScan(_)
             );
             let list = matches!(asked, Asked::List(..));
+            let tray = matches!(asked, Asked::StoriesTray);
             state.asked.push(asked);
-            if state.holding || (state.holding_work && work) || (state.holding_lists && list) {
+            if state.holding
+                || (state.holding_work && work)
+                || (state.holding_lists && list)
+                || (state.holding_tray && tray)
+            {
                 state.held.push(Box::new(send));
                 None
             } else {

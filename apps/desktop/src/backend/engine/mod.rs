@@ -72,6 +72,7 @@ use crate::state::prefs::Prefs;
 mod app;
 mod auth;
 mod automations;
+mod feed;
 mod mcp;
 mod playing;
 mod posts;
@@ -100,6 +101,9 @@ pub struct EngineBackend {
     about: String,
     /// Where the tabs handed to the views read on.
     cursors: Arc<Mutex<profile::Cursors>>,
+    /// Where Home's feed reads on: the cursor Instagram handed out, by the
+    /// account in use it was handed to.
+    feed_cursors: Arc<Mutex<profile::Cursors<String, Pk>>>,
     /// The Reels section's backend: feed, scratch files, play reports, opener.
     reels: Arc<reels::EngineReels>,
     /// The story viewer's backend: its reads, its scratch files, its opener.
@@ -118,6 +122,10 @@ pub struct EngineBackend {
     /// Whether what is kept is said the same on every run, for pictures.
     #[cfg(feature = "testing")]
     fixed_storage: bool,
+    /// Whether Home's tray and feed are answered with the invented ones of
+    /// `feed::invented`.
+    #[cfg(feature = "testing")]
+    feed_fixtures: bool,
 }
 
 impl EngineBackend {
@@ -159,6 +167,7 @@ impl EngineBackend {
             files: log.1,
             about,
             cursors: Arc::default(),
+            feed_cursors: Arc::default(),
             reels,
             stories,
             posts,
@@ -168,6 +177,8 @@ impl EngineBackend {
             listed: None,
             #[cfg(feature = "testing")]
             fixed_storage: false,
+            #[cfg(feature = "testing")]
+            feed_fixtures: false,
         }
     }
 
@@ -212,6 +223,16 @@ impl EngineBackend {
     #[must_use]
     pub fn fixing_storage(mut self) -> Self {
         self.fixed_storage = true;
+        self
+    }
+
+    /// Answers Home's tray and feed with the invented ones of
+    /// `feed::invented`, which the engine cannot read yet: **nothing of them
+    /// is sent**, and a like or a copy of one is still refused.
+    #[cfg(feature = "testing")]
+    #[must_use]
+    pub fn feed_fixtures(mut self) -> Self {
+        self.feed_fixtures = true;
         self
     }
 
@@ -278,6 +299,9 @@ pub fn open(
         notices: Arc::new(ToTheLog),
         stop: stop.clone(),
         process: crate::state::telemetry::APP,
+        // The one host whose engine may say what its person looked at
+        // (`snob_engine::looked`).
+        host: snob_engine::HostKind::DesktopApp,
         ..EngineConfig::new(paths.clone(), secrets.clone())
     };
     let opened = match runtime.block_on(snob_engine::Engine::open(config(Layout::Settle))) {

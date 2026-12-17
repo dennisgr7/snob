@@ -390,7 +390,7 @@ const STDERR_LINES: usize = 40;
 
 /// The screens a picture is taken of and an audit made of, and how each is
 /// reached from the screen before it.
-const SCREENS: [&str; 90] = [
+const SCREENS: [&str; 95] = [
     "start",
     "paste",
     "failed",
@@ -443,6 +443,7 @@ const SCREENS: [&str; 90] = [
     "people-selecting",
     "list-question",
     "people-theirs",
+    "profile-requested",
     "people-filters",
     "people-filters-narrowed",
     "scan-question",
@@ -481,6 +482,10 @@ const SCREENS: [&str; 90] = [
     "reels-no-ffmpeg",
     "reels-no-ffmpeg-es",
     "reels-loading",
+    "home-feed",
+    "home-feed-pressed",
+    "stories-liked",
+    "stories-seen-on",
 ];
 
 /// The screens that are audited and never pictured: what they say is a path of
@@ -707,12 +712,13 @@ async fn reach(stage: &mut Stage<'_>, screen: &str) -> anyhow::Result<()> {
         }
         "settings-mcp-exposed" => {
             let app = stage.app()?;
-            // Brought back first: a walk with Tab leaves the rows turned.
-            settings_turned_to(app, "settings-mcp-permissions", 1.0).await?;
+            // Brought to it first: what agents may do fills the window
+            // above it.
+            settings_turned_to(app, "settings-mcp-expose", 1.0).await?;
             app.click("settings-mcp-expose").await?;
             app.until("the accounts", |seen| shown(seen, "settings-mcp-account-0"))
                 .await?;
-            settings_turned_to(app, "settings-mcp-permissions", 1.0).await?;
+            settled(app).await?;
         }
         "settings-mcp-advanced" => {
             let app = stage.app()?;
@@ -1101,12 +1107,44 @@ async fn reach(stage: &mut Stage<'_>, screen: &str) -> anyhow::Result<()> {
             .await?;
             pictures_settled(stage).await;
         }
+        "profile-requested" => {
+            // The private `ghost`'s profile, opened from their followers:
+            // the viewer asked to follow it, and the button says so.
+            let app = stage.app()?;
+            let seen = app.look().await?;
+            let row = seen
+                .nodes
+                .iter()
+                .find(|node| {
+                    node.id.starts_with("person#")
+                        && node
+                            .label
+                            .as_deref()
+                            .is_some_and(|said| said.contains("ghost"))
+                })
+                .map(|node| node.id.clone())
+                .context("ghost's row")?;
+            app.click(&row).await?;
+            app.until_screen("profile").await?;
+            app.until("the profile read, and its button", |seen| {
+                scenarios::profile_read(seen)
+                    && label(seen, "profile-follow").is_ok_and(|said| said == "Requested")
+            })
+            .await?;
+            pictures_settled(stage).await;
+        }
         "people-filters" => {
             // The own profile, its following read: with its followers
             // read a few minutes before, a pair of one moment, so its
             // scan's details open the scan's sets, read from what is
             // stored. The filters open beside the rows, on the fans.
+            // From their followers, where `ghost`'s profile was opened.
             let app = stage.app()?;
+            if shown(&app.look().await?, "profile-follow") {
+                app.click("band-back").await?;
+                app.until("their followers again", scenarios::list_read)
+                    .await?;
+            }
             app.click("account").await?;
             app.click("menu-profile").await?;
             app.until("the own profile read", scenarios::profile_read)
@@ -1853,6 +1891,97 @@ async fn reach(stage: &mut Stage<'_>, screen: &str) -> anyhow::Result<()> {
             })
             .await?;
         }
+        "home-feed" => {
+            // Home with its stories, not seen first, its feed, and the
+            // summary beside them with the scans stored; under the small
+            // window and twice the text the summary stands above the feed.
+            // The engine cannot read the tray and the feed yet: the app's
+            // invented ones stand in for them.
+            stage.close().await?;
+            let start = Start {
+                feed_fixtures: true,
+                ..stage.start.clone()
+            };
+            let app = stage.open_with(start).await?;
+            app.until_screen("home").await?;
+            app.until("the feed beside the summary", |seen| {
+                node(seen, "home-story#0").is_ok()
+                    && node(seen, "home-feed-post#3").is_ok()
+                    && label(seen, "home-scan#0").is_ok_and(|said| said.contains("Last scan"))
+            })
+            .await?;
+            pictures_settled(stage).await;
+        }
+        "home-feed-pressed" => {
+            // The first post's heart and bookmark pressed: both filled, as
+            // the invented feed answers a press.
+            // The page turned just far enough to bring them in.
+            let app = stage.app()?;
+            hovered(app, "home-post-like#0").await?;
+            app.click("home-post-like#0").await?;
+            app.click("home-post-bookmark#0").await?;
+            pointer_away(app).await?;
+            app.until("the first post liked and saved", |seen| {
+                label(seen, "home-post-like#0").is_ok_and(|said| said.starts_with("Unlike:"))
+                    && label(seen, "home-post-bookmark#0")
+                        .is_ok_and(|said| said.starts_with("Remove from saved:"))
+            })
+            .await?;
+        }
+        "stories-liked" => {
+            // The first reel of Home's tray opened and its story liked: the
+            // heart filled, as the invented world answers the like.
+            stage.close().await?;
+            let start = Start {
+                still_reels: true,
+                through_the_browser: true,
+                ..stage.start.clone()
+            };
+            let app = stage.open_with(start).await?;
+            app.until_screen("home").await?;
+            app.until("the tray read", |seen| node(seen, "home-story#0").is_ok())
+                .await?;
+            app.click("home-story#0").await?;
+            app.until("the story held, its heart up", |seen| {
+                label(seen, "stories-like").is_ok_and(|said| said == "Like")
+                    && node(seen, "stories-waits").is_ok()
+            })
+            .await?;
+            hovered(app, "stories-like").await?;
+            app.click("stories-like").await?;
+            pointer_away(app).await?;
+            app.until("the story liked", |seen| {
+                label(seen, "stories-like").is_ok_and(|said| said == "Unlike")
+            })
+            .await?;
+            pictures_settled(stage).await;
+        }
+        "stories-seen-on" => {
+            // Incognito turned off: the first reel of Home's tray opened and
+            // held, its mask an open eye that says its owner is told.
+            stage.close().await?;
+            let paths = snob_engine::local::paths::AppPaths::rooted_at(&stage.root);
+            snob_engine::local::app_settings::change(&paths, |stored| {
+                stored.incognito = Some(false);
+            })?;
+            let start = Start {
+                still_reels: true,
+                through_the_browser: true,
+                ..stage.start.clone()
+            };
+            let app = stage.open_with(start).await?;
+            app.until_screen("home").await?;
+            app.until("the tray read", |seen| node(seen, "home-story#0").is_ok())
+                .await?;
+            app.click("home-story#0").await?;
+            app.until("the story held, Incognito off", |seen| {
+                label(seen, "stories-incognito")
+                    .is_ok_and(|said| said.starts_with("Incognito is off"))
+                    && node(seen, "stories-waits").is_ok()
+            })
+            .await?;
+            pictures_settled(stage).await;
+        }
         other => bail!("no screen is called {other}"),
     }
     // Whatever moves has come to rest.
@@ -2255,7 +2384,7 @@ async fn turned_for(app: &mut Driven, screen: &str, looks: Looks) -> anyhow::Res
             return settings_turned_to(app, screen, looks.text_scale).await;
         }
         "settings-mcp-exposed" => {
-            return settings_turned_to(app, "settings-mcp-permissions", looks.text_scale).await;
+            return settings_turned_to(app, "settings-mcp-expose", looks.text_scale).await;
         }
         "settings-accounts" => ("settings-list", 100_000.0),
         "settings-reels" => ("settings-list", SETTINGS_TURN * looks.text_scale),
@@ -2733,6 +2862,10 @@ const UNDER_A_HEADING: [&str; 6] = [
     "reels-comments-scroll",
 ];
 
+/// The screens turned for their picture past a title that scrolls with
+/// them, audited as they open, at their top: what was pressed stays said.
+const AUDITED_AT_THE_TOP: [&str; 1] = ["home-feed-pressed"];
+
 /// Every screen audited, at the default size, at twice the text and in the
 /// smallest window; and every control reached with Tab alone: those the
 /// filter words name, when there are any, with every screen up to the last
@@ -2775,6 +2908,9 @@ async fn accessibility(lab: &Lab, asked: &Asked) -> Vec<Outcome> {
             let audited = async {
                 let app = stage.app()?;
                 look_like(app, look).await?;
+                if AUDITED_AT_THE_TOP.contains(&screen) {
+                    turned(app, "panel", 0.0).await?;
+                }
                 let seen = settled(app).await?;
                 let wrong = audit(&seen, true);
                 expect(wrong.is_empty(), || wrong.join("; "))
@@ -2952,6 +3088,7 @@ fn no_test_mode_in_a_release() -> Outcome {
         "--fixed-now",
         "--hidden-window",
         "--still-reels",
+        "--feed-fixtures",
         "--through-the-browser",
         "desktop-control",
         "--sandbox-root",
@@ -3117,10 +3254,9 @@ pub async fn run(asked: Asked) -> anyhow::Result<bool> {
             "accessibility" => accessibility(&lab, &asked).await,
             "privacy" => {
                 let mut found = Vec::new();
-                for scenario in scenarios::all()
-                    .iter()
-                    .filter(|scenario| scenario.name.contains("secret"))
-                {
+                for scenario in scenarios::all().iter().filter(|scenario| {
+                    scenario.name.contains("secret") || scenario.name.contains("told as seen")
+                }) {
                     found.push(run_scenario("privacy", &lab, &asked.out, scenario).await);
                 }
                 // A worker's run looks into the release build once no app

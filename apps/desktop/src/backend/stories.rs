@@ -1,11 +1,13 @@
 //! What the story viewer asks of the backend: opening an account's stories
 //! or one of its highlights, reading the highlights further along its tray,
-//! fetching what it shows of one item, keeping a copy, and closing.
+//! fetching what it shows of one item, keeping a copy, liking a story, and
+//! closing.
 //!
 //! **No address on the CDN crosses this trait**: a view holds opaque
 //! [`StoryId`]s, what it shows of each, and the file of this computer or the
-//! [`MediaOpener`] it draws one from. **Nothing here marks a story as
-//! seen.**
+//! [`MediaOpener`] it draws one from. **Only [`Stories::looked_at`] may
+//! mark a story as seen**, and only with Incognito off
+//! (`snob_engine::looked`).
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -15,6 +17,7 @@ use snob_core::{Epoch, Pk};
 use snob_engine::api::CancelToken;
 
 use super::Answer;
+use super::feed::FeedUnread;
 pub use super::reels::{ReelsError as StoriesError, Saved};
 use crate::player::MediaOpener;
 use crate::state::flow::Named;
@@ -64,6 +67,9 @@ pub struct StoryItem {
     /// What it was made with, as Instagram names it ("Ray-Ban Meta
     /// glasses").
     pub made_with: Option<String>,
+    /// Whether the person has liked it, as its answer said: `None` for an
+    /// item of a highlight, and when its answer did not say.
+    pub liked: Option<bool>,
 }
 
 /// One reel a viewer shows: an account's stories, or one of its highlights.
@@ -175,6 +181,21 @@ pub trait Stories: Send + Sync + 'static {
         folder: PathBuf,
         stop: CancelToken,
     ) -> Answer<Result<SavedAll, StoriesError>>;
+
+    /// Likes the story `id` of the visit, or takes its like back
+    /// (`wanted`), as the visit's account, **on a person's press**: one
+    /// request from snob's home tab, for a story the home tray's gallery
+    /// served; any other is refused with nothing sent. Whether it is liked
+    /// now, as Instagram said.
+    fn like(&self, id: StoryId, wanted: bool) -> Answer<Result<bool, FeedUnread>>;
+
+    /// The story `id` is on screen for the person to see, the first time
+    /// in this showing; for a video that plays, `played` is its sound muted
+    /// or not. **With Incognito off, and for a story the home tray's gallery
+    /// served**, it is marked seen as Instagram's app marks it, and a
+    /// video's play reported after. Nothing else is sent, and nothing is
+    /// kept to send later. Whether the seen went.
+    fn looked_at(&self, id: StoryId, played: Option<bool>) -> Answer<bool>;
 
     /// Ends the visit: what is in flight is let go of and every scratch
     /// file removed.

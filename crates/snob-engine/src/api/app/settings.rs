@@ -3,8 +3,10 @@
 //! system or lets more of the person's use be handed over needs a yes**,
 //! bound to the account its front resolved and recorded as its act
 //! (docs/mcp.md, "Configuration"): starting with the system, on or off,
-//! and a deeper diagnostic level. How the app looks and speaks, and whether
-//! it stays in the notification area, go without one.
+//! and a deeper diagnostic level. How the app looks and speaks, whether
+//! it stays in the notification area, and Incognito, go without one:
+//! Incognito changes only what the app sends of its person's own viewing
+//! (`crate::looked`), which no front's call ever sends.
 //!
 //! - **A change is refused where the app is not installed**
 //!   (`app_not_installed`), before anything is kept: there is nothing for
@@ -16,6 +18,7 @@
 
 use serde::Serialize;
 use snob_core::doc::app::{AppSettings, Done, LANGUAGES, Theme};
+use snob_core::doc::mcp::Permission;
 use snob_core::outcome::Outcome;
 use snob_core::telemetry::Depth;
 
@@ -46,6 +49,7 @@ pub struct Change {
     pub keep_in_tray: Option<bool>,
     pub start_with_system: Option<bool>,
     pub diagnostics: Option<Depth>,
+    pub incognito: Option<bool>,
 }
 
 impl Change {
@@ -99,7 +103,20 @@ impl UseCase for Settings {
         if before.by() != By::Agent {
             return Ok(Ahead::Go);
         }
-        let asked = asked_of_an_agent(paths, &stored, change);
+        let mut asked = asked_of_an_agent(paths, &stored, change);
+        if change.incognito == Some(false) {
+            let action = snob_core::doc::mcp::AgentAction::IncognitoOff;
+            match crate::agents::mcp_server::permission(paths, action) {
+                Permission::Block => return Err(crate::api::run::blocked(action)),
+                Permission::Ask if stored.incognito() => asked.push(
+                    "Turn the desktop app's Incognito off, so the people whose stories it shows \
+                     are told they were seen"
+                        .to_string(),
+                ),
+                Permission::Ask => {}
+                Permission::Allow => {}
+            }
+        }
         if asked.is_empty() {
             return Ok(Ahead::Go);
         }
@@ -216,6 +233,9 @@ fn changed(paths: &AppPaths, change: &Change) -> anyhow::Result<()> {
         if let Some(depth) = change.diagnostics {
             stored.diagnostics = depth;
         }
+        if let Some(on) = change.incognito {
+            stored.incognito = Some(on);
+        }
     })?;
     Ok(())
 }
@@ -223,6 +243,7 @@ fn changed(paths: &AppPaths, change: &Change) -> anyhow::Result<()> {
 /// The settings as they stand, after `done`.
 fn shown(paths: &AppPaths, done: Done) -> AppSettings {
     let stored = app_settings::read(paths);
+    let incognito = stored.incognito();
     let program = app_settings::program(&stored);
     let start_with_system = program
         .clone()
@@ -237,6 +258,7 @@ fn shown(paths: &AppPaths, done: Done) -> AppSettings {
         keep_in_tray: stored.keep_in_tray,
         start_with_system,
         diagnostics: stored.diagnostics,
+        incognito,
         done,
     }
 }
@@ -297,6 +319,7 @@ mod tests {
         assert!(!shown.installed && !shown.start_with_system);
         assert_eq!(shown.theme, Theme::System);
         assert!(shown.keep_in_tray && shown.diagnostics == Depth::Stats);
+        assert!(shown.incognito, "on unless turned off");
 
         let refused = engine
             .run::<Settings>(
@@ -323,6 +346,7 @@ mod tests {
             keep_in_tray: Some(false),
             start_with_system: Some(true),
             diagnostics: Some(Depth::Full),
+            incognito: Some(false),
         }))
         .await
         .unwrap();
@@ -335,6 +359,7 @@ mod tests {
                 keep_in_tray: false,
                 start_with_system: true,
                 diagnostics: Depth::Full,
+                incognito: false,
                 done: Done::Changed,
             }
         );
@@ -460,5 +485,36 @@ mod tests {
             .await
             .unwrap();
         assert!(same.start_with_system, "what is already so is not asked");
+    }
+
+    /// An agent turns Incognito off and on with no question: it changes
+    /// only what the app sends of its person's own viewing.
+    #[tokio::test]
+    async fn an_agent_turns_incognito_off_and_on_with_no_question() {
+        let (tmp, paths, engine) = engine().await;
+        install(&tmp, &paths);
+        Registry::update(&paths, |registry| {
+            registry.upsert(A, "alice", Epoch::new(1));
+            registry.active = Some(A);
+        })
+        .unwrap();
+        let agent = || Call {
+            by: By::Agent,
+            ..Call::quiet(Who::Pk(A))
+        };
+        for on in [false, true, false] {
+            let told = engine
+                .run::<Settings>(
+                    agent(),
+                    change(Change {
+                        incognito: Some(on),
+                        ..Change::default()
+                    }),
+                )
+                .await
+                .unwrap();
+            assert_eq!(told.incognito, on);
+            assert_eq!(app_settings::read(&paths).incognito(), on);
+        }
     }
 }

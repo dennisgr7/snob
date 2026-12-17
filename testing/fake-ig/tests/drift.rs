@@ -32,9 +32,10 @@ use snob_ig::client::page::Page;
 use snob_ig::graphql::PROFILE_ROUTE;
 use snob_ig::shortcode::{CommentPk, MediaPk};
 use snob_ig::web::{
-    Ask, Call, Told, likers_variables, posts_page_variables, posts_variables, profile_variables,
-    reel_variables, reels_page_variables, reels_variables, reposts_page_variables,
-    reposts_variables, standalone_variables, tagged_page_variables, tagged_variables,
+    Ask, Call, Told, gallery_variables, highlight_variables, likers_variables,
+    posts_page_variables, posts_variables, profile_variables, reels_page_variables,
+    reels_variables, reposts_page_variables, reposts_variables, standalone_variables,
+    tagged_page_variables, tagged_variables,
 };
 use url::Url;
 use wiremock::MockServer;
@@ -577,6 +578,30 @@ async fn query_rest(
     doc
 }
 
+/// A post's write's asked half, as the client asks it: the post alone.
+fn asked_half(mutation: snob_ig::graphql::Mutation, pk: u64) -> Option<String> {
+    use snob_ig::graphql::Mutation;
+    let input = match mutation {
+        Mutation::LikePost => format!(r#""container_module":"feed_timeline","media_id":"{pk}""#),
+        Mutation::UnlikePost | Mutation::UnsavePost | Mutation::UndoRepost => {
+            format!(r#""media_id":"{pk}""#)
+        }
+        Mutation::Repost => {
+            format!(r#""audience":7,"media_id":"{pk}","note_style":13,"text":"""#)
+        }
+        Mutation::SavePost => format!(
+            r#""container_module":"feed_timeline","inventory_source":null,"logging_info_token":null,"media_id":"{pk}","nav_chain":"PolarisFeedRoot:feedPage:1:via_cold_start""#
+        ),
+        _ => return None,
+    };
+    Some(match mutation {
+        Mutation::LikePost | Mutation::UnlikePost => {
+            format!(r#"{{"include_hidden_likes_string_variant":true,"input":{{{input}}}}}"#)
+        }
+        _ => format!(r#"{{"input":{{{input}}}}}"#),
+    })
+}
+
 async fn replay_target(tab: &TestTab, server: &MockServer, target: Target) -> Shape {
     let someone = Pk::new(SOMEONE);
     let mut shape = Shape::new();
@@ -614,7 +639,7 @@ async fn replay_target(tab: &TestTab, server: &MockServer, target: Target) -> Sh
                         tab,
                         server,
                         op,
-                        reel_variables(&h1, &[h1.clone(), h2]),
+                        highlight_variables(&h1, &[h1.clone(), h2]),
                         "/someone/",
                     )
                     .await
@@ -622,13 +647,24 @@ async fn replay_target(tab: &TestTab, server: &MockServer, target: Target) -> Sh
                 Operation::ReelGallery | Operation::ReelGalleryPage => {
                     let s = SOMEONE.to_string();
                     let u0 = FIRST_USER.to_string();
-                    query_op(tab, server, op, reel_variables(&s, &[s.clone(), u0]), "/").await
+                    query_op(
+                        tab,
+                        server,
+                        op,
+                        gallery_variables(&s, &[s.clone(), u0]),
+                        "/",
+                    )
+                    .await
                 }
                 Operation::ReelStandalone => {
                     let s = SOMEONE.to_string();
                     query_op(tab, server, op, standalone_variables(&s), "/someone/").await
                 }
                 Operation::StoriesTray => query_op(tab, server, op, "{}".into(), "/").await,
+                Operation::HomeFeedPage => {
+                    let variables = snob_ig::web::home_page_variables("KCEAfakecursor", None);
+                    query_op(tab, server, op, variables, "/").await
+                }
                 Operation::NoteBubble => {
                     query_op(
                         tab,
@@ -880,6 +916,119 @@ async fn replay_target(tab: &TestTab, server: &MockServer, target: Target) -> Sh
                     );
                     doc
                 }
+                // On a post the home feed served, as the home tab makes it.
+                Operation::LikePost
+                | Operation::UnlikePost
+                | Operation::SavePost
+                | Operation::UnsavePost
+                | Operation::Repost
+                | Operation::UndoRepost => {
+                    let mutation = op.write().expect("write mutation");
+                    let told = tab
+                        .ask(call_on(
+                            server,
+                            Ask::Home {
+                                tray: false,
+                                feed: true,
+                            },
+                            "/",
+                        ))
+                        .await
+                        .unwrap_or_else(|e| {
+                            panic!("{}: failed reading the feed: {e}", op.friendly_name())
+                        });
+                    let Told::Home(home) = told else {
+                        panic!("{}: the home page told otherwise", op.friendly_name());
+                    };
+                    let feed = home
+                        .feed
+                        .as_deref()
+                        .and_then(snob_ig::model::home::home_feed)
+                        .expect("the home document preloads its feed");
+                    let post = feed.posts[0].media.pk;
+                    let variables =
+                        asked_half(mutation, post.get()).expect("a post's write's asked half");
+                    let doc = ask_json(
+                        tab,
+                        server,
+                        Ask::Write {
+                            mutation,
+                            variables,
+                            doc_id: op.doc_id().into(),
+                            route: mutation.route().into(),
+                        },
+                        "/",
+                        op.friendly_name(),
+                    )
+                    .await;
+                    assert!(
+                        doc.get("data")
+                            .and_then(|d| d.get(op.root_field()))
+                            .is_some(),
+                        "{}: missing `data.{}` in fake write answer",
+                        op.friendly_name(),
+                        op.root_field()
+                    );
+                    doc
+                }
+                // Of a story the gallery served, from its own address.
+                Operation::StorySeen => {
+                    let s = SOMEONE.to_string();
+                    let gallery = query_op(
+                        tab,
+                        server,
+                        Operation::ReelGallery,
+                        gallery_variables(&s, std::slice::from_ref(&s)),
+                        "/",
+                    )
+                    .await;
+                    let served = snob_ig::web::ServedStory::all_in(&gallery.to_string());
+                    let story = served.first().expect("the gallery serves a story");
+                    let doc = ask_json(
+                        tab,
+                        server,
+                        snob_ig::web::story_seen(story),
+                        &story.address(),
+                        op.friendly_name(),
+                    )
+                    .await;
+                    assert!(
+                        doc.get("data")
+                            .and_then(|d| d.get(op.root_field()))
+                            .is_some(),
+                        "{}: missing `data.{}` in fake seen answer",
+                        op.friendly_name(),
+                        op.root_field()
+                    );
+                    doc
+                }
+                // From a story's own address, of a story the fake serves.
+                Operation::LikeStory | Operation::UnlikeStory => {
+                    let mutation = op.write().expect("write mutation");
+                    let story = "3000000000000000001";
+                    let doc = ask_json(
+                        tab,
+                        server,
+                        Ask::Write {
+                            mutation,
+                            variables: format!(r#"{{"input":{{"media_id":"{story}"}}}}"#),
+                            doc_id: op.doc_id().into(),
+                            route: mutation.route().into(),
+                        },
+                        &format!("/stories/someone/{story}/"),
+                        op.friendly_name(),
+                    )
+                    .await;
+                    assert!(
+                        doc.get("data")
+                            .and_then(|d| d.get(op.root_field()))
+                            .is_some(),
+                        "{}: missing `data.{}` in fake write answer",
+                        op.friendly_name(),
+                        op.root_field()
+                    );
+                    doc
+                }
                 Operation::Follow | Operation::Unfollow => {
                     let mutation = op.write().expect("write mutation");
                     tab.ask(call_on(
@@ -1052,10 +1201,19 @@ fn keys_not_in_the_dictionary(shape: &Shape) -> BTreeSet<String> {
         .map(|segment| segment.trim_end_matches("[]"))
         .filter(|key| *key != "$" && *key != "<key>" && !key.is_empty())
         .filter(|key| !snob_core::telemetry::Key::of(key).is_known())
-        // The like's two roots: `no_seen.rs` lets them be spelled in
-        // `allowlist/ops.rs` alone, so the dictionary leaves them out.
+        // The like's and the save's roots: `no_seen.rs` lets them be
+        // spelled in `allowlist/ops.rs` alone, so the dictionary leaves
+        // them out.
         .filter(|key| {
-            *key != Operation::LikeReel.root_field() && *key != Operation::UnlikeReel.root_field()
+            ![
+                Operation::LikeReel,
+                Operation::UnlikeReel,
+                Operation::SavePost,
+                Operation::UnsavePost,
+                Operation::StorySeen,
+            ]
+            .iter()
+            .any(|operation| operation.root_field() == *key)
         })
         .map(str::to_string)
         .collect()

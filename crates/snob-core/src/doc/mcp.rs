@@ -147,6 +147,143 @@ pub struct McpSettings {
     /// Whether something answers at the loopback address kept, now; `null`
     /// when none is kept or it is a socket.
     pub listening: Option<bool>,
+    /// What agents may do, action by action, as a server started now holds
+    /// them: the person's own acts are never held to it.
+    pub permissions: Vec<ActionPermission>,
+}
+
+/// An action an agent may take through the MCP server, each with its own
+/// [`Permission`]. **Only agents are held to it**: in the app and on the
+/// command line the person acts on their own account as they like.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AgentAction {
+    /// A post's like and its undo.
+    LikePost,
+    /// A story's like and its undo.
+    LikeStory,
+    /// A reel's like and its undo.
+    LikeReel,
+    /// A post saved and unsaved.
+    Save,
+    Repost,
+    UndoRepost,
+    Follow,
+    Unfollow,
+    /// Taking back a follow request not yet accepted.
+    Withdraw,
+    /// Turning the desktop app's Incognito off.
+    IncognitoOff,
+}
+
+impl AgentAction {
+    /// Every action, in the order they are listed.
+    pub const ALL: [Self; 10] = [
+        Self::LikePost,
+        Self::LikeStory,
+        Self::LikeReel,
+        Self::Save,
+        Self::Repost,
+        Self::UndoRepost,
+        Self::Follow,
+        Self::Unfollow,
+        Self::Withdraw,
+        Self::IncognitoOff,
+    ];
+
+    /// As the command line and the JSON spell it.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::LikePost => "like_post",
+            Self::LikeStory => "like_story",
+            Self::LikeReel => "like_reel",
+            Self::Save => "save",
+            Self::Repost => "repost",
+            Self::UndoRepost => "undo_repost",
+            Self::Follow => "follow",
+            Self::Unfollow => "unfollow",
+            Self::Withdraw => "withdraw",
+            Self::IncognitoOff => "incognito_off",
+        }
+    }
+
+    /// The action `word` spells, as [`Self::as_str`] does.
+    pub fn parse(word: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|action| action.as_str() == word)
+    }
+
+    /// What it is until somebody chooses: ask first, but for a save and for
+    /// turning Incognito off, which are allowed.
+    pub fn default_state(self) -> Permission {
+        match self {
+            Self::Save | Self::IncognitoOff => Permission::Allow,
+            _ => Permission::Ask,
+        }
+    }
+
+    /// The states it may be given: every one, an agent's like included,
+    /// which goes out only under the person's own setting (AGENTS.md).
+    pub fn states(self) -> &'static [Permission] {
+        &[Permission::Ask, Permission::Allow, Permission::Block]
+    }
+
+    /// The group it is listed under.
+    pub fn group(self) -> PermissionGroup {
+        PermissionGroup::Write
+    }
+}
+
+/// What an agent's call of an action meets.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Permission {
+    /// The person is asked, each time: the MCP's yes or its card.
+    Ask,
+    /// It goes with no question, still counted in the day's cap.
+    Allow,
+    /// Refused, with a reason that says where it is changed.
+    Block,
+}
+
+impl Permission {
+    /// As the command line and the JSON spell it.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Ask => "ask",
+            Self::Allow => "allow",
+            Self::Block => "block",
+        }
+    }
+
+    /// The state `word` spells, as [`Self::as_str`] does.
+    pub fn parse(word: &str) -> Option<Self> {
+        [Self::Ask, Self::Allow, Self::Block]
+            .into_iter()
+            .find(|state| state.as_str() == word)
+    }
+}
+
+/// The groups the actions are listed in. Reads have no state of their own
+/// yet: another account's lists ask their consent whatever is set here.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PermissionGroup {
+    Write,
+}
+
+/// One action of [`McpSettings::permissions`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ActionPermission {
+    pub action: AgentAction,
+    pub group: PermissionGroup,
+    /// As a server started now holds it: `block` while the server offers
+    /// no tool of its kind (`allow_follows`, `allow_likes`).
+    pub state: Permission,
+    /// The states it may be given, in the order they are offered.
+    pub states: Vec<Permission>,
+    /// Whether an agent can ask for it today: the others wait on Instagram's
+    /// requests being recorded, and are set ahead of them.
+    pub offered: bool,
 }
 
 impl Document for McpSettings {
@@ -460,6 +597,27 @@ pub fn settings() -> McpSettings {
         version: "1.2.3".into(),
         revisions: vec!["2025-11-25".into(), "2026-07-28".into()],
         listening: Some(true),
+        permissions: AgentAction::ALL
+            .into_iter()
+            .map(|action| ActionPermission {
+                action,
+                group: action.group(),
+                state: match action {
+                    AgentAction::Follow => Permission::Allow,
+                    AgentAction::Repost => Permission::Block,
+                    other => other.default_state(),
+                },
+                states: action.states().to_vec(),
+                offered: !matches!(
+                    action,
+                    AgentAction::LikePost
+                        | AgentAction::LikeStory
+                        | AgentAction::Save
+                        | AgentAction::Repost
+                        | AgentAction::UndoRepost
+                ),
+            })
+            .collect(),
     }
 }
 

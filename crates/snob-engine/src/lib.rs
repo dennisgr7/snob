@@ -27,7 +27,7 @@
 //! | [`accounts`] | the accounts of this computer coming and going: logins (and from another machine), whose session is stored, an account's card, `status`, sign-outs and purges |
 //! | [`local`] | what is kept on this computer apart from any call: directories, secrets, private files and locks, the disk, the old layout, `watch.toml`, storage |
 //! | [`agents`] | the MCP server's settings, its key and a client's configuration, and the acts agents asked for |
-//! | [`actions`] | what is asked of Instagram or read back from history: lists and their crossings, profiles, posts, stories, highlights, downloads, fetches, history, imports, and the three writes |
+//! | [`actions`] | what is asked of Instagram or read back from history: lists and their crossings, profiles, posts, stories, highlights, downloads, fetches, history, imports, and the writes |
 //! | [`reels`] | the app's Reels section, alone: the feed, play reports, a reel's files, comments and saves |
 //! | [`automation`] | the monitor ([`automation::monitor`]) and the automations |
 //! | [`jobs`] | the walks that outlive the call that started them: a job's three processes, its files, its stored line |
@@ -53,6 +53,7 @@ pub mod fixtures;
 pub mod foundations;
 pub mod jobs;
 pub mod local;
+pub mod looked;
 pub mod platform;
 pub mod reels;
 #[cfg(feature = "testing")]
@@ -61,4 +62,4 @@ pub mod session;
 pub(crate) mod store;
 pub mod telemetry;
 
-pub use engine::{Account, Engine, EngineConfig, Helper, Layout, Opened, Transport};
+pub use engine::{Account, Engine, EngineConfig, Helper, HostKind, Layout, Opened, Transport};

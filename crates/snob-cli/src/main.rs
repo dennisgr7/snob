@@ -193,6 +193,8 @@ fn wording_for(cli: &Cli) -> snob_cli::report::Wording {
             Format::Json
         ),
         Command::Whoami(args) => args.output.json,
+        Command::Tray(args) => args.output.json,
+        Command::HomeFeed(args) => args.output.json,
         Command::Status(args) => args.output.json,
         Command::Account(AccountCommand::List(args)) => args.output.json,
         Command::Account(AccountCommand::Use(_)) | Command::Purge(_) => cli.stop_when_stdin_closes,
@@ -445,8 +447,6 @@ async fn run(
     let stop = snob_engine::platform::system::interrupt::install();
     let Opened { engine, settled } = boxed(|| {
         Engine::open(EngineConfig {
-            paths,
-            secrets: store,
             trust,
             helper: Some(helper),
             transport: if jobs || mcp_settings || telemetry {
@@ -475,6 +475,7 @@ async fn run(
             notices: snob_cli::front::notices(),
             stop,
             process,
+            ..EngineConfig::new(paths, store)
         })
     })
     .await?;
@@ -700,6 +701,14 @@ async fn dispatch(cli: Cli, store: SecretStore, paths: &AppPaths) -> anyhow::Res
         Command::Likers(args) => {
             let account = required()?;
             boxed(|| commands::likers::run(args, &account)).await
+        }
+        Command::Tray(args) => {
+            required()?;
+            boxed(|| commands::home::tray(args)).await
+        }
+        Command::HomeFeed(args) => {
+            required()?;
+            boxed(|| commands::home::feed(args)).await
         }
         Command::Follow(args) => {
             required()?;

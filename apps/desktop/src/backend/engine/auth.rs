@@ -202,6 +202,7 @@ impl AuthBackend for EngineBackend {
 
     fn sign_in_with(&self, session_id: Secret, browser: Option<String>) -> Answer<SignIn> {
         lock(&self.cursors).let_go();
+        lock(&self.feed_cursors).let_go();
         let (paths, secrets) = (self.paths.clone(), self.secrets.clone());
         let limits = self.engine.limits();
         self.runtime.run(move || async move {
@@ -254,6 +255,7 @@ impl AuthBackend for EngineBackend {
 
     fn sign_in_in_a_window(&self, renewing: Option<Pk>, stop: CancelToken) -> Answer<SignIn> {
         lock(&self.cursors).let_go();
+        lock(&self.feed_cursors).let_go();
         let (paths, secrets) = (self.paths.clone(), self.secrets.clone());
         let limits = self.engine.limits();
         self.runtime.run(move || async move {
@@ -309,6 +311,7 @@ impl AuthBackend for EngineBackend {
 
     fn sign_out(&self, pk: Pk) -> Answer<Result<Vec<Account>, String>> {
         lock(&self.cursors).let_go();
+        lock(&self.feed_cursors).let_go();
         self.reels.leave();
         let (paths, engine) = (self.paths.clone(), self.engine.clone());
         self.runtime.run(move || async move {
@@ -322,6 +325,7 @@ impl AuthBackend for EngineBackend {
 
     fn switch_to(&self, pk: Pk) -> Answer<Vec<Account>> {
         lock(&self.cursors).let_go();
+        lock(&self.feed_cursors).let_go();
         self.reels.leave();
         let engine = self.engine.clone();
         self.runtime.run(move || async move {

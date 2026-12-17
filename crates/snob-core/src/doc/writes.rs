@@ -1,7 +1,9 @@
 //! A follow, an unfollow, a like and an unlike, as they came out: the
 //! `--json` object of `snob follow` and `snob like`, and what an agent is
 //! handed for `snob_follow` and `snob_like`. **A like names a reel alone**,
-//! its pk as text, as a post's is.
+//! its pk as text, as a post's is. And a post of the home feed's like, its
+//! save, its repost and their undoing ([`PostWritten`]), which the desktop
+//! app makes.
 
 use serde::Serialize;
 
@@ -250,6 +252,239 @@ impl Document for Liked {
     }
 }
 
+/// A post's write: its like, its save, its repost, or their undoing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PostVerb {
+    Like,
+    Unlike,
+    Save,
+    Unsave,
+    Repost,
+    UndoRepost,
+}
+
+impl PostVerb {
+    /// The word a program matches on, and the one in a sentence.
+    pub fn present(self) -> &'static str {
+        match self {
+            Self::Like => "like",
+            Self::Unlike => "unlike",
+            Self::Save => "save",
+            Self::Unsave => "unsave",
+            Self::Repost => "repost",
+            Self::UndoRepost => "undo_repost",
+        }
+    }
+}
+
+/// How a post's write ended, as a word a program can match on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PostOutcome {
+    Liked,
+    Unliked,
+    Saved,
+    Unsaved,
+    Reposted,
+    /// A repost taken back.
+    Unreposted,
+    /// Instagram took the write and said the post stands as it was.
+    Unchanged,
+}
+
+impl PostOutcome {
+    /// The `outcome` field. Part of the JSON contract.
+    pub fn token(self) -> &'static str {
+        match self {
+            Self::Liked => "liked",
+            Self::Unliked => "unliked",
+            Self::Saved => "saved",
+            Self::Unsaved => "unsaved",
+            Self::Reposted => "reposted",
+            Self::Unreposted => "unreposted",
+            Self::Unchanged => "unchanged",
+        }
+    }
+
+    /// Whether this run changed anything on Instagram.
+    pub fn changed(self) -> bool {
+        !matches!(self, Self::Unchanged)
+    }
+}
+
+/// The post a post's write was made to. Its pk is text, as a reel's is.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct PostRef {
+    pub pk: String,
+}
+
+/// A post's like, its save, its repost or their undoing, as it came out.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct PostWritten {
+    pub action: PostVerb,
+    pub post: PostRef,
+    pub outcome: PostOutcome,
+    pub changed: bool,
+    /// Whether the post is liked now, as Instagram's answer to a like or
+    /// its undo said; `null` after a save, or when it did not say.
+    pub liked: Option<bool>,
+    /// Whether the post is saved now, as Instagram's answer to a save or
+    /// its undo said; `null` after a like.
+    pub saved: Option<bool>,
+    /// Whether the person's repost of the post stands now, as Instagram's
+    /// answer to a repost or its undo said; `null` after a like or a save.
+    pub reposted: Option<bool>,
+    pub viewer: ViewerRef,
+}
+
+impl Document for PostWritten {
+    const NAME: &'static str = "post_write";
+    fn to_json(&self) -> serde_json::Value {
+        json(self)
+    }
+}
+
+impl Described for PostWritten {
+    fn schema() -> serde_json::Value {
+        // As for `Followed`.
+        let _: fn(&PostWritten) = |PostWritten {
+                                       action: _,
+                                       post: PostRef { pk: _ },
+                                       outcome: _,
+                                       changed: _,
+                                       liked: _,
+                                       saved: _,
+                                       reposted: _,
+                                       viewer: _,
+                                   }| {};
+        use PostOutcome as P;
+        let _: fn(P) = |outcome| match outcome {
+            P::Liked
+            | P::Unliked
+            | P::Saved
+            | P::Unsaved
+            | P::Reposted
+            | P::Unreposted
+            | P::Unchanged => {}
+        };
+        use PostVerb as V;
+        let _: fn(V) = |verb| match verb {
+            V::Like | V::Unlike | V::Save | V::Unsave | V::Repost | V::UndoRepost => {}
+        };
+        object(&[
+            (
+                "action",
+                tokens(&[
+                    V::Like,
+                    V::Unlike,
+                    V::Save,
+                    V::Unsave,
+                    V::Repost,
+                    V::UndoRepost,
+                ]),
+            ),
+            ("post", object(&[("pk", string())])),
+            (
+                "outcome",
+                tokens(&[
+                    P::Liked,
+                    P::Unliked,
+                    P::Saved,
+                    P::Unsaved,
+                    P::Reposted,
+                    P::Unreposted,
+                    P::Unchanged,
+                ]),
+            ),
+            ("changed", boolean()),
+            ("liked", nullable(boolean())),
+            ("saved", nullable(boolean())),
+            ("reposted", nullable(boolean())),
+            ("viewer", schema::viewer()),
+        ])
+    }
+}
+
+/// A story's like or its undo.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StoryVerb {
+    Like,
+    Unlike,
+}
+
+impl StoryVerb {
+    /// The word a program matches on, and the one in a sentence.
+    pub fn present(self) -> &'static str {
+        match self {
+            Self::Like => "like",
+            Self::Unlike => "unlike",
+        }
+    }
+}
+
+/// How a story's like ended, as a word a program can match on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StoryOutcome {
+    Liked,
+    Unliked,
+}
+
+/// The story a like was made to. Its pk is text, as a post's is.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct StoryRef {
+    pub pk: String,
+}
+
+/// A story's like or its undo, as it came out. Instagram's answer names
+/// nothing but itself: a like it took is a like made.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct StoryLiked {
+    pub action: StoryVerb,
+    pub story: StoryRef,
+    pub outcome: StoryOutcome,
+    /// Whether the story is liked now.
+    pub liked: bool,
+    pub viewer: ViewerRef,
+}
+
+impl Document for StoryLiked {
+    const NAME: &'static str = "story_like";
+    fn to_json(&self) -> serde_json::Value {
+        json(self)
+    }
+}
+
+impl Described for StoryLiked {
+    fn schema() -> serde_json::Value {
+        // As for `Followed`.
+        let _: fn(&StoryLiked) = |StoryLiked {
+                                      action: _,
+                                      story: StoryRef { pk: _ },
+                                      outcome: _,
+                                      liked: _,
+                                      viewer: _,
+                                  }| {};
+        use StoryOutcome as O;
+        let _: fn(O) = |outcome| match outcome {
+            O::Liked | O::Unliked => {}
+        };
+        use StoryVerb as V;
+        let _: fn(V) = |verb| match verb {
+            V::Like | V::Unlike => {}
+        };
+        object(&[
+            ("action", tokens(&[V::Like, V::Unlike])),
+            ("story", object(&[("pk", string())])),
+            ("outcome", tokens(&[O::Liked, O::Unliked])),
+            ("liked", boolean()),
+            ("viewer", schema::viewer()),
+        ])
+    }
+}
+
 impl Described for Followed {
     fn schema() -> serde_json::Value {
         // Every field and variant named: one added does not compile until
@@ -457,6 +692,37 @@ pub fn liked() -> Liked {
     }
 }
 
+/// A post of the home feed liked, which went.
+#[cfg(any(test, feature = "samples"))]
+pub fn post_liked() -> PostWritten {
+    PostWritten {
+        action: PostVerb::Like,
+        post: PostRef {
+            pk: "3466375131966345764".into(),
+        },
+        outcome: PostOutcome::Liked,
+        changed: true,
+        liked: Some(true),
+        saved: None,
+        reposted: None,
+        viewer: viewer(),
+    }
+}
+
+/// A story of the home tray liked, which went.
+#[cfg(any(test, feature = "samples"))]
+pub fn story_liked() -> StoryLiked {
+    StoryLiked {
+        action: StoryVerb::Like,
+        story: StoryRef {
+            pk: "3200000000000000001".into(),
+        },
+        outcome: StoryOutcome::Liked,
+        liked: true,
+        viewer: viewer(),
+    }
+}
+
 #[cfg(any(test, feature = "samples"))]
 pub fn samples() -> Vec<super::Sample> {
     vec![
@@ -464,6 +730,8 @@ pub fn samples() -> Vec<super::Sample> {
         ("follow_already", json(&already())),
         ("follow_as_stored", json(&as_stored())),
         (Liked::NAME, json(&liked())),
+        (PostWritten::NAME, json(&post_liked())),
+        (StoryLiked::NAME, json(&story_liked())),
     ]
 }
 
@@ -490,6 +758,10 @@ mod tests {
         for (name, sample) in samples() {
             let schema = if name == Liked::NAME {
                 Liked::schema()
+            } else if name == PostWritten::NAME {
+                PostWritten::schema()
+            } else if name == StoryLiked::NAME {
+                StoryLiked::schema()
             } else {
                 Followed::schema()
             };
@@ -504,6 +776,31 @@ mod tests {
     #[test]
     fn a_like_serializes_to_the_contract_shape() {
         insta::assert_snapshot!(serde_json::to_string_pretty(&liked().to_json()).unwrap());
+    }
+
+    #[test]
+    fn a_posts_write_serializes_to_the_contract_shape() {
+        insta::assert_snapshot!(
+            "post_write",
+            serde_json::to_string_pretty(&post_liked().to_json()).unwrap()
+        );
+        use PostOutcome as P;
+        for outcome in [P::Liked, P::Unliked, P::Saved, P::Unsaved, P::Unchanged] {
+            assert_eq!(json(&outcome), serde_json::json!(outcome.token()));
+            assert_eq!(outcome.changed(), outcome != P::Unchanged);
+        }
+        use PostVerb as V;
+        for verb in [V::Like, V::Unlike, V::Save, V::Unsave] {
+            assert_eq!(json(&verb), serde_json::json!(verb.present()));
+        }
+    }
+
+    #[test]
+    fn a_storys_like_serializes_to_the_contract_shape() {
+        insta::assert_snapshot!(
+            "story_like",
+            serde_json::to_string_pretty(&story_liked().to_json()).unwrap()
+        );
     }
 
     /// A key is left out only of a follow that was not answered from the

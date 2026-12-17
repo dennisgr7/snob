@@ -2,7 +2,7 @@
 //! command.
 
 use clap::{Args, Subcommand, ValueEnum};
-use snob_core::doc::mcp::ChatYes;
+use snob_core::doc::mcp::{AgentAction, ChatYes, Permission};
 use snob_engine::agents::mcp_server::Change;
 
 /// `snob mcp`: serve, or print what a client needs to start it.
@@ -478,6 +478,13 @@ pub struct McpSettingsArgs {
     #[arg(long, value_name = "ACCOUNT")]
     pub hide_account: Vec<String>,
 
+    /// What agents may do, one action at a time (repeat for several): an
+    /// action (like_post, like_story, like_reel, save, repost, undo_repost,
+    /// follow, unfollow, withdraw, incognito_off) and ask, allow or block.
+    /// Only agents are held to it; a like is never allowed with no yes
+    #[arg(long, value_name = "ACTION=STATE", value_parser = permission)]
+    pub permission: Vec<(AgentAction, Permission)>,
+
     /// Print the settings as JSON
     #[arg(long)]
     pub json: bool,
@@ -504,8 +511,25 @@ impl McpSettingsArgs {
             public_url: self.public_url.clone().map(|set| set.0),
             expose: self.expose_account.clone(),
             hide: self.hide_account.clone(),
+            permissions: self.permission.clone(),
         }
     }
+}
+
+fn permission(value: &str) -> Result<(AgentAction, Permission), String> {
+    let (action, state) = value
+        .split_once('=')
+        .ok_or_else(|| "ACTION=STATE, as follow=allow".to_string())?;
+    let action = AgentAction::parse(action).ok_or_else(|| {
+        let all: Vec<&str> = AgentAction::ALL.iter().map(|a| a.as_str()).collect();
+        format!("{action:?} is no action; one of {}", all.join(", "))
+    })?;
+    let state = Permission::parse(state)
+        .ok_or_else(|| format!("{state:?} is no state; one of ask, allow, block"))?;
+    if !action.states().contains(&state) {
+        return Err(format!("{} cannot be {}", action.as_str(), state.as_str()));
+    }
+    Ok((action, state))
 }
 
 fn writes_or_default(value: &str) -> Result<OrNone<u32>, String> {

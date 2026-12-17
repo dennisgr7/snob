@@ -105,6 +105,7 @@ fn describe(told: &McpSettings) -> String {
     [
         ("Follow and unfollow:", on(told.allow_follows).to_string()),
         ("Like a reel:", on(told.allow_likes).to_string()),
+        ("What agents may do:", permissions(told)),
         ("A yes in the chat confirms:", chat.to_string()),
         ("Writes a day:", writes),
         ("Any account:", on(told.any_account).to_string()),
@@ -130,4 +131,16 @@ fn describe(told: &McpSettings) -> String {
     .map(|(label, value)| format!("{label:<34}{value}"))
     .collect::<Vec<_>>()
     .join("\n")
+}
+
+/// Each action and its state, the ones no tool asks for yet said so.
+fn permissions(told: &McpSettings) -> String {
+    told.permissions
+        .iter()
+        .map(|kept| {
+            let later = if kept.offered { "" } else { " (no tool yet)" };
+            format!("{} {}{later}", kept.action.as_str(), kept.state.as_str())
+        })
+        .collect::<Vec<_>>()
+        .join(", ")
 }

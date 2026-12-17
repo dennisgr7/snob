@@ -248,6 +248,8 @@ pub(crate) struct SettingsPage {
     /// Whether closing the window leaves the app in the notification area,
     /// once read.
     pub keeps_in_tray: Option<bool>,
+    /// Whether Incognito is on, once read.
+    pub incognito: Option<bool>,
     _watching: Subscription,
 }
 
@@ -321,6 +323,7 @@ impl SettingsPage {
             starts_with_system: None,
             start_said: None,
             keeps_in_tray: None,
+            incognito: None,
             _watching: watching,
         };
         page.measure(window, cx);
@@ -348,17 +351,20 @@ impl SettingsPage {
         .detach();
     }
 
-    /// Reads whether the app starts with the system and stays in the
-    /// notification area.
+    /// Reads whether the app starts with the system, stays in the
+    /// notification area and is incognito.
     fn read_background(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let starts = self.backend.starts_with_system();
         let keeps = self.backend.keeps_in_tray();
+        let incognito = self.backend.incognito();
         cx.spawn_in(window, async move |this, cx| {
             let starts = starts.await.ok();
             let keeps = keeps.await.ok();
+            let incognito = incognito.await.ok();
             this.update(cx, |this, cx| {
                 this.starts_with_system = starts;
                 this.keeps_in_tray = keeps;
+                this.incognito = incognito;
                 cx.notify();
             })
             .ok();
@@ -395,6 +401,21 @@ impl SettingsPage {
     pub(crate) fn keep_in_tray(&mut self, on: bool, cx: &mut Context<Self>) {
         self.backend.remember_keeps_in_tray(on);
         self.keeps_in_tray = Some(on);
+        cx.notify();
+    }
+
+    /// Turns Incognito on or off. Off reaches only the stories shown from
+    /// now on.
+    pub(crate) fn set_incognito(&mut self, on: bool, cx: &mut Context<Self>) {
+        self.backend.remember_incognito(on);
+        self.incognito = Some(on);
+        self.shell
+            .update(cx, |shell, cx| {
+                if let Some(stories) = shell.stories.clone() {
+                    stories.update(cx, |page, cx| page.incognito_changed(on, cx));
+                }
+            })
+            .ok();
         cx.notify();
     }
 

@@ -14,7 +14,7 @@ use crate::page_values::{PageValues, Site};
 
 use super::play::{Played, UNIFIED_CVC};
 use super::reels::{clips_home_variables, reels_address};
-use super::vars::with_the_keys_of;
+use super::vars::{self, with_the_keys_of};
 use super::{
     ANSWERED_BY_THE_TAB, Ask, BULK_ROUTE_DEFINITIONS, Built, FORM, Missing, NAVIGATION, ReelsAsk,
     SHOW_MANY, Seen, Unbuilt, base36, owned,
@@ -37,8 +37,11 @@ pub struct AppCalls {
     comet: Option<Vec<(String, Option<String>)>>,
     /// One past the highest `__req` the app has sent, or snob has taken.
     next_req: u32,
-    /// The mutations built on the document: a like's `client_mutation_id`
-    /// is the next (from 1, the recording of 2026-11-22).
+    /// The mutations built on the document: a like's, a save's and their
+    /// undoings' `client_mutation_id` is the next (from 1, the recording of
+    /// 2026-11-22). The app counts every mutation of the document, a story's
+    /// seen too (the recording of 2026-12-17): none of its own goes out from
+    /// a tab of snob's, so snob's are all there are to count.
     mutations: u32,
     /// The first `__req` snob took on this document.
     first_taken: Option<u32>,
@@ -320,6 +323,28 @@ impl<'a> Context<'a> {
     /// with the same operation (`seen`), only the asked keys made snob's.
     pub fn build(&mut self, ask: &Ask, referrer: &str, seen: &Seen<'_>) -> Result<Built, Unbuilt> {
         let built = match ask {
+            // Pinned whole, its asked half completed with the document's
+            // device id: nothing the app sent on the document is copied,
+            // since its own pages carry what it showed.
+            Ask::Query {
+                operation: Operation::HomeFeedPage,
+                variables,
+            } => {
+                let Some(after) = vars::home_page_after(variables, false) else {
+                    return Err(Unbuilt::NotAllowed(format!(
+                        "POST {}",
+                        Operation::HomeFeedPage.path()
+                    )));
+                };
+                let device = self
+                    .page
+                    .device_id
+                    .as_ref()
+                    .ok_or(Unbuilt::Missing(Missing("the device id")))?;
+                let variables = vars::home_page_variables(&after, Some(device.expose()));
+                let route = self.route_on(referrer);
+                self.relay(Operation::HomeFeedPage, &variables, route, referrer, None)
+            }
             Ask::Query {
                 operation,
                 variables,
@@ -374,6 +399,65 @@ impl<'a> Context<'a> {
                 variables,
                 doc_id,
                 route,
+            } if mutation.of_a_post() => {
+                // As a reel's like, and with the token the feed served with
+                // the post, which only the home tab keeps.
+                let viewer = self.page.viewer.as_ref();
+                let actor = viewer.map(|viewer| viewer.fbid.as_str()).unwrap_or("");
+                let counted = self.app.mutations.saturating_add(1);
+                let Some(variables) = graphql::post_with_the_actor(
+                    *mutation,
+                    variables,
+                    actor,
+                    counted,
+                    seen.served_token,
+                ) else {
+                    return Err(Unbuilt::NotAllowed(format!("POST {}", mutation.path())));
+                };
+                let built = self.relay(
+                    Operation::of_write(*mutation),
+                    &variables,
+                    Some(route),
+                    referrer,
+                    Some(doc_id),
+                );
+                if built.is_ok() {
+                    self.app.mutations = counted;
+                }
+                built
+            }
+            Ask::Write {
+                mutation,
+                variables,
+                doc_id,
+                route,
+            } if mutation.of_a_story() => {
+                // As a post's, with no token: the story's pk alone.
+                let viewer = self.page.viewer.as_ref();
+                let actor = viewer.map(|viewer| viewer.fbid.as_str()).unwrap_or("");
+                let counted = self.app.mutations.saturating_add(1);
+                let Some(variables) =
+                    graphql::story_with_the_actor(*mutation, variables, actor, counted)
+                else {
+                    return Err(Unbuilt::NotAllowed(format!("POST {}", mutation.path())));
+                };
+                let built = self.relay(
+                    Operation::of_write(*mutation),
+                    &variables,
+                    Some(route),
+                    referrer,
+                    Some(doc_id),
+                );
+                if built.is_ok() {
+                    self.app.mutations = counted;
+                }
+                built
+            }
+            Ask::Write {
+                mutation,
+                variables,
+                doc_id,
+                route,
             } => self.relay(
                 Operation::of_write(*mutation),
                 variables,
@@ -405,8 +489,32 @@ impl<'a> Context<'a> {
                 self.relay(comments.operation(), &variables, route, referrer, None)
             }
             Ask::Played(played) => self.report(played, referrer),
+            Ask::StoryPlayed(played) => self.report_under(played.played(), referrer, STORIES_ROUTE),
+            // As a story's like, under the same count, which counts every
+            // mutation of the document, seens included (2026-12-17).
+            Ask::StorySeen(seen) => {
+                let Some(variables) = seen.variables() else {
+                    return Err(Unbuilt::NotAllowed(format!(
+                        "POST {}",
+                        Operation::StorySeen.path()
+                    )));
+                };
+                let counted = self.app.mutations.saturating_add(1);
+                let built = self.relay(
+                    Operation::StorySeen,
+                    &variables,
+                    Some(STORIES_ROUTE),
+                    referrer,
+                    None,
+                );
+                if built.is_ok() {
+                    self.app.mutations = counted;
+                }
+                built
+            }
             Ask::Viewer
             | Ask::Tray
+            | Ask::Home { .. }
             | Ask::Document { .. }
             | Ask::Asset { .. }
             | Ask::SignedOut { .. } => {
@@ -577,6 +685,17 @@ impl<'a> Context<'a> {
     /// call's envelope: that carries `routing_namespace`, which no report
     /// did.
     pub fn report(&mut self, played: &Played, referrer: &str) -> Result<Built, Missing> {
+        self.report_under(played, referrer, CLIPS_ROUTE)
+    }
+
+    /// [`Context::report`] under `route`: a story video's, the story
+    /// viewer's.
+    pub fn report_under(
+        &mut self,
+        played: &Played,
+        referrer: &str,
+        route: &str,
+    ) -> Result<Built, Missing> {
         let page = self.page;
         page.viewer.as_ref().ok_or(Missing("the viewer"))?;
         let site = page.site.as_ref().ok_or(Missing("SiteData"))?;
@@ -589,7 +708,7 @@ impl<'a> Context<'a> {
 
         let mut form = vec![("d".to_string(), played.d())];
         form.extend(page_fields(site, copy, session, dtsg, lsd, &req));
-        form.push(("__crn".into(), CLIPS_ROUTE.into()));
+        form.push(("__crn".into(), route.into()));
 
         let mut headers = vec![
             ("X-FB-LSD", lsd),
@@ -801,6 +920,10 @@ const TAB_ROUTES: [(&str, &str); 3] = [
 
 pub const FEED_ROUTE: &str = "comet.igweb.PolarisFeedRoute";
 
+/// The `__crn` of the story viewer, which a story's like and its undo go
+/// under (the recording of 2026-12-17).
+pub const STORIES_ROUTE: &str = "comet.igweb.PolarisStoriesV3Route";
+
 #[cfg(test)]
 mod tests {
     use super::super::fixtures::{APP_RELAY, APP_ROUTES, app, page};
@@ -993,7 +1116,7 @@ mod tests {
             form
         };
         assert_eq!(shared(&query), shared(&graphql));
-        assert_eq!(query.field("doc_id"), Some("30276333305287704"));
+        assert_eq!(query.field("doc_id"), Some("29558612610465144"));
         assert_eq!(
             query.field("fb_api_req_friendly_name"),
             Some("PolarisStoriesV3ReelPageGalleryQuery")
@@ -1291,6 +1414,231 @@ mod tests {
         assert!(!printed.contains("token:"), "{printed}");
     }
 
+    /// A post's like, save, repost and their undoes go out from the home page under
+    /// the home feed's route, with the page's actor, the document's count
+    /// and, for a like and its undo, the token the feed served the post
+    /// with; with no token, a like is not built and no count is taken.
+    #[test]
+    fn a_posts_write_is_built_as_the_web_sends_it() {
+        use crate::client::page::Tab;
+        use crate::shortcode::MediaPk;
+
+        let (page, mut app) = (page(), app());
+        let post = MediaPk::new(3_100_000_000_000_000_011);
+        let ask = |mutation: Mutation| Ask::Write {
+            mutation,
+            variables: crate::graphql::variables(mutation, crate::graphql::Target::Post(post))
+                .unwrap(),
+            doc_id: mutation.seed_doc_id().into(),
+            route: mutation.route().into(),
+        };
+        let home = |ask| super::super::Call {
+            referrer: "/".into(),
+            ..call(ask)
+        };
+        let token = Seen {
+            served_token: Some("invented-token"),
+            ..Seen::default()
+        };
+        let refused = build_call(
+            &home(ask(Mutation::LikePost)),
+            &page,
+            &mut app,
+            VIEWER,
+            &Seen::default(),
+        );
+        assert!(refused.is_err(), "a like with no token");
+        let counted = app.mutations_count();
+        let mut built = Vec::new();
+        for mutation in [
+            Mutation::LikePost,
+            Mutation::SavePost,
+            Mutation::UnlikePost,
+            Mutation::UnsavePost,
+            Mutation::Repost,
+            Mutation::UndoRepost,
+        ] {
+            let call = home(ask(mutation));
+            assert_eq!(call.ask.tab(), Tab::Home);
+            assert_eq!(call.ask.posted_to(), Some(post));
+            let seen = if mutation.sends_the_token() {
+                &token
+            } else {
+                &Seen::default()
+            };
+            let request = build_call(&call, &page, &mut app, VIEWER, seen).unwrap();
+            assert_eq!(field_of(&request, "__crn").as_deref(), Some(FEED_ROUTE));
+            assert_eq!(
+                field_of(&request, "doc_id").as_deref(),
+                Some(mutation.seed_doc_id())
+            );
+            assert_eq!(request.referrer, format!("{ORIGIN}/"));
+            let found = Rediscovered::default();
+            assert_eq!(
+                crate::allowlist::refused_from(Tab::Home, &request, &found),
+                None
+            );
+            assert!(crate::allowlist::refused_from(Tab::Account, &request, &found).is_some());
+            built.push(super::super::test_support::variables_of(&request));
+        }
+        assert_eq!(app.mutations_count(), counted + 6);
+        assert!(
+            built[0].contains(r#""client_mutation_id":"1","container_module":"feed_timeline""#),
+            "{}",
+            built[0]
+        );
+        assert!(
+            built[0].ends_with(r#""tracking_token":"invented-token"}}"#),
+            "{}",
+            built[0]
+        );
+        assert!(
+            built[1].contains(r#""client_mutation_id":"2""#),
+            "{}",
+            built[1]
+        );
+        assert!(!built[1].contains("invented-token"), "{}", built[1]);
+        assert!(
+            built[4].ends_with(
+                r#""client_mutation_id":"5","audience":7,"media_id":"3100000000000000011","note_style":13,"text":""}}"#
+            ),
+            "{}",
+            built[4]
+        );
+        assert!(
+            built[5].ends_with(r#""client_mutation_id":"6","media_id":"3100000000000000011"}}"#),
+            "{}",
+            built[5]
+        );
+    }
+
+    /// A story's like and its undo as the web sent them from the story
+    /// viewer: the story's pk with the page's actor and the document's
+    /// count, under the viewer's route, from the story's own address.
+    #[test]
+    fn a_storys_like_is_built_as_the_web_sends_it() {
+        use crate::client::page::Tab;
+        use crate::shortcode::MediaPk;
+
+        let (page, mut app) = (page(), app());
+        let story = MediaPk::new(3_200_000_000_000_000_001);
+        let address = format!("/stories/someone/{story}/");
+        let counted = app.mutations_count();
+        for (n, mutation) in [Mutation::LikeStory, Mutation::UnlikeStory]
+            .into_iter()
+            .enumerate()
+        {
+            let call = super::super::Call {
+                referrer: address.clone(),
+                ..call(Ask::Write {
+                    mutation,
+                    variables: crate::graphql::variables(
+                        mutation,
+                        crate::graphql::Target::Story(story),
+                    )
+                    .unwrap(),
+                    doc_id: mutation.seed_doc_id().into(),
+                    route: mutation.route().into(),
+                })
+            };
+            assert_eq!(call.ask.tab(), Tab::Home);
+            assert_eq!(call.ask.story_liked(), Some(story));
+            let request = build_call(&call, &page, &mut app, VIEWER, &Seen::default()).unwrap();
+            assert_eq!(
+                field_of(&request, "__crn").as_deref(),
+                Some(super::STORIES_ROUTE)
+            );
+            assert_eq!(request.referrer, format!("{ORIGIN}{address}"));
+            let found = Rediscovered::default();
+            assert_eq!(
+                crate::allowlist::refused_from(Tab::Home, &request, &found),
+                None
+            );
+            let variables = super::super::test_support::variables_of(&request);
+            assert!(
+                variables.ends_with(&format!(
+                    r#""client_mutation_id":"{}","media_id":"{story}"}}}}"#,
+                    counted + 1 + n as u32
+                )),
+                "{variables}"
+            );
+        }
+    }
+
+    /// A story's seen goes as the web's (2026-12-17): under the story
+    /// viewer's route, counted with the document's mutations, from the
+    /// story's own address on the home tab alone; the app's own and one
+    /// from another story's address are refused. Its video's play report
+    /// goes the same way, under the same route.
+    #[test]
+    fn a_storys_seen_and_play_report_are_built_as_the_web_sends_them() {
+        use crate::allowlist::{refused_app_from, refused_from};
+        use crate::client::page::Tab;
+        use crate::web::{PlayId, PlayStart, ServedStory, story_played, story_seen};
+
+        let (page, mut app) = (page(), app());
+        let served = ServedStory::all_in(crate::web::looked::tests::GALLERY);
+        let story = &served[0];
+        let counted = app.mutations_count();
+        let Ask::StorySeen(seen) = story_seen(story) else {
+            unreachable!()
+        };
+        let seen = Ask::StorySeen(seen.stamped(1_797_400_200));
+        assert_eq!(seen.tab(), Tab::Home);
+        let seen_call = super::super::Call {
+            referrer: story.address(),
+            ..call(seen.clone())
+        };
+        let request = build_call(&seen_call, &page, &mut app, VIEWER, &Seen::default()).unwrap();
+        assert_eq!(app.mutations_count(), counted + 1, "a seen is counted");
+        assert_eq!(
+            field_of(&request, "__crn").as_deref(),
+            Some(super::STORIES_ROUTE)
+        );
+        assert_eq!(
+            field_of(&request, "doc_id").as_deref(),
+            Some(crate::web::SEEN_DOC_ID)
+        );
+        assert_eq!(request.referrer, format!("{ORIGIN}{}", story.address()));
+        let found = Rediscovered::default();
+        assert_eq!(refused_from(Tab::Home, &request, &found), None);
+        for tab in [Tab::Account, Tab::Reels] {
+            assert!(refused_from(tab, &request, &found).is_some(), "{tab:?}");
+        }
+        assert!(
+            refused_app_from(Tab::Home, &request, &found).is_some(),
+            "the app's own"
+        );
+        let elsewhere = super::super::Call {
+            referrer: served[1].address(),
+            ..call(seen)
+        };
+        assert!(
+            build_call(&elsewhere, &page, &mut app, VIEWER, &Seen::default()).is_err(),
+            "from another story's address"
+        );
+
+        let start = PlayStart {
+            muted: true,
+            start_ms: 0,
+            played_ms: 0,
+        };
+        let played = super::super::Call {
+            referrer: story.address(),
+            ..call(story_played(story, start, PlayId::of([3; 8])))
+        };
+        assert_eq!(played.ask.tab(), Tab::Home);
+        let report = build_call(&played, &page, &mut app, VIEWER, &Seen::default()).unwrap();
+        assert_eq!(
+            field_of(&report, "__crn").as_deref(),
+            Some(super::STORIES_ROUTE)
+        );
+        assert_eq!(refused_from(Tab::Home, &report, &found), None);
+        for tab in [Tab::Account, Tab::Reels] {
+            assert!(refused_from(tab, &report, &found).is_some(), "{tab:?}");
+        }
+    }
+
     /// What is built is what the page lets out.
     #[test]
     fn every_call_built_here_passes_the_allowlist() {
@@ -1302,8 +1650,15 @@ mod tests {
         // The feed's and the like's are the reels tab's, held to their
         // variables (`the_feeds_calls_are_built_as_the_app_sends_them`,
         // `a_like_is_built_as_the_web_sends_it`).
+        // The home feed's page is held to its variables too
+        // (`the_home_feeds_next_page_is_built_as_the_app_sends_it`), and a
+        // post's write (`a_posts_write_is_built_as_the_web_sends_it`).
         for operation in Operation::ALL.into_iter().filter(|op| {
-            !op.armed_only() && !op.preloaded_only() && !op.write().is_some_and(Mutation::of_a_reel)
+            !op.never_the_apps()
+                && !op.preloaded_only()
+                && !op.write().is_some_and(|write| {
+                    write.of_a_reel() || write.of_a_post() || write.of_a_story()
+                })
         }) {
             built.push(
                 context
@@ -1357,6 +1712,110 @@ mod tests {
             let target = built.target();
             let request = built.into_request(ORIGIN, 1 << 20, 30_000);
             assert_eq!(refused(&request), None, "{target}");
+        }
+    }
+
+    /// The home feed's next page as the app sent it from `/` on 2026-12-17:
+    /// to `/graphql/query` under its pinned number, naming its root field
+    /// and the Bloks version, the feed's route, the cursor asked and the
+    /// document's device id; **never what the app sent beside it**, its
+    /// report of what was shown above all, nor a number it sent.
+    #[test]
+    fn the_home_feeds_next_page_is_built_as_the_app_sends_it() {
+        use super::super::Call;
+        use super::super::test_support::variables_of;
+        use crate::allowlist::{refused, refused_app};
+
+        let operation = Operation::HomeFeedPage;
+        let after = "KCEAt-IyNt-mLDgLEqB96iZBOJf8Ahx9-xA4VWuNA097QDgWiq_Xs9BoMhYCgnaokp2yDQA=";
+        let asked = vars::home_page_variables(after, None);
+        // The app's report of what it showed, its key built from pieces:
+        // `crates/snob-core/tests/no_seen.rs` refuses it written whole.
+        let apps = format!(
+            r#"{{"after":"KCEAother","before":null,"data":{{"device_id":"x","{}":"[]"}},"first":12,"last":null,"variant":"home"}}"#,
+            ["feed", "view", "info"].join("_")
+        );
+        let (page, mut app) = (page(), app());
+        let home = Call {
+            referrer: "/".into(),
+            ..call(query(operation, &asked))
+        };
+        let seen = Seen {
+            variables: Some(&apps),
+            doc_id: Some("1000000000000009"),
+            rest_token: None,
+            served_token: None,
+        };
+        let request = build_call(&home, &page, &mut app, VIEWER, &seen).unwrap();
+        assert_eq!(request.url, format!("{ORIGIN}/graphql/query"));
+        assert_eq!(
+            variables_of(&request),
+            concat!(
+                r#"{"after":"KCEAt-IyNt-mLDgLEqB96iZBOJf8Ahx9-xA4VWuNA097QDgWiq_Xs9BoMhYCgnaokp2yDQA=","#,
+                r#""before":null,"data":{"device_id":"0A1B2C3D-0000-4000-8000-00000000000F","#,
+                r#""is_async_ads_double_request":"0","is_async_ads_in_headload_enabled":"0","#,
+                r#""is_async_ads_rti":"0","rti_delivery_backend":"0"},"first":12,"last":null,"#,
+                r#""variant":"home","#,
+                r#""__relay_internal__pv__PolarisShortDramaEnabledrelayprovider":true,"#,
+                r#""__relay_internal__pv__PolarisProductTagIndicatorEnabledrelayprovider":false,"#,
+                r#""__relay_internal__pv__PolarisLinksInMediaEnabledrelayprovider":true,"#,
+                r#""__relay_internal__pv__PolarisMultiCaptionCarouselEnabledrelayprovider":true,"#,
+                r#""__relay_internal__pv__PolarisFeaturesViewCountEnabledrelayprovider":true,"#,
+                r#""__relay_internal__pv__PolarisThreadsStyleCommentsEnabledrelayprovider":false,"#,
+                r#""__relay_internal__pv__PolarisReelsRecoDebugOverlayEnabledrelayprovider":false,"#,
+                r#""__relay_internal__pv__PolarisLegalReportEnabledrelayprovider":false,"#,
+                r#""__relay_internal__pv__PolarisAdDebugToolEnabledrelayprovider":false,"#,
+                r#""__relay_internal__pv__PolarisSuggestedUserFeedUnitCardsEnabledrelayprovider":true}"#
+            )
+        );
+        assert_eq!(
+            field_of(&request, "doc_id").as_deref(),
+            Some("41260003833613225")
+        );
+        assert_eq!(field_of(&request, "__crn").as_deref(), Some(FEED_ROUTE));
+        let header = |name: &str| {
+            request
+                .headers
+                .iter()
+                .find(|(n, _)| n.eq_ignore_ascii_case(name))
+                .map(|(_, v)| v.clone())
+        };
+        assert_eq!(
+            header("x-root-field-name").as_deref(),
+            Some("xdt_api__v1__feed__timeline__connection")
+        );
+        assert_eq!(header("x-bloks-version-id"), page.bloks_version.clone());
+        assert_eq!(refused(&request), None);
+        // The same request is the app's own, refused under any number.
+        assert!(refused_app(&request, &Rediscovered::default()).is_some());
+
+        // No device id on the document: nothing is built.
+        let mut bare = self::page();
+        bare.device_id = None;
+        let mut app = self::app();
+        assert_eq!(
+            build_call(&home, &bare, &mut app, VIEWER, &Seen::default()).unwrap_err(),
+            Unbuilt::Missing(Missing("the device id"))
+        );
+        // Variables of another shape are refused before they are built.
+        for wrong in [
+            apps.to_string(),
+            vars::home_page_variables(after, Some("0A1B2C3D")),
+            asked.replace(r#""first":12"#, r#""first":50"#),
+            vars::home_page_variables("not a cursor", None),
+        ] {
+            let home = Call {
+                referrer: "/".into(),
+                ..call(query(operation, &wrong))
+            };
+            let mut app = self::app();
+            assert!(
+                matches!(
+                    build_call(&home, &page, &mut app, VIEWER, &Seen::default()),
+                    Err(Unbuilt::NotAllowed(_))
+                ),
+                "{wrong}"
+            );
         }
     }
 
@@ -1746,6 +2205,7 @@ mod tests {
             variables: None,
             doc_id: Some(moved),
             rest_token: None,
+            served_token: None,
         };
         let found = build_call(&ask, &page, &mut app, VIEWER, &seen).unwrap();
         assert_eq!(field_of(&found, "doc_id").as_deref(), Some(moved));

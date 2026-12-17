@@ -197,6 +197,8 @@ pub(crate) struct ProfilePage {
     /// Its scan stored, read again each time the page is shown: **nothing
     /// is sent for it** (`Backend::scan_kept`).
     pub scan: Option<Scan>,
+    /// A follow or an unfollow of it is on its way: the button waits.
+    pub following_sent: bool,
     backend: Arc<dyn Backend>,
     shell: WeakEntity<Shell>,
 }
@@ -236,6 +238,7 @@ impl ProfilePage {
             highlights_drawn: RefCell::default(),
             over: super::tiles::TilesOver::default(),
             scan: None,
+            following_sent: false,
             backend,
             shell,
         }

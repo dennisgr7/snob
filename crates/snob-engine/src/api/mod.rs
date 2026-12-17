@@ -23,7 +23,7 @@ pub mod telemetry;
 pub mod writes;
 
 use snob_core::Pk;
-use snob_core::doc::mcp::AgentKind;
+use snob_core::doc::mcp::{AgentAction, AgentKind};
 
 /// What [`Before::check`] read: the session, and the budget's state.
 pub use crate::agents::mcp_acts::Ahead as Checked;
@@ -56,6 +56,15 @@ pub trait UseCase: 'static {
             action: Self::SPEC.name,
             target: None,
         }
+    }
+
+    /// The actions of what agents may do (`mcp_server::permission`) an
+    /// agent's call of it is: none by default. **A use case that sends
+    /// writes names one**, or an agent's call of it is refused
+    /// (`api::run`).
+    fn agents_actions(request: &Self::Request) -> &'static [AgentAction] {
+        let _ = request;
+        &[]
     }
 
     /// Which account the call acts as, out of the one its front was

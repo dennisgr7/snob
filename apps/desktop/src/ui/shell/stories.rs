@@ -5,8 +5,13 @@
 //! every cause Reels pauses on, keeping copies, and letting go of
 //! everything as it closes.
 //!
-//! **Nothing here marks a story as seen, replies or reacts**, and nothing is
-//! read or fetched ahead of the person: a card is read when it is the one
+//! **Nothing here replies to a story, and nothing marks one seen but the
+//! backend told it is on screen** (`tell_looked`): once a showing, after
+//! its first frame, with the window shown and active, in a viewer opened
+//! from Home's tray, and sent only with Incognito off. A like goes only on
+//! the person's press, and only in such a viewer
+//! ([`StoriesPage::toggle_like`]), and nothing is read or fetched ahead of
+//! the person: a card is read when it is the one
 //! shown, an item fetched when it is the one shown. The recorder is told
 //! what the person did (`AppAction::Stories*`), **never which account,
 //! highlight or story**.
@@ -24,11 +29,13 @@ use gpui_kit::{
 };
 use snob_core::Pk;
 use snob_core::telemetry::{AppAction, Event as Recorded};
+use snob_engine::actions::writes::like::HeartState;
 use snob_engine::api::CancelToken;
 
 use super::Shell;
 use super::pages::whole_way;
 use crate::backend::Backend;
+use crate::backend::feed::FeedUnread;
 use crate::backend::stories::{Open, Opened, Saved, SavedAll, Shown, StoriesError, StoryId, Whole};
 use crate::player::{Config, Ended, Player, PlayerEvent, fit_column, render_image};
 use crate::state::flow::Named;
@@ -156,6 +163,15 @@ pub(crate) struct StoriesPage {
     shell: WeakEntity<Shell>,
     alive: bool,
     troubles: u16,
+    /// Whether a story may be liked here: opened from Home's tray, whose
+    /// gallery served it to snob's home tab.
+    likes: bool,
+    /// Each story's heart pressed in this visit.
+    hearts: HashMap<StoryId, HeartState>,
+    /// Whether Incognito is on, once read: what the viewer's mask says.
+    pub(crate) incognito: Option<bool>,
+    /// The stories of this visit marked seen.
+    marked: std::collections::HashSet<StoryId>,
 }
 
 /// What a viewer is opened with.
@@ -177,6 +193,8 @@ pub(crate) struct Opening {
     pub looked_at: bool,
     pub visit: u64,
     pub column: (u32, u32),
+    /// Whether its stories may be liked: opened from Home's tray.
+    pub likes: bool,
 }
 
 impl StoriesPage {
@@ -250,6 +268,10 @@ impl StoriesPage {
                 Open::Stories => None,
             },
             on: opening.on,
+            likes: opening.likes,
+            hearts: HashMap::new(),
+            incognito: None,
+            marked: std::collections::HashSet::new(),
             tray: opening.tray.into_iter().map(|(id, _, _)| id).collect(),
             viewer: opening.viewer,
             opened: false,
@@ -583,6 +605,7 @@ impl StoriesPage {
     /// Starts or stops the item's time as the state says, tells the player
     /// the same, and sets the end of a photo's time.
     fn arm(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.tell_looked(cx);
         let now = Self::now(cx);
         self.state.sync(now);
         if let Some(player) = &self.player {
@@ -603,6 +626,102 @@ impl StoriesPage {
             .ok();
         })
         .detach();
+    }
+
+    /// Reads whether Incognito is on, for the mask.
+    fn read_incognito(&mut self, cx: &mut Context<Self>) {
+        let reading = self.backend.incognito();
+        cx.spawn(async move |this, cx| {
+            if let Ok(on) = reading.await {
+                this.update(cx, |page, cx| page.incognito_changed(on, cx))
+                    .ok();
+            }
+        })
+        .detach();
+    }
+
+    /// Incognito was turned on or off in the settings.
+    pub(crate) fn incognito_changed(&mut self, on: bool, cx: &mut Context<Self>) {
+        self.incognito = Some(on);
+        cx.notify();
+    }
+
+    /// What the mask says: whether what is shown here is said, and the
+    /// words of it. `None` until Incognito is read.
+    pub(crate) fn mask(&self) -> Option<(bool, &'static str)> {
+        Some(match self.incognito? {
+            true => (false, "stories-incognito-on"),
+            false if self.likes => (true, "stories-incognito-off"),
+            false => (false, "stories-incognito-not-here"),
+        })
+    }
+
+    /// Opens the settings where Incognito is turned on or off.
+    pub(crate) fn open_incognito(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // Once this page is let go of: the settings, opening, pause it.
+        let shell = self.shell.clone();
+        window.defer(cx, move |window, cx| {
+            shell
+                .update(cx, |shell, cx| {
+                    shell.show_settings(Some(crate::state::settings::Section::App), window, cx);
+                })
+                .ok();
+        });
+    }
+
+    /// Tells the backend the item shown is on screen for the person, once a
+    /// showing, for a story of Home's tray alone (`likes`): with Incognito
+    /// off, it is marked seen there.
+    fn tell_looked(&mut self, cx: &mut Context<Self>) {
+        if !self.alive || !self.likes {
+            return;
+        }
+        let Some((id, played)) = self.state.to_say() else {
+            return;
+        };
+        let sending = self.backend.stories().looked_at(id, played);
+        let visit = self.visit;
+        cx.spawn(async move |this, cx| {
+            if sending.await != Ok(true) {
+                return;
+            }
+            this.update(cx, |page, cx| {
+                if page.alive && page.visit == visit {
+                    page.marked_seen(id, cx);
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// `id` was marked seen: once every story of its account is, its ring
+    /// in Home loses its color here, as Instagram's would.
+    fn marked_seen(&mut self, id: StoryId, cx: &mut Context<Self>) {
+        self.marked.insert(id);
+        let Some(card) = self
+            .state
+            .cards
+            .iter()
+            .find(|card| card.items.iter().any(|item| item.id == id))
+        else {
+            return;
+        };
+        if card.id.starts_with("highlight:")
+            || !card.items.iter().all(|item| self.marked.contains(&item.id))
+        {
+            return;
+        }
+        let Ok(owner) = card.id.parse::<u64>() else {
+            return;
+        };
+        self.shell
+            .update(cx, |shell, cx| {
+                shell
+                    .home
+                    .update(cx, |home, cx| home.seen_here(Pk::new(owner), cx));
+            })
+            .ok();
     }
 
     /// The item shown played to its end: the viewer goes on, when it does.
@@ -677,6 +796,9 @@ impl StoriesPage {
                 let time = Duration::from_secs_f64(shown.time.max(0.0));
                 if self.state.on_frame(id, time, now) {
                     self.rewound = Some((before, Instant::now()));
+                }
+                if first {
+                    self.tell_looked(cx);
                 }
                 // A video that starts while the viewer waits holds its
                 // first frame.
@@ -944,7 +1066,83 @@ impl StoriesPage {
             KeyAction::ToggleMute => self.toggle_mute(window, cx),
             KeyAction::ToggleAdvance => self.toggle_advance(window, cx),
             KeyAction::OpenMenu => self.toggle_menu(window, cx),
+            KeyAction::ToggleLike => self.toggle_like(window, cx),
         }
+    }
+
+    /// What the heart of the story shown shows: `None` where none is
+    /// offered, a highlight's item, or a viewer not opened from Home's
+    /// tray.
+    pub(crate) fn heart(&self) -> Option<bool> {
+        if !self.likes {
+            return None;
+        }
+        let item = self.state.item()?;
+        let said = item.liked?;
+        Some(self.hearts.get(&item.id).map_or(said, HeartState::shows))
+    }
+
+    /// A press on the heart of the story shown: **one like in flight at a
+    /// time**, a press meanwhile changing only what is wanted.
+    pub(crate) fn toggle_like(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.alive || self.heart().is_none() {
+            return;
+        }
+        let Some(item) = self.state.item() else {
+            return;
+        };
+        let (id, said) = (item.id, item.liked);
+        let heart = self
+            .hearts
+            .entry(id)
+            .or_insert_with(|| HeartState::new(said));
+        let wanted = !heart.shows();
+        let send = heart.press(wanted);
+        cx.notify();
+        if let Some(wanted) = send {
+            self.send_like(id, wanted, window, cx);
+        }
+    }
+
+    fn send_like(
+        &mut self,
+        id: StoryId,
+        wanted: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let sending = self.backend.stories().like(id, wanted);
+        cx.spawn_in(window, async move |this, cx| {
+            let answer = sending
+                .await
+                .unwrap_or_else(|_| Err(FeedUnread::Failed(String::new())));
+            this.update_in(cx, |page, window, cx| {
+                if !page.alive {
+                    return;
+                }
+                let look = Look::now(cx).clone();
+                let said = match &answer {
+                    Ok(true) => look.tr("reels-liked"),
+                    Ok(false) => look.tr("reels-unliked"),
+                    Err(why @ (FeedUnread::Paused(_) | FeedUnread::Later(_))) => {
+                        super::unread_words(why, &look)
+                    }
+                    Err(FeedUnread::NoSession) => look.tr("profile-no-session"),
+                    Err(_) => look.tr("reels-like-failed"),
+                };
+                let heart = page.hearts.entry(id).or_default();
+                let next = heart.answered(answer.as_ref().ok().copied().ok_or(()));
+                cx.notify();
+                page.shell
+                    .update(cx, |shell, cx| shell.announce(said, cx))
+                    .ok();
+                if let Some(wanted) = next {
+                    page.send_like(id, wanted, window, cx);
+                }
+            })
+            .ok();
+        })
+        .detach();
     }
 
     /// Asks again for the card shown, or for the item shown, after it
@@ -1525,25 +1723,58 @@ impl Shell {
             };
             (profile, page.viewer)
         };
+        let tray = profile
+            .highlights
+            .iter()
+            .map(|highlight| {
+                (
+                    highlight.id.clone(),
+                    highlight.title.clone(),
+                    highlight.cover.clone(),
+                )
+            })
+            .collect();
+        self.open_stories_of(
+            profile.named.clone(),
+            viewer,
+            profile.picture.clone(),
+            tray,
+            on,
+            false,
+            (origin, back_to),
+            window,
+            cx,
+        );
+    }
+
+    /// Opens a viewer of `who`'s stories as `viewer`, `tray` its highlights
+    /// in their order: from a profile, or from Home's tray with none, where
+    /// alone a story may be liked (`likes`) and, with Incognito off, is
+    /// marked seen as it is shown (`tell_looked`). It grows from `opener`'s
+    /// place, whose focus is where focus goes back.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn open_stories_of(
+        &mut self,
+        who: Named,
+        viewer: Pk,
+        picture: Option<PathBuf>,
+        tray: Vec<(String, String, Option<PathBuf>)>,
+        on: Open,
+        likes: bool,
+        opener: (Rc<Cell<Bounds<Pixels>>>, FocusHandle),
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let (origin, back_to) = opener;
         self.leave_stories(window, cx);
         self.stories_visit += 1;
         let look = Look::now(cx).clone();
         let opening = Opening {
-            who: profile.named.clone(),
+            who,
             viewer,
-            picture: profile.picture.clone(),
+            picture,
             on,
-            tray: profile
-                .highlights
-                .iter()
-                .map(|highlight| {
-                    (
-                        highlight.id.clone(),
-                        highlight.title.clone(),
-                        highlight.cover.clone(),
-                    )
-                })
-                .collect(),
+            tray,
             way: way_from(&origin, window, &look),
             origin,
             back_to: Some(back_to),
@@ -1554,11 +1785,16 @@ impl Shell {
             looked_at: window.is_window_active(),
             visit: self.stories_visit,
             column: column_in(window),
+            likes,
         };
         let backend = self.backend.clone();
         let system = Rc::clone(&self.system);
         let shell = cx.entity().downgrade();
-        let page = cx.new(|cx| StoriesPage::new(opening, backend, system, shell, cx));
+        let page = cx.new(|cx| {
+            let mut page = StoriesPage::new(opening, backend, system, shell, cx);
+            page.read_incognito(cx);
+            page
+        });
         self._stories_obs = Some(cx.observe(&page, |shell, _, cx| {
             shell.follow_the_highlight(cx);
             cx.notify();

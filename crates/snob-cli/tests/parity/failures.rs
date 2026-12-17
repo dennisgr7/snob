@@ -13,7 +13,7 @@ pub const DIFFERS: &[Row] = &[];
 pub const KNOWN_DIVERGENCE: &[Row] = &[];
 
 /// The command's error object, the last line of its standard error.
-fn printed(out: &std::process::Output) -> Value {
+pub(crate) fn printed(out: &std::process::Output) -> Value {
     let said = stderr(out);
     let last = said.trim().lines().last().unwrap_or_default();
     serde_json::from_str(last).unwrap_or_else(|e| panic!("no error object ({e}): {said}"))
@@ -23,7 +23,7 @@ fn printed(out: &std::process::Output) -> Value {
 /// message and moments: its `code` is the reason, else the outcome, its
 /// message the command's made printable, and a key the command prints as
 /// `null` is one the agent is not handed.
-fn one_reading(what: &str, cli: &Value, agent: &Value) {
+pub(crate) fn one_reading(what: &str, cli: &Value, agent: &Value) {
     let error = &cli["error"];
     let told = &agent["structuredContent"];
     assert_eq!(agent["isError"], true, "{what}: {agent}");

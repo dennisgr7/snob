@@ -52,6 +52,7 @@ pub fn entries() -> Vec<Entry> {
         Entry::of::<automations::AutomationStart>(),
         Entry::of::<automations::WatchDiff>(),
         Entry::of::<automations::WatchStatus>(),
+        Entry::of::<content::HomeFeed>(),
         Entry::of::<content::Likers>(),
         Entry::of::<content::Post>(),
         Entry::of::<content::PostViewer>(),
@@ -89,6 +90,7 @@ pub fn entries() -> Vec<Entry> {
         Entry::of::<media::KeepStory>(),
         Entry::of::<media::Pfp>(),
         Entry::of::<media::Stories>(),
+        Entry::of::<media::StoriesTray>(),
         Entry::of::<media::StoryViewer>(),
         Entry::of::<telemetry::Export>(),
         Entry::of::<telemetry::Preview>(),
@@ -97,6 +99,10 @@ pub fn entries() -> Vec<Entry> {
         Entry::of::<writes::Card>(),
         Entry::of::<writes::Follow>(),
         Entry::of::<writes::Like>(),
+        Entry::of::<writes::LikePost>(),
+        Entry::of::<writes::LikeStory>(),
+        Entry::of::<writes::SavePost>(),
+        Entry::of::<writes::Repost>(),
     ]
     .to_vec()
 }

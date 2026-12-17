@@ -10,11 +10,14 @@ lets AI agents use it under your rules, a monitor (`snob watch`) that reports
 what changed in an account on a schedule, and webhooks that carry those reports
 to your own server. It sends its requests from a Chrome, Edge, Brave or Chromium
 already on your machine, at a human pace, and the desktop app's Reels section
-at the pace you watch them. It only ever changes three things: `follow` and
-`unfollow`, one account at a time and after asking, and a reel's like, on your
-own press in the desktop app or with `snob like`. It never marks a story as
-seen. The desktop app's Reels section tells Instagram which reels it showed,
-as instagram.com does; the command line never marks anything.
+at the pace you watch them. It only ever changes five things: `follow` and
+`unfollow`, one account at a time and after asking, a reel's like, on your
+own press in the desktop app or with `snob like`, and a post's like, save and
+repost, on your own press in the desktop app's home feed, a repost after asking. The
+desktop app keeps the stories it shows to itself while Incognito is on, as it ships;
+turned off, a story of Home's tray it shows is marked as seen. The desktop app's Reels
+section tells Instagram which reels it showed, as instagram.com does; the command line
+and the MCP server never mark anything.
 
 > [!NOTE]
 > The desktop app is not released yet. It signs in, handles several accounts,
@@ -138,6 +141,10 @@ snob post <link> --replies 3     # and the replies under the first three that ha
 snob post <link> --replies-of <comment-pk>  # the replies under one comment, by its id
 snob reel <link> -d all          # the same for a reel
 snob likers <link>               # who liked a post, as many as Instagram shows
+snob tray                        # who you follow has stories up, unseen first; marks nothing seen
+snob tray --state unseen         # only those with something new since you last looked
+snob feed --pages 3              # your home feed, three pages of it, ads left out
+snob feed --no-suggested         # only the posts of accounts you follow
 snob fetch <cdn-address>         # one file by its address, no account needed
 snob follow someone
 snob unfollow someone
@@ -399,11 +406,12 @@ server's own command line adds to them.
 | `snob_post` | one post or reel, with more pages of its comments and the replies under them | no |
 | `snob_post_likers` | who liked a post | yes |
 | `snob_stories`, `snob_highlights` | the stories an account has up, the highlights it keeps | no |
+| `snob_stories_tray`, `snob_home_feed` | who you follow has stories up, and your home feed, a page or a few at a time | no |
 | `snob_pfp` | an account's profile picture, to look at, and saved with `--downloads-dir` | no |
 | `snob_snapshots`, `snob_changes` | the captures earlier walks stored, and what changed between two of them | no |
 | `snob_scans` | the scans stored here, yours first: each account's counts and what moved since the scan before | no |
-| `snob_follow`, `snob_unfollow` | follow and unfollow, with `--allow-writes` or `--allow-follows` | yes |
-| `snob_like`, `snob_unlike` | like and take back a reel's like, with `--allow-writes` or `--allow-likes` | yes |
+| `snob_follow`, `snob_unfollow` | follow and unfollow, with `--allow-writes` or `--allow-follows` | yes, unless what agents may do allows it or blocks it |
+| `snob_like`, `snob_unlike` | like and take back a reel's like, with `--allow-writes` or `--allow-likes` | yes, unless what agents may do allows it or blocks it |
 | `snob_post_download` | save a post's photos and videos, with `--downloads-dir` | no |
 | `snob_fetch` | save one file from Instagram's CDN by an address you gave, with `--downloads-dir` | no |
 | `snob_stories_download`, `snob_highlights_download` | save the stories an account has up, or what one highlight holds, with `--downloads-dir` | no |

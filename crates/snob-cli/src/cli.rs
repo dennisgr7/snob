@@ -713,6 +713,30 @@ pub enum Command {
     )]
     Likers(LikersArgs),
 
+    /// Show the accounts you follow that have stories up, as your home page's tray orders them
+    #[command(
+        after_help = "Read off your home page as the browser opens it: nothing is sent when it \
+                      was opened in the last minute, one request otherwise. Those with a story \
+                      you have not seen come first, as Instagram orders them. Reading the tray \
+                      does not mark any story as seen. snob has no way of doing that and a test \
+                      keeps it that way."
+    )]
+    Tray(HomeArgs),
+
+    /// Show your home feed, its first page or more
+    #[command(
+        after_help = "The first page is read off your home page as the browser opens it: \
+                      nothing is sent when it was opened in the last minute, one request \
+                      otherwise. Each page after it is one request more, asked from that home \
+                      page as it asks them while you scroll, paced as a person scrolls. Ads \
+                      are left out and counted; a post Instagram suggests from an account you \
+                      do not follow is marked \"suggested\". --json hands out the cursor to \
+                      read on from (next), which --after takes while the browser is still on \
+                      that home page."
+    )]
+    #[command(name = "feed")]
+    HomeFeed(FeedArgs),
+
     /// Download a picture or a video from Instagram's CDN by its address
     #[command(
         after_help = "For an address already known, such as one a listing's JSON gives: \
@@ -984,6 +1008,14 @@ pub struct AppArgs {
     /// How much the diagnostic data you hand over from the app holds
     #[arg(long, value_enum, value_name = "DEPTH")]
     pub diagnostics: Option<ExportDepth>,
+
+    /// Whether the desktop app keeps what you look at to itself. On, as it
+    /// ships, nobody is told you saw their story; off, the app marks each
+    /// story of Home's tray it shows you as seen, as Instagram's app does.
+    /// It changes only what the desktop app sends: the command line and the
+    /// MCP server never mark anything as seen, whatever it says
+    #[arg(long, value_enum, value_name = "ON|OFF")]
+    pub incognito: Option<OnOff>,
 
     #[command(flatten)]
     pub output: StatusOutputArgs,
@@ -2923,6 +2955,66 @@ pub struct PostArgs {
 
     #[command(flatten)]
     pub video: VideoArgs,
+}
+
+/// `snob tray`: which of its rings to show; the tray is read whole.
+#[derive(Args, Debug)]
+pub struct HomeArgs {
+    /// Only the accounts whose stories are in this state: unseen (something
+    /// new since you last looked) or seen
+    #[arg(long, value_enum, value_name = "STATE")]
+    pub state: Option<TrayState>,
+
+    /// Only the accounts whose username holds this text, any case
+    #[arg(long, value_name = "TEXT")]
+    pub name: Option<String>,
+
+    /// At most N accounts, the first in the tray's order
+    #[arg(long, value_name = "N", value_parser = clap::value_parser!(u64).range(1..))]
+    pub limit: Option<u64>,
+
+    #[command(flatten)]
+    pub output: StatusOutputArgs,
+}
+
+/// A ring's state, as `tray --state` names it.
+#[derive(ValueEnum, Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TrayState {
+    Unseen,
+    Seen,
+}
+
+impl TrayState {
+    pub fn read(self) -> snob_core::doc::home::SeenState {
+        match self {
+            Self::Unseen => snob_core::doc::home::SeenState::Unseen,
+            Self::Seen => snob_core::doc::home::SeenState::Seen,
+        }
+    }
+}
+
+/// `snob feed`: where the feed is read from, and how far.
+#[derive(Args, Debug)]
+pub struct FeedArgs {
+    /// How many pages the feed reads, up to 10: the first, or the one after
+    /// --after, and those after it. One when not given
+    // A count of pages, as `snob posts --pages`: each is one request, as far
+    // as a person scrolls the feed in one go (`actions::home`).
+    #[arg(long, value_name = "N", value_parser = clap::value_parser!(u32).range(1..=10))]
+    pub pages: Option<u32>,
+
+    /// Read on from the page after this cursor, the `next` a read before
+    /// handed out
+    #[arg(long, value_name = "CURSOR")]
+    pub after: Option<String>,
+
+    /// Leave out the posts Instagram suggests from accounts you do not
+    /// follow
+    #[arg(long)]
+    pub no_suggested: bool,
+
+    #[command(flatten)]
+    pub output: StatusOutputArgs,
 }
 
 #[derive(Args, Debug)]

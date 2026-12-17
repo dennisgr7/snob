@@ -1,4 +1,4 @@
-//! `snob follow` and `snob unfollow`: two of the three writes, the commands
+//! `snob follow` and `snob unfollow`: two of the writes, the commands
 //! that change anything on Instagram (a reel's like is `commands::like`).
 //!
 //! **One account per run, and there is no flag that changes it**: a burst is
@@ -21,6 +21,7 @@ pub async fn run(args: FollowArgs, verb: Verb) -> Result<Outcome> {
     let request = snob_engine::api::writes::follow::Request {
         verb,
         target: args.target.clone(),
+        pressed: false,
     };
     // No progress bar: two requests, and the write may sit on the write
     // budget for a quarter of an hour, which is a wait to be told about in a

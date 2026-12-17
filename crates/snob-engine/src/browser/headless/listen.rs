@@ -111,6 +111,7 @@ pub(super) struct Document {
 pub(super) struct Documents {
     account: VecDeque<Document>,
     reels: VecDeque<Document>,
+    home: VecDeque<Document>,
     /// The latest `variables` the app sent with each of the registry's reads,
     /// from any document.
     templates: HashMap<Operation, String>,
@@ -129,6 +130,7 @@ impl Documents {
         match tab {
             Tab::Account => &mut self.account,
             Tab::Reels => &mut self.reels,
+            Tab::Home => &mut self.home,
         }
     }
 
@@ -152,11 +154,12 @@ impl Documents {
         &mut kept[at]
     }
 
-    /// The document `loader` names, if its calls are kept on either tab.
+    /// The document `loader` names, if its calls are kept on any tab.
     pub(super) fn get(&self, loader: &str) -> Option<&Document> {
         self.account
             .iter()
             .chain(&self.reels)
+            .chain(&self.home)
             .find(|d| d.loader == loader)
     }
 

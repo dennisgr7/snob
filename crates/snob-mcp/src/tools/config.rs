@@ -53,6 +53,21 @@ pub fn specs() -> [Spec; 2] {
                                 "description": "A reel's like and taking it back, each after \
                                                 a yes."
                             },
+                            "permissions": {
+                                "type": "object",
+                                "description": "What agents may do, action by action: ask \
+                                                (a yes each time), allow (no yes, still in \
+                                                the day's cap) or block. Allowing more \
+                                                needs the person's yes.",
+                                "propertyNames": {
+                                    "enum": ["like_post", "like_story", "like_reel", "save",
+                                             "repost", "undo_repost", "follow", "unfollow",
+                                             "withdraw", "incognito_off"]
+                                },
+                                "additionalProperties": {
+                                    "enum": ["ask", "allow", "block"]
+                                }
+                            },
                             "max_writes_per_day": {
                                 "type": ["integer", "null"],
                                 "minimum": 1,
@@ -139,6 +154,16 @@ pub fn specs() -> [Spec; 2] {
                                 "enum": ["stats", "failures", "full"],
                                 "description": "How much the diagnostic data the person hands \
                                                 over holds; more after a yes."
+                            },
+                            "incognito": {
+                                "type": "boolean",
+                                "description": "On, as it ships, the desktop app tells nobody \
+                                                the person saw their story; off, it marks each \
+                                                story of Home's tray it shows as seen, as \
+                                                Instagram's app does. It changes only what the \
+                                                desktop app sends: the command line and these \
+                                                tools never mark anything as seen, whatever it \
+                                                says."
                             }
                         },
                         "minProperties": 1,

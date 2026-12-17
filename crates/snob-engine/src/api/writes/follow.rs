@@ -1,4 +1,5 @@
-//! `follow` and `unfollow`: one account, asked first. **Checked from files
+//! `follow` and `unfollow`: one account, asked first at the terminal, an
+//! agent's as what agents may do says, the app's press its own yes. **Checked from files
 //! before anything is read** (the session, its CSRF token, a cooldown, and
 //! for an agent the day's cap on its writes); an agent's act is recorded
 //! under its verb once that check let it through, before the profile is
@@ -6,6 +7,7 @@
 //! it, with nothing asked or sent, where nobody can be asked.
 
 use serde::Serialize;
+use snob_core::doc::mcp::{AgentAction, Permission};
 use snob_core::doc::writes::Followed;
 
 use crate::actions::writes::facts;
@@ -25,6 +27,11 @@ pub struct Request {
     pub verb: Verb,
     /// The account, by its username, as typed.
     pub target: String,
+    /// Pressed by a person in the app: refused at once when the write
+    /// bucket would hold it (`follow::refuse_a_long_wait`), where the CLI's
+    /// waits.
+    #[serde(skip)]
+    pub pressed: bool,
 }
 
 impl UseCase for Follow {
@@ -33,7 +40,7 @@ impl UseCase for Follow {
         sends: Sends::Writes,
         held: WhenHeld::Refuse,
         fronts: Fronts {
-            app: Offer::No("the app offers no follow or unfollow: its one write is a reel's like"),
+            app: Offer::Yes,
             ..Fronts::ALL
         },
     };
@@ -48,6 +55,15 @@ impl UseCase for Follow {
         }
     }
 
+    /// An unfollow may turn out to withdraw a request, which only the
+    /// profile read in `run` tells.
+    fn agents_actions(request: &Request) -> &'static [AgentAction] {
+        match request.verb {
+            Verb::Follow => &[AgentAction::Follow],
+            Verb::Unfollow => &[AgentAction::Unfollow, AgentAction::Withdraw],
+        }
+    }
+
     fn ahead(before: &Before<'_>, request: &Request) -> Result<Ahead<Followed>, Failure> {
         refuse_unless_a_username(&request.target)?;
         let viewer = before
@@ -55,6 +71,9 @@ impl UseCase for Follow {
             .ok_or_else(crate::foundations::sentences::no_session)?;
         let (cleared, stored, budget) = cleared(before, viewer, |gate| {
             let cleared = follow::clear_ahead(gate, request.verb)?;
+            if request.pressed {
+                follow::refuse_a_long_wait(gate.paths)?;
+            }
             let stored = facts::account(gate.paths, &cleared.store, viewer.pk, &request.target)?;
             let budget = facts_budget(gate, &cleared)?;
             Ok((cleared, stored, budget))
@@ -85,7 +104,21 @@ impl UseCase for Follow {
             // Named by its pk as soon as it is known, so an act whose write
             // then fails is audited by the account it was about.
             cx.resolved(&app, profile.id);
-            let done = follow::write(&mut app, request.verb, profile, cx.given()).await?;
+            if cx.by() == By::Agent && request.verb == Verb::Unfollow {
+                let withdraws = profile.followed_by_viewer != Some(true)
+                    && profile.requested_by_viewer == Some(true);
+                let action = if withdraws {
+                    AgentAction::Withdraw
+                } else {
+                    AgentAction::Unfollow
+                };
+                if crate::agents::mcp_server::permission(cx.engine().paths(), action)
+                    == Permission::Block
+                {
+                    return Err(crate::api::run::blocked(action));
+                }
+            }
+            let done = follow::write(&mut app, request.verb, profile, cx.confirmed()).await?;
             Ok(follow::followed(request.verb, &done, app.viewer()))
         })
     }
@@ -253,6 +286,7 @@ mod tests {
         Request {
             verb,
             target: "@someone".into(),
+            pressed: false,
         }
     }
 
@@ -308,6 +342,47 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_pressed_follow_the_bucket_would_hold_is_refused_before_anything_is_read() {
+        use snob_core::budget::RateBudget;
+        let sandbox = sandbox("pressed", true).await;
+        let pressed = |verb| Request {
+            pressed: true,
+            ..of(verb)
+        };
+        let person = Call::quiet(Who::Active);
+        assert!(
+            sandbox
+                .engine
+                .ahead::<Follow>(&person, &pressed(Verb::Follow))
+                .is_ok(),
+            "a bucket with room lets the press go on"
+        );
+        // The burst of three spent: the next write is a quarter of an hour away.
+        drop(crate::store::db::Store::open(&sandbox.me).unwrap());
+        let budget = crate::store::db::rate_budget::SqliteRateBudget::open(&sandbox.me).unwrap();
+        for _ in 0..3 {
+            budget.reserve_write().unwrap();
+        }
+        for verb in [Verb::Follow, Verb::Unfollow] {
+            let refused = sandbox
+                .engine
+                .ahead::<Follow>(&person, &pressed(verb))
+                .err()
+                .expect("held past what a press may wait");
+            assert_eq!(refused.reason(), Some(Reason::BudgetWait), "{refused:?}");
+            assert!(refused.doc.retry_at.is_some());
+        }
+        assert!(
+            sandbox
+                .engine
+                .ahead::<Follow>(&person, &of(Verb::Follow))
+                .is_ok(),
+            "the CLI's follow waits as it always has"
+        );
+        assert!(acts(&sandbox.me).is_empty());
+    }
+
+    #[tokio::test]
     async fn a_target_that_cannot_be_a_username_is_refused_before_anything_else() {
         let sandbox = sandbox("not-a-name", true).await;
         let long = "a".repeat(31);
@@ -323,6 +398,7 @@ mod tests {
             let request = Request {
                 verb: Verb::Follow,
                 target: target.to_string(),
+                pressed: false,
             };
             for call in [agents(), Call::quiet(Who::Active)] {
                 let refused = sandbox

@@ -4,13 +4,19 @@
 //! the one going said with how far it is. **What moved is between two scans**
 //! (`backend::ScanRow::changes`), never a scan and a list read alone; the
 //! counts are the engine's, never counted here.
+//!
+//! And design 1's parts of it: whether the feed and the summary stand side by
+//! side or the summary over the feed ([`columns`]), the tray with the stories
+//! not seen first ([`tray_order`]), the few automations the summary names
+//! ([`automation_lines`]), and the card's shape ([`card_shape`]).
 
 use snob_core::Epoch;
 
 use super::flow::Named;
 use super::profile::Side;
 use super::scan::{Phase, phase};
-use crate::backend::{ScanProgress, ScanRow, Scanning, Tally};
+use crate::backend::feed::TrayEntry;
+use crate::backend::{Next, Run, RunGoing, ScanProgress, ScanRow, Scanning, Tally};
 
 /// One account's row on Home.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -172,6 +178,148 @@ pub fn label(row: &Row) -> Vec<Part> {
         parts.push(Part::Going(going.clone()));
     }
     parts
+}
+
+/// The feed's column at its widest, the summary's, and the room between
+/// them, in logical pixels at the default text size (design 1).
+pub const FEED_WIDTH: f32 = 540.0;
+pub const SUMMARY_WIDTH: f32 = 320.0;
+pub const COLUMNS_GAP: f32 = 48.0;
+/// The narrowest the feed is drawn beside the summary: narrower, the summary
+/// goes over it.
+const FEED_AT_LEAST: f32 = 420.0;
+
+/// How Home's two columns stand.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Columns {
+    /// The feed at the left, the summary beside it.
+    Beside,
+    /// The summary over the feed, both as wide as the feed: **never cut**,
+    /// and the summary is not left past a feed that has no end.
+    Stacked,
+}
+
+/// How the columns stand in `room` logical pixels of the page, the text at
+/// `scale` times its size.
+pub fn columns(room: f32, scale: f32) -> Columns {
+    let scale = scale.max(1.0);
+    if room >= (FEED_AT_LEAST + COLUMNS_GAP + SUMMARY_WIDTH) * scale {
+        Columns::Beside
+    } else {
+        Columns::Stacked
+    }
+}
+
+/// The tray as Home shows it: the accounts with a story not seen first,
+/// each group in Instagram's order.
+pub fn tray_order(mut entries: Vec<TrayEntry>) -> Vec<TrayEntry> {
+    entries.sort_by_key(|entry| entry.seen);
+    entries
+}
+
+/// How wide a post's card is for its height: the picture's own, held
+/// between Instagram's 4:5 and 1.91:1, and 4:5 when the answer said
+/// nothing.
+pub fn card_shape(size: Option<(u32, u32)>) -> f32 {
+    const TALLEST: f32 = 4.0 / 5.0;
+    const WIDEST: f32 = 1.91;
+    match size {
+        Some((wide, tall)) if wide > 0 && tall > 0 => {
+            (wide as f32 / tall as f32).clamp(TALLEST, WIDEST)
+        }
+        _ => TALLEST,
+    }
+}
+
+/// What the summary says of one automation.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AutomationSaid {
+    /// A run of it goes: how far its list is, when it says.
+    Running { read: u64, of: Option<u64> },
+    /// When it is next due.
+    Next(Next),
+    /// Its newest run did not end well: its outcome.
+    Failed(Option<String>),
+}
+
+/// One automation as the summary has it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AutomationLine {
+    pub id: String,
+    pub name: String,
+    pub said: AutomationSaid,
+}
+
+/// What is known of one automation for the summary: its id and name, its
+/// newest run, when it is next due, and what its run going reads.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AutomationFacts {
+    pub id: String,
+    pub name: String,
+    pub newest: Option<Run>,
+    pub next: Next,
+    pub going: Option<RunGoing>,
+}
+
+/// **At most three lines, each of another automation**: one with a run
+/// going, the one due soonest, and one whose newest run failed, in that
+/// order, each only when there is one.
+pub fn automation_lines(facts: &[AutomationFacts]) -> Vec<AutomationLine> {
+    let mut lines: Vec<AutomationLine> = Vec::new();
+    let taken = |lines: &[AutomationLine], id: &str| lines.iter().any(|line| line.id == id);
+    if let Some(running) = facts
+        .iter()
+        .find(|one| one.newest.as_ref().is_some_and(|run| run.running))
+    {
+        let (read, of) = running
+            .going
+            .as_ref()
+            .map_or((0, None), |going| (going.read, going.of));
+        lines.push(AutomationLine {
+            id: running.id.clone(),
+            name: running.name.clone(),
+            said: AutomationSaid::Running { read, of },
+        });
+    }
+    let due = facts
+        .iter()
+        .filter(|one| !taken(&lines, &one.id))
+        .filter_map(|one| match one.next {
+            Next::Now => Some((i64::MIN, one)),
+            Next::At(at) => Some((at.get(), one)),
+            Next::ByHand | Next::Never => None,
+        })
+        .min_by_key(|(at, _)| *at);
+    if let Some((_, one)) = due {
+        lines.push(AutomationLine {
+            id: one.id.clone(),
+            name: one.name.clone(),
+            said: AutomationSaid::Next(one.next),
+        });
+    }
+    let failed = facts
+        .iter()
+        .filter(|one| !taken(&lines, &one.id))
+        .find(|one| {
+            one.newest
+                .as_ref()
+                .is_some_and(|run| !run.running && run.outcome.as_deref() != Some("ok"))
+        });
+    if let Some(one) = failed {
+        lines.push(AutomationLine {
+            id: one.id.clone(),
+            name: one.name.clone(),
+            said: AutomationSaid::Failed(one.newest.as_ref().and_then(|run| run.outcome.clone())),
+        });
+    }
+    lines
+}
+
+/// How far a run going is through its list, from 0 to 1, when its list
+/// says how long it is.
+pub fn run_share(read: u64, of: Option<u64>) -> Option<f32> {
+    of.filter(|of| *of > 0)
+        .map(|of| (read as f32 / of as f32).clamp(0.0, 1.0))
 }
 
 #[cfg(test)]
@@ -358,5 +506,114 @@ mod tests {
             label(&others[0]),
             [Part::Who(first), Part::Going(Phase::Starting)]
         );
+    }
+
+    #[test]
+    fn the_summary_stands_beside_the_feed_only_where_both_fit_whole() {
+        assert_eq!(columns(1100.0, 1.0), Columns::Beside);
+        assert_eq!(columns(780.0, 1.0), Columns::Stacked);
+        assert_eq!(columns(1100.0, 2.0), Columns::Stacked, "text at 200%");
+        assert_eq!(columns(2200.0, 2.0), Columns::Beside);
+    }
+
+    #[test]
+    fn the_tray_puts_the_stories_not_seen_first_and_keeps_instagrams_order_in_each() {
+        let entry = |pk: u64, seen: bool| TrayEntry {
+            owner: named(pk, "someone"),
+            picture: None,
+            picture_at: None,
+            seen,
+            latest_at: None,
+        };
+        let order: Vec<u64> = tray_order(vec![
+            entry(1, true),
+            entry(2, false),
+            entry(3, true),
+            entry(4, false),
+        ])
+        .iter()
+        .map(|entry| entry.owner.pk.get())
+        .collect();
+        assert_eq!(order, [2, 4, 1, 3]);
+    }
+
+    #[test]
+    fn a_card_takes_its_pictures_shape_within_instagrams_bounds() {
+        assert!((card_shape(Some((1080, 1350))) - 0.8).abs() < 1e-6);
+        assert!(
+            (card_shape(Some((1080, 1920))) - 0.8).abs() < 1e-6,
+            "a reel"
+        );
+        assert!((card_shape(Some((1080, 300))) - 1.91).abs() < 1e-6);
+        assert!((card_shape(Some((1080, 1080))) - 1.0).abs() < 1e-6);
+        assert!((card_shape(None) - 0.8).abs() < 1e-6);
+        assert!((card_shape(Some((0, 0))) - 0.8).abs() < 1e-6);
+    }
+
+    fn run(running: bool, outcome: Option<&str>) -> Run {
+        Run {
+            id: 1,
+            automation: String::new(),
+            started_at: Epoch::new(100),
+            ended_at: (!running).then(|| Epoch::new(200)),
+            outcome: outcome.map(str::to_string),
+            requests: 0,
+            summary: String::new(),
+            running,
+            found: None,
+        }
+    }
+
+    fn facts(id: &str, newest: Option<Run>, next: Next) -> AutomationFacts {
+        AutomationFacts {
+            id: id.to_string(),
+            name: id.to_string(),
+            newest,
+            next,
+            going: None,
+        }
+    }
+
+    #[test]
+    fn the_summary_names_a_run_going_the_next_due_and_a_failure_each_once() {
+        let lines = automation_lines(&[
+            facts(
+                "later",
+                Some(run(false, Some("ok"))),
+                Next::At(Epoch::new(900)),
+            ),
+            facts("failed", Some(run(false, Some("error"))), Next::ByHand),
+            AutomationFacts {
+                going: Some(RunGoing {
+                    subject: None,
+                    list: None,
+                    read: 42,
+                    of: Some(100),
+                }),
+                ..facts("going", Some(run(true, None)), Next::At(Epoch::new(100)))
+            },
+            facts("soon", None, Next::At(Epoch::new(500))),
+        ]);
+        assert_eq!(
+            lines
+                .iter()
+                .map(|line| (line.id.as_str(), line.said.clone()))
+                .collect::<Vec<_>>(),
+            [
+                (
+                    "going",
+                    AutomationSaid::Running {
+                        read: 42,
+                        of: Some(100)
+                    }
+                ),
+                ("soon", AutomationSaid::Next(Next::At(Epoch::new(500)))),
+                ("failed", AutomationSaid::Failed(Some("error".to_string()))),
+            ]
+        );
+        assert!(automation_lines(&[facts("idle", None, Next::Never)]).is_empty());
+        assert_eq!(run_share(42, Some(100)), Some(0.42));
+        assert_eq!(run_share(42, None), None);
+        assert_eq!(run_share(42, Some(0)), None);
     }
 }

@@ -1,6 +1,6 @@
 ---
 name: snob
-description: Use Instagram through snob's MCP tools (snob_status, snob_list, snob_profile, snob_posts and the other snob_* tools). Followers, following, who does not follow back, what changed in a list, profiles, posts, reels, stories, highlights, downloads, and follow, unfollow and like after the person's yes. Use whenever a snob_* tool is available and the person asks anything about an Instagram account.
+description: Use Instagram through snob's MCP tools (snob_status, snob_list, snob_profile, snob_posts and the other snob_* tools). Followers, following, who does not follow back, what changed in a list, profiles, posts, reels, stories, highlights, downloads, and follow, unfollow and like as the person allows. Use whenever a snob_* tool is available and the person asks anything about an Instagram account.
 ---
 
 # Using snob
@@ -61,7 +61,10 @@ What is only read from storage needs no yes: `mode: "stored"`, a later page (`of
   notifies the reel's author. snob likes reels alone.
 - Agents may make a few writes a day (ten unless the person set another number). Past it
   the call answers `mcp_write_cap` with nothing sent.
-- What ran on a yes is recorded where the person reads it (`snob_status`, section
+- The person chooses, action by action, what agents may do: a call they blocked answers
+  `blocked_for_agents` with nothing sent, so tell them and stop; one they always allow
+  runs with no yes, still within the day's writes.
+- What ran, on a yes or allowed, is recorded where the person reads it (`snob_status`, section
   `agents`).
 
 ## The budget and the pace
@@ -104,12 +107,17 @@ to call again with, the other arguments the same. That sends nothing and asks no
 | One post or reel, its comments and replies | `snob_post` |
 | Who liked a post | `snob_post_likers` (asks first) |
 | Stories and highlights | `snob_stories`, `snob_highlights` |
+| Who has stories up | `snob_stories_tray` (`state: "unseen"` for those with something new, `name`, `limit`), then an entry's `username` as `account` to `snob_stories` |
+| What their feed shows | `snob_home_feed` (`suggested: false` for only the accounts they follow, `brief`); to read on, hand back its `next` as `after` |
 | To see what was posted | `pictures: true`; no picture or video address is ever handed back |
 | To keep the files | `snob_post_download`, `snob_stories_download`, `snob_highlights_download`, when the person set a downloads folder; you never choose a path |
 | The automations and their runs | `snob_automations`; setting one up is the person's |
 
-Reading a post, a story or a highlight never tells its owner anybody looked, and snob
-never marks anything as seen.
+Reading a post, a story or a highlight never tells its owner anybody looked, and neither
+these tools nor the command line ever mark anything as seen.
+
+A tray entry whose `username` is null cannot be opened with `snob_stories`: say so. Its
+`pk` is not a name; never pass it as `account` or offer it to the person as one.
 
 ## The card and the form
 

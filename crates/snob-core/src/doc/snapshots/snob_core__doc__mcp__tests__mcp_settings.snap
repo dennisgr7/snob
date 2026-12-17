@@ -33,6 +33,118 @@ expression: "serde_json::to_string_pretty(&told).unwrap()"
   "listen": "127.0.0.1:8750",
   "listening": true,
   "max_writes_per_day": 5,
+  "permissions": [
+    {
+      "action": "like_post",
+      "group": "write",
+      "offered": false,
+      "state": "ask",
+      "states": [
+        "ask",
+        "allow",
+        "block"
+      ]
+    },
+    {
+      "action": "like_story",
+      "group": "write",
+      "offered": false,
+      "state": "ask",
+      "states": [
+        "ask",
+        "allow",
+        "block"
+      ]
+    },
+    {
+      "action": "like_reel",
+      "group": "write",
+      "offered": true,
+      "state": "ask",
+      "states": [
+        "ask",
+        "allow",
+        "block"
+      ]
+    },
+    {
+      "action": "save",
+      "group": "write",
+      "offered": false,
+      "state": "allow",
+      "states": [
+        "ask",
+        "allow",
+        "block"
+      ]
+    },
+    {
+      "action": "repost",
+      "group": "write",
+      "offered": false,
+      "state": "block",
+      "states": [
+        "ask",
+        "allow",
+        "block"
+      ]
+    },
+    {
+      "action": "undo_repost",
+      "group": "write",
+      "offered": false,
+      "state": "ask",
+      "states": [
+        "ask",
+        "allow",
+        "block"
+      ]
+    },
+    {
+      "action": "follow",
+      "group": "write",
+      "offered": true,
+      "state": "allow",
+      "states": [
+        "ask",
+        "allow",
+        "block"
+      ]
+    },
+    {
+      "action": "unfollow",
+      "group": "write",
+      "offered": true,
+      "state": "ask",
+      "states": [
+        "ask",
+        "allow",
+        "block"
+      ]
+    },
+    {
+      "action": "withdraw",
+      "group": "write",
+      "offered": true,
+      "state": "ask",
+      "states": [
+        "ask",
+        "allow",
+        "block"
+      ]
+    },
+    {
+      "action": "incognito_off",
+      "group": "write",
+      "offered": true,
+      "state": "allow",
+      "states": [
+        "ask",
+        "allow",
+        "block"
+      ]
+    }
+  ],
   "public_url": "https://snob.example.com/mcp",
   "revisions": [
     "2025-11-25",
