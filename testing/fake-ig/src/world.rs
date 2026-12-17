@@ -1734,7 +1734,8 @@ fn field<'a>(form: &'a Form, name: &str) -> Option<&'a str> {
 /// and the highlights page's the same on 2026-11-13 and 2026-11-14): the
 /// reel opened, the reels opened over, a window of three after and two
 /// before, and the flag; the standalone viewer's one reel and the flag. The
-/// reel opened may be anywhere in the reels opened over.
+/// gallery closes with the legal report's flag too since the recording of
+/// 2026-12-17. The reel opened may be anywhere in the reels opened over.
 /// `None` for any other operation, and for a viewer's query that is the
 /// app's.
 fn viewer_variables_wrong(operation: Operation, variables: Option<&str>) -> Option<String> {
@@ -1743,13 +1744,17 @@ fn viewer_variables_wrong(operation: Operation, variables: Option<&str>) -> Opti
     let flag =
         r#""__relay_internal__pv__PolarisCommunityNoteStoriesLabelEnabledrelayprovider":true"#;
     let reel_ids = parsed.get("reel_ids").cloned().unwrap_or(Value::Null);
+    let legal = r#""__relay_internal__pv__PolarisLegalReportEnabledrelayprovider":false"#;
+    let initial = parsed
+        .get("initial_reel_id")
+        .cloned()
+        .unwrap_or(Value::Null);
     let expected = match operation {
-        Operation::ReelGallery | Operation::HighlightsPage => format!(
-            r#"{{"initial_reel_id":{},"reel_ids":{reel_ids},"first":3,"last":2,{flag}}}"#,
-            parsed
-                .get("initial_reel_id")
-                .cloned()
-                .unwrap_or(Value::Null)
+        Operation::HighlightsPage => format!(
+            r#"{{"initial_reel_id":{initial},"reel_ids":{reel_ids},"first":3,"last":2,{flag}}}"#,
+        ),
+        Operation::ReelGallery => format!(
+            r#"{{"initial_reel_id":{initial},"reel_ids":{reel_ids},"first":3,"last":2,{flag},{legal}}}"#,
         ),
         Operation::ReelStandalone => {
             let asked = parsed.get("reel_ids_arr").cloned().unwrap_or(Value::Null);

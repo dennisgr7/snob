@@ -39,10 +39,10 @@ pub use reels::{
 pub use relay::{AppCalls, Context, FEED_ROUTE, SentToken, route_of};
 pub use signed_out::signed_out_verdict;
 pub use vars::{
-    HOME_PAGE_FLAGS, home_page_after, home_page_variables, keys_each_lacks, likers_variables,
-    posts_page_variables, posts_variables, profile_variables, reel_variables, reels_page_variables,
-    reels_variables, reposts_page_variables, reposts_variables, standalone_variables,
-    tagged_page_variables, tagged_variables,
+    HOME_PAGE_FLAGS, gallery_variables, highlight_variables, home_page_after, home_page_variables,
+    keys_each_lacks, likers_variables, posts_page_variables, posts_variables, profile_variables,
+    reels_page_variables, reels_variables, reposts_page_variables, reposts_variables,
+    standalone_variables, tagged_page_variables, tagged_variables,
 };
 
 use std::fmt;

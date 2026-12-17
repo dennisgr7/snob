@@ -1894,7 +1894,7 @@ async fn with_a_page_stories_are_the_gallery_when_the_tray_opens_on_them() {
     assert_eq!(budget.reserved(), (1, 0), "the tray is free");
     assert_eq!(
         variables_sent(&page),
-        r#"{"initial_reel_id":"9001","reel_ids":["9001","7","8","6"],"first":3,"last":2,"__relay_internal__pv__PolarisCommunityNoteStoriesLabelEnabledrelayprovider":true}"#
+        r#"{"initial_reel_id":"9001","reel_ids":["9001","7","8","6"],"first":3,"last":2,"__relay_internal__pv__PolarisCommunityNoteStoriesLabelEnabledrelayprovider":true,"__relay_internal__pv__PolarisLegalReportEnabledrelayprovider":false}"#
     );
     let sent = &page.asked()[0];
     assert_eq!(sent.url, "http://127.0.0.1:9/api/graphql");
@@ -1912,7 +1912,7 @@ async fn with_a_page_stories_are_the_gallery_when_the_tray_opens_on_them() {
         operation_sent(&page),
         (
             "PolarisStoriesV3ReelPageGalleryQuery".to_string(),
-            "30276333305287704".to_string()
+            "29558612610465144".to_string()
         )
     );
 }
@@ -1938,7 +1938,7 @@ async fn with_a_page_stories_deeper_in_the_tray_run_are_the_gallery_opened_at_th
     let sent = variables_sent(&page);
     assert_eq!(
         sent,
-        r#"{"initial_reel_id":"9001","reel_ids":["7","8","6","9001","5","4","3"],"first":3,"last":2,"__relay_internal__pv__PolarisCommunityNoteStoriesLabelEnabledrelayprovider":true}"#
+        r#"{"initial_reel_id":"9001","reel_ids":["7","8","6","9001","5","4","3"],"first":3,"last":2,"__relay_internal__pv__PolarisCommunityNoteStoriesLabelEnabledrelayprovider":true,"__relay_internal__pv__PolarisLegalReportEnabledrelayprovider":false}"#
     );
     assert_eq!(
         window(&serde_json::from_str(&sent).unwrap()),

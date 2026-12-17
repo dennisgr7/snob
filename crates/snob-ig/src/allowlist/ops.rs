@@ -189,15 +189,16 @@ impl Operation {
     /// Eight of them had moved by the capture of 2026-11-21: the gallery's two
     /// and the four of the tagged and reposts tabs since 2026-11-14, the
     /// grid's next page since 2026-11-13, and the highlights page since
-    /// 2026-09-29 (docs/instagram.md, "Open questions").
+    /// 2026-09-29 (docs/instagram.md, "Open questions"). The gallery's two
+    /// moved again by the recording of 2026-12-17.
     pub fn doc_id(self) -> &'static str {
         match self {
             Self::ProfilePage => "40158838120366999",
             Self::HoverCard => "28949219061332276",
             Self::HighlightsTray => "26970053832668570",
             Self::HighlightsPage => "29095961123359686",
-            Self::ReelGallery => "30276333305287704",
-            Self::ReelGalleryPage => "41115181571413845",
+            Self::ReelGallery => "29558612610465144",
+            Self::ReelGalleryPage => "29356035377394398",
             Self::ReelStandalone => "39989351314045574",
             Self::StoriesTray => "38657722893875056",
             Self::NoteBubble => "38260824646898178",
@@ -802,13 +803,13 @@ mod tests {
                 ),
                 (
                     "PolarisStoriesV3ReelPageGalleryQuery",
-                    "30276333305287704",
+                    "29558612610465144",
                     "/api/graphql",
                     "xdt_api__v1__feed__reels_media__connection"
                 ),
                 (
                     "PolarisStoriesV3ReelPageGalleryPaginationQuery",
-                    "41115181571413845",
+                    "29356035377394398",
                     "/api/graphql",
                     "xdt_api__v1__feed__reels_media__connection"
                 ),

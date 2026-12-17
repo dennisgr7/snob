@@ -35,15 +35,29 @@ pub fn profile_variables(pk: Pk) -> String {
     )
 }
 
-/// The variables of the app's story and highlight viewers: `reel` opened over
-/// `reel_ids`, a window of three after and two before (every gallery and
-/// highlights page call of the captures of 2026-11-13, 2026-11-14 and
-/// 2026-11-21).
-pub fn reel_variables(reel: &str, reel_ids: &[String]) -> String {
+/// The variables of the app's highlights viewer: `reel` opened over
+/// `reel_ids`, a window of three after and two before (every highlights page
+/// call of the captures of 2026-11-13, 2026-11-14 and 2026-11-21; none since).
+pub fn highlight_variables(reel: &str, reel_ids: &[String]) -> String {
     format!(
         concat!(
             r#"{{"initial_reel_id":{},"reel_ids":{},"first":3,"last":2,"#,
             r#""__relay_internal__pv__PolarisCommunityNoteStoriesLabelEnabledrelayprovider":true}}"#
+        ),
+        serde_json::Value::from(reel),
+        serde_json::Value::from(reel_ids.to_vec()),
+    )
+}
+
+/// The variables of the story viewer opened from the home tray: the
+/// highlights viewer's window, with the legal report's flag last (both
+/// gallery calls of the capture of 2026-12-17).
+pub fn gallery_variables(reel: &str, reel_ids: &[String]) -> String {
+    format!(
+        concat!(
+            r#"{{"initial_reel_id":{},"reel_ids":{},"first":3,"last":2,"#,
+            r#""__relay_internal__pv__PolarisCommunityNoteStoriesLabelEnabledrelayprovider":true,"#,
+            r#""__relay_internal__pv__PolarisLegalReportEnabledrelayprovider":false}}"#
         ),
         serde_json::Value::from(reel),
         serde_json::Value::from(reel_ids.to_vec()),
@@ -556,7 +570,15 @@ mod tests {
     #[test]
     fn the_viewers_queries_carry_their_flag_and_copy_the_apps() {
         let tray = vec!["2345678901".to_string(), "7".to_string()];
-        let ours = reel_variables("2345678901", &tray);
+        assert_eq!(
+            gallery_variables("2345678901", &tray),
+            concat!(
+                r#"{"initial_reel_id":"2345678901","reel_ids":["2345678901","7"],"first":3,"last":2,"#,
+                r#""__relay_internal__pv__PolarisCommunityNoteStoriesLabelEnabledrelayprovider":true,"#,
+                r#""__relay_internal__pv__PolarisLegalReportEnabledrelayprovider":false}"#
+            )
+        );
+        let ours = highlight_variables("2345678901", &tray);
         assert_eq!(
             ours,
             concat!(

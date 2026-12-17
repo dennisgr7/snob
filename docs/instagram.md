@@ -251,6 +251,9 @@ and one comparison of the REST and Relay tokens' hashes.
   2026-11-14 and none between that morning's build and the evening's; the
   likers dialog's is one click's, and the tagged tab's next page and the
   standalone viewer were not sent in the evening (`Operation::doc_id`).
+  The gallery's two moved again by the recording of 2026-12-17 and gained
+  the legal report's flag; the standalone viewer and the highlights page
+  were not sent there, so theirs are still 2026-11-21's.
   Where the app keeps them: no document, route definition, navigation or API
   answer holds one, the bootloader hands out a tab's content module
   (`PolarisProfile<Tab>TabContent.react`) before its first query, and the

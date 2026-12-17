@@ -526,7 +526,7 @@ impl IgClient {
     ) -> Result<Vec<Reel>, IgError> {
         let ask = Ask::Query {
             operation: Operation::HighlightsPage,
-            variables: crate::web::reel_variables(id, tray),
+            variables: crate::web::highlight_variables(id, tray),
         };
         let endpoint = Sent::of(&ask);
         let Told::Answer(answer) = self.ask_page(ask, &profile_path(name)).await? else {
@@ -566,7 +566,7 @@ impl IgClient {
         let id = pk.to_string();
         let ask = Ask::Query {
             operation: Operation::ReelGallery,
-            variables: crate::web::reel_variables(&id, reel_ids),
+            variables: crate::web::gallery_variables(&id, reel_ids),
         };
         let endpoint = Sent::of(&ask);
         let Told::Answer(answer) = self.ask_page(ask, "/").await? else {

@@ -718,6 +718,8 @@ async fn watch_once_on_a_known_third_party_costs_its_profile() {
     );
 }
 
+/// The flag the gallery closes with since the recording of 2026-12-17.
+const LEGAL: &str = r#""__relay_internal__pv__PolarisLegalReportEnabledrelayprovider":false"#;
 /// What opening a profile sends: the profile query and the three reads the
 /// app sends beside it, in order.
 const OPENED: [&str; 4] = [
@@ -1396,7 +1398,9 @@ async fn stories_are_the_gallery_anywhere_in_the_tray_run() {
     let gallery = |pk: u64| {
         (
             Operation::ReelGallery.friendly_name().to_string(),
-            format!(r#"{{"initial_reel_id":"{pk}","reel_ids":[{run}],"first":3,"last":2,{flag}}}"#),
+            format!(
+                r#"{{"initial_reel_id":"{pk}","reel_ids":[{run}],"first":3,"last":2,{flag},{LEGAL}}}"#
+            ),
             format!("{base}/"),
         )
     };
@@ -1558,7 +1562,7 @@ async fn a_seen_reel_is_left_out_of_the_gallery_and_read_on_its_own() {
         [(
             Operation::ReelGallery.friendly_name().to_string(),
             format!(
-                r#"{{"initial_reel_id":"{third}","reel_ids":["{third}"],"first":3,"last":2,{flag}}}"#
+                r#"{{"initial_reel_id":"{third}","reel_ids":["{third}"],"first":3,"last":2,{flag},{LEGAL}}}"#
             ),
             format!("{base}/"),
         )]
