@@ -156,9 +156,13 @@ const FRONT_WRITE_NAMES: [&str; 12] = [
     "api::writes;",
 ];
 
-/// Front files that may name `api::writes::{Follow, Like}`, each tied to a
-/// person's act.
-const FRONT_WRITE_SITES: [(&str, &str); 4] = [
+/// Front files that may name `api::writes::{Follow, Like, LikePost, SavePost}`,
+/// each tied to a person's act.
+const FRONT_WRITE_SITES: [(&str, &str); 5] = [
+    (
+        "apps/desktop/src/backend/engine/feed.rs",
+        "a person's press on one post of the app's home feed",
+    ),
     (
         "crates/snob-cli/src/commands/follow.rs",
         "typed `snob follow` / `snob unfollow` command",

@@ -18,13 +18,15 @@ use super::profile::grouped;
 use super::{handle, words};
 use crate::backend::feed::{FeedPost, TrayEntry};
 use crate::backend::{Account, TileKind};
-use crate::state::home::{self as design, Heart};
+use crate::state::home::{self as design};
 use crate::state::stories::age;
 use crate::theme::tokens::{Rgb, shape};
 use crate::ui::assets;
 use crate::ui::look::{Look, color, color_at, sp};
 use crate::ui::parts::{self, icon};
+use crate::ui::shell::FeedPress;
 use crate::ui::shell::{FeedDue, FeedMeasured, Load, Shell, unread_words};
+use snob_engine::actions::writes::like::HeartState;
 
 /// A story's circle, its ring included, at the default text size.
 const STORY: f32 = 66.0;
@@ -53,7 +55,7 @@ pub(super) fn column(
     window: &mut Window,
     cx: &mut Context<Shell>,
 ) -> ObservedElement<Stateful<Div>> {
-    let (tray, feed, failed_more, reading_more, resting_until, hearts, saving, ended) = {
+    let (tray, feed, failed_more, reading_more, resting_until, presses, keeping, ended) = {
         let home = shell.home.read(cx);
         (
             home.tray.clone(),
@@ -61,8 +63,12 @@ pub(super) fn column(
             home.further.failed.clone(),
             home.further.is_reading(),
             home.further.resting_until,
-            home.hearts.clone(),
-            home.saving.clone(),
+            Presses {
+                hearts: home.hearts.clone(),
+                bookmarks: home.bookmarks.clone(),
+                paused: home.paused(crate::ui::now::of(cx)),
+            },
+            home.keeping.clone(),
             home.next.is_none(),
         )
     };
@@ -131,11 +137,21 @@ pub(super) fn column(
                 .flex_col()
                 .gap(sp(22.));
             for (at, (post, focus)) in posts.iter().zip(focus).enumerate() {
-                let heart = hearts.get(&post.tile.code).cloned().unwrap_or_default();
-                let keeping = saving.contains(&post.tile.code);
-                list = list.child(card(
-                    shell, at, post, &heart, keeping, &focus, now, look, cx,
-                ));
+                let pressed = Pressed {
+                    heart: presses
+                        .hearts
+                        .get(&post.tile.code)
+                        .copied()
+                        .unwrap_or_default(),
+                    bookmark: presses
+                        .bookmarks
+                        .get(&post.tile.code)
+                        .copied()
+                        .unwrap_or_default(),
+                    paused: presses.paused,
+                    keeping: keeping.contains(&post.tile.code),
+                };
+                list = list.child(card(shell, at, post, pressed, &focus, now, look, cx));
             }
             column.child(list).children(further(
                 failed_more.is_some(),
@@ -253,14 +269,30 @@ fn stories(
     row
 }
 
+/// The presses of every post of the feed, as Home keeps them.
+struct Presses {
+    hearts: std::collections::HashMap<String, HeartState>,
+    bookmarks: std::collections::HashMap<String, HeartState>,
+    paused: bool,
+}
+
+/// What a card's buttons show: its heart, its bookmark, whether Instagram
+/// asked for a pause, and whether its copy is being kept.
+#[derive(Clone, Copy)]
+struct Pressed {
+    heart: HeartState,
+    bookmark: HeartState,
+    paused: bool,
+    keeping: bool,
+}
+
 /// One post of the feed.
 #[allow(clippy::too_many_arguments)]
 fn card(
     shell: &Shell,
     at: usize,
     post: &FeedPost,
-    heart: &Heart,
-    keeping: bool,
+    pressed: Pressed,
     focus: &FocusHandle,
     now: Epoch,
     look: &Look,
@@ -367,27 +399,62 @@ fn card(
             shell.open_a_feed_post(&code, window, cx);
         }));
 
-    let liked = heart.shows();
+    let toggled = |on: bool| {
+        if on {
+            gpui_kit::Toggled::True
+        } else {
+            gpui_kit::Toggled::False
+        }
+    };
+    let liked = pressed.heart.shows();
     let code = post.tile.code.clone();
+    let like_label = if pressed.paused {
+        look.tr("reels-like-paused")
+    } else {
+        look.tr(if liked { "home-unlike" } else { "reels-like" })
+    };
     let like = action(
         ("home-post-like", at),
-        look.tr(if liked { "home-unlike" } else { "reels-like" }),
+        like_label,
         if liked {
             assets::HEART_FILLED
         } else {
             assets::HEART
         },
         if liked { palette.accent } else { palette.text },
-        true,
+        !pressed.paused,
         look,
     )
-    .aria_toggled(if liked {
-        gpui_kit::Toggled::True
-    } else {
-        gpui_kit::Toggled::False
-    })
+    .aria_toggled(toggled(liked))
     .on_click(cx.listener(move |shell, _, window, cx| {
-        shell.press_feed_heart(code.clone(), window, cx);
+        shell.press_feed_post(FeedPress::Heart, code.clone(), window, cx);
+    }));
+    let saved = pressed.bookmark.shows();
+    let code = post.tile.code.clone();
+    let bookmark_label = if pressed.paused {
+        look.tr("home-save-paused")
+    } else {
+        look.tr(if saved {
+            "home-post-unbookmark"
+        } else {
+            "home-post-bookmark"
+        })
+    };
+    let bookmark = action(
+        ("home-post-bookmark", at),
+        bookmark_label,
+        if saved {
+            assets::BOOKMARK_FILLED
+        } else {
+            assets::BOOKMARK
+        },
+        palette.text,
+        !pressed.paused,
+        look,
+    )
+    .aria_toggled(toggled(saved))
+    .on_click(cx.listener(move |shell, _, window, cx| {
+        shell.press_feed_post(FeedPress::Bookmark, code.clone(), window, cx);
     }));
     let code = post.tile.code.clone();
     let comments = action(
@@ -407,11 +474,11 @@ fn card(
         look.tr("home-post-save"),
         assets::DOWNLOAD,
         palette.text,
-        !keeping,
+        !pressed.keeping,
         look,
     )
     .on_click(cx.listener(move |shell, _, window, cx| {
-        shell.save_feed_post(code.clone(), window, cx);
+        shell.keep_feed_post(code.clone(), window, cx);
     }));
     let likes = if post.likes_hidden {
         Some(look.tr("post-likes-hidden"))
@@ -447,6 +514,7 @@ fn card(
                 .ml(sp(-8.))
                 .child(like)
                 .child(comments)
+                .child(bookmark)
                 .child(save)
                 .children(likes.map(|likes| {
                     div()

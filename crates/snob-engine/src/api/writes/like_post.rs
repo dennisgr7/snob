@@ -41,7 +41,7 @@ impl UseCase for LikePost {
         sends: Sends::Writes,
         held: WhenHeld::Refuse,
         fronts: Fronts {
-            app: Offer::No("the app's home feed calls it next"),
+            app: Offer::Yes,
             cli: Offer::No(
                 "it acts on a post the app's feed shows; from a post's link the request is not \
                  recorded yet",

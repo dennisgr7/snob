@@ -79,10 +79,15 @@ whether or not it is enabled.
   under the stories', a video's has none, and Instagram's suggested posts are left out.
   A refusal or a pause is said, with its end, and nothing is retried. The testing
   build's `--feed-fixtures` answers with `backend::feed::invented`, which the harness's
-  `home-feed` pictures.
-- **A like goes out only from a press of a post's heart**, one at a time a post
-  (`state::home::Heart`); until the engine likes a post of the feed it refuses, and the
-  app says so, as it says its download keeps nothing yet.
+  `home-feed` pictures, and `home-feed-pressed` with its first post liked and saved.
+- **A like or a save goes out only from a press of a post's heart or bookmark**
+  (`api::writes::{LikePost, SavePost}`), one at a time a post
+  (`actions::writes::like::HeartState`, the one state machine of the app's presses):
+  presses while one is in flight come to what was pressed last, sent once it answers. Each
+  changes at the press and goes back, with one quiet line, if Instagram refuses; a pause
+  leaves both unavailable until it ends. **The bookmark knows only this run's presses**:
+  no read says whether a post is saved, so it starts unpressed whatever was done before.
+  The download keeps nothing yet, and says so.
 - **The last scan's card names nobody**: it says how many came and went, as Home did, with
   no faces. **No line of AI agents or downloads today**: the app reads neither; the
   settings' MCP section lists the clients set up.

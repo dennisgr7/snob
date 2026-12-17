@@ -8,8 +8,7 @@
 //! And design 1's parts of it: whether the feed and the summary stand side by
 //! side or the summary over the feed ([`columns`]), the tray with the stories
 //! not seen first ([`tray_order`]), the few automations the summary names
-//! ([`automation_lines`]), a post's heart, **one like in flight at a time and
-//! only from a press** ([`Heart`]), and the card's shape ([`card_shape`]).
+//! ([`automation_lines`]), and the card's shape ([`card_shape`]).
 
 use snob_core::Epoch;
 
@@ -323,69 +322,6 @@ pub fn run_share(read: u64, of: Option<u64>) -> Option<f32> {
         .map(|of| (read as f32 / of as f32).clamp(0.0, 1.0))
 }
 
-/// A post's heart: what Instagram last said of the like, and **at most one
-/// like in flight**; a press meanwhile is only what is wanted once it
-/// answers. A like is sent only from [`Heart::press`].
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct Heart {
-    /// Liked, as the post or the last answer said.
-    said: Option<bool>,
-    /// What the like in flight asks for.
-    in_flight: Option<bool>,
-    /// What the last press asked for, while one is in flight.
-    wanted: Option<bool>,
-}
-
-impl Heart {
-    pub fn new(said: Option<bool>) -> Self {
-        Self {
-            said,
-            in_flight: None,
-            wanted: None,
-        }
-    }
-
-    /// Whether it is drawn filled: what was last pressed, else what was
-    /// said.
-    pub fn shows(&self) -> bool {
-        self.wanted
-            .or(self.in_flight)
-            .or(self.said)
-            .unwrap_or(false)
-    }
-
-    pub fn in_flight(&self) -> bool {
-        self.in_flight.is_some()
-    }
-
-    /// A person pressed it: the like to send now, or none while one is in
-    /// flight.
-    pub fn press(&mut self) -> Option<bool> {
-        let wanted = !self.shows();
-        if self.in_flight.is_some() {
-            self.wanted = Some(wanted);
-            return None;
-        }
-        self.in_flight = Some(wanted);
-        Some(wanted)
-    }
-
-    /// The like in flight answered `said`, or was refused: the next to
-    /// send, when a press since asked for another than what is now said.
-    pub fn answered(&mut self, said: Option<bool>) -> Option<bool> {
-        self.in_flight = None;
-        if said.is_some() {
-            self.said = said;
-        }
-        let wanted = self.wanted.take()?;
-        if Some(wanted) == self.said || said.is_none() {
-            return None;
-        }
-        self.in_flight = Some(wanted);
-        Some(wanted)
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -679,31 +615,5 @@ mod tests {
         assert_eq!(run_share(42, Some(100)), Some(0.42));
         assert_eq!(run_share(42, None), None);
         assert_eq!(run_share(42, Some(0)), None);
-    }
-
-    #[test]
-    fn a_heart_sends_one_like_at_a_time_and_only_what_a_press_asked() {
-        let mut heart = Heart::new(Some(false));
-        assert!(!heart.shows());
-        assert_eq!(heart.press(), Some(true), "a press sends");
-        assert!(heart.shows() && heart.in_flight());
-        assert_eq!(heart.press(), None, "nothing more while one is in flight");
-        assert!(!heart.shows(), "it shows what was pressed last");
-        assert_eq!(
-            heart.answered(Some(true)),
-            Some(false),
-            "the undo asked meanwhile goes once the like answered"
-        );
-        assert_eq!(heart.answered(Some(false)), None);
-        assert!(!heart.shows());
-
-        let mut refused = Heart::new(Some(false));
-        assert_eq!(refused.press(), Some(true));
-        assert_eq!(
-            refused.answered(None),
-            None,
-            "a refusal sends nothing again"
-        );
-        assert!(!refused.shows());
     }
 }

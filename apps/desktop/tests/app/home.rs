@@ -4,8 +4,8 @@
 //! its Stop; how to make the first scan; and the stories tray and the feed
 //! beside the summary, or the summary alone while they cannot be read.
 //! **What was asked of the backend**: the scans and the job going, read
-//! from files, the tray and the feed's pages, no list, and a like only from
-//! a press of its heart.
+//! from files, the tray and the feed's pages, no list, and a like or a save
+//! only from a press of its heart or its bookmark, one in flight at a time.
 
 #![cfg(feature = "testing")]
 
@@ -13,6 +13,7 @@ use crate::common::{App, open};
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{PlatformInput, ScrollDelta, ScrollEvent, TestAppContext, point, px, size};
 use snob_core::{Epoch, Pk};
+use snob_desktop::backend::feed::FeedUnread;
 use snob_desktop::backend::scripted::{Asked, Scripted, account};
 use snob_desktop::backend::{Account, ScanProgress, ScanRow, Tally};
 use snob_desktop::state::flow::{Named, Screen};
@@ -378,6 +379,175 @@ async fn a_heart_sends_its_like_only_when_pressed(cx: &mut TestAppContext) {
         .filter(|asked| matches!(asked, Asked::LikeFeedPost(..)))
         .collect();
     assert_eq!(likes, vec![Asked::LikeFeedPost("FeedPost00".into(), true)]);
+}
+
+/// The writes of the feed's posts asked so far: a like as `(code, true)`
+/// or its undo, a save as `(code, true)` or its undo.
+fn presses_asked(backend: &Scripted) -> (Vec<bool>, Vec<bool>) {
+    let (mut likes, mut saves) = (Vec::new(), Vec::new());
+    for asked in backend.asked() {
+        match asked {
+            Asked::LikeFeedPost(_, wanted) => likes.push(wanted),
+            Asked::SaveFeedPost(_, wanted) => saves.push(wanted),
+            _ => {}
+        }
+    }
+    (likes, saves)
+}
+
+fn label_of(app: &App, cx: &mut TestAppContext, id: &'static str) -> String {
+    app.in_window(cx, |window, _| {
+        window
+            .find((id, 0usize))
+            .label()
+            .unwrap_or_default()
+            .to_string()
+    })
+}
+
+fn press_on(app: &App, cx: &mut TestAppContext, id: &'static str) {
+    app.in_window(cx, |window, cx| window.click((id, 0usize), cx));
+}
+
+#[gpui_kit::test]
+async fn one_like_is_in_flight_at_a_time_and_presses_meanwhile_come_to_one(
+    cx: &mut TestAppContext,
+) {
+    let backend = me();
+    backend.script(|script| {
+        script.feed(None);
+    });
+    let app = feed_at(cx, backend.clone(), 1400., 1600.).await;
+
+    backend.hold();
+    press_on(&app, cx, "home-post-like");
+    press_on(&app, cx, "home-post-like");
+    press_on(&app, cx, "home-post-like");
+    assert_eq!(label_of(&app, cx, "home-post-like"), "Unlike");
+    assert_eq!(presses_asked(&backend).0, [true], "one in flight");
+    backend.release();
+    cx.run_until_parked();
+    assert_eq!(
+        presses_asked(&backend).0,
+        [true],
+        "what was pressed for last is what was sent"
+    );
+
+    backend.hold();
+    press_on(&app, cx, "home-post-like");
+    press_on(&app, cx, "home-post-like");
+    assert_eq!(presses_asked(&backend).0, [true, false]);
+    backend.release();
+    cx.run_until_parked();
+    app.until(cx, |_, _| presses_asked(&backend).0.len() == 3)
+        .await;
+    assert_eq!(
+        presses_asked(&backend).0,
+        [true, false, true],
+        "a press meanwhile for another state goes once the one in flight answered"
+    );
+    assert_eq!(label_of(&app, cx, "home-post-like"), "Unlike");
+}
+
+#[gpui_kit::test]
+async fn a_bookmark_saves_and_unsaves_only_when_pressed(cx: &mut TestAppContext) {
+    let backend = me();
+    backend.script(|script| {
+        script.feed(None);
+    });
+    let app = feed_at(cx, backend.clone(), 1400., 1600.).await;
+    assert_eq!(label_of(&app, cx, "home-post-bookmark"), "Save");
+    assert!(
+        presses_asked(&backend).1.is_empty(),
+        "nothing is saved unasked"
+    );
+
+    press_on(&app, cx, "home-post-bookmark");
+    app.until(cx, |window, _| {
+        window.find(("home-post-bookmark", 0usize)).label() == Some("Remove from saved")
+    })
+    .await;
+    cx.run_until_parked();
+    press_on(&app, cx, "home-post-bookmark");
+    app.until(cx, |window, _| {
+        window.find(("home-post-bookmark", 0usize)).label() == Some("Save")
+    })
+    .await;
+    let asked: Vec<_> = backend
+        .asked()
+        .into_iter()
+        .filter(|asked| matches!(asked, Asked::SaveFeedPost(..)))
+        .collect();
+    assert_eq!(
+        asked,
+        [
+            Asked::SaveFeedPost("FeedPost00".into(), true),
+            Asked::SaveFeedPost("FeedPost00".into(), false),
+        ]
+    );
+    assert!(presses_asked(&backend).0.is_empty(), "a save likes nothing");
+}
+
+#[gpui_kit::test]
+async fn a_refused_like_or_save_goes_back(cx: &mut TestAppContext) {
+    let backend = me();
+    backend.script(|script| {
+        script
+            .feed(None)
+            .feed_likes_refused(FeedUnread::Failed("7K2Q-LIKE".into()))
+            .feed_saves_refused(FeedUnread::Failed("7K2Q-SAVE".into()));
+    });
+    let app = feed_at(cx, backend.clone(), 1400., 1600.).await;
+
+    backend.hold();
+    press_on(&app, cx, "home-post-like");
+    press_on(&app, cx, "home-post-bookmark");
+    assert_eq!(label_of(&app, cx, "home-post-like"), "Unlike");
+    assert_eq!(
+        label_of(&app, cx, "home-post-bookmark"),
+        "Remove from saved"
+    );
+    backend.release();
+    app.until(cx, |window, _| {
+        window.find(("home-post-like", 0usize)).label() == Some("Like")
+            && window.find(("home-post-bookmark", 0usize)).label() == Some("Save")
+    })
+    .await;
+    cx.run_until_parked();
+    assert_eq!(
+        presses_asked(&backend),
+        (vec![true], vec![true]),
+        "nothing again"
+    );
+}
+
+#[gpui_kit::test]
+async fn a_pause_leaves_the_heart_and_the_bookmark_unavailable(cx: &mut TestAppContext) {
+    let backend = me();
+    backend.script(|script| {
+        script
+            .feed(None)
+            .feed_likes_refused(FeedUnread::Paused(Some(Epoch::new(4_000_000_000))));
+    });
+    let app = feed_at(cx, backend.clone(), 1400., 1600.).await;
+
+    press_on(&app, cx, "home-post-like");
+    app.until(cx, |window, _| {
+        window.find(("home-post-like", 0usize)).label() == Some("Like unavailable while paused")
+    })
+    .await;
+    assert_eq!(
+        label_of(&app, cx, "home-post-bookmark"),
+        "Save unavailable while paused"
+    );
+    press_on(&app, cx, "home-post-like");
+    press_on(&app, cx, "home-post-bookmark");
+    cx.run_until_parked();
+    assert_eq!(
+        presses_asked(&backend),
+        (vec![true], vec![]),
+        "nothing is sent while paused"
+    );
 }
 
 #[gpui_kit::test]

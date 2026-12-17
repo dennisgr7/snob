@@ -1,7 +1,7 @@
 //! Scripted stories tray and home feed: **not read yet**, as the engine's,
 //! until a script says [`Script::feed`], and then the invented ones of
-//! `feed::invented`, a page at a time, with likes and copies answered as a
-//! script says.
+//! `feed::invented`, a page at a time, with likes, saves and copies
+//! answered as a script says.
 
 use std::path::PathBuf;
 
@@ -24,8 +24,12 @@ pub(super) struct FeedScript {
     pub(super) fails: u32,
     /// Why a like is refused, when it is.
     pub(super) like_refused: Option<FeedUnread>,
+    /// Why a save is refused, when it is.
+    pub(super) save_refused: Option<FeedUnread>,
     /// The posts liked now, by their codes.
     pub(super) liked: Vec<String>,
+    /// The posts saved now, by their codes.
+    pub(super) saved: Vec<String>,
 }
 
 /// A cursor of the feed: the page it leads to, past those of a tab.
@@ -54,6 +58,12 @@ impl Script<'_> {
     /// From now on a like of the feed is refused so.
     pub fn feed_likes_refused(&mut self, why: FeedUnread) -> &mut Self {
         self.0.feed.like_refused = Some(why);
+        self
+    }
+
+    /// From now on a save of the feed is refused so.
+    pub fn feed_saves_refused(&mut self, why: FeedUnread) -> &mut Self {
+        self.0.feed.save_refused = Some(why);
         self
     }
 }
@@ -126,10 +136,31 @@ impl FeedBackend for Scripted {
     fn save_feed_post(
         &self,
         code: String,
+        wanted: bool,
+        viewer: Pk,
+    ) -> Answer<Result<bool, FeedUnread>> {
+        self.answer(Asked::SaveFeedPost(code.clone(), wanted), move |state| {
+            if state.viewer() != viewer {
+                return Err(FeedUnread::NoSession);
+            }
+            if let Some(why) = state.feed.save_refused.clone() {
+                return Err(why);
+            }
+            state.feed.saved.retain(|saved| *saved != code);
+            if wanted {
+                state.feed.saved.push(code);
+            }
+            Ok(wanted)
+        })
+    }
+
+    fn keep_feed_post(
+        &self,
+        code: String,
         _folder: PathBuf,
         viewer: Pk,
     ) -> Answer<Result<Saved, FeedUnread>> {
-        self.answer(Asked::SaveFeedPost(code.clone()), move |state| {
+        self.answer(Asked::KeepFeedPost(code.clone()), move |state| {
             if state.viewer() != viewer {
                 return Err(FeedUnread::NoSession);
             }

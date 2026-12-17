@@ -1,14 +1,17 @@
 //! What Home asks of the backend for its left column: the stories tray (the
 //! accounts the person follows that have stories up) and the home feed, a
-//! page at a time, and for a post of it a like and a copy kept.
+//! page at a time, and for a post of it a like, a save (Instagram's
+//! bookmark) and a copy kept.
 //!
 //! The engine's backend reads both, the feed's pages after the first each
-//! from the cursor the page before handed out; a like and a copy kept answer
+//! from the cursor the page before handed out, and sends a like and a save
+//! as `api::writes::{LikePost, SavePost}`; a copy kept answers
 //! [`FeedUnread::NotYet`]. The scripted backend, and a test build told
 //! `--feed-fixtures`, answer the invented ones of [`invented`].
 //!
-//! **Nothing here marks a story as seen**, and a like is sent only from a
-//! person's press of its heart, one at a time a post (`state::home::Heart`).
+//! **Nothing here marks a story as seen**, and a like or a save is sent only
+//! from a person's press, one at a time a post
+//! (`snob_engine::actions::writes::like::HeartState`).
 //! As elsewhere, a view hands back a [`Cursor`] it was handed and never makes
 //! one, and no address on the CDN crosses this trait: pictures arrive as
 //! files of this computer.
@@ -122,9 +125,19 @@ pub trait FeedBackend: Send + Sync + 'static {
         viewer: Pk,
     ) -> Answer<Result<bool, FeedUnread>>;
 
+    /// Saves the post `code` of the feed (Instagram's bookmark), or with
+    /// `wanted` false takes it out of the saved, as `viewer`: **only on a
+    /// person's press**, and the answer is whether the post is saved after.
+    fn save_feed_post(
+        &self,
+        code: String,
+        wanted: bool,
+        viewer: Pk,
+    ) -> Answer<Result<bool, FeedUnread>>;
+
     /// Keeps the files of the post `code` of the feed in `folder`, the
     /// system's downloads, as `snob post -d` does, never over a file.
-    fn save_feed_post(
+    fn keep_feed_post(
         &self,
         code: String,
         folder: PathBuf,

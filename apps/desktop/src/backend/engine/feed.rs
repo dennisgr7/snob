@@ -10,8 +10,11 @@
 //! story viewer's, and a video's shows none, the document naming no cover.
 //! Suggestions are left out: the feed shows the accounts followed.
 //!
-//! **No like of a post that is not a reel, nor a post's files kept from the
-//! app**: both answer [`FeedUnread::NotYet`] at once, sending nothing.
+//! A post's like and save are `api::writes::{LikePost, SavePost}`, **on a
+//! person's press alone**, the post named by the pk its code spells: the
+//! engine sends them for a post its home feed served and refuses any other.
+//! **No post's files kept from the app**: that answers
+//! [`FeedUnread::NotYet`] at once, sending nothing.
 //!
 //! A test build told `--feed-fixtures` answers the invented tray and feed of
 //! `feed::invented` instead, their pictures drawn once into the data
@@ -21,10 +24,11 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use snob_core::doc::home::{HomeFeed, StoriesTray};
+use snob_core::doc::writes::{PostVerb, PostWritten};
 use snob_core::model::post::Post;
 use snob_core::{Epoch, Pk};
 use snob_engine::actions::fetch::To;
-use snob_engine::api::{self, Call, CancelToken, Who};
+use snob_engine::api::{self, Call, CancelToken, Who, Yes};
 use snob_engine::foundations::host;
 use snob_engine::local::paths::AppPaths;
 use snob_engine::platform::system::sync::lock;
@@ -95,7 +99,13 @@ fn tray_of(paths: &AppPaths, viewer: Pk, tray: StoriesTray) -> Tray {
 
 /// A post of the feed as a card shows it, its picture `thumb`; none whose
 /// owner has no pk.
-fn post_of(paths: &AppPaths, viewer: Pk, post: Post, thumb: Option<PathBuf>) -> Option<FeedPost> {
+fn post_of(
+    paths: &AppPaths,
+    viewer: Pk,
+    post: Post,
+    liked: Option<bool>,
+    thumb: Option<PathBuf>,
+) -> Option<FeedPost> {
     let pk = Pk::new(post.owner_pk.as_deref()?.parse().ok()?);
     let first = post.items.first();
     let size = first.and_then(|item| Some((item.width?, item.height?)));
@@ -132,7 +142,7 @@ fn post_of(paths: &AppPaths, viewer: Pk, post: Post, thumb: Option<PathBuf>) -> 
         },
         owner_picture: snob_engine::session::cache::picture(paths, viewer, pk),
         size,
-        liked: None,
+        liked,
         likes_hidden: post.likes_hidden,
     })
 }
@@ -179,6 +189,51 @@ async fn fetched(
 }
 
 impl EngineBackend {
+    /// A person's press on the post `code`: `verb` sent through its use
+    /// case, and the answer is whether the post is liked or saved after.
+    fn write_feed_post(
+        &self,
+        code: String,
+        verb: PostVerb,
+        viewer: Pk,
+    ) -> Answer<Result<bool, FeedUnread>> {
+        // The invented feed's posts are no one's: a press is answered as
+        // asked, and nothing is sent.
+        #[cfg(feature = "testing")]
+        if self.feed_fixtures {
+            return answered(Ok(matches!(verb, PostVerb::Like | PostVerb::Save)));
+        }
+        let Some(pk) = snob_engine::foundations::shortcode::pk_of(&code) else {
+            return answered(Err(FeedUnread::Failed(String::new())));
+        };
+        let post = pk.get().to_string();
+        let (engine, paths) = (self.engine.clone(), self.paths.clone());
+        self.runtime.run(move || async move {
+            let call = Call::quiet(Who::Pk(viewer)).with_yes(Yes::Person);
+            let wanted = matches!(verb, PostVerb::Like | PostVerb::Save);
+            let written: Result<PostWritten, api::Failure> = match verb {
+                PostVerb::Like | PostVerb::Unlike => {
+                    let request = api::writes::like_post::Request { verb, post };
+                    engine.run::<api::writes::LikePost>(call, request).await
+                }
+                PostVerb::Save | PostVerb::Unsave => {
+                    let request = api::writes::save_post::Request { verb, post };
+                    engine.run::<api::writes::SavePost>(call, request).await
+                }
+            };
+            match written {
+                Ok(done) => {
+                    let said = match verb {
+                        PostVerb::Like | PostVerb::Unlike => done.liked,
+                        PostVerb::Save | PostVerb::Unsave => done.saved,
+                    };
+                    Ok(said.unwrap_or(if done.changed { wanted } else { !wanted }))
+                }
+                Err(failure) => Err(unread_of(&paths, viewer, &failure)),
+            }
+        })
+    }
+
     /// Where the invented feed's pictures are drawn, when the test build was told
     /// to answer with them.
     #[cfg(feature = "testing")]
@@ -281,7 +336,7 @@ impl FeedBackend for EngineBackend {
                     }
                     _ => None,
                 };
-                posts.extend(post_of(&paths, viewer, one.post, thumb));
+                posts.extend(post_of(&paths, viewer, one.post, one.liked, thumb));
             }
             Ok(FeedPage { posts, next })
         })
@@ -289,14 +344,33 @@ impl FeedBackend for EngineBackend {
 
     fn like_feed_post(
         &self,
-        _code: String,
-        _wanted: bool,
-        _viewer: Pk,
+        code: String,
+        wanted: bool,
+        viewer: Pk,
     ) -> Answer<Result<bool, FeedUnread>> {
-        answered(Err(FeedUnread::NotYet))
+        let verb = if wanted {
+            PostVerb::Like
+        } else {
+            PostVerb::Unlike
+        };
+        self.write_feed_post(code, verb, viewer)
     }
 
     fn save_feed_post(
+        &self,
+        code: String,
+        wanted: bool,
+        viewer: Pk,
+    ) -> Answer<Result<bool, FeedUnread>> {
+        let verb = if wanted {
+            PostVerb::Save
+        } else {
+            PostVerb::Unsave
+        };
+        self.write_feed_post(code, verb, viewer)
+    }
+
+    fn keep_feed_post(
         &self,
         _code: String,
         _folder: PathBuf,

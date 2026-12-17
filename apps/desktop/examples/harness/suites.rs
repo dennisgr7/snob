@@ -390,7 +390,7 @@ const STDERR_LINES: usize = 40;
 
 /// The screens a picture is taken of and an audit made of, and how each is
 /// reached from the screen before it.
-const SCREENS: [&str; 91] = [
+const SCREENS: [&str; 92] = [
     "start",
     "paste",
     "failed",
@@ -482,6 +482,7 @@ const SCREENS: [&str; 91] = [
     "reels-no-ffmpeg-es",
     "reels-loading",
     "home-feed",
+    "home-feed-pressed",
 ];
 
 /// The screens that are audited and never pictured: what they say is a path of
@@ -1874,6 +1875,22 @@ async fn reach(stage: &mut Stage<'_>, screen: &str) -> anyhow::Result<()> {
             })
             .await?;
             pictures_settled(stage).await;
+        }
+        "home-feed-pressed" => {
+            // The first post's heart and bookmark pressed: both filled, as
+            // the invented feed answers a press.
+            // The page turned just far enough to bring them in.
+            let app = stage.app()?;
+            hovered(app, "home-post-like#0").await?;
+            app.click("home-post-like#0").await?;
+            app.click("home-post-bookmark#0").await?;
+            pointer_away(app).await?;
+            app.until("the first post liked and saved", |seen| {
+                label(seen, "home-post-like#0").is_ok_and(|said| said == "Unlike")
+                    && label(seen, "home-post-bookmark#0")
+                        .is_ok_and(|said| said == "Remove from saved")
+            })
+            .await?;
         }
         other => bail!("no screen is called {other}"),
     }

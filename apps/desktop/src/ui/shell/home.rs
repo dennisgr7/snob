@@ -1,16 +1,18 @@
 //! Home's design 1 as [`HomeFeed`] keeps it between two frames: the stories
 //! tray and the home feed, read once for the account in use and a page at a
-//! time after the first as the person nears its end, a post's heart and a
-//! copy kept, the own profile's counts as its cache kept them, and the few
-//! automations the summary names.
+//! time after the first as the person nears its end, a post's heart, its
+//! save (Instagram's bookmark) and a copy kept, the own profile's counts as
+//! its cache kept them, and the few automations the summary names.
 //!
 //! **The tray and the feed are read once an account**, when Home is first
 //! shown for it, the feed after the tray since both are one page, and kept
 //! while the app runs: Home shown again sends nothing. **Nothing else here sends anything**: the profile is the cache's
 //! (`ProfileBackend::profile_kept`) and the automations are files, both read
-//! again each time Home is shown. **A like goes out only from a press of its
-//! heart**, one at a time a post (`state::home::Heart`), and nothing marks a
-//! story as seen: a story pressed opens the story viewer, a post its viewer.
+//! again each time Home is shown. **A like or a save goes out only from a
+//! press of its heart or its bookmark**, one at a time a post
+//! ([`HeartState`]), and nothing marks a story as seen: a story pressed opens
+//! the story viewer, a post its viewer. **The bookmark knows only this run's
+//! presses**: no read says whether a post is saved, so it starts unpressed.
 
 use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
@@ -20,6 +22,7 @@ use std::sync::Arc;
 use gpui_kit::{Bounds, Context, FocusHandle, Pixels, WeakEntity, Window};
 use snob_core::telemetry::AppAction;
 use snob_core::{Epoch, Pk};
+use snob_engine::actions::writes::like::HeartState;
 use snob_engine::api::CancelToken;
 use tokio::sync::watch;
 
@@ -29,10 +32,19 @@ use crate::backend::feed::{FeedPost, FeedUnread, Saved, TrayEntry};
 use crate::backend::stories::Open;
 use crate::backend::{Backend, Cursor, Profile, TileKind};
 use crate::state::flow::Named;
-use crate::state::home::{self as design, AutomationFacts, AutomationLine, Heart};
+use crate::state::home::{self as design, AutomationFacts, AutomationLine};
 use crate::state::profile::{self, Tab};
 use crate::ui::input::act;
 use crate::ui::look::Look;
+
+/// What a press on a post of the feed is of.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum FeedPress {
+    /// Its heart: a like, or its undo.
+    Heart,
+    /// Its bookmark: a save, or its undo.
+    Bookmark,
+}
 
 /// What was read of the tray or the feed.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -103,9 +115,14 @@ pub(crate) struct HomeFeed {
     pub next: Option<Cursor>,
     pub further: Further,
     asks: u64,
-    pub hearts: HashMap<String, Heart>,
+    pub hearts: HashMap<String, HeartState>,
+    /// Each post's bookmark, as this run's presses left it.
+    pub bookmarks: HashMap<String, HeartState>,
+    /// Until when Instagram asked for a pause, as a like's or a save's
+    /// answer said: both are unavailable until then.
+    pub paused_until: Option<Epoch>,
     /// The posts whose copy is being kept.
-    pub saving: HashSet<String>,
+    pub keeping: HashSet<String>,
     /// The account in use's profile, as its cache kept it.
     pub profile: Option<Profile>,
     /// What the summary says of the automations, once read.
@@ -134,7 +151,9 @@ impl HomeFeed {
             further: Further::default(),
             asks: 0,
             hearts: HashMap::new(),
-            saving: HashSet::new(),
+            bookmarks: HashMap::new(),
+            paused_until: None,
+            keeping: HashSet::new(),
             profile: None,
             automations: None,
             first_stop: CancelToken::default(),
@@ -341,7 +360,7 @@ impl HomeFeed {
                 for post in &page.posts {
                     self.hearts
                         .entry(post.tile.code.clone())
-                        .or_insert_with(|| Heart::new(post.liked));
+                        .or_insert_with(|| HeartState::new(post.liked));
                 }
                 self.feed = Load::Read(page.posts);
                 self.next = page.next;
@@ -532,7 +551,7 @@ impl HomeFeed {
                         }
                         self.hearts
                             .entry(post.tile.code.clone())
-                            .or_insert_with(|| Heart::new(post.liked));
+                            .or_insert_with(|| HeartState::new(post.liked));
                         posts.push(post);
                     }
                 }
@@ -616,10 +635,17 @@ impl HomeFeed {
         .detach();
     }
 
-    /// A press of the heart of the post `code`: **the one way a like is
-    /// sent**, one at a time a post.
-    pub(crate) fn press_heart(
+    /// Whether a like and a save are unavailable at `now`: Instagram asked
+    /// for a pause that has not ended.
+    pub(crate) fn paused(&self, now: Epoch) -> bool {
+        self.paused_until.is_some_and(|until| until > now)
+    }
+
+    /// A press of the heart or the bookmark of the post `code`: **the one
+    /// way a like or a save is sent**, one at a time a post and a press.
+    pub(crate) fn press(
         &mut self,
+        what: FeedPress,
         code: String,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -627,23 +653,39 @@ impl HomeFeed {
         let Some(viewer) = self.of else {
             return;
         };
-        let Some(wanted) = self.hearts.entry(code.clone()).or_default().press() else {
+        if self.paused(crate::ui::now::of(cx)) {
+            return;
+        }
+        let state = self.presses(what).entry(code.clone()).or_default();
+        let wanted = !state.shows();
+        let Some(send) = state.press(wanted) else {
             cx.notify();
             return;
         };
         cx.notify();
-        self.send_like(viewer, code, wanted, window, cx);
+        self.send(what, viewer, code, send, window, cx);
     }
 
-    fn send_like(
+    fn presses(&mut self, what: FeedPress) -> &mut HashMap<String, HeartState> {
+        match what {
+            FeedPress::Heart => &mut self.hearts,
+            FeedPress::Bookmark => &mut self.bookmarks,
+        }
+    }
+
+    fn send(
         &mut self,
+        what: FeedPress,
         viewer: Pk,
         code: String,
         wanted: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let sending = self.backend.like_feed_post(code.clone(), wanted, viewer);
+        let sending = match what {
+            FeedPress::Heart => self.backend.like_feed_post(code.clone(), wanted, viewer),
+            FeedPress::Bookmark => self.backend.save_feed_post(code.clone(), wanted, viewer),
+        };
         cx.spawn_in(window, async move |this, cx| {
             let answer = sending
                 .await
@@ -653,20 +695,27 @@ impl HomeFeed {
                     return;
                 }
                 let look = Look::now(cx).clone();
-                let said = match &answer {
-                    Ok(true) => look.tr("home-liked"),
-                    Ok(false) => look.tr("home-unliked"),
-                    Err(FeedUnread::NotYet) => look.tr("home-like-not-yet"),
-                    Err(why) => unread_words(why, &look),
+                let said = match (what, &answer) {
+                    (FeedPress::Heart, Ok(true)) => look.tr("home-liked"),
+                    (FeedPress::Heart, Ok(false)) => look.tr("home-unliked"),
+                    (FeedPress::Bookmark, Ok(true)) => look.tr("home-saved"),
+                    (FeedPress::Bookmark, Ok(false)) => look.tr("home-unsaved"),
+                    (_, Err(FeedUnread::Paused(until))) => {
+                        this.paused_until = *until;
+                        unread_words(&FeedUnread::Paused(*until), &look)
+                    }
+                    (_, Err(FeedUnread::NoSession)) => look.tr("profile-no-session"),
+                    (FeedPress::Heart, Err(_)) => look.tr("home-like-failed"),
+                    (FeedPress::Bookmark, Err(_)) => look.tr("home-save-failed"),
                 };
-                let heart = this.hearts.entry(code.clone()).or_default();
-                let next = heart.answered(answer.as_ref().ok().copied());
+                let state = this.presses(what).entry(code.clone()).or_default();
+                let next = state.answered(answer.as_ref().ok().copied().ok_or(()));
                 cx.notify();
                 this.shell
                     .update(cx, |shell, cx| shell.announce(said, cx))
                     .ok();
                 if let Some(wanted) = next {
-                    this.send_like(viewer, code, wanted, window, cx);
+                    this.send(what, viewer, code, wanted, window, cx);
                 }
             })
             .ok();
@@ -676,7 +725,7 @@ impl HomeFeed {
 
     /// Keeps the files of the post `code` in `folder`, the system's
     /// downloads.
-    pub(crate) fn save(
+    pub(crate) fn keep(
         &mut self,
         code: String,
         folder: std::path::PathBuf,
@@ -686,18 +735,18 @@ impl HomeFeed {
         let Some(viewer) = self.of else {
             return;
         };
-        if self.saving.contains(&code) {
+        if self.keeping.contains(&code) {
             return;
         }
-        self.saving.insert(code.clone());
+        self.keeping.insert(code.clone());
         cx.notify();
-        let saving = self.backend.save_feed_post(code.clone(), folder, viewer);
+        let saving = self.backend.keep_feed_post(code.clone(), folder, viewer);
         cx.spawn_in(window, async move |this, cx| {
             let saved = saving
                 .await
                 .unwrap_or_else(|_| Err(FeedUnread::Failed(String::new())));
             this.update(cx, |this, cx| {
-                this.saving.remove(&code);
+                this.keeping.remove(&code);
                 cx.notify();
                 let look = Look::now(cx).clone();
                 let said = match saved {
@@ -752,20 +801,21 @@ impl Shell {
         self.home.update(cx, |home, cx| home.try_again(window, cx));
     }
 
-    /// A press of the heart of the feed's post `code`.
-    pub(crate) fn press_feed_heart(
+    /// A press of the heart or the bookmark of the feed's post `code`.
+    pub(crate) fn press_feed_post(
         &mut self,
+        what: FeedPress,
         code: String,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         self.home
-            .update(cx, |home, cx| home.press_heart(code, window, cx));
+            .update(cx, |home, cx| home.press(what, code, window, cx));
     }
 
     /// A press of the download of the feed's post `code`: its files kept in
     /// the system's downloads, or why not.
-    pub(crate) fn save_feed_post(
+    pub(crate) fn keep_feed_post(
         &mut self,
         code: String,
         window: &mut Window,
@@ -777,7 +827,7 @@ impl Shell {
             return;
         };
         self.home
-            .update(cx, |home, cx| home.save(code, folder, window, cx));
+            .update(cx, |home, cx| home.keep(code, folder, window, cx));
     }
 
     /// Let go of the tray and the feed: nobody is signed in, or another

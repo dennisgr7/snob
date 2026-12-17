@@ -136,8 +136,11 @@ pub enum Asked {
     HomeFeed(u32),
     /// A like of a post of the feed, by its code, or its undo.
     LikeFeedPost(String, bool),
+    /// A save of a post of the feed (Instagram's bookmark), by its code, or
+    /// its undo.
+    SaveFeedPost(String, bool),
     /// A copy of a post of the feed kept, by its code.
-    SaveFeedPost(String),
+    KeepFeedPost(String),
 }
 
 type Held = Box<dyn FnOnce() + Send>;

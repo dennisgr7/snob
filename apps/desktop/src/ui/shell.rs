@@ -54,7 +54,7 @@ mod settings;
 mod stories;
 mod tiles;
 
-pub(crate) use home::{FeedDue, FeedMeasured, Load, unread_words};
+pub(crate) use home::{FeedDue, FeedMeasured, FeedPress, Load, unread_words};
 pub(crate) use pages::{
     Further, Measured, Pages, PictureDrawn, PopupKind, ProfilePage, ReadDue, TabRead, eased,
     viewer_fit,
