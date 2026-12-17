@@ -126,6 +126,7 @@ impl StorySeen {
     }
 
     /// The same, seen at `at`, in seconds.
+    #[must_use]
     pub fn stamped(mut self, at: i64) -> Self {
         self.at = Some(at);
         self

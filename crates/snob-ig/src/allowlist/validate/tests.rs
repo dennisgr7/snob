@@ -1073,7 +1073,7 @@ fn a_like_shaped_otherwise_is_refused() {
 /// A post's write's whole variables, as the home tab builds them.
 fn post_variables(write: Operation, counted: u32) -> String {
     let mutation = write.write().expect("a write");
-    let token = Some("invented-token").filter(|_| mutation.sends_the_token());
+    let token = mutation.sends_the_token().then_some("invented-token");
     crate::graphql::post_input(
         mutation,
         Some(("17841400000000001", &counted.to_string())),

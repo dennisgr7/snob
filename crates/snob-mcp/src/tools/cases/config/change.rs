@@ -186,7 +186,7 @@ fn mcp(given: &Value, offer: Offer<'_>) -> Result<Found, String> {
                     let action = AgentAction::parse(action).ok_or_else(|| {
                         format!(
                             "{} is no action an agent takes",
-                            echoed(&Value::from(action.as_str()))
+                            echoed(Value::from(action.as_str()))
                         )
                     })?;
                     let state = state
