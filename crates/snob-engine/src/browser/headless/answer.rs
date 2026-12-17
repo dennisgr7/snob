@@ -435,9 +435,9 @@ async fn built_and_sent(
         (world, state.tab.clone(), state.frame.clone())
     };
     // The guard refuses every follow, unfollow and like, every call of the
-    // feed, every comment call of a reel and every play report, but the one
-    // it expects from this tab's frame, until the fetch has answered or is
-    // given up.
+    // reels feed, every comment call of a reel, every play report and every
+    // next page of the home feed, but the one it expects from this tab's
+    // frame, until the fetch has answered or is given up.
     let held = matches!(
         call.ask,
         Ask::Write { .. }
@@ -445,7 +445,7 @@ async fn built_and_sent(
                 ReelsAsk::Home | ReelsAsk::Navigation | ReelsAsk::Page(_) | ReelsAsk::Comments(_)
             )
             | Ask::Played(_)
-    );
+    ) || matches!(&call.ask, Ask::Query { operation, .. } if operation.never_the_apps());
     let expecting = held.then(|| live.armed.expect_from(&request, from, frame.as_deref()));
     let response = fetch(&live.cdp, &tab_id, world, &request).await;
     drop(expecting);

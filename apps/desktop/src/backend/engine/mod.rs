@@ -101,6 +101,9 @@ pub struct EngineBackend {
     about: String,
     /// Where the tabs handed to the views read on.
     cursors: Arc<Mutex<profile::Cursors>>,
+    /// Where Home's feed reads on: the cursor Instagram handed out, by the
+    /// account in use it was handed to.
+    feed_cursors: Arc<Mutex<profile::Cursors<String, Pk>>>,
     /// The Reels section's backend: feed, scratch files, play reports, opener.
     reels: Arc<reels::EngineReels>,
     /// The story viewer's backend: its reads, its scratch files, its opener.
@@ -164,6 +167,7 @@ impl EngineBackend {
             files: log.1,
             about,
             cursors: Arc::default(),
+            feed_cursors: Arc::default(),
             reels,
             stories,
             posts,

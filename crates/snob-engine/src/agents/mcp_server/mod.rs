@@ -54,6 +54,11 @@ pub const MOST_WAIT_SECONDS: u64 = 50;
 /// a person scrolling a grid reads before they open a post.
 pub const MOST_GRID_PAGES: u64 = 3;
 
+/// The most pages of the home feed one `snob_home_feed` call reads: three
+/// requests at most, as a grid's, where the command line reads up to
+/// `actions::home::MOST_FEED_PAGES`.
+pub const MOST_FEED_PAGES: u64 = 3;
+
 /// The most posts one `snob_posts` call names in `until`: the newest two
 /// pages a reader has, which is far more than the one that stops a read,
 /// and leaves room for those pinned or deleted since.

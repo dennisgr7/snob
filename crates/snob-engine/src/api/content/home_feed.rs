@@ -1,20 +1,28 @@
-//! `home_feed`: the home feed's first page, the posts of the accounts the
-//! viewer follows and Instagram's suggestions among them, ads left out
-//! (`actions::home`). Asks no consent: it is the viewer's own home page.
+//! `home_feed`: the home feed's pages, the posts of the accounts the viewer
+//! follows and Instagram's suggestions among them, ads left out
+//! (`actions::home`): the first, or the one after a cursor a page before
+//! handed out, and those after it. Asks no consent: it is the viewer's own
+//! home page.
 //! **Refused in a cooldown before the account is opened**
 //! (`WhenHeld::Refuse`).
 
 use serde::Serialize;
-use snob_core::doc::home::HomeFeed as FirstPage;
+use snob_core::doc::home::HomeFeed as Pages;
 
 use crate::actions::home;
 use crate::api::{Cx, Failure, Fronts, Offer, Run, Sends, Spec, UseCase, WhenHeld};
 
 pub struct HomeFeed;
 
-/// Nothing to choose: the feed is the viewer's, its first page alone.
-#[derive(Debug, Clone, Serialize)]
-pub struct Request {}
+/// Where the feed is read from, and how far.
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct Request {
+    /// The cursor a page before handed out (`next`): the read starts at the
+    /// page after it. `None` starts at the first.
+    pub after: Option<String>,
+    /// How many pages, from 1 to [`home::MOST_FEED_PAGES`]; `None` is one.
+    pub pages: Option<u32>,
+}
 
 impl UseCase for HomeFeed {
     const SPEC: Spec = Spec {
@@ -28,12 +36,13 @@ impl UseCase for HomeFeed {
         },
     };
     type Request = Request;
-    type Out = FirstPage;
+    type Out = Pages;
 
-    fn run(mut cx: Cx, _request: Request) -> Run<FirstPage> {
+    fn run(mut cx: Cx, request: Request) -> Run<Pages> {
         Box::pin(async move {
             let app = cx.account()?;
-            let feed = home::feed(&app).await?;
+            let feed =
+                home::feed(&app, request.after.as_deref(), request.pages.unwrap_or(1)).await?;
             if app.cancel().is_canceled() {
                 return Err(Failure::interrupted());
             }
@@ -116,7 +125,7 @@ mod tests {
         let sandbox = sandbox("no-session", false).await;
         let refused = sandbox
             .engine
-            .run::<HomeFeed>(Call::quiet(Who::Active), Request {})
+            .run::<HomeFeed>(Call::quiet(Who::Active), Request::default())
             .await
             .expect_err("no session");
         assert_eq!(refused.kind(), Outcome::NoSession);
@@ -141,7 +150,7 @@ mod tests {
             };
             let refused = sandbox
                 .engine
-                .run::<HomeFeed>(call, Request {})
+                .run::<HomeFeed>(call, Request::default())
                 .await
                 .expect_err("refused in cooldown before spend.lock");
             assert_eq!(refused.kind(), Outcome::RateLimited);

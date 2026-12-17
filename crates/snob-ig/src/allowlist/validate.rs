@@ -401,6 +401,10 @@ fn operation_posted(request: &PageRequest, path: &str, found: &Rediscovered) -> 
             field(&form, "variables").is_some_and(|v| like_variables_hold(operation, v, false))
                 && field(&form, "__crn") == Some(like.route())
         }
+        // Exactly snob's, with the document's device id and no report of
+        // what was shown.
+        None if operation == Operation::HomeFeedPage => field(&form, "variables")
+            .is_some_and(|v| crate::web::home_page_after(v, true).is_some()),
         None => {
             !operation.armed_only()
                 || field(&form, "variables").is_some_and(|v| clips_variables_hold(operation, v))
@@ -432,6 +436,13 @@ pub fn profile_name(name: &str) -> bool {
 pub fn refused_ask(ask: &Ask) -> Option<String> {
     match ask {
         Ask::Viewer | Ask::Tray | Ask::Home => None,
+        // The home feed's next page in its asked half alone.
+        Ask::Query {
+            operation: Operation::HomeFeedPage,
+            variables,
+        } => crate::web::home_page_after(variables, false)
+            .is_none()
+            .then(|| format!("POST {}", Operation::HomeFeedPage.path())),
         // The feed's calls go out as the reels tab's asks alone.
         Ask::Query { operation, .. } => {
             (operation.write().is_some() || operation.armed_only() || operation.preloaded_only())
@@ -562,9 +573,9 @@ pub fn refused_app(request: &PageRequest, found: &Rediscovered) -> Option<String
 }
 
 /// [`refused_app`] for the app of `tab`: **a write, the reels feed's
-/// container and pages, the navigation to [`REELS`] and a play report are
-/// refused whatever their number**, from either tab
-/// ([`Operation::armed_only`]).
+/// container and pages, the home feed's next page, the navigation to
+/// [`REELS`] and a play report are refused whatever their number**, from
+/// either tab ([`Operation::never_the_apps`]).
 pub fn refused_app_from(tab: Tab, request: &PageRequest, found: &Rediscovered) -> Option<String> {
     if let Some(held) = a_held_call(request) {
         return Some(held);
@@ -585,7 +596,8 @@ pub fn held_in_a_get(request: &PageRequest) -> Option<String> {
 }
 
 /// `POST <path>` (or `GET <path>`) when `request` is one of the registry's
-/// writes or the reels feed's calls, under any number, the navigation to
+/// writes, the reels feed's calls or the home feed's next page, under any
+/// number, the navigation to
 /// [`REELS`], in a POST's form or a GET's query, or a play report by its
 /// path. **Any one of its marks holds it**: a held call named in its form
 /// or its header, a feed's call by its pinned number, or variables or a
@@ -609,11 +621,12 @@ fn a_held_call(request: &PageRequest) -> Option<String> {
     let by_name = all("fb_api_req_friendly_name")
         .chain(header(request, "x-fb-friendly-name"))
         .filter_map(Operation::named)
-        .any(|operation| operation.write().is_some() || operation.armed_only());
+        .any(|operation| operation.write().is_some() || operation.never_the_apps());
     // A write's seed number too: the app's own like goes out under it.
     let by_number = all("doc_id").any(|doc_id| {
         Operation::ALL.into_iter().any(|operation| {
-            (operation.armed_only() || operation.write().is_some()) && operation.doc_id() == doc_id
+            (operation.never_the_apps() || operation.write().is_some())
+                && operation.doc_id() == doc_id
         })
     });
     let names_shown = all("variables").any(|variables| variables.contains(SEEN_REELS))

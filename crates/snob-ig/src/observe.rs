@@ -138,6 +138,7 @@ pub fn op_of_operation(operation: Operation) -> Op {
         Operation::Unfollow => Op::Unfollow,
         Operation::LikeReel => Op::LikeReel,
         Operation::UnlikeReel => Op::UnlikeReel,
+        Operation::HomeFeedPage => Op::HomeFeedPage,
     }
 }
 

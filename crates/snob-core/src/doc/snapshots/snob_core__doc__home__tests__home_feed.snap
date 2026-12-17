@@ -5,6 +5,8 @@ expression: "serde_json::to_string_pretty(&home_feed().to_json()).unwrap()"
 {
   "ads": 1,
   "more": true,
+  "next": "KCEAexamplecursor",
+  "pages": 1,
   "posts": [
     {
       "following": true,

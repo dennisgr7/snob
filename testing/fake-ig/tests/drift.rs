@@ -629,6 +629,10 @@ async fn replay_target(tab: &TestTab, server: &MockServer, target: Target) -> Sh
                     query_op(tab, server, op, standalone_variables(&s), "/someone/").await
                 }
                 Operation::StoriesTray => query_op(tab, server, op, "{}".into(), "/").await,
+                Operation::HomeFeedPage => {
+                    let variables = snob_ig::web::home_page_variables("KCEAfakecursor", None);
+                    query_op(tab, server, op, variables, "/").await
+                }
                 Operation::NoteBubble => {
                     query_op(
                         tab,

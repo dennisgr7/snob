@@ -171,6 +171,108 @@ pub fn likers_variables(media: MediaPk) -> String {
     format!(r#"{{"media_id":"{media}","show_story_rings":true}}"#)
 }
 
+/// The flags that close the home feed's queries, in their order: every next
+/// page of the capture of 2026-12-17 (17 of 17) and the first page both
+/// home documents preloaded, on build 1059551679. The first page's flag of
+/// 2026-12-07 (`PolarisDSA16EntrypointEnabled`) is gone from both.
+pub const HOME_PAGE_FLAGS: [(&str, bool); 10] = [
+    (
+        "__relay_internal__pv__PolarisShortDramaEnabledrelayprovider",
+        true,
+    ),
+    (
+        "__relay_internal__pv__PolarisProductTagIndicatorEnabledrelayprovider",
+        false,
+    ),
+    (
+        "__relay_internal__pv__PolarisLinksInMediaEnabledrelayprovider",
+        true,
+    ),
+    (
+        "__relay_internal__pv__PolarisMultiCaptionCarouselEnabledrelayprovider",
+        true,
+    ),
+    (
+        "__relay_internal__pv__PolarisFeaturesViewCountEnabledrelayprovider",
+        true,
+    ),
+    (
+        "__relay_internal__pv__PolarisThreadsStyleCommentsEnabledrelayprovider",
+        false,
+    ),
+    (
+        "__relay_internal__pv__PolarisReelsRecoDebugOverlayEnabledrelayprovider",
+        false,
+    ),
+    (
+        "__relay_internal__pv__PolarisLegalReportEnabledrelayprovider",
+        false,
+    ),
+    (
+        "__relay_internal__pv__PolarisAdDebugToolEnabledrelayprovider",
+        false,
+    ),
+    (
+        "__relay_internal__pv__PolarisSuggestedUserFeedUnitCardsEnabledrelayprovider",
+        true,
+    ),
+];
+
+/// How many posts a next page asks for: twelve on all 17 of 2026-12-17,
+/// answered with five to ten entries.
+const HOME_PAGE_FIRST: u32 = 12;
+
+/// The home feed's next page after `after`, as the app asked it from `/`
+/// (2026-12-17, 12 of 12 on the home feed): `data` the document's device id
+/// (`PolarisSiteData`'s, the `ig_did` cookie's value) and four switches of
+/// the ads' delivery, all `"0"`, then twelve, `variant` `home`, and the
+/// flags. **Without the report of what was on screen and for how long**,
+/// which the app left out of 1 page of 12 (the first after a reload) and
+/// snob always leaves out. `device` `None` is the asked
+/// half, which the tab completes with the page's ([`super::Context`]).
+pub fn home_page_variables(after: &str, device: Option<&str>) -> String {
+    let device = device
+        .map(|device| format!(r#""device_id":{},"#, serde_json::Value::from(device)))
+        .unwrap_or_default();
+    format!(
+        concat!(
+            r#"{{"after":{},"before":null,"data":{{{}"is_async_ads_double_request":"0","#,
+            r#""is_async_ads_in_headload_enabled":"0","is_async_ads_rti":"0","#,
+            r#""rti_delivery_backend":"0"}},"first":{},"last":null,"variant":"home",{}}}"#
+        ),
+        serde_json::Value::from(after),
+        device,
+        HOME_PAGE_FIRST,
+        flags_of(&HOME_PAGE_FLAGS)
+    )
+}
+
+/// The cursor of variables [`home_page_variables`] wrote, asked half or
+/// whole: `None` when they are not exactly its shape, so nothing else ever
+/// passes as the feed's next page.
+pub fn home_page_after(variables: &str, whole: bool) -> Option<String> {
+    use serde_json::Value;
+
+    let Ok(Value::Object(fields)) = serde_json::from_str::<Value>(variables) else {
+        return None;
+    };
+    let after = fields
+        .get("after")
+        .and_then(Value::as_str)
+        .filter(|after| crate::model::home::cursor_has_its_shape(after))?;
+    let device = if whole {
+        let device = fields
+            .get("data")
+            .and_then(|data| data.get("device_id"))
+            .and_then(Value::as_str)
+            .filter(|device| crate::page_values::device_id(device).is_some())?;
+        Some(device)
+    } else {
+        None
+    };
+    (home_page_variables(after, device) == variables).then(|| after.to_string())
+}
+
 /// `template`, a JSON object the app sent, with the values of `keys` replaced
 /// by those of `variables`, in the app's order. `None` when either is not an
 /// object, when none of `keys` is asked, or when the app's object lacks one.

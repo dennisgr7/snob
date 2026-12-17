@@ -286,6 +286,10 @@ pub const KEYS: &[&str] = &[
     "explore_story",
     "ad",
     "seen",
+    "xdt_api__v1__feed__timeline__connection",
+    "pagination_source",
+    "ad_id",
+    "label",
 ];
 
 /// A key of an answer, by its place in [`KEYS`]: `Key(0)` is `unknown`.

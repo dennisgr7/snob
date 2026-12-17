@@ -137,6 +137,11 @@ pub const BITMAPS: [(&str, &str); 5] = [
 ];
 
 const REVISION: &str = "1000000001";
+/// The device id a signed-in document hands out (`PolarisSiteData`), the
+/// value of the `ig_did` cookie on Instagram.
+pub const DEVICE_ID: &str = "0A1B2C3D-0000-4000-8000-00000000000F";
+/// The pages of the home feed: the first, preloaded, and two more after it.
+pub const FEED_PAGES: usize = 3;
 const HASTE: &str = "20000.HYP:instagram_web_pkg.2.1...0";
 const HSI: &str = "7000000000000000001";
 const SPIN_B: &str = "trunk";
@@ -1272,7 +1277,7 @@ impl State {
                 extra_json = format!(
                     r#"<script type="application/json">{{"require":[["RelayPrefetchedStreamCache","next",[],["adp_PolarisStoriesV3TrayContainerQueryRelayPreloader",{{"__bbox":{{"complete":true,"result":{{"data":{{"xdt_api__v1__feed__reels_tray":{}}}}}}}}}]]]}}</script><script type="application/json">{{"require":[["RelayPrefetchedStreamCache","next",[],["adp_PolarisFeedTimelineRootV2QueryRelayPreloader",{{"__bbox":{{"complete":true,"result":{{"data":{{"xdt_api__v1__feed__timeline__connection":{}}}}}}}}}]]]}}</script>"#,
                     json!({ "broadcasts": [], "tray": tray }),
-                    self.home_feed(viewer),
+                    self.home_feed(viewer, 0),
                 );
             }
             Some(Some(pk)) => {
@@ -1326,6 +1331,7 @@ fn shaped(
     between: &str,
     extra_script: &str,
 ) -> String {
+    let signed_in = viewer.is_some();
     let (polaris, lsd, relay, session) = match viewer {
         Some((p, picture, larger)) => (
             json!({
@@ -1371,6 +1377,15 @@ fn shaped(
         ["WebBloksVersioningID", [], { "versioningID": bloks() }, 6013],
         ["PolarisViewer", [], polaris, 1508],
     ]);
+    let mut define = define;
+    if signed_in {
+        define.as_array_mut().unwrap().push(json!([
+            "PolarisSiteData",
+            [],
+            { "country_code": "ES", "device_id": DEVICE_ID },
+            7372
+        ]));
+    }
     let modules = json!({
         "require": [["ScheduledServerJS", "handle", null, [{ "__bbox": { "define": define } }]]]
     });
@@ -1753,6 +1768,72 @@ fn viewer_variables_wrong(operation: Operation, variables: Option<&str>) -> Opti
     })
 }
 
+/// The cursor the home feed's page `page` ends on.
+fn feed_cursor(page: usize) -> String {
+    match page {
+        0 => "KCEAfakecursor".into(),
+        _ => format!("KCEAfakepage{page}"),
+    }
+}
+
+/// Why a next page of the home feed is not the one the app asks while it
+/// is scrolled, written out here from the recording of 2026-12-17 (17 of
+/// 17): every key in its order, the device id of the document, twelve
+/// posts, the ten flags, from the home page on its route. The cursor is
+/// the call's only value. snob's carries no report of what was seen, which
+/// 16 of the 17 did; the app's is refused.
+/// `None` for any other operation.
+fn feed_page_wrong(
+    operation: Operation,
+    variables: Option<&str>,
+    route: Option<&str>,
+    referrer: &str,
+    apps: bool,
+) -> Option<String> {
+    if operation != Operation::HomeFeedPage {
+        return None;
+    }
+    if apps {
+        return Some("the app's own next page of the home feed".into());
+    }
+    let variables = variables.unwrap_or_default();
+    let parsed: Value = serde_json::from_str(variables).unwrap_or(Value::Null);
+    let after = parsed.get("after").cloned().unwrap_or(Value::Null);
+    let flags = [
+        ("PolarisShortDramaEnabled", true),
+        ("PolarisProductTagIndicatorEnabled", false),
+        ("PolarisLinksInMediaEnabled", true),
+        ("PolarisMultiCaptionCarouselEnabled", true),
+        ("PolarisFeaturesViewCountEnabled", true),
+        ("PolarisThreadsStyleCommentsEnabled", false),
+        ("PolarisReelsRecoDebugOverlayEnabled", false),
+        ("PolarisLegalReportEnabled", false),
+        ("PolarisAdDebugToolEnabled", false),
+        ("PolarisSuggestedUserFeedUnitCardsEnabled", true),
+    ]
+    .map(|(name, on)| format!(r#""__relay_internal__pv__{name}relayprovider":{on}"#))
+    .join(",");
+    let expected = format!(
+        r#"{{"after":{after},"before":null,"data":{{"device_id":"{DEVICE_ID}","is_async_ads_double_request":"0","is_async_ads_in_headload_enabled":"0","is_async_ads_rti":"0","rti_delivery_backend":"0"}},"first":12,"last":null,"variant":"home",{flags}}}"#
+    );
+    if !after.is_string() || variables != expected {
+        return Some(format!(
+            "the home feed's next page is not the app's: {variables}"
+        ));
+    }
+    if route != Some("comet.igweb.PolarisFeedRoute") {
+        return Some("the home feed's next page off the feed's route".into());
+    }
+    if url::Url::parse(referrer)
+        .ok()
+        .map(|url| url.path().to_string())
+        != Some("/".into())
+    {
+        return Some("the home feed's next page asked from another page than home".into());
+    }
+    None
+}
+
 /// The Relay endpoints.
 struct Oracle(World);
 
@@ -2053,6 +2134,15 @@ impl State {
         if let Some(why) = viewer_variables_wrong(operation, field(form, "variables")) {
             return Err(why);
         }
+        if let Some(why) = feed_page_wrong(
+            operation,
+            field(form, "variables"),
+            field(form, "__crn"),
+            header(request, "referer").unwrap_or_default(),
+            is_the_apps(request),
+        ) {
+            return Err(why);
+        }
         if let Some(why) = crate::clips::variables_wrong(operation, field(form, "variables")) {
             return Err(why);
         }
@@ -2322,6 +2412,15 @@ impl State {
                 }}})
             }
             Operation::StoriesTray => json!({ "data": null }),
+            Operation::HomeFeedPage => {
+                let after = variables.get("after").and_then(Value::as_str);
+                match after.and_then(|after| (0..FEED_PAGES).find(|k| feed_cursor(*k) == after)) {
+                    Some(page) if page + 1 < FEED_PAGES => json!({ "data": {
+                        "xdt_api__v1__feed__timeline__connection": self.home_feed(viewer, page + 1),
+                    }}),
+                    _ => json!({ "errors": [{ "message": "a cursor no page handed out" }] }),
+                }
+            }
             Operation::NoteBubble => {
                 json!({ "data": { "xdt_get_inbox_tray_items": { "inbox_tray_items": [] } } })
             }
@@ -2687,16 +2786,12 @@ impl State {
         })
     }
 
-    /// The posts of account `pk`, newest first, as the grid and the info
-    /// read describe them: as many as its `posts` says, the first a carousel
-    /// of a 3:4 photo (1080 by 1440, the tallest Instagram publishes) and a
-    /// video tagging `user1`, the second a reel, the rest 4:5 photos. Each
-    /// is liked by `user2` among others, and mentions `user3`.
-    /// The home feed's first page as the home document preloads it: the
-    /// newest three posts of the accounts `viewer` follows, newest first,
-    /// with an ad third, as most home documents of the captures held them
-    /// (2026-11-13 to 2026-12-07: four edges, one an ad), and a cursor.
-    fn home_feed(&self, viewer: u64) -> Value {
+    /// The home feed's page `page` of [`FEED_PAGES`], the first as the home
+    /// document preloads it: three posts of the accounts `viewer` follows,
+    /// newest first, with an ad third, as most home documents of the
+    /// captures held them (2026-11-13 to 2026-12-07: four edges, one an
+    /// ad), and the cursor of the next page, none on the last.
+    fn home_feed(&self, viewer: u64, page: usize) -> Value {
         let mut posts: Vec<Value> = self
             .following(viewer)
             .into_iter()
@@ -2706,6 +2801,7 @@ impl State {
         posts.sort_by_key(|post| std::cmp::Reverse(post["taken_at"].as_i64()));
         let mut edges: Vec<Value> = posts
             .into_iter()
+            .skip(page * 3)
             .take(3)
             .map(|mut post| {
                 post["user"]["friendship_status"] =
@@ -2721,18 +2817,24 @@ impl State {
             "ad": { "ad_id": "1", "label": "Ad", "items": [] },
         }});
         edges.insert(edges.len().min(2), ad);
+        let more = page + 1 < FEED_PAGES;
         json!({
             "pagination_source": null,
             "edges": edges,
             "page_info": {
-                "has_next_page": true,
-                "end_cursor": "KCEAfakecursor",
+                "has_next_page": more,
+                "end_cursor": more.then(|| feed_cursor(page)),
                 "has_previous_page": false,
                 "start_cursor": null,
             },
         })
     }
 
+    /// The posts of account `pk`, newest first, as the grid and the info
+    /// read describe them: as many as its `posts` says, the first a carousel
+    /// of a 3:4 photo (1080 by 1440, the tallest Instagram publishes) and a
+    /// video tagging `user1`, the second a reel, the rest 4:5 photos. Each
+    /// is liked by `user2` among others, and mentions `user3`.
     fn posts_of(&self, pk: u64) -> Vec<Value> {
         let person = self.account(pk);
         // The posts published since come first, the last of them first.

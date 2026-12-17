@@ -33,23 +33,24 @@ const MOST_KNOWN: usize = 50;
 /// Whose tab a cursor reads on: the account in use it was handed out to,
 /// and the profile and tab it is of.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct Whose {
+pub(super) struct Whose {
     viewer: Pk,
     pk: Pk,
     tab: Tab,
 }
 
 /// Where each tab handed to a view reads on (the engine's [`After`]), by
-/// the id its [`Cursor`] carries, with whose tab it is.
-pub(super) struct Cursors<T = After> {
+/// the id its [`Cursor`] carries, with whose tab it is: `W`, which Home's
+/// feed holds as the account in use alone.
+pub(super) struct Cursors<T = After, W = Whose> {
     made: u64,
     /// Moved on by [`Self::let_go`]: what a page read before it found is
     /// neither put back nor handed out.
-    era: u64,
-    held: BTreeMap<u64, (Whose, T)>,
+    pub(super) era: u64,
+    held: BTreeMap<u64, (W, T)>,
 }
 
-impl<T> Default for Cursors<T> {
+impl<T, W> Default for Cursors<T, W> {
     fn default() -> Self {
         Self {
             made: 0,
@@ -59,10 +60,10 @@ impl<T> Default for Cursors<T> {
     }
 }
 
-impl<T> Cursors<T> {
+impl<T, W: Copy + PartialEq> Cursors<T, W> {
     /// Keeps `at` for `whose` tab under an id no cursor had, unless the
     /// cursors were let go of since `era`.
-    fn hand_out(&mut self, era: u64, whose: Whose, at: T) -> Option<Cursor> {
+    pub(super) fn hand_out(&mut self, era: u64, whose: W, at: T) -> Option<Cursor> {
         if era != self.era {
             return None;
         }
@@ -77,7 +78,7 @@ impl<T> Cursors<T> {
     /// What `cursor` stands for, taken out while its page is read, and the
     /// era it was taken in: none when it is not held, or not `whose` tab
     /// (another account's in use included), which leaves it held.
-    fn take(&mut self, cursor: Cursor, whose: Whose) -> Option<(T, u64)> {
+    pub(super) fn take(&mut self, cursor: Cursor, whose: W) -> Option<(T, u64)> {
         match self.held.get(&cursor.0) {
             Some((of, _)) if *of == whose => {
                 let (_, at) = self.held.remove(&cursor.0)?;
@@ -89,7 +90,7 @@ impl<T> Cursors<T> {
 
     /// Puts `at` back under `cursor`, as its page left it, unless the
     /// cursors were let go of since it was taken in `era`.
-    fn put_back(&mut self, era: u64, cursor: Cursor, whose: Whose, at: T) {
+    pub(super) fn put_back(&mut self, era: u64, cursor: Cursor, whose: W, at: T) {
         if era == self.era {
             self.held.insert(cursor.0, (whose, at));
         }
@@ -157,7 +158,7 @@ async fn tiles_of(app: &Acting, grid: &Grid) -> Vec<Tile> {
 }
 
 /// When a rest of `left` that begins now ends, to the second after.
-fn rest_ends(left: std::time::Duration) -> Epoch {
+pub(super) fn rest_ends(left: std::time::Duration) -> Epoch {
     let seconds = left
         .as_secs()
         .saturating_add(u64::from(left.subsec_nanos() > 0));

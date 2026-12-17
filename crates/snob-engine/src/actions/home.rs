@@ -2,24 +2,32 @@
 //! accounts the viewer follows (`api::media::StoriesTray`) and the home
 //! feed's first page (`api::content::HomeFeed`), both read off the home
 //! document (`snob_ig::client::IgClient::home`), loaded once a minute at
-//! most whichever of the two asks.
+//! most whichever of the two asks; and the feed's next pages, each after
+//! the cursor the page before handed out
+//! (`snob_ig::client::IgClient::home_feed_page`), as the home page asks
+//! them while it is scrolled.
 //!
 //! **Reading the tray marks nothing as seen**
 //! (`crates/snob-core/tests/no_seen.rs`). **Neither asks consent**
 //! (docs/instagram.md, "Consent"): what the viewer's own home page shows
 //! is no one else's list.
 //!
-//! **The feed's next pages are not read**: the one call that reads them was
-//! recorded on a build Instagram has since moved from (docs/instagram.md,
-//! "Open questions").
+//! **A next page is read from the home page snob's browser is on**: one it
+//! has left since gives none, and the read is refused, saying to start again
+//! from the first page. Whether a cursor holds on another home document is
+//! not known (docs/instagram.md, "Open questions").
 
 use anyhow::Result;
 use snob_core::Epoch;
 use snob_core::doc::home as doc;
+use snob_core::outcome::Outcome;
 use snob_ig::error::IgError;
 use snob_ig::model::home::{FeedPost, HomeFeed, TrayReel};
 
+use crate::actions::lists::rest_before_a_page_telling;
 use crate::actions::posts::{Post, post_document};
+use crate::foundations::exit::ExitError;
+use crate::foundations::host::Wait;
 use crate::session::app::Acting;
 
 /// The stories tray, as the home page shows it.
@@ -31,13 +39,91 @@ pub async fn tray(app: &Acting) -> Result<doc::StoriesTray> {
     Ok(tray_document(&tray))
 }
 
-/// The home feed's first page, as the home page shows it.
-pub async fn feed(app: &Acting) -> Result<doc::HomeFeed> {
-    let page = app.client().home().await?;
-    let feed = page
-        .feed
-        .ok_or_else(|| IgError::Decode("the home page held no feed".into()))?;
-    Ok(feed_document(&feed))
+/// The most pages of the feed one read reads: the first and nine after
+/// it, as far as its owner scrolled in one go on the recording of
+/// 2026-12-17 (nine pages, 4 to 51 seconds apart, before a reload).
+pub const MOST_FEED_PAGES: u32 = 10;
+
+/// The home feed as the home page shows it scrolled: `pages` pages from the
+/// first, or from the one after `after`, up to [`MOST_FEED_PAGES`], fewer
+/// when Instagram says nothing follows. Each next page is paced as every
+/// page is, and counts toward the sitting.
+pub async fn feed(app: &Acting, after: Option<&str>, pages: u32) -> Result<doc::HomeFeed> {
+    let pages = checked_pages(pages)?;
+    if let Some(after) = after
+        && !snob_ig::model::home::cursor_has_its_shape(after)
+    {
+        return Err(ExitError::new(
+            Outcome::Error,
+            "that is not a cursor the feed hands out: give the next of a read before; \
+             nothing was sent",
+        )
+        .into());
+    }
+    let client = app.client();
+    let mut feed = match after {
+        None => client
+            .home()
+            .await?
+            .feed
+            .ok_or_else(|| IgError::Decode("the home page held no feed".into()))?,
+        Some(after) => next_page(app, after).await?,
+    };
+    let mut read = 1;
+    while read < pages {
+        let Some(after) = feed.next.clone() else {
+            break;
+        };
+        if app.cancel().is_canceled() {
+            break;
+        }
+        let page = next_page(app, &after).await?;
+        feed.posts.extend(page.posts);
+        feed.ads += page.ads;
+        feed.unread += page.unread;
+        feed.next = page.next;
+        read += 1;
+    }
+    Ok(doc::HomeFeed {
+        pages: read as usize,
+        ..feed_document(&feed)
+    })
+}
+
+/// The page after `after`, once the rest the sitting owes is paid, told to
+/// the front as a wait ([`Wait::Budget`]).
+async fn next_page(app: &Acting, after: &str) -> Result<HomeFeed> {
+    let progress = app.progress().clone();
+    let stopped = rest_before_a_page_telling(app, "the home feed", |left| {
+        progress.waiting(Wait::Budget, left);
+    })
+    .await?;
+    if stopped {
+        return Err(IgError::Canceled.into());
+    }
+    app.client().home_feed_page(after).await?.ok_or_else(|| {
+        ExitError::new(
+            Outcome::Error,
+            "snob's browser has left the home page that cursor came from, and a next page \
+             is read from it: read the feed again from its first page; nothing was sent",
+        )
+        .into()
+    })
+}
+
+/// `pages`, or the refusal of a count a read does not take.
+fn checked_pages(pages: u32) -> Result<u32> {
+    if (1..=MOST_FEED_PAGES).contains(&pages) {
+        return Ok(pages);
+    }
+    Err(ExitError::new(
+        Outcome::Error,
+        format!(
+            "{pages} pages of the feed were asked for, and one read reads from 1 to \
+             {MOST_FEED_PAGES}; nothing was sent"
+        ),
+    )
+    .into())
 }
 
 pub fn tray_document(tray: &[TrayReel]) -> doc::StoriesTray {
@@ -74,6 +160,8 @@ pub fn feed_document(feed: &HomeFeed) -> doc::HomeFeed {
         ads: feed.ads,
         unread: feed.unread,
         more: feed.next.is_some(),
+        pages: 1,
+        next: feed.next.clone(),
     }
 }
 
@@ -133,6 +221,7 @@ mod tests {
         .unwrap();
         let document = feed_document(&feed);
         assert_eq!((document.ads, document.unread, document.more), (1, 0, true));
+        assert_eq!(document.next.as_deref(), Some("KCEA"));
         let first = &document.posts[0];
         assert_eq!(first.post.owner, "someone");
         assert_eq!(first.post.number, Some(1));
@@ -140,5 +229,84 @@ mod tests {
         assert_eq!(first.post.url, "https://www.instagram.com/p/DAAAAAAAAA1/");
         assert_eq!(first.following, Some(true));
         assert!(!first.suggested);
+    }
+
+    /// Against the fake: pages read on from the first, then from a cursor
+    /// handed out, to the feed's end; none once the tab has left the home
+    /// page the cursor came from, and the read says so.
+    #[cfg(feature = "testing")]
+    #[tokio::test]
+    async fn the_feed_reads_on_page_by_page_from_where_it_came() {
+        use snob_core::session::{Session, SessionOrigin};
+        use snob_fake_ig::world::{self as ig, FEED_PAGES, ME, World};
+        use snob_ig::client::page::Page;
+        use snob_ig::web::{Ask, Call};
+        use std::sync::Arc;
+
+        let world = World::new();
+        world.person(ig::FIRST_USER + 1, |p| p.posts = 12);
+        let server = world.serve_web().await;
+        let session = Session::from_sessionid(
+            &format!("{ME}%3Afeed%3A20"),
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) \
+             Chrome/138.0.0.0 Safari/537.36",
+            SessionOrigin::Paste,
+        )
+        .unwrap();
+        let tab = Arc::new(snob_fake_ig::tab::TestTab::new(&world, &session));
+        let client = snob_ig::client::IgClient::new(session, snob_ig::pace::Pacer::unlimited())
+            .unwrap()
+            .with_base_url(server.uri().parse().unwrap())
+            .with_page(tab.clone());
+        let app = Acting::for_test(
+            client,
+            crate::store::db::Store::in_memory().unwrap(),
+            crate::session::app::Viewer {
+                pk: snob_core::Pk::new(ME),
+                username: Some("me".into()),
+            },
+        );
+
+        let two = feed(&app, None, 2).await.unwrap();
+        assert_eq!((two.pages, two.posts.len(), two.ads), (2, 6, 2));
+        let numbers: Vec<_> = two.posts.iter().filter_map(|p| p.post.number).collect();
+        assert_eq!(numbers, (1..=6).collect::<Vec<_>>());
+        assert!(two.more);
+        let after = two.next.clone().unwrap();
+
+        let rest = feed(&app, Some(&after), MOST_FEED_PAGES).await.unwrap();
+        assert_eq!(rest.pages + 2, FEED_PAGES, "the pages after the two read");
+        assert!(!rest.more && rest.next.is_none());
+        let first_of_rest = &rest.posts[0].post.code;
+        assert!(two.posts.iter().all(|p| &p.post.code != first_of_rest));
+
+        let wrong = feed(&app, Some("not a cursor"), 1).await.unwrap_err();
+        assert!(wrong.to_string().contains("nothing was sent"), "{wrong:#}");
+
+        let away = Call {
+            ask: Ask::Document {
+                path: "/someone/".into(),
+            },
+            origin: server.uri(),
+            referrer: "/".into(),
+            claim: "0".into(),
+            cap: 4 << 20,
+            timeout_ms: 20_000,
+        };
+        tab.ask(away).await.unwrap();
+        let left = feed(&app, Some(&after), 1).await.unwrap_err();
+        assert!(left.to_string().contains("first page"), "{left:#}");
+        let audit = world.audit(&server, &[]).await;
+        assert!(audit.is_empty(), "{audit:?}");
+    }
+
+    #[test]
+    fn a_count_of_pages_outside_a_read_is_refused() {
+        assert_eq!(checked_pages(1).unwrap(), 1);
+        assert_eq!(checked_pages(MOST_FEED_PAGES).unwrap(), MOST_FEED_PAGES);
+        for wrong in [0, MOST_FEED_PAGES + 1] {
+            let refused = checked_pages(wrong).unwrap_err().to_string();
+            assert!(refused.contains("nothing was sent"), "{refused}");
+        }
     }
 }

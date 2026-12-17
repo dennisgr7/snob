@@ -7,9 +7,17 @@
 //! What is paid is one document, as a person opening the home page loads
 //! it; what is read off it costs nothing. **Nothing marks anything seen**
 //! (`model::home`).
+//!
+//! **A next page of the feed is the app's scroll** ([`IgClient::home_feed_page`]):
+//! its query, after the cursor the page before handed out, from the home
+//! page the tab holds, one read paced and counted as a grid's page is. Sent
+//! only while the tab is on the home page: every page of 2026-12-17 went
+//! from the document whose chain of cursors it continued, and whether a
+//! cursor holds on another document is not recorded.
 
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use crate::allowlist::Operation;
 use crate::error::IgError;
 use crate::model::home::{self, HomeFeed, TrayReel};
 use crate::web::{Ask, Home, Told};
@@ -50,6 +58,45 @@ impl IgClient {
             return Err(told_otherwise("the home page"));
         }
         Ok(read(&loaded))
+    }
+
+    /// The home feed's page after `after`, a cursor the feed handed out, as
+    /// the app asks it on a scroll. `None`, with nothing sent, when the tab
+    /// is not on the home page: the cursor's chain is its document's. A
+    /// cursor not of the feed's shape is refused, with nothing sent.
+    pub async fn home_feed_page(&self, after: &str) -> Result<Option<HomeFeed>, IgError> {
+        if !self.has_page() {
+            return Err(IgError::BrowserOnly {
+                what: "the home feed's pages",
+            });
+        }
+        if !home::cursor_has_its_shape(after) {
+            return Err(IgError::NotAllowed(
+                "a page of the home feed after a cursor Instagram never handed out".into(),
+            ));
+        }
+        if self.held_home().await?.path != "/" {
+            return Ok(None);
+        }
+        let operation = Operation::HomeFeedPage;
+        let ask = Ask::Query {
+            operation,
+            variables: crate::web::home_page_variables(after, None),
+        };
+        let endpoint = Sent::of(&ask);
+        let Told::Answer(answer) = self.ask_page(ask, "/").await? else {
+            return Err(told_otherwise("the home feed's page"));
+        };
+        let answer = answered(&endpoint, answer);
+        let root = operation.root_field();
+        let decoded: serde_json::Value = self.decode_query(&answer, root)?;
+        let page = decoded
+            .get("data")
+            .and_then(|data| data.get(root))
+            .and_then(home::feed_page)
+            .ok_or_else(|| IgError::Decode("the home feed's page held no posts".into()))?;
+        self.count_in_the_sitting().await?;
+        Ok(Some(page))
     }
 
     async fn held_home(&self) -> Result<Home, IgError> {

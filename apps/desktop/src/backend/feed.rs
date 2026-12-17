@@ -2,10 +2,10 @@
 //! accounts the person follows that have stories up) and the home feed, a
 //! page at a time, and for a post of it a like and a copy kept.
 //!
-//! **The engine reads neither yet**: its backend answers
-//! [`FeedUnread::NotYet`] to every call, and Home then shows its summary
-//! alone. The scripted backend, and a test build told `--feed-fixtures`,
-//! answer the invented ones of [`invented`].
+//! The engine's backend reads both, the feed's pages after the first each
+//! from the cursor the page before handed out; a like and a copy kept answer
+//! [`FeedUnread::NotYet`]. The scripted backend, and a test build told
+//! `--feed-fixtures`, answer the invented ones of [`invented`].
 //!
 //! **Nothing here marks a story as seen**, and a like is sent only from a
 //! person's press of its heart, one at a time a post (`state::home::Heart`).

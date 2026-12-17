@@ -700,16 +700,19 @@ pub enum Command {
     )]
     Tray(HomeArgs),
 
-    /// Show the first page of your home feed
+    /// Show your home feed, its first page or more
     #[command(
-        after_help = "Read off your home page as the browser opens it: nothing is sent when it \
-                      was opened in the last minute, one request otherwise. Ads are left out \
-                      and counted; a post Instagram suggests from an account you do not follow \
-                      is marked \"suggested\". Only the first page, the one the home page \
-                      opens with, is read: snob does not read further pages yet."
+        after_help = "The first page is read off your home page as the browser opens it: \
+                      nothing is sent when it was opened in the last minute, one request \
+                      otherwise. Each page after it is one request more, asked from that home \
+                      page as it asks them while you scroll, paced as a person scrolls. Ads \
+                      are left out and counted; a post Instagram suggests from an account you \
+                      do not follow is marked \"suggested\". --json hands out the cursor to \
+                      read on from (next), which --after takes while the browser is still on \
+                      that home page."
     )]
     #[command(name = "feed")]
-    HomeFeed(HomeArgs),
+    HomeFeed(FeedArgs),
 
     /// Download a picture or a video from Instagram's CDN by its address
     #[command(
@@ -2914,9 +2917,28 @@ pub struct PostArgs {
     pub video: VideoArgs,
 }
 
-/// `snob tray` and `snob feed`: nothing to choose, the home page is yours.
+/// `snob tray`: nothing to choose, the home page is yours.
 #[derive(Args, Debug)]
 pub struct HomeArgs {
+    #[command(flatten)]
+    pub output: StatusOutputArgs,
+}
+
+/// `snob feed`: where the feed is read from, and how far.
+#[derive(Args, Debug)]
+pub struct FeedArgs {
+    /// How many pages the feed reads, up to 10: the first, or the one after
+    /// --after, and those after it. One when not given
+    // A count of pages, as `snob posts --pages`: each is one request, as far
+    // as a person scrolls the feed in one go (`actions::home`).
+    #[arg(long, value_name = "N", value_parser = clap::value_parser!(u32).range(1..=10))]
+    pub pages: Option<u32>,
+
+    /// Read on from the page after this cursor, the `next` a read before
+    /// handed out
+    #[arg(long, value_name = "CURSOR")]
+    pub after: Option<String>,
+
     #[command(flatten)]
     pub output: StatusOutputArgs,
 }

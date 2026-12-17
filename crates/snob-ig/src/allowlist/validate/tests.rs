@@ -51,7 +51,7 @@ fn every_operation_of_the_registry_goes_out_on_its_own_endpoint() {
     for operation in Operation::ALL {
         // Held to their tab and their variables, below.
         let like = operation.write().is_some_and(Mutation::of_a_reel);
-        if operation.armed_only() || operation.preloaded_only() || like {
+        if operation.never_the_apps() || operation.preloaded_only() || like {
             continue;
         }
         let sent = relay(
@@ -67,6 +67,80 @@ fn every_operation_of_the_registry_goes_out_on_its_own_endpoint() {
         let elsewhere = relay(other, operation.friendly_name(), operation.doc_id());
         assert!(refused(&elsewhere).is_some(), "{operation:?} on {other}");
     }
+}
+
+/// The home feed's next page goes out from the account's tab as snob's own,
+/// on `/graphql/query` with exactly its variables; the app's own is refused
+/// under any number and with any variables, its report of what it showed
+/// or none.
+#[test]
+fn the_home_feeds_next_page_is_snobs_alone() {
+    let operation = Operation::HomeFeedPage;
+    let after = "KCEAt-IyNt-mLDgLEqB96iZBOJf8Ahx9-xA4VWuNA097QDgWiq_Xs9BoMhYCgnaokp2yDQA=";
+    let device = "0A1B2C3D-0000-4000-8000-00000000000F";
+    let page = |path: &str, variables: &str, doc_id: &str| {
+        let body = url::form_urlencoded::Serializer::new(String::new())
+            .extend_pairs([
+                ("fb_dtsg", "relay:token"),
+                ("fb_api_req_friendly_name", operation.friendly_name()),
+                ("variables", variables),
+                ("doc_id", doc_id),
+            ])
+            .finish();
+        request(
+            Method::Post,
+            path,
+            &[("X-FB-Friendly-Name", operation.friendly_name())],
+            Some(&body),
+        )
+    };
+    let snobs = crate::web::home_page_variables(after, Some(device));
+    let sent = page("/graphql/query", &snobs, operation.doc_id());
+    assert_eq!(refused(&sent), None);
+    assert!(refused_app(&sent, &Rediscovered::default()).is_some());
+    assert!(refused(&page("/api/graphql", &snobs, operation.doc_id())).is_some());
+    // The app's report of what it showed, its key built from pieces:
+    // `crates/snob-core/tests/no_seen.rs` refuses it written whole.
+    let reported = snobs.replace(
+        r#""rti_delivery_backend":"0""#,
+        &format!(
+            r#""rti_delivery_backend":"0","{}":"[]""#,
+            ["feed", "view", "info"].join("_")
+        ),
+    );
+    let asked = crate::web::home_page_variables(after, None);
+    for wrong in [reported.as_str(), asked.as_str(), r#"{"id":"2345678901"}"#] {
+        assert!(
+            refused(&page("/graphql/query", wrong, operation.doc_id())).is_some(),
+            "{wrong}"
+        );
+    }
+    // The app's own, under another number, by its name alone or by the
+    // number alone.
+    let found = Rediscovered::of(operation, "1000000000000009");
+    for apps in [
+        page("/graphql/query", &reported, "1000000000000009"),
+        page("/graphql/query", &snobs, operation.doc_id()),
+        relay("/api/graphql", "SomeQuery", operation.doc_id()),
+    ] {
+        assert!(refused_app(&apps, &found).is_some());
+    }
+    // Its intent is refused unless it is the asked half.
+    let ask = |variables: &str| Ask::Query {
+        operation,
+        variables: variables.into(),
+    };
+    assert_eq!(refused_ask(&ask(&asked)), None);
+    for wrong in [snobs.as_str(), reported.as_str(), "{}"] {
+        assert!(refused_ask(&ask(wrong)).is_some(), "{wrong}");
+    }
+    assert!(!vouched(
+        operation,
+        "/graphql/query",
+        "1000000000000009",
+        &snobs,
+        Some(operation.root_field())
+    ));
 }
 
 /// An operation sent to `/graphql/query`, as the gallery's were until

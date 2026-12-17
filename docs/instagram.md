@@ -99,10 +99,28 @@ its webhook included, show captures as they were. No check keeps `actions/histor
 
 The stories tray and the home feed's first page are read off the signed-in home document
 `/`, which preloads both (`adp_PolarisStoriesV3TrayContainerQueryRelayPreloader`,
-`adp_PolarisFeedTimelineRootV2QueryRelayPreloader`: 9 of 9 home documents in the captures
-of 2026-11-13 to 2026-12-07). Nothing beyond the document is sent: `IgClient::home` reads
-what the tab holds and loads `/` only when the tab is elsewhere or loaded it over a minute
-ago (`HOME_FRESH`). **Reading the tray marks nothing as seen**: the captures mark a story
+`adp_PolarisFeedTimelineRootV2QueryRelayPreloader`: 11 of 11 home documents in the
+captures of 2026-11-13 to 2026-12-17). Nothing beyond the document is sent for them:
+`IgClient::home` reads what the tab holds and loads `/` only when the tab is elsewhere or
+loaded it over a minute ago (`HOME_FRESH`).
+
+**A next page of the feed** is `PolarisFeedRootPaginationCachedQuery_subscribe` on
+`/graphql/query`, as the app asks it while the home page is scrolled: 17 of 17 recorded on
+2026-12-17, each after the `end_cursor` of the page before. Its number appears in no
+document or route definition, so it is pinned and never vouched; its variables are written
+out in `web::home_page_variables` (`first: 12`, `variant: "home"`, the device id the
+document hands out in `PolarisSiteData`, the ads' four switches all `"0"`, ten flags). **The
+app's own is refused under any number** (`Operation::never_the_apps`): 16 of the 17 carried
+its report of what it showed and for how long, and a document left in the tab must not page
+by itself. snob's carries no such report (as the first page after a reload did not) and is
+asked only from the tab while it is on `/`; one that has left gives none
+(`IgClient::home_feed_page`), and the read says to start again from the first page. Each
+page is paced as a page of a grid is, its sitting's rest paid first, and counted in the
+sitting. The recorded pages came 4 to 51 seconds apart, nine in one go before a reload,
+which is why a read takes ten pages at most (`actions::home::MOST_FEED_PAGES`). The first
+page's preloads still hold on that build: their markers, `first: 3` and the same ten flags
+(the 2026-12-07 flag `PolarisDSA16EntrypointEnabled` is gone), and snob reads only the
+markers. **Reading the tray marks nothing as seen**: the captures mark a story
 seen only with `PolarisStoriesV3SeenMutation`, from `/stories/`, which snob never sends
 (`no_seen.rs`). In the feed an `ad` is left out and counted, an `explore_story` (a post of
 an account not followed) is kept and marked `suggested`, and every post carries
@@ -151,15 +169,26 @@ and a push-back. And by hand, outside the recorder: snob's own tab with the
 realtime hosts unresolved, its `navigator.maxTouchPoints` on a touch screen,
 and one comparison of the REST and Relay tokens' hashes.
 
-- **The home feed's next pages.** The captures hold the pagination
-  (`PolarisFeedRootPaginationCachedQuery_subscribe`, `first: 12`, `after` the last
-  `end_cursor`) only from the build of 2026-11-22; by 2026-12-07 the first page's query had
-  a new number and a new Relay flag, and no page was recorded on that build, so snob reads
-  the first page alone. The next capture should open `/` cold, wait ten seconds, scroll
-  slowly past three pages and quickly past a fourth, leave for a profile and come back with
-  Home, then reload and scroll one page.
-- why some plain `media` nodes of the feed say `following: false` (a collaboration?), and
-  what the tray holds for a live broadcast
+- **Whether a cursor of the feed holds on another home document.** Each page of 2026-12-17
+  went after the cursor of the page before on the same document; after the reload the
+  chain began again from the new document's first page. snob asks a next page only from the
+  document it came from, and does not know what Instagram answers otherwise.
+- **The feed's "Following" view** (`/?variant=following`, opened inside the app on
+  2026-12-17): its route definition preloads the same first-page query with
+  `variant: "following"` and `"pagination_source": "following"` in its `data`, and the tray
+  with `{"is_following_feed": true, "reason": "web_following"}` (Home's says `false`,
+  `"web_home"`). Its next pages are the same pagination query with those two values; they
+  answered `pagination_source: "following"` and plain posts only, no ad and no suggestion.
+  snob reads Home's feed alone.
+- **The separate tray query** (`PolarisStoriesV3TrayContainerQuery`, sent once on
+  2026-12-17): it went out from `/accounts/onetap/`, the page after a two-factor sign-in
+  that offers to save the login, with the first page's query, as the app moved to Home on
+  its own before `/` was loaded. Home's document preloads the tray, so snob never needs it.
+- what the tray holds for a live broadcast or a story of several authors: the four trays of
+  2026-12-17 held only `user_reel`s and an empty `broadcasts`; their reels gained
+  `latest_wearables_reel_media_long` and `unseen_wearables_media_igids`, which snob does not
+  read; and why some plain `media` nodes of the feed say `following: false` (a
+  collaboration?)
 - the paths and thresholds the listener counts as push-back
   (`headless/listen.rs`): no capture has drawn one;
 - whether Instagram varies on `Sec-Fetch-*` (`client/headers.rs`);

@@ -14,7 +14,7 @@ use crate::page_values::{PageValues, Site};
 
 use super::play::{Played, UNIFIED_CVC};
 use super::reels::{clips_home_variables, reels_address};
-use super::vars::with_the_keys_of;
+use super::vars::{self, with_the_keys_of};
 use super::{
     ANSWERED_BY_THE_TAB, Ask, BULK_ROUTE_DEFINITIONS, Built, FORM, Missing, NAVIGATION, ReelsAsk,
     SHOW_MANY, Seen, Unbuilt, base36, owned,
@@ -320,6 +320,28 @@ impl<'a> Context<'a> {
     /// with the same operation (`seen`), only the asked keys made snob's.
     pub fn build(&mut self, ask: &Ask, referrer: &str, seen: &Seen<'_>) -> Result<Built, Unbuilt> {
         let built = match ask {
+            // Pinned whole, its asked half completed with the document's
+            // device id: nothing the app sent on the document is copied,
+            // since its own pages carry what it showed.
+            Ask::Query {
+                operation: Operation::HomeFeedPage,
+                variables,
+            } => {
+                let Some(after) = vars::home_page_after(variables, false) else {
+                    return Err(Unbuilt::NotAllowed(format!(
+                        "POST {}",
+                        Operation::HomeFeedPage.path()
+                    )));
+                };
+                let device = self
+                    .page
+                    .device_id
+                    .as_ref()
+                    .ok_or(Unbuilt::Missing(Missing("the device id")))?;
+                let variables = vars::home_page_variables(&after, Some(device.expose()));
+                let route = self.route_on(referrer);
+                self.relay(Operation::HomeFeedPage, &variables, route, referrer, None)
+            }
             Ask::Query {
                 operation,
                 variables,
@@ -1303,8 +1325,12 @@ mod tests {
         // The feed's and the like's are the reels tab's, held to their
         // variables (`the_feeds_calls_are_built_as_the_app_sends_them`,
         // `a_like_is_built_as_the_web_sends_it`).
+        // The home feed's page is held to its variables too
+        // (`the_home_feeds_next_page_is_built_as_the_app_sends_it`).
         for operation in Operation::ALL.into_iter().filter(|op| {
-            !op.armed_only() && !op.preloaded_only() && !op.write().is_some_and(Mutation::of_a_reel)
+            !op.never_the_apps()
+                && !op.preloaded_only()
+                && !op.write().is_some_and(Mutation::of_a_reel)
         }) {
             built.push(
                 context
@@ -1358,6 +1384,109 @@ mod tests {
             let target = built.target();
             let request = built.into_request(ORIGIN, 1 << 20, 30_000);
             assert_eq!(refused(&request), None, "{target}");
+        }
+    }
+
+    /// The home feed's next page as the app sent it from `/` on 2026-12-17:
+    /// to `/graphql/query` under its pinned number, naming its root field
+    /// and the Bloks version, the feed's route, the cursor asked and the
+    /// document's device id; **never what the app sent beside it**, its
+    /// report of what was shown above all, nor a number it sent.
+    #[test]
+    fn the_home_feeds_next_page_is_built_as_the_app_sends_it() {
+        use super::super::Call;
+        use super::super::test_support::variables_of;
+        use crate::allowlist::{refused, refused_app};
+
+        let operation = Operation::HomeFeedPage;
+        let after = "KCEAt-IyNt-mLDgLEqB96iZBOJf8Ahx9-xA4VWuNA097QDgWiq_Xs9BoMhYCgnaokp2yDQA=";
+        let asked = vars::home_page_variables(after, None);
+        // The app's report of what it showed, its key built from pieces:
+        // `crates/snob-core/tests/no_seen.rs` refuses it written whole.
+        let apps = format!(
+            r#"{{"after":"KCEAother","before":null,"data":{{"device_id":"x","{}":"[]"}},"first":12,"last":null,"variant":"home"}}"#,
+            ["feed", "view", "info"].join("_")
+        );
+        let (page, mut app) = (page(), app());
+        let home = Call {
+            referrer: "/".into(),
+            ..call(query(operation, &asked))
+        };
+        let seen = Seen {
+            variables: Some(&apps),
+            doc_id: Some("1000000000000009"),
+            rest_token: None,
+        };
+        let request = build_call(&home, &page, &mut app, VIEWER, &seen).unwrap();
+        assert_eq!(request.url, format!("{ORIGIN}/graphql/query"));
+        assert_eq!(
+            variables_of(&request),
+            concat!(
+                r#"{"after":"KCEAt-IyNt-mLDgLEqB96iZBOJf8Ahx9-xA4VWuNA097QDgWiq_Xs9BoMhYCgnaokp2yDQA=","#,
+                r#""before":null,"data":{"device_id":"0A1B2C3D-0000-4000-8000-00000000000F","#,
+                r#""is_async_ads_double_request":"0","is_async_ads_in_headload_enabled":"0","#,
+                r#""is_async_ads_rti":"0","rti_delivery_backend":"0"},"first":12,"last":null,"#,
+                r#""variant":"home","#,
+                r#""__relay_internal__pv__PolarisShortDramaEnabledrelayprovider":true,"#,
+                r#""__relay_internal__pv__PolarisProductTagIndicatorEnabledrelayprovider":false,"#,
+                r#""__relay_internal__pv__PolarisLinksInMediaEnabledrelayprovider":true,"#,
+                r#""__relay_internal__pv__PolarisMultiCaptionCarouselEnabledrelayprovider":true,"#,
+                r#""__relay_internal__pv__PolarisFeaturesViewCountEnabledrelayprovider":true,"#,
+                r#""__relay_internal__pv__PolarisThreadsStyleCommentsEnabledrelayprovider":false,"#,
+                r#""__relay_internal__pv__PolarisReelsRecoDebugOverlayEnabledrelayprovider":false,"#,
+                r#""__relay_internal__pv__PolarisLegalReportEnabledrelayprovider":false,"#,
+                r#""__relay_internal__pv__PolarisAdDebugToolEnabledrelayprovider":false,"#,
+                r#""__relay_internal__pv__PolarisSuggestedUserFeedUnitCardsEnabledrelayprovider":true}"#
+            )
+        );
+        assert_eq!(
+            field_of(&request, "doc_id").as_deref(),
+            Some("41260003833613225")
+        );
+        assert_eq!(field_of(&request, "__crn").as_deref(), Some(FEED_ROUTE));
+        let header = |name: &str| {
+            request
+                .headers
+                .iter()
+                .find(|(n, _)| n.eq_ignore_ascii_case(name))
+                .map(|(_, v)| v.clone())
+        };
+        assert_eq!(
+            header("x-root-field-name").as_deref(),
+            Some("xdt_api__v1__feed__timeline__connection")
+        );
+        assert_eq!(header("x-bloks-version-id"), page.bloks_version.clone());
+        assert_eq!(refused(&request), None);
+        // The same request is the app's own, refused under any number.
+        assert!(refused_app(&request, &Rediscovered::default()).is_some());
+
+        // No device id on the document: nothing is built.
+        let mut bare = self::page();
+        bare.device_id = None;
+        let mut app = self::app();
+        assert_eq!(
+            build_call(&home, &bare, &mut app, VIEWER, &Seen::default()).unwrap_err(),
+            Unbuilt::Missing(Missing("the device id"))
+        );
+        // Variables of another shape are refused before they are built.
+        for wrong in [
+            apps.to_string(),
+            vars::home_page_variables(after, Some("0A1B2C3D")),
+            asked.replace(r#""first":12"#, r#""first":50"#),
+            vars::home_page_variables("not a cursor", None),
+        ] {
+            let home = Call {
+                referrer: "/".into(),
+                ..call(query(operation, &wrong))
+            };
+            let mut app = self::app();
+            assert!(
+                matches!(
+                    build_call(&home, &page, &mut app, VIEWER, &Seen::default()),
+                    Err(Unbuilt::NotAllowed(_))
+                ),
+                "{wrong}"
+            );
         }
     }
 

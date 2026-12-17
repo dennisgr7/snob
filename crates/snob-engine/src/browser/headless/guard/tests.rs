@@ -943,6 +943,50 @@ fn snobs_armed_clips_page_goes_once_and_the_apps_never() {
     assert!(fails(&judged(Some(ACCOUNT_FRAME))));
 }
 
+/// snob's next page of the home feed goes on once, armed for the account's
+/// tab and paused from its frame; the app's own fails from any frame, and
+/// so does snob's once spent.
+#[test]
+fn snobs_armed_home_feed_page_goes_once_and_the_apps_never() {
+    let page = Operation::HomeFeedPage;
+    let variables = snob_ig::web::home_page_variables(
+        "KCEAinvented",
+        Some("0A1B2C3D-0000-4000-8000-00000000000F"),
+    );
+    let form = url::form_urlencoded::Serializer::new(String::new())
+        .extend_pairs([
+            ("fb_dtsg", "relay:token"),
+            ("__crn", snob_ig::web::FEED_ROUTE),
+            ("fb_api_req_friendly_name", page.friendly_name()),
+            ("variables", variables.as_str()),
+            ("doc_id", page.doc_id()),
+        ])
+        .finish();
+    let (request, params) = posted_as(page.path(), Some(page.friendly_name()), &form);
+    let found = Rediscovered::default();
+    let armed = Arc::new(Armed::default());
+    let judged = |frame: Option<&str>| {
+        let params = match frame {
+            Some(frame) => from_frame(params.clone(), frame),
+            None => params.clone(),
+        };
+        super::judge(&params, &found, &armed)
+    };
+
+    for frame in [Some(ACCOUNT_FRAME), Some(REELS_FRAME), None] {
+        assert!(fails(&judged(frame)), "the app's own, from {frame:?}");
+    }
+    let expecting = armed.expect_from(&request, Tab::Account, Some(ACCOUNT_FRAME));
+    assert!(fails(&judged(Some(REELS_FRAME))), "from the reels tab");
+    assert_eq!(
+        judged(Some(ACCOUNT_FRAME)),
+        Paused::Continue,
+        "snob's, armed"
+    );
+    assert!(fails(&judged(Some(ACCOUNT_FRAME))), "spent");
+    drop(expecting);
+}
+
 /// A play report in the web's form, every value invented.
 fn play_report_form() -> String {
     let d = concat!(

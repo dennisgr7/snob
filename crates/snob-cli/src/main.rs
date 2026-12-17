@@ -193,7 +193,8 @@ fn wording_for(cli: &Cli) -> snob_cli::report::Wording {
             Format::Json
         ),
         Command::Whoami(args) => args.output.json,
-        Command::Tray(args) | Command::HomeFeed(args) => args.output.json,
+        Command::Tray(args) => args.output.json,
+        Command::HomeFeed(args) => args.output.json,
         Command::Status(args) => args.output.json,
         Command::Account(AccountCommand::List(args)) => args.output.json,
         Command::Account(AccountCommand::Use(_)) | Command::Purge(_) => cli.stop_when_stdin_closes,

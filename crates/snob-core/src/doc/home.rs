@@ -1,6 +1,6 @@
 //! The home page: the stories tray of the accounts the viewer follows
-//! (`snob tray`) and the home feed's first page (`snob feed`), and what an
-//! agent is handed for the same calls.
+//! (`snob tray`) and the home feed's pages (`snob feed`), and what an agent
+//! is handed for the same calls.
 //!
 //! **A `picture` and a post's item `url` are signed addresses on the CDN**,
 //! which MCP's exit removes for an agent, as every document's.
@@ -44,20 +44,26 @@ pub struct TrayReel {
     pub muted: Option<bool>,
 }
 
-/// The home feed's first page, as the home page shows it: the posts of the
-/// accounts the viewer follows, newest first, and the suggestions Instagram
-/// puts among them. **Ads are left out** (`ads` counts them).
+/// The home feed's pages read, as the home page shows them scrolled: the
+/// posts of the accounts the viewer follows, newest first, and the
+/// suggestions Instagram puts among them. **Ads are left out** (`ads`
+/// counts them).
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct HomeFeed {
     /// In the feed's order, each numbered from 1.
     pub posts: Vec<FeedPost>,
-    /// How many ads the page held, left out.
+    /// How many ads the pages held, left out.
     pub ads: usize,
     /// How many entries of no kind snob reads, left out.
     pub unread: usize,
-    /// Instagram says there is more after this page. snob does not read
-    /// further pages yet.
+    /// Instagram says there is more after the last page read.
     pub more: bool,
+    /// How many pages were read: the first, or the one after the cursor
+    /// asked, and those after it.
+    pub pages: usize,
+    /// The cursor to read on from (`snob feed --after`), `null` when
+    /// nothing follows.
+    pub next: Option<String>,
 }
 
 /// A post of the home feed.
@@ -128,6 +134,8 @@ impl Described for HomeFeed {
                                     ads: _,
                                     unread: _,
                                     more: _,
+                                    pages: _,
+                                    next: _,
                                 }| {};
         let _: fn(&FeedPost) = |FeedPost {
                                     post: _,
@@ -146,6 +154,8 @@ impl Described for HomeFeed {
             ("ads", integer()),
             ("unread", integer()),
             ("more", boolean()),
+            ("pages", integer()),
+            ("next", nullable(string())),
         ])
     }
 }
@@ -183,7 +193,7 @@ pub fn stories_tray() -> StoriesTray {
 }
 
 /// The populated grid's first post from an account followed, and a
-/// suggestion; an ad left out, and more to come.
+/// suggestion, on one page; an ad left out, and more to come.
 #[cfg(any(test, feature = "samples"))]
 pub fn home_feed() -> HomeFeed {
     let super::posts::Grid::Shown(grid) = super::posts::populated_grid() else {
@@ -209,6 +219,8 @@ pub fn home_feed() -> HomeFeed {
         ads: 1,
         unread: 0,
         more: true,
+        pages: 1,
+        next: Some("KCEAexamplecursor".into()),
     }
 }
 

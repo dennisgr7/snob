@@ -15,8 +15,9 @@
 //!   the first paused POST matching its address and form exactly, sent from
 //!   the frame it was armed on, spends it, and any other write fails. The
 //!   Reels section's container, pages and navigation go out the same way,
-//!   held to the reels tab's rules (`Tab::Reels`); the app's own fail from
-//!   either tab, under any number.
+//!   held to the reels tab's rules (`Tab::Reels`), and the home feed's next
+//!   page from the account's tab; the app's own fail from either tab, under
+//!   any number.
 //! - The app's POST to [`CLAIM_HANDED_OUT`] goes on though the allowlist does
 //!   not name it, and only with the app's form ([`claim_form`]): its answer
 //!   alone hands out `X-IG-WWW-Claim`.

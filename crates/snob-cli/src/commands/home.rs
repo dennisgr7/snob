@@ -1,8 +1,9 @@
-//! `snob tray` and `snob feed`: the home page's stories tray and the first
-//! page of its feed, through the engine's use cases `api::media::StoriesTray`
+//! `snob tray` and `snob feed`: the home page's stories tray and the pages
+//! of its feed, through the engine's use cases `api::media::StoriesTray`
 //! and `api::content::HomeFeed`. **Reading the tray marks no story as seen.**
 //! Both are read off the home page the browser opens, one paid request at
-//! most, and print the document with `--json` or a line each.
+//! most, each of the feed's next pages one more; they print the document
+//! with `--json` or a line each.
 
 use anyhow::Result;
 use snob_core::doc::home::{FeedPost, HomeFeed, StoriesTray, TrayReel};
@@ -11,7 +12,7 @@ use snob_core::outcome::Outcome;
 use snob_engine::api;
 use snob_engine::foundations::sentences;
 
-use crate::cli::HomeArgs;
+use crate::cli::{FeedArgs, HomeArgs};
 
 pub async fn tray(args: HomeArgs) -> Result<Outcome> {
     let tray =
@@ -27,10 +28,12 @@ pub async fn tray(args: HomeArgs) -> Result<Outcome> {
     Ok(Outcome::Ok)
 }
 
-pub async fn feed(args: HomeArgs) -> Result<Outcome> {
-    let feed =
-        crate::case::run::<api::content::HomeFeed>(api::content::home_feed::Request {}, None)
-            .await?;
+pub async fn feed(args: FeedArgs) -> Result<Outcome> {
+    let request = api::content::home_feed::Request {
+        after: args.after,
+        pages: args.pages,
+    };
+    let feed = crate::case::run::<api::content::HomeFeed>(request, None).await?;
     if args.output.json {
         crate::case::print_json(&feed)?;
     } else {
@@ -100,13 +103,16 @@ fn feed_line(entry: &FeedPost) -> String {
     parts.join("  ")
 }
 
-/// What standard error says under the page: what was left out, and that
-/// this is the first page.
+/// What standard error says under the pages: how many were read, what was
+/// left out, and how to read on.
 fn feed_note(feed: &HomeFeed) -> String {
-    let mut note = match feed.posts.len() {
-        0 => "The first page of your feed holds no posts".to_string(),
-        1 => "1 post, the first page of your feed".to_string(),
-        n => format!("{n} posts, the first page of your feed"),
+    let posts = match feed.posts.len() {
+        1 => "1 post".to_string(),
+        n => format!("{n} posts"),
+    };
+    let mut note = match feed.pages {
+        1 => format!("{posts} on 1 page of your feed"),
+        n => format!("{posts} on {n} pages of your feed"),
     };
     match feed.ads {
         0 => {}
@@ -115,7 +121,9 @@ fn feed_note(feed: &HomeFeed) -> String {
     }
     note.push('.');
     if feed.more {
-        note.push_str(" snob does not read further pages yet.");
+        note.push_str(
+            " More follows: --pages reads further, --after reads on from next in --json.",
+        );
     }
     note
 }
@@ -147,8 +155,17 @@ mod tests {
         assert!(second.contains("  suggested  https://"), "{second}");
         assert_eq!(
             feed_note(&feed),
-            "2 posts, the first page of your feed; 1 ad left out. snob does not read further \
-             pages yet."
+            "2 posts on 1 page of your feed; 1 ad left out. More follows: --pages reads \
+             further, --after reads on from next in --json."
         );
+        let last = HomeFeed {
+            posts: Vec::new(),
+            ads: 0,
+            pages: 3,
+            more: false,
+            next: None,
+            ..feed
+        };
+        assert_eq!(feed_note(&last), "0 posts on 3 pages of your feed.");
     }
 }

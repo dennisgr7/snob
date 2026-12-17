@@ -39,9 +39,10 @@ pub use reels::{
 pub use relay::{AppCalls, Context, FEED_ROUTE, SentToken, route_of};
 pub use signed_out::signed_out_verdict;
 pub use vars::{
-    keys_each_lacks, likers_variables, posts_page_variables, posts_variables, profile_variables,
-    reel_variables, reels_page_variables, reels_variables, reposts_page_variables,
-    reposts_variables, standalone_variables, tagged_page_variables, tagged_variables,
+    HOME_PAGE_FLAGS, home_page_after, home_page_variables, keys_each_lacks, likers_variables,
+    posts_page_variables, posts_variables, profile_variables, reel_variables, reels_page_variables,
+    reels_variables, reposts_page_variables, reposts_variables, standalone_variables,
+    tagged_page_variables, tagged_variables,
 };
 
 use std::fmt;
@@ -399,6 +400,7 @@ pub(crate) mod fixtures {
             relay_dtsg: Some(Secret::new("relay:token")),
             session_dtsg: Some(Secret::new("session:token")),
             bloks_version: Some("0123456789abcdef".repeat(4)),
+            device_id: Some(Secret::new("0A1B2C3D-0000-4000-8000-00000000000F")),
             web_session: Some("abc123:def456:ghi789".into()),
             touch_points: Some("10".into()),
             signed_out: false,

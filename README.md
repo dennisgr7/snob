@@ -139,7 +139,7 @@ snob post <link> --replies-of <comment-pk>  # the replies under one comment, by 
 snob reel <link> -d all          # the same for a reel
 snob likers <link>               # who liked a post, as many as Instagram shows
 snob tray                        # who you follow has stories up, unseen first; marks nothing seen
-snob feed                        # the first page of your home feed, ads left out
+snob feed --pages 3              # your home feed, three pages of it, ads left out
 snob fetch <cdn-address>         # one file by its address, no account needed
 snob follow someone
 snob unfollow someone
@@ -401,7 +401,7 @@ server's own command line adds to them.
 | `snob_post` | one post or reel, with more pages of its comments and the replies under them | no |
 | `snob_post_likers` | who liked a post | yes |
 | `snob_stories`, `snob_highlights` | the stories an account has up, the highlights it keeps | no |
-| `snob_stories_tray`, `snob_home_feed` | who you follow has stories up, and your home feed's first page | no |
+| `snob_stories_tray`, `snob_home_feed` | who you follow has stories up, and your home feed, a page or a few at a time | no |
 | `snob_pfp` | an account's profile picture, to look at, and saved with `--downloads-dir` | no |
 | `snob_snapshots`, `snob_changes` | the captures earlier walks stored, and what changed between two of them | no |
 | `snob_scans` | the scans stored here, yours first: each account's counts and what moved since the scan before | no |

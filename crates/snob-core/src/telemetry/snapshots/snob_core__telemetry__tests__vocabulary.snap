@@ -117,6 +117,7 @@ Op
   other
   signed_out_profile
   home
+  home_feed_page
 ErrorClass
   session_expired
   signed_out_here
@@ -326,6 +327,7 @@ McpArg
   flags
   recording
   app
+  after
 Screen
   splash
   start
@@ -1084,3 +1086,7 @@ KEYS
   explore_story
   ad
   seen
+  xdt_api__v1__feed__timeline__connection
+  pagination_source
+  ad_id
+  label

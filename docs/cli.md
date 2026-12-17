@@ -43,7 +43,8 @@ is asked nothing. `crates/snob-cli/tests/parity/config.rs` holds it to `snob_con
 - **A view's keys are in a table beside its binding** (`KEYS`, shown by `?`), and a test
   presses every key it names: change both together. `h j k l` are the arrows.
 - **`tray` and `feed` print lines or `--json` and draw no view**: the Home screen is the
-  desktop app's.
+  desktop app's. `feed --pages` counts pages, as `posts --pages` does, and `--after` takes
+  the `next` of a `--json` before; the lines print no cursor, a few kilobytes of text.
 - **`stories` and `highlights` are separate commands** because a highlight has a tray
   level and an items level (`snob highlights someone 2`); `posts` has both too.
 

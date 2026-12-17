@@ -1,8 +1,10 @@
 //! Home's stories tray and feed on the engine: the tray and the feed's
-//! **first page** are `api::media::StoriesTray` and `api::content::HomeFeed`,
-//! both off the one home page, so Home asks them one after the other. The
-//! engine reads no page past the first yet, so the feed's page names none
-//! after it. A ring's picture is the one kept, else its address for
+//! first page are `api::media::StoriesTray` and `api::content::HomeFeed`,
+//! both off the one home page, so Home asks them one after the other; a
+//! page after it is `api::content::HomeFeed` after the cursor the page
+//! before handed out, which is held here and never given to a view, as a
+//! tab's are (`profile::Cursors`). Its rest is told as the engine tells it.
+//! A ring's picture is the one kept, else its address for
 //! `ProfileBackend::pictures`; a post's picture, a photo's or a carousel's
 //! first, is fetched with `api::media::Fetch` into scratch files beside the
 //! story viewer's, and a video's shows none, the document naming no cover.
@@ -16,15 +18,19 @@
 //! directory, so the harness pictures the feed against the real app.
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use snob_core::doc::home::{HomeFeed, StoriesTray};
 use snob_core::model::post::Post;
 use snob_core::{Epoch, Pk};
 use snob_engine::actions::fetch::To;
 use snob_engine::api::{self, Call, CancelToken, Who};
+use snob_engine::foundations::host;
 use snob_engine::local::paths::AppPaths;
+use snob_engine::platform::system::sync::lock;
 use tokio::sync::watch;
 
+use super::profile::rest_ends;
 use super::{EngineBackend, said_as};
 use crate::backend::feed::{FeedBackend, FeedPage, FeedPost, FeedUnread, Saved, Tray, TrayEntry};
 use crate::backend::{Answer, Cursor, Tile, TileKind, Unread, answered};
@@ -39,6 +45,26 @@ fn unread_of(paths: &AppPaths, viewer: Pk, failure: &api::Failure) -> FeedUnread
         Unread::Hidden | Unread::Nobody | Unread::BlocksYou | Unread::Elsewhere => {
             FeedUnread::Failed(String::new())
         }
+    }
+}
+
+/// The rest before a next page, as the engine tells it, said to Home.
+struct Resting(watch::Sender<Option<Epoch>>);
+
+impl host::Progress for Resting {
+    fn event(&self, _: &snob_engine::foundations::pager::Event) {}
+    fn warn(&self, text: &str) {
+        host::warn(text);
+    }
+    fn waiting(&self, _: host::Wait, left: std::time::Duration) {
+        self.0.send_replace(Some(rest_ends(left)));
+    }
+    fn begin(&self, _: &str) {}
+    fn walking(&self, _: snob_core::model::ListKind) {}
+    fn served(&self, _: &host::Served<'_>) {}
+    fn finish(&self) {}
+    fn paused(&self, f: &mut dyn FnMut()) {
+        f();
     }
 }
 
@@ -191,7 +217,7 @@ impl FeedBackend for EngineBackend {
         &self,
         after: Option<Cursor>,
         viewer: Pk,
-        _resting: watch::Sender<Option<Epoch>>,
+        resting: watch::Sender<Option<Epoch>>,
         stop: CancelToken,
     ) -> Answer<Result<FeedPage, FeedUnread>> {
         #[cfg(feature = "testing")]
@@ -210,17 +236,42 @@ impl FeedBackend for EngineBackend {
                 })
             });
         }
-        // No page past the first is read yet: none names one after it.
-        if after.is_some() {
-            return answered(Err(FeedUnread::NotYet));
-        }
+        let held = Arc::clone(&self.feed_cursors);
+        let (at, era) = match after {
+            None => (None, lock(&held).era),
+            Some(cursor) => match lock(&held).take(cursor, viewer) {
+                Some((at, era)) => (Some((cursor, at)), era),
+                // Spent by the page it led to, let go of, being read, or
+                // handed to another account: nothing is sent from it.
+                None => {
+                    tracing::debug!("a page of the feed was asked from a cursor not held");
+                    return answered(Err(FeedUnread::Failed(String::new())));
+                }
+            },
+        };
         let (engine, paths) = (self.engine.clone(), self.paths.clone());
         self.runtime.run(move || async move {
-            let call = Call::quiet(Who::Pk(viewer)).stopped_by(stop.clone());
-            let page: HomeFeed = engine
-                .run::<api::content::HomeFeed>(call, api::content::home_feed::Request {})
-                .await
-                .map_err(|failure| unread_of(&paths, viewer, &failure))?;
+            let mut call = Call::quiet(Who::Pk(viewer)).stopped_by(stop.clone());
+            call.front.progress = Arc::new(Resting(resting.clone()));
+            let request = api::content::home_feed::Request {
+                after: at.as_ref().map(|(_, at)| at.clone()),
+                pages: None,
+            };
+            let read = engine.run::<api::content::HomeFeed>(call, request).await;
+            resting.send_replace(None);
+            let page: HomeFeed = match read {
+                Ok(page) => page,
+                Err(failure) => {
+                    if let Some((cursor, at)) = at {
+                        lock(&held).put_back(era, cursor, viewer, at);
+                    }
+                    return Err(unread_of(&paths, viewer, &failure));
+                }
+            };
+            let next = page
+                .next
+                .clone()
+                .and_then(|next| lock(&held).hand_out(era, viewer, next));
             let dir = scratch(&paths);
             let mut posts = Vec::with_capacity(page.posts.len());
             for one in page.posts.into_iter().filter(|one| !one.suggested) {
@@ -232,7 +283,7 @@ impl FeedBackend for EngineBackend {
                 };
                 posts.extend(post_of(&paths, viewer, one.post, thumb));
             }
-            Ok(FeedPage { posts, next: None })
+            Ok(FeedPage { posts, next })
         })
     }
 

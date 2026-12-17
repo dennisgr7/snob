@@ -136,6 +136,7 @@ closed! {
         Other = "other",
         SignedOutProfile = "signed_out_profile",
         Home = "home",
+        HomeFeedPage = "home_feed_page",
     }
 }
 
@@ -372,6 +373,7 @@ closed! {
         Flags = "flags",
         Recording = "recording",
         App = "app",
+        After = "after",
     }
 }
 

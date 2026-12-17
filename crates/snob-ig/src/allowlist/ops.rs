@@ -12,8 +12,8 @@ use crate::shortcode::{CommentPk, MediaPk};
 pub enum Family {
     /// `POST /api/graphql`.
     Relay,
-    /// `POST /graphql/query`, which names the answer's root field in a header.
-    /// None of the registry's goes there since the capture of 2026-11-21.
+    /// `POST /graphql/query`, which names the answer's root field in a header:
+    /// the home feed's next page alone since the capture of 2026-11-21.
     RelayQuery,
 }
 
@@ -81,10 +81,13 @@ pub enum Operation {
     /// refused under any number.
     LikeReel,
     UnlikeReel,
+    /// The home feed's next page, after the cursor the page before handed
+    /// out, from the home page: snob's own alone ([`Operation::never_the_apps`]).
+    HomeFeedPage,
 }
 
 impl Operation {
-    pub const ALL: [Self; 30] = [
+    pub const ALL: [Self; 31] = [
         Self::ProfilePage,
         Self::HoverCard,
         Self::HighlightsTray,
@@ -115,6 +118,7 @@ impl Operation {
         Self::Unfollow,
         Self::LikeReel,
         Self::UnlikeReel,
+        Self::HomeFeedPage,
     ];
 
     pub fn named(name: &str) -> Option<Self> {
@@ -155,6 +159,7 @@ impl Operation {
             Self::Unfollow => Mutation::Unfollow.friendly_name(),
             Self::LikeReel => Mutation::LikeReel.friendly_name(),
             Self::UnlikeReel => Mutation::UnlikeReel.friendly_name(),
+            Self::HomeFeedPage => "PolarisFeedRootPaginationCachedQuery_subscribe",
         }
     }
 
@@ -169,16 +174,18 @@ impl Operation {
     /// `/reels/<code>/` document preloads, from the evening of 2026-11-21;
     /// the four of a reel's comments on the feed, the same that morning and
     /// evening (every call: 2 headers, 3 first pages, 4 next pages, 2
-    /// threads). A write's is the seed its discovery starts from.
+    /// threads); the home feed's next page, from 2026-12-17 (17 of 17). A
+    /// write's is the seed its discovery starts from.
     ///
     /// A moved one goes out under the number the app's own call vouches for
     /// ([`vouched`]). **The grid's next page, the six of the reels, tagged
     /// and reposts tabs, the four of the story and highlight viewers, a
-    /// post's likers and the four of a reel's comments never are**: the app
-    /// sends them only on a person's click (a tab, a story ring, a
-    /// highlight, a like count, a reel's comments), never from a document
-    /// the tab loads, so they go out under these numbers alone and stop
-    /// answering when one moves.
+    /// post's likers, the four of a reel's comments and the home feed's next
+    /// page never are**: the app sends them only on a person's click or
+    /// scroll (a tab, a story ring, a highlight, a like count, a reel's
+    /// comments, the end of the feed), never from a document the tab loads,
+    /// so they go out under these numbers alone and stop answering when one
+    /// moves.
     /// Eight of them had moved by the capture of 2026-11-21: the gallery's two
     /// and the four of the tagged and reposts tabs since 2026-11-14, the
     /// grid's next page since 2026-11-13, and the highlights page since
@@ -215,6 +222,7 @@ impl Operation {
             Self::Unfollow => Mutation::Unfollow.seed_doc_id(),
             Self::LikeReel => Mutation::LikeReel.seed_doc_id(),
             Self::UnlikeReel => Mutation::UnlikeReel.seed_doc_id(),
+            Self::HomeFeedPage => "41260003833613225",
         }
     }
 
@@ -222,14 +230,17 @@ impl Operation {
     /// grid's two went from `/graphql/query` to `/api/graphql` between the
     /// captures of 2026-10-01 and 2026-11-13 (13 calls of 13), and the
     /// highlights page and the gallery's two between 2026-11-14 and
-    /// 2026-11-21 (5 calls of 5), which left none of the registry's on
-    /// `/graphql/query`.
+    /// 2026-11-21 (5 calls of 5), which left the home feed's next page the
+    /// registry's one on `/graphql/query` (17 of 17 on 2026-12-17).
     pub fn family(self) -> Family {
         #[cfg(test)]
         if ON_QUERY.get() == Some(self) {
             return Family::RelayQuery;
         }
-        Family::Relay
+        match self {
+            Self::HomeFeedPage => Family::RelayQuery,
+            _ => Family::Relay,
+        }
     }
 
     pub fn path(self) -> &'static str {
@@ -278,6 +289,7 @@ impl Operation {
             // file names them through this.
             Self::LikeReel => "xig_media_like",
             Self::UnlikeReel => "xig_media_unlike",
+            Self::HomeFeedPage => "xdt_api__v1__feed__timeline__connection",
         }
     }
 
@@ -325,6 +337,15 @@ impl Operation {
     /// Read from a document's preloader and never sent, by anybody.
     pub fn preloaded_only(self) -> bool {
         matches!(self, Self::ClipsSeedMedia)
+    }
+
+    /// **The app's own is refused under any number**, while snob's goes out
+    /// from the account's tab: the home feed's next page, which the app
+    /// sends with its report of what it showed and for how long, on 16 of
+    /// the 17 recorded (2026-12-17), and which a document left alone in the
+    /// tab must not page by itself. The armed calls are held the same way.
+    pub fn never_the_apps(self) -> bool {
+        self.armed_only() || matches!(self, Self::HomeFeedPage)
     }
 
     pub fn of_write(mutation: Mutation) -> Self {
@@ -382,6 +403,7 @@ impl Operation {
             Self::ReelReplies => &["after", "before", "parent_comment_id", "first", "last"],
             Self::Follow | Self::Unfollow => &["target_user_id"],
             Self::LikeReel | Self::UnlikeReel => &["input"],
+            Self::HomeFeedPage => &["after", "before", "data", "first", "last", "variant"],
         }
     }
 }
@@ -416,7 +438,7 @@ pub fn vouched(
         Family::Relay => root_field.is_none(),
     };
     operation.write().is_none()
-        && !operation.armed_only()
+        && !operation.never_the_apps()
         && !operation.preloaded_only()
         && path == operation.path()
         && is_doc_id(doc_id)
@@ -723,7 +745,8 @@ mod tests {
         let listed: Vec<_> = Operation::ALL
             .map(|op| (op.friendly_name(), op.doc_id(), op.path(), op.root_field()))
             .into();
-        let (listed, likes) = listed.split_at(28);
+        let (listed, rest) = listed.split_at(28);
+        let (likes, listed_after) = rest.split_at(2);
         // The like's spellings are openings of
         // `crates/snob-core/tests/no_seen.rs`, which lets them stand on
         // their one line alone: written out here from pieces.
@@ -923,14 +946,26 @@ mod tests {
                 ),
             ]
         );
+        assert_eq!(
+            listed_after,
+            [(
+                "PolarisFeedRootPaginationCachedQuery_subscribe",
+                "41260003833613225",
+                "/graphql/query",
+                "xdt_api__v1__feed__timeline__connection"
+            )]
+        );
         // Every read is a query, the grid's next page under the app's name
-        // for a query's connection, and the only writes are the three there
-        // are, carried by the four mutations.
+        // for a query's connection and the feed's under its name for a
+        // subscription to one, and the only writes are the three there are,
+        // carried by the four mutations.
         for operation in Operation::ALL {
             let name = operation.friendly_name();
             assert_eq!(
                 operation.write().is_some(),
-                !(name.ends_with("Query") || name.ends_with("Query_connection")),
+                !["Query", "Query_connection", "Query_subscribe"]
+                    .iter()
+                    .any(|end| name.ends_with(end)),
                 "{name}"
             );
         }
@@ -963,6 +998,13 @@ mod tests {
             .filter(|op| op.preloaded_only())
             .collect();
         assert_eq!(preloaded, [Operation::ClipsSeedMedia]);
+        // And the feed's next page is snob's alone, sent from the account's
+        // tab.
+        let snobs: Vec<_> = Operation::ALL
+            .into_iter()
+            .filter(|op| op.never_the_apps() && !op.armed_only())
+            .collect();
+        assert_eq!(snobs, [Operation::HomeFeedPage]);
 
         let pk = Pk::new(2_345_678_901);
         let rest = [

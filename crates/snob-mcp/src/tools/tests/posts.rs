@@ -268,3 +268,27 @@ fn a_posts_comments_and_replies_are_held_to_what_one_read_takes() {
         "{why}"
     );
 }
+
+/// The home feed's call is its use case, from the first page or after the
+/// cursor a call before handed back, up to three pages; anything else is
+/// refused before a request is made.
+#[test]
+fn the_home_feed_reads_on_from_a_cursor_up_to_three_pages() {
+    assert_eq!(
+        request("snob_home_feed", json!({})),
+        json!({"after": null, "pages": null})
+    );
+    assert_eq!(
+        request("snob_home_feed", json!({"after": "KCEAcursor", "pages": 3})),
+        json!({"after": "KCEAcursor", "pages": 3})
+    );
+    for (args, says) in [
+        (json!({"pages": 4}), "more than the 3"),
+        (json!({"pages": 0}), "at least 1"),
+        (json!({"after": 5}), "not a cursor"),
+        (json!({"account": "me"}), "no argument"),
+    ] {
+        let why = refusal("snob_home_feed", args.clone());
+        assert!(why.contains(says), "{args}: {why}");
+    }
+}

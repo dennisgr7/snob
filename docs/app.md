@@ -69,12 +69,13 @@ whether or not it is enabled.
   shown again sends nothing. Home left before they answered lets them go, so the engine
   is free for the screen shown, and reads them when shown next. The summary's profile is its cache's and the automations
   their files: nothing is sent for them.
-- **The engine reads the tray and the feed's first page only**
-  (`api::media::StoriesTray`, `api::content::HomeFeed`), through `backend::feed`'s seam:
-  past its first page the feed says it is all for now, with nothing to scroll for. The
-  seam keeps its cursor, so a next page is the engine's to add; the scripted backend's
-  three pages read on as a profile's posts do (`state::profile::reads_on`). The rings'
-  pictures come as the profiles' do; a post's picture is fetched to a scratch folder
+- **The engine reads the tray and the feed's pages** (`api::media::StoriesTray`,
+  `api::content::HomeFeed`), through `backend::feed`'s seam: the feed reads its next page
+  as a profile's posts do (`state::profile::reads_on`), one at a time, none while a rest
+  or a pause is said, and says it is all for now only when Instagram says nothing follows.
+  Instagram's cursor stays with the engine's backend, a view holding only its number, let
+  go of on a sign-in, a sign-out or a switch. The rings' pictures come as the profiles'
+  do; a post's picture is fetched to a scratch folder
   under the stories', a video's has none, and Instagram's suggested posts are left out.
   A refusal or a pause is said, with its end, and nothing is retried. The testing
   build's `--feed-fixtures` answers with `backend::feed::invented`, which the harness's

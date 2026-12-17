@@ -1,8 +1,10 @@
 //! What the signed-in home document preloads, read off its text: the
 //! stories tray ([`stories_tray`]) and the home feed's first page
 //! ([`home_feed`]). Every home document of the captures of 2026-11-13 to
-//! 2026-12-07 preloaded both (9 of 9), whole, so reading either sends
-//! nothing beyond the document (docs/instagram.md, "The home page").
+//! 2026-12-17 preloaded both (11 of 11), whole, so reading either sends
+//! nothing beyond the document (docs/instagram.md, "The home page"). A next
+//! page of the feed is the same connection, answered to its query
+//! ([`feed_page`]).
 //!
 //! **Reading the tray marks nothing as seen**: a story is marked seen only
 //! by the viewer's seen mutation, sent from a `/stories/` page as a story is
@@ -112,8 +114,8 @@ pub struct HomeFeed {
     pub ads: usize,
     /// Entries of no kind snob knows, or that did not read, left out.
     pub unread: usize,
-    /// The cursor of the next page, which snob does not read yet
-    /// (docs/instagram.md, "Open questions").
+    /// The cursor of the next page, when Instagram says there is one and it
+    /// has the shape every recorded one had ([`cursor_has_its_shape`]).
     pub next: Option<String>,
 }
 
@@ -136,7 +138,14 @@ pub struct FeedPost {
 /// with its post under `media`) or an ad (`ad`). `None` when there is no
 /// page, or it does not read whole.
 pub fn home_feed(text: &str) -> Option<HomeFeed> {
-    let connection = preloaded(text, FEED_MARKER)?;
+    feed_page(&preloaded(text, FEED_MARKER)?)
+}
+
+/// A page of the home feed from its `connection`, the value under the
+/// answer's root field (`xdt_api__v1__feed__timeline__connection`): the
+/// first page's shape on every next page of 2026-12-17 (17 of 17, 5 to 10
+/// edges each, the same three kinds of node). `None` when it has no edges.
+pub fn feed_page(connection: &Value) -> Option<HomeFeed> {
     let edges = connection.get("edges")?.as_array()?;
     let mut feed = HomeFeed {
         next: connection
@@ -144,7 +153,7 @@ pub fn home_feed(text: &str) -> Option<HomeFeed> {
             .filter(|info| info.get("has_next_page").and_then(Value::as_bool) != Some(false))
             .and_then(|info| info.get("end_cursor"))
             .and_then(Value::as_str)
-            .filter(|cursor| !cursor.is_empty())
+            .filter(|cursor| cursor_has_its_shape(cursor))
             .map(str::to_string),
         ..HomeFeed::default()
     };
@@ -180,6 +189,20 @@ pub fn home_feed(text: &str) -> Option<HomeFeed> {
         }
     }
     Some(feed)
+}
+
+/// More than twice the longest of the cursors of 2026-12-17, 6,068
+/// characters (60 the shortest), which grow as the feed is read on.
+pub const MOST_CURSOR_BYTES: usize = 16 * 1024;
+
+/// Whether `cursor` has the shape of every cursor of the home feed recorded
+/// (2026-12-17, 19 of 19): base64 for an address, padded with `=`. Only a
+/// cursor of that shape goes back to Instagram.
+pub fn cursor_has_its_shape(cursor: &str) -> bool {
+    (1..=MOST_CURSOR_BYTES).contains(&cursor.len())
+        && cursor
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'='))
 }
 
 fn pk_text_or_number<'de, D>(deserializer: D) -> Result<Pk, D::Error>
@@ -313,5 +336,44 @@ pub(crate) mod tests {
         assert_eq!(feed.next, None);
         assert!(home_feed("nothing").is_none());
         assert!(home_feed(r#""xdt_api__v1__feed__timeline__connection":{"edges":null}"#).is_none());
+    }
+
+    #[test]
+    fn a_cursor_of_another_shape_ends_the_feed() {
+        for (cursor, kept) in [
+            (
+                "KCEAt-IyNt-mLDgLEqB96iZBOJf8Ahx9-xA4VWuNA097QDgWiq_Xs9BoMhYCgnaokp2yDQA=",
+                true,
+            ),
+            ("", false),
+            ("KCEA cursor", false),
+            ("KCEA\"}", false),
+        ] {
+            let text = format!(
+                r#""xdt_api__v1__feed__timeline__connection":{{"edges":[],
+                    "page_info":{{"has_next_page":true,"end_cursor":{}}}}}"#,
+                serde_json::Value::from(cursor)
+            );
+            let next = home_feed(&text).unwrap().next;
+            assert_eq!(next.is_some(), kept, "{cursor:?}");
+        }
+        assert!(cursor_has_its_shape(&"K".repeat(MOST_CURSOR_BYTES)));
+        assert!(!cursor_has_its_shape(&"K".repeat(MOST_CURSOR_BYTES + 1)));
+    }
+
+    #[test]
+    fn a_next_page_reads_as_the_first_does() {
+        let answer: Value = serde_json::from_str(FEED).unwrap();
+        let page = feed_page(&answer["xdt_api__v1__feed__timeline__connection"]).unwrap();
+        assert_eq!((page.posts.len(), page.ads, page.unread), (2, 1, 2));
+        assert!(feed_page(&Value::Null).is_none());
+    }
+
+    proptest::proptest! {
+        #[test]
+        fn reading_a_page_never_panics(text in ".{0,400}") {
+            let _ = home_feed(&format!(r#""xdt_api__v1__feed__timeline__connection":{text}"#));
+            let _ = cursor_has_its_shape(&text);
+        }
     }
 }
