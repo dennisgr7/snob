@@ -42,7 +42,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     GetMessageW, GetWindowLongPtrW, IsWindowVisible, MSG, PBT_APMPOWERSTATUSCHANGE,
     PBT_APMRESUMESUSPEND, PBT_APMSUSPEND, PostMessageW, RegisterClassW, SPI_GETCLIENTAREAANIMATION,
     SPI_GETHIGHCONTRAST, SW_HIDE, SW_SHOW, SetWindowLongPtrW, ShowWindowAsync,
-    SystemParametersInfoW, WM_APP, WM_DISPLAYCHANGE, WM_DPICHANGED, WM_ENDSESSION,
+    SystemParametersInfoW, WM_APP, WM_CLOSE, WM_DISPLAYCHANGE, WM_DPICHANGED, WM_ENDSESSION,
     WM_POWERBROADCAST, WM_QUERYENDSESSION, WM_SETTINGCHANGE, WM_THEMECHANGED, WM_WTSSESSION_CHANGE,
     WNDCLASSW, WS_OVERLAPPED, WTS_SESSION_LOCK, WTS_SESSION_UNLOCK,
 };
@@ -79,6 +79,18 @@ pub fn hide(window: &gpui_kit::Window) -> bool {
     // SAFETY: a plain call on a window of this thread, by its handle; on a
     // handle gone it fails and changes nothing.
     unsafe { ShowWindowAsync(hwnd, SW_HIDE) != 0 }
+}
+
+/// Asks the window to close as a press of the system's own button does, and
+/// says whether it was asked: what the window answers a close with decides,
+/// so one that stays beside the clock is hidden. **Posted, never sent**, as
+/// in [`hide`].
+pub fn close(window: &gpui_kit::Window) -> bool {
+    let Some(hwnd) = handle_of(window) else {
+        return false;
+    };
+    // SAFETY: as in `hide`.
+    unsafe { PostMessageW(hwnd, WM_CLOSE, 0, 0) != 0 }
 }
 
 /// Shows a window [`hide`] took away, where and as it was.

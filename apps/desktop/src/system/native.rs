@@ -417,6 +417,13 @@ impl System for Native {
     }
 
     #[cfg(windows)]
+    fn close(&self, window: &mut gpui_kit::Window) {
+        if !super::windows::close(window) {
+            window.remove_window();
+        }
+    }
+
+    #[cfg(windows)]
     fn bring_forward(&self, window: &mut gpui_kit::Window, _: &mut App) {
         super::windows::show(window);
         window.activate_window();

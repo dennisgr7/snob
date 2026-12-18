@@ -519,7 +519,8 @@ At rest the app asks for no frame and holds about 85 MiB.
   keeps its screen and everything on it, what it played pauses as under a minimized
   window and its decoders go after `player::pace::RELEASE_AFTER`, and the icon, a second
   start or a notification shows the same window again, nothing read again; a video that
-  played plays on, and one paused stays paused (`state::away`). Hidden so on Reels a
+  played plays on, and one paused stays paused (`state::away`). The window's own button
+  asks the same of it when a screen reader presses it (`System::close`). Hidden so on Reels a
   release build held 94 MiB and spent 0.8% of one processor (2026-12-18).
 - **Elsewhere, and where the person turned staying off, a window closed is let go of**
   (`background::Shown` holds its shell weakly): nothing of it is kept, what it played

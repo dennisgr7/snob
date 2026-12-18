@@ -729,9 +729,11 @@ fn caption(
 }
 
 /// The window's own buttons, on the systems where the app draws them: on
-/// macOS they are the system's, at the band's left. **Minimizing and
-/// maximizing are asked of the system**, however the button is pressed, so
-/// a test build's hidden window stays off the screen.
+/// macOS they are the system's, at the band's left. **Minimizing,
+/// maximizing and closing are asked of the system**, however the button is
+/// pressed: a test build's hidden window stays off the screen, and a window
+/// closed by a screen reader is hidden beside the clock as one closed by
+/// the pointer is.
 fn caption_buttons(
     look: &Look,
     system: &Rc<dyn System>,
@@ -783,7 +785,7 @@ fn caption_buttons(
             WindowControlArea::Close,
             assets::WINDOW_CLOSE,
             "\u{e8bb}",
-            |_, window| window.remove_window(),
+            |system, window| system.close(window),
         ),
     ]
 }

@@ -391,6 +391,14 @@ pub trait System {
         window.zoom_window();
     }
 
+    /// Closes the window as the system's own button does: its caption
+    /// button pressed by a click, which is how a screen reader presses it.
+    /// On Windows the window is asked, so one that stays beside the clock
+    /// is hidden ([`Self::hide`]) whatever pressed the button.
+    fn close(&self, window: &mut Window) {
+        window.remove_window();
+    }
+
     /// Sound output for the Reels player (`audio::Audio`), handed to its
     /// pacing thread.
     fn audio(&self) -> Arc<dyn audio::Audio>;
