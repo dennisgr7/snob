@@ -401,6 +401,9 @@ fn audio_args(source: &Source, from: u64, rate: u32) -> Result<Vec<OsString>> {
     let input = local_file(&source.audio)?;
     let mut args = Vec::new();
     first(&mut args);
+    // Its resampler's pool is otherwise a thread a processor: 24 threads on
+    // one of 16, 9 with this, for a filter that resamples sound (2026-12-18).
+    args.extend(["-filter_threads".into(), "1".into()]);
     args.push("-i".into());
     args.push(input.as_os_str().to_os_string());
     // After `-i`: cut after decoding, exact to the sample. A seek on the
@@ -518,6 +521,14 @@ mod tests {
             assert!(!ahead.iter().any(|a| a == "-hwaccel"));
             assert_eq!(picture.layout, Layout::I420);
         }
+    }
+
+    #[test]
+    fn the_sound_filters_on_one_thread() {
+        let dir = tempfile::tempdir().unwrap();
+        let sound = strings(&audio_args(&source(dir.path()), 0, 48_000).unwrap());
+        assert!(sound.windows(2).any(|w| w == ["-filter_threads", "1"]));
+        assert!(before(&sound, "-filter_threads", "-i"), "{sound:?}");
     }
 
     #[test]

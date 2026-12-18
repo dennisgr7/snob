@@ -43,7 +43,7 @@ pub struct Ffmpeg {
 impl Ffmpeg {
     /// The ffmpeg to use: `named` (`--ffmpeg`), else [`ENV`], else the one
     /// beside the running binary (the desktop edition's), else the first on
-    /// the `PATH`.
+    /// the `PATH`, or the program that one only starts ([`past_a_shim`]).
     pub fn find(named: Option<&Path>) -> Option<Self> {
         let found = Self::look_for(named);
         told(found.as_ref());
@@ -60,7 +60,9 @@ impl Ffmpeg {
         if let Some(path) = std::env::current_exe().ok().and_then(|exe| beside(&exe)) {
             return Some(Self { path });
         }
-        on_path(&std::env::var_os("PATH")?).map(|path| Self { path })
+        on_path(&std::env::var_os("PATH")?).map(|path| Self {
+            path: past_a_shim(path),
+        })
     }
 
     pub fn path(&self) -> &Path {
@@ -198,6 +200,35 @@ fn on_path(path: &std::ffi::OsStr) -> Option<PathBuf> {
         .find(|candidate| candidate.is_file())
 }
 
+/// The program a Scoop shim starts in the place of `found`, or `found`.
+/// Scoop puts on the `PATH` a launcher with a `.shim` beside it naming the
+/// program, so an ffmpeg started through it is two processes, and stopping
+/// the launcher leaves the program a moment more, its files still open: a
+/// reel's scratch files could not be removed then (2026-12-18). Only a
+/// `.shim` that names an absolute `ffmpeg` on this machine and adds no
+/// arguments is followed.
+fn past_a_shim(found: PathBuf) -> PathBuf {
+    let Ok(shim) = std::fs::read_to_string(found.with_extension("shim")) else {
+        return found;
+    };
+    let said = |wanted: &str| {
+        shim.lines().find_map(|line| {
+            let (key, value) = line.split_once('=')?;
+            (key.trim() == wanted).then(|| value.trim().trim_matches('"').to_string())
+        })
+    };
+    let named = said("path").map(PathBuf::from).filter(|program| {
+        let is_ffmpeg = program
+            .file_name()
+            .is_some_and(|name| name.eq_ignore_ascii_case(NAME));
+        is_ffmpeg && program.is_absolute() && program.is_file()
+    });
+    match named {
+        Some(program) if said("args").is_none() => program,
+        _ => found,
+    }
+}
+
 /// Runs `command` to its end, stopping it on `cancel` or past `within`.
 fn run(mut command: Command, cancel: &CancelToken, within: Duration) -> Result<()> {
     crate::platform::system::child::without_a_window(&mut command);
@@ -314,6 +345,35 @@ mod tests {
         let empty = tempfile::tempdir().unwrap();
         let none = std::env::join_paths([empty.path()]).unwrap();
         assert_eq!(on_path(&none), None);
+    }
+
+    #[test]
+    fn a_shim_is_followed_to_the_ffmpeg_it_names_and_to_nothing_else() {
+        let dir = tempfile::tempdir().unwrap();
+        let shims = dir.path().join("shims");
+        let bin = dir.path().join("apps").join("ffmpeg").join("current");
+        std::fs::create_dir_all(&shims).unwrap();
+        std::fs::create_dir_all(&bin).unwrap();
+        let (launcher, program) = (shims.join(NAME), bin.join(NAME));
+        std::fs::write(&launcher, b"").unwrap();
+        std::fs::write(&program, b"").unwrap();
+        let shim = launcher.with_extension("shim");
+        assert_eq!(past_a_shim(launcher.clone()), launcher, "no shim beside it");
+
+        let names = |what: &Path| format!("path = \"{}\"\n", what.display());
+        std::fs::write(&shim, names(&program)).unwrap();
+        assert_eq!(past_a_shim(launcher.clone()), program);
+
+        std::fs::write(&shim, format!("{}args = -y\n", names(&program))).unwrap();
+        assert_eq!(past_a_shim(launcher.clone()), launcher, "it adds arguments");
+        std::fs::write(&shim, names(&bin.join("gone").join(NAME))).unwrap();
+        assert_eq!(past_a_shim(launcher.clone()), launcher, "no such file");
+        std::fs::write(&shim, "path = \"ffmpeg\"\n").unwrap();
+        assert_eq!(past_a_shim(launcher.clone()), launcher, "not absolute");
+        let other = bin.join("other.exe");
+        std::fs::write(&other, b"").unwrap();
+        std::fs::write(&shim, names(&other)).unwrap();
+        assert_eq!(past_a_shim(launcher.clone()), launcher, "another program");
     }
 
     #[test]
