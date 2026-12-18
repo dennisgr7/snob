@@ -215,6 +215,18 @@ and a push-back. And by hand, outside the recorder: snob's own tab with the
 realtime hosts unresolved, its `navigator.maxTouchPoints` on a touch screen,
 and one comparison of the REST and Relay tokens' hashes.
 
+- **What Instagram's player does with a refusal that comes late.** A video the page asks
+  for is refused (`headless::guard`), and past a page's first few the refusal is held five
+  seconds (`cdp::connection`, `VIDEO_HELD_FOR`). The player was seen asking again about
+  370 times a second with every refusal answered at once, and on a test page a retry sent
+  on each refusal came once in the hold; what the real player does with one that takes
+  five seconds was not captured. The log says: `request=video` with `times`, a line every
+  30 s at `debug`.
+- **Freezing a tab nobody waits on** (`Page.setWebLifecycleState`). Measured on Chrome 158
+  on Windows, December 2026: with focus emulation on, as snob's tabs have it, a frozen page
+  went on asking; with it off the page stopped, and saw `blur`, `visibilitychange` and
+  `freeze`, then `resume`, `visibilitychange` and `focus` on the way back. What
+  Instagram's app sends on those is not known, so no tab is frozen.
 - **Whether a cursor of the feed holds on another home document.** Each page of 2026-12-17
   went after the cursor of the page before on the same document; after the reload the
   chain began again from the new document's first page. snob asks a next page only from the

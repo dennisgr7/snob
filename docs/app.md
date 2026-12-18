@@ -475,6 +475,11 @@ with what the app shows instead:
 
 At rest the app asks for no frame and holds about 85 MiB.
 
+- **The browsers its reads go through rest with it** (`System::attended`, `state::rest`):
+  in the system's efficient mode while the app rests and for as long as no window is
+  open, and back when a window is looked at. Each closes five minutes after its last
+  request, with or without a window (`browser::headless::IDLE`).
+
 - **Every three seconds it reads one file's time** (`mcp-oauth.json`, for a client
   asking) and nothing else unless that time changed: no frame, no database.
 

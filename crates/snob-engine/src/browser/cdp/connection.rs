@@ -22,6 +22,11 @@
 //! same sessions, and it still named the user agent it was given at its
 //! attach, so it is given nothing again.
 //!
+//! **A video refused again and again is held before it is failed**
+//! ([`VIDEO_HELD_FOR`]): a player asks again the moment it is refused, for as
+//! long as its page is open, and each refusal answered at once was a turn of
+//! a loop that kept a processor core busy with nobody looking.
+//!
 //! **An observer hears each event before the next message is read**
 //! ([`Connection::observe`]), where a subscriber hears it whenever its task
 //! runs: what the guard's verdict on a paused request depends on, a push-back
@@ -165,6 +170,11 @@ struct State {
     pause_rule: Option<PauseRule>,
     /// How much of each reason for a refusal has been written to the log.
     refusals: RefusalLog,
+    /// How many videos each session was refused at once since its last
+    /// document.
+    videos_refused: HashMap<Option<String>, u32>,
+    /// How many refused videos are held now.
+    videos_held: usize,
     /// Every attached target, by id, and which of its sessions carries the
     /// identity.
     targets: HashMap<String, Target>,
@@ -180,6 +190,26 @@ const REFUSAL_LOG_EVERY: Duration = Duration::from_secs(30);
 /// The most reasons kept apart; the rest share one entry, so a reason made of
 /// an address cannot grow the table without end.
 const REFUSAL_REASONS: usize = 64;
+
+/// How many videos a session is refused at once after each document it
+/// loads, as every one was before any was held: a page's first videos never
+/// wait, so a page whose `load` waits on a `<video>` of its own finishes
+/// loading as soon as it did. An allowance, not a measure.
+const VIDEOS_REFUSED_AT_ONCE: u32 = 8;
+
+/// How long a refused video past that allowance is held before it is failed.
+/// A page that asks again the moment it is refused then asks once in this
+/// long: measured on Chrome 158 on Windows, December 2026, a test page's two
+/// loops (a `fetch` and a `<video>`) asked 1,550 times a second between them
+/// with every refusal answered at once, and twice each in ten seconds held
+/// so. Instagram's player was seen at about 370 a second. The length is
+/// chosen, not measured: a ninth of what a navigation is given to load.
+const VIDEO_HELD_FOR: Duration = Duration::from_secs(5);
+
+/// The most videos held at once; one past it is failed at once, so a page
+/// that asks on a clock of its own, whatever it was answered, never has more
+/// than this many requests waiting in the browser.
+const VIDEOS_HELD: usize = 64;
 
 /// What the log has been told about one reason for a refusal.
 struct Told {
@@ -515,7 +545,7 @@ impl Shared {
     }
 
     /// One whole message off the pipe.
-    fn handle(&self, bytes: &[u8]) {
+    fn handle(self: &Arc<Self>, bytes: &[u8]) {
         let Ok(message) = serde_json::from_slice::<Incoming>(bytes) else {
             tracing::debug!("the browser sent something that is not a protocol message");
             return;
@@ -631,6 +661,7 @@ impl Shared {
         let failed: Vec<Pending> = {
             let mut state = self.lock();
             state.gone.insert(session.to_string());
+            state.videos_refused.remove(&Some(session.to_string()));
             state
                 .subscribers
                 .retain(|s| s.session.as_deref() != Some(session));
@@ -783,10 +814,13 @@ impl Shared {
 
     /// Answers a request the browser paused for this connection, on the session
     /// that paused it.
-    fn answer_paused(&self, session: Option<&str>, params: &Value) {
+    fn answer_paused(self: &Arc<Self>, session: Option<&str>, params: &Value) {
         let Some(request) = params.get("requestId").and_then(Value::as_str) else {
             return;
         };
+        if params["resourceType"] == "Document" {
+            self.a_document_loads(session, params["frameId"].as_str());
+        }
         let rule = self.lock().pause_rule.clone();
         match rule.map(|rule| rule(params)) {
             Some(Paused::Continue) => {
@@ -807,14 +841,74 @@ impl Shared {
                         tracing::debug!(request = %why, times, "refused a call the page's app would have sent");
                     }
                 }
+                if why == Paused::VIDEO && self.holds_the_video(session) {
+                    self.refuse_after(VIDEO_HELD_FOR, session, request);
+                    return;
+                }
             }
             None => {}
         }
+        self.refuse(session, request);
+    }
+
+    /// A document is asked for on `session`, in `frame`: when it is the
+    /// tab's own, and not a frame's inside it, the session's videos are
+    /// counted from none again. A page's first frame is named as its target
+    /// is; a session whose target was never said is taken for a tab's own.
+    fn a_document_loads(&self, session: Option<&str>, frame: Option<&str>) {
+        let mut state = self.lock();
+        let target = session.and_then(|session| state.target_of.get(session));
+        if target.is_none_or(|target| frame == Some(target.as_str())) {
+            state.videos_refused.remove(&session.map(str::to_string));
+        }
+    }
+
+    /// Fails a paused request as a content blocker fails one.
+    fn refuse(&self, session: Option<&str>, request: &str) {
         self.fire(
             session,
             "Fetch.failRequest",
             json!({ "requestId": request, "errorReason": "BlockedByClient" }),
         );
+    }
+
+    /// Whether a video refused on `session` now is held first, counting it
+    /// either way: not while the session is within what it is refused at
+    /// once, nor with [`VIDEOS_HELD`] held already.
+    fn holds_the_video(&self, session: Option<&str>) -> bool {
+        let mut state = self.lock();
+        let at_once = state
+            .videos_refused
+            .entry(session.map(str::to_string))
+            .or_default();
+        if *at_once < VIDEOS_REFUSED_AT_ONCE {
+            *at_once += 1;
+            return false;
+        }
+        if state.videos_held >= VIDEOS_HELD {
+            return false;
+        }
+        state.videos_held += 1;
+        true
+    }
+
+    /// Refuses a held request once `held_for` has passed, off the
+    /// dispatcher, which waits for nothing. A request the page gave up on
+    /// meanwhile is one the browser no longer knows, and it says so.
+    fn refuse_after(self: &Arc<Self>, held_for: Duration, session: Option<&str>, request: &str) {
+        let shared = Arc::downgrade(self);
+        let (session, request) = (session.map(str::to_string), request.to_string());
+        tokio::spawn(async move {
+            tokio::time::sleep(held_for).await;
+            let Some(shared) = shared.upgrade() else {
+                return;
+            };
+            {
+                let mut state = shared.lock();
+                state.videos_held = state.videos_held.saturating_sub(1);
+            }
+            shared.refuse(session.as_deref(), &request);
+        });
     }
 
     /// Hands an event to every observer of its session, the lock let go of
@@ -1459,6 +1553,144 @@ mod tests {
         assert_eq!(refused["params"]["requestId"], "interception-9");
         assert_eq!(refused["params"]["errorReason"], "BlockedByClient");
         assert!(browser.quiet().await, "one answer per pause");
+    }
+
+    impl Fake {
+        /// The next command written, however long the browser is made to
+        /// wait for it: longer than [`Fake::sent`] gives one.
+        async fn sent_at_last(&mut self) -> Value {
+            let message = tokio::time::timeout(VIDEO_HELD_FOR * 4, self.commands.recv())
+                .await
+                .expect("a command in the end")
+                .expect("the connection is open");
+            serde_json::from_slice(&message).expect("a command is JSON")
+        }
+    }
+
+    fn paused_video(request: &str) -> Value {
+        json!({
+            "method": "Fetch.requestPaused",
+            "sessionId": "T",
+            "params": { "requestId": request, "resourceType": "Media" },
+        })
+    }
+
+    /// What a page's player does with a refusal is ask again. The first
+    /// videos a tab asks for are refused at once; from there each is held,
+    /// so the loop turns once in the hold and not as fast as it can.
+    #[tokio::test(start_paused = true)]
+    async fn a_video_refused_again_and_again_is_held_first() {
+        let (connection, mut browser) = connected();
+        connection.set_pause_rule(Arc::new(|_: &Value| {
+            Paused::Fail(Paused::VIDEO.to_string())
+        }));
+        for n in 0..VIDEOS_REFUSED_AT_ONCE {
+            browser.say(paused_video(&format!("first-{n}"))).await;
+            let refused = browser.sent().await;
+            assert_eq!(refused["method"], "Fetch.failRequest");
+            assert_eq!(refused["params"]["requestId"], format!("first-{n}"));
+        }
+
+        browser.say(paused_video("again")).await;
+        let asked = tokio::time::Instant::now();
+        assert!(browser.quiet().await, "held, not refused yet");
+        let refused = browser.sent_at_last().await;
+        assert_eq!(refused["method"], "Fetch.failRequest");
+        assert_eq!(refused["sessionId"], "T");
+        assert_eq!(refused["params"]["requestId"], "again");
+        assert_eq!(refused["params"]["errorReason"], "BlockedByClient");
+        assert!(asked.elapsed() >= VIDEO_HELD_FOR, "{:?}", asked.elapsed());
+
+        // Another tab's first videos do not wait for this one's.
+        browser
+            .say(json!({
+                "method": "Fetch.requestPaused",
+                "sessionId": "U",
+                "params": { "requestId": "elsewhere", "resourceType": "Media" },
+            }))
+            .await;
+        let asked = tokio::time::Instant::now();
+        assert_eq!(browser.sent().await["params"]["requestId"], "elsewhere");
+        assert!(asked.elapsed() < VIDEO_HELD_FOR);
+    }
+
+    /// A document the tab loads starts its allowance again: the page it
+    /// becomes loads as fast as the first one did. A frame's document
+    /// inside it starts nothing again.
+    #[tokio::test(start_paused = true)]
+    async fn a_new_document_is_refused_its_first_videos_at_once() {
+        let (connection, mut browser) = connected();
+        browser
+            .say(json!({
+                "method": "Target.attachedToTarget",
+                "params": {
+                    "sessionId": "T",
+                    "targetInfo": { "targetId": "tab", "type": "page" },
+                    "waitingForDebugger": false,
+                },
+            }))
+            .await;
+        connection.set_pause_rule(Arc::new(|params: &Value| {
+            if params["resourceType"] == "Document" {
+                Paused::Continue
+            } else {
+                Paused::Fail(Paused::VIDEO.to_string())
+            }
+        }));
+        for n in 0..VIDEOS_REFUSED_AT_ONCE {
+            browser.say(paused_video(&format!("first-{n}"))).await;
+            let _ = browser.sent().await;
+        }
+        let document = |request: &str, frame: &str| {
+            json!({
+                "method": "Fetch.requestPaused",
+                "sessionId": "T",
+                "params": { "requestId": request, "resourceType": "Document", "frameId": frame },
+            })
+        };
+        browser.say(document("a frame's", "a frame")).await;
+        assert_eq!(browser.sent().await["method"], "Fetch.continueRequest");
+        browser.say(paused_video("held")).await;
+        assert!(browser.quiet().await, "held, not refused yet");
+        assert_eq!(browser.sent_at_last().await["params"]["requestId"], "held");
+
+        browser.say(document("the tab's", "tab")).await;
+        assert_eq!(browser.sent().await["method"], "Fetch.continueRequest");
+        browser.say(paused_video("after")).await;
+        let asked = tokio::time::Instant::now();
+        assert_eq!(browser.sent().await["params"]["requestId"], "after");
+        assert!(asked.elapsed() < VIDEO_HELD_FOR);
+    }
+
+    /// A page that asks on a clock of its own has only so many held: the
+    /// rest are refused at once, as all were.
+    #[tokio::test(start_paused = true)]
+    async fn no_more_videos_are_held_than_the_most() {
+        let (connection, mut browser) = connected();
+        connection.set_pause_rule(Arc::new(|_: &Value| {
+            Paused::Fail(Paused::VIDEO.to_string())
+        }));
+        for n in 0..VIDEOS_REFUSED_AT_ONCE {
+            browser.say(paused_video(&format!("first-{n}"))).await;
+            let _ = browser.sent().await;
+        }
+        for n in 0..VIDEOS_HELD {
+            browser.say(paused_video(&format!("held-{n}"))).await;
+        }
+        browser.say(paused_video("one too many")).await;
+        let asked = tokio::time::Instant::now();
+        assert_eq!(browser.sent().await["params"]["requestId"], "one too many");
+        assert!(asked.elapsed() < VIDEO_HELD_FOR);
+
+        // The held ones are refused when their time comes, every one.
+        let mut refused = Vec::new();
+        for _ in 0..VIDEOS_HELD {
+            refused.push(browser.sent_at_last().await["params"]["requestId"].to_string());
+        }
+        refused.sort();
+        refused.dedup();
+        assert_eq!(refused.len(), VIDEOS_HELD);
+        assert!(asked.elapsed() >= VIDEO_HELD_FOR);
     }
 
     /// An observer hears an event before the next message is read: a

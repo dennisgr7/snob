@@ -32,7 +32,10 @@
 //! - **No video reaches the page**: a muted video plays under every
 //!   `--autoplay-policy` (measured on Chromium 153), and Instagram counts a
 //!   play from its start. By address as well as by kind, since the player
-//!   fetches its pieces with `fetch()`.
+//!   fetches its pieces with `fetch()`. A player asks again for what it was
+//!   refused, at once and for as long as its page is open, so a video
+//!   refused past a page's first few is held some seconds before it fails
+//!   (`cdp::connection`): the verdict is the same, and comes later.
 //! - **A request paused on its way off Instagram and its CDN fails**
 //!   whatever its method ([`off_the_site`]), and the ad-conversion pixels'
 //!   hosts are paused by address ([`PIXELS`]), since a script or a picture is

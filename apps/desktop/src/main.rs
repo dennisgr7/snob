@@ -488,6 +488,7 @@ fn main() -> anyhow::Result<()> {
             native.as_ref().map(|native| native.says()),
         );
         let real_system = native.is_some();
+        let unattended = Rc::clone(&system);
         let tray_host = native.clone();
         let woke = native.as_ref().map(|native| native.woke());
         let open = {
@@ -502,6 +503,8 @@ fn main() -> anyhow::Result<()> {
                         return None;
                     }
                 };
+                // Somebody looks at what the app reads again (`state::rest`).
+                system.attended(true);
                 if let Some(native) = native.clone() {
                     let vis = native.clone();
                     let followed = window.update(cx, |_, window, _| {
@@ -549,6 +552,7 @@ fn main() -> anyhow::Result<()> {
         };
         if hidden {
             tracing::info!(tray_up, "started with the system: no window until asked");
+            unattended.attended(false);
             in_the_background(cx);
         } else {
             let Some((window, shell)) = open(prefs.window, cx) else {
@@ -622,6 +626,9 @@ fn main() -> anyhow::Result<()> {
             if !cx.windows().is_empty() {
                 return;
             }
+            // No window is left to look at what the app reads: the browsers
+            // it keeps open rest until one opens (`state::rest`).
+            unattended.attended(false);
             let seen = tray_up && tray::is_seen();
             // Read as the settings say now: the command line or an agent may
             // have changed it while the window was open.

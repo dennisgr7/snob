@@ -838,9 +838,11 @@ impl Shell {
                     self.pause_stories(window, cx);
                     self.pause_post(window, cx);
                     self.system.rest(true);
+                    self.system.attended(false);
                 }
                 rest::Next::Wake => {
                     self.system.rest(false);
+                    self.system.attended(true);
                     self.look_for_the_lists_pictures(cx);
                     // A scan going is read at once: what it did at rest.
                     self.read_the_scan(window, cx);

@@ -3,6 +3,11 @@
 //! moved for [`QUIET_FOR`], its being looked away from included. **It wakes
 //! before anything is drawn**: a frame drawn is something moving, whether an
 //! animation, the pointer over the window or an answer arriving.
+//!
+//! **The browsers its reads go through rest with it** (`System::attended`),
+//! and for as long as no window is open: nobody waits on a page of
+//! Instagram's that nobody looks at, and one left to itself was seen to keep
+//! a processor core busy with the window closed.
 
 use std::time::Duration;
 
