@@ -228,6 +228,9 @@ pub struct Shell {
     /// When a read through the engine's browser was last answered: what the
     /// band's [`Status::Starting`] is said from.
     engine_answered: Option<Instant>,
+    /// Whether the app has rested since: a browser nobody waits on is closed
+    /// sooner (`snob_engine::browser::IDLE_UNATTENDED`).
+    rested_since_answered: bool,
     accounts: Vec<Account>,
     /// The screen drawn: the flow's, once the one before it has left.
     shown: Screen,
@@ -550,6 +553,7 @@ impl Shell {
             flow: Flow::default(),
             band,
             engine_answered: None,
+            rested_since_answered: false,
             accounts: Vec::new(),
             shown: Screen::Splash,
             entered: Cell::new(Some(started)),
@@ -840,6 +844,7 @@ impl Shell {
                     self.pause_post(window, cx);
                     self.system.rest(true);
                     self.system.attended(false);
+                    self.rested_since_answered = true;
                 }
                 rest::Next::Wake => {
                     self.system.rest(false);
@@ -2581,14 +2586,19 @@ impl Shell {
 
     /// Whether the engine's browser answered lately enough to be up still.
     pub fn engine_is_up(&self) -> bool {
-        self.engine_answered
-            .is_some_and(|at| at.elapsed() < snob_engine::browser::IDLE)
+        let kept = if self.rested_since_answered {
+            snob_engine::browser::IDLE_UNATTENDED
+        } else {
+            snob_engine::browser::IDLE
+        };
+        self.engine_answered.is_some_and(|at| at.elapsed() < kept)
     }
 
     /// A read that went through the engine's browser was answered: the
     /// browser is up, whatever the answer.
     pub(crate) fn engine_answered(&mut self, cx: &mut Context<Self>) {
         self.engine_answered = Some(Instant::now());
+        self.rested_since_answered = self.rest.is_resting();
         self.quiet(|band| band.clear_kind(&Status::Starting), cx);
     }
 

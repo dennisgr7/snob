@@ -114,10 +114,11 @@ pub struct After {
 
 impl After {
     /// Whether the tab can still be taken as opened: **a browser idle for
-    /// [`IDLE`](crate::browser::headless::IDLE) may have been closed**, and
-    /// the tab of the one that replaces it was never navigated to.
+    /// [`IDLE_UNATTENDED`](crate::browser::headless::IDLE_UNATTENDED) may
+    /// have been closed**, the soonest one is, and the tab of the one that
+    /// replaces it was never navigated to.
     fn tab_still_opened(&self) -> bool {
-        self.tab_opened && self.asked_at.elapsed() < crate::browser::headless::IDLE
+        self.tab_opened && self.asked_at.elapsed() < crate::browser::headless::IDLE_UNATTENDED
     }
 }
 
@@ -540,7 +541,8 @@ mod tests {
         let mut grid = read(Some("reels:15"), Some(7), 2);
         grid.tab_opened = true;
         let mut after = grid.after().unwrap();
-        let Some(long_ago) = Instant::now().checked_sub(crate::browser::headless::IDLE) else {
+        let Some(long_ago) = Instant::now().checked_sub(crate::browser::headless::IDLE_UNATTENDED)
+        else {
             return; // a clock too young to have been idle that long
         };
         after.asked_at = long_ago;

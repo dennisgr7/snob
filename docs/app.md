@@ -500,7 +500,10 @@ At rest the app asks for no frame and holds about 85 MiB.
 - **The browsers its reads go through rest with it** (`System::attended`, `state::rest`):
   in the system's efficient mode while the app rests and for as long as no window is
   open, and back when a window is looked at. Each closes five minutes after its last
-  request, with or without a window (`browser::headless::IDLE`).
+  request (`browser::headless::IDLE`), and two minutes after it while the app rests or
+  has no window (`IDLE_UNATTENDED`): Instagram's own page goes on working in a browser
+  nobody reads through. Somebody back after that waits for the browser to start, which
+  the band says.
 - **Only the account in use keeps a browser**: changing account, or signing in as another,
   closes the browser of every other account signed in here
   (`Engine::let_go_of_the_browser`), unless a job of that account is going or an

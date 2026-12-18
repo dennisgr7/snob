@@ -75,10 +75,20 @@ const FIRST_COMMAND: Duration = Duration::from_secs(30);
 /// leaves only when none is connected.
 const HELLO_WITHIN: Duration = Duration::from_secs(10);
 
-/// Whether `open` is to be closed now, `users` commands being connected that
-/// used it.
-fn due(open: &Open, users: usize, linger: &Linger, retiring: bool) -> bool {
-    open.idle >= IDLE || (users == 0 && (retiring || open.latched || linger.close_when_unused))
+/// How much longer `open` is kept, `users` commands being connected that
+/// used it: `None` when it is to be closed now.
+///
+/// **Only a command connected says nobody waits**: between two commands a
+/// person may be about to type the next, and the browser is kept for it as
+/// long as ever.
+fn kept(open: &Open, users: usize, linger: &Linger, retiring: bool) -> Option<Duration> {
+    if users == 0 {
+        if retiring || open.latched || linger.close_when_unused {
+            return None;
+        }
+        return Open::left(IDLE, open.idle);
+    }
+    open.left_in_use()
 }
 
 /// How long the loop sleeps before it looks again: until the first open
@@ -195,7 +205,7 @@ pub(super) async fn run_on(
             accepting.abort();
         }
         let reaped = engine
-            .reap(|open| due(open, state.users(open.pk), &linger, retiring))
+            .reap(|open| kept(open, state.users(open.pk), &linger, retiring))
             .await;
         let connected = state.connections.load(Ordering::SeqCst);
         let reached = state.reached.load(Ordering::SeqCst);
@@ -434,6 +444,8 @@ async fn serve_commands<R: AsyncRead + Unpin>(
                     for pk in used.iter() {
                         reconsider(engine, state, *pk);
                     }
+                    // How long each is kept changed with it.
+                    state.changed.notify_one();
                 }
             }
         }
@@ -516,7 +528,38 @@ mod tests {
             pk: Pk::new(42),
             idle: Duration::from_secs(idle),
             latched,
+            attended: true,
         }
+    }
+
+    fn due(open: &Open, users: usize, linger: &Linger, retiring: bool) -> bool {
+        kept(open, users, linger, retiring).is_none()
+    }
+
+    /// Under a command that says nobody waits a browser goes after two idle
+    /// minutes; between two commands it is kept the five, whatever the last
+    /// one said, and the loop is told when to look next.
+    #[test]
+    fn a_browser_nobody_waits_on_is_closed_sooner_under_its_command_alone() {
+        use crate::browser::headless::IDLE_UNATTENDED;
+
+        let people = Linger::for_people();
+        let unattended = |idle| Open {
+            attended: false,
+            ..open(idle, false)
+        };
+        assert_eq!(
+            kept(&unattended(30), 1, &people, false),
+            Some(IDLE_UNATTENDED - Duration::from_secs(30))
+        );
+        assert!(due(&unattended(2 * 60), 1, &people, false));
+        assert!(!due(&open(2 * 60, false), 1, &people, false), "waited on");
+        assert_eq!(
+            kept(&unattended(2 * 60), 0, &people, false),
+            Some(IDLE - Duration::from_secs(2 * 60)),
+            "kept for the next command"
+        );
+        assert!(due(&unattended(5 * 60), 0, &people, false));
     }
 
     #[test]

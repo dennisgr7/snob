@@ -28,5 +28,5 @@ pub mod headless;
 mod installed;
 pub mod owner;
 
-pub use headless::IDLE;
+pub use headless::{IDLE, IDLE_UNATTENDED};
 pub use installed::{Browser, detect, detect_all, detect_named, refresh_user_agent};

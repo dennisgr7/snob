@@ -93,6 +93,20 @@ const COMMAND_TIMEOUT: Duration = crate::browser::cdp::CALL_TIMEOUT;
 /// a browser for as long as it stays open.
 pub const IDLE: Duration = Duration::from_secs(5 * 60);
 
+/// How long a browser is kept after its last request while the command that
+/// uses it says nobody waits (`owner::attended`): the app at rest or put
+/// away beside the clock, a run of the monitor. Instagram's page goes on
+/// working in it, and the home document was seen to keep a third of a
+/// processor core busy with nobody looking (December 2026).
+///
+/// **Longer than anything a walk waits between two requests**, so none
+/// starts a browser again that it would have found open: a step is slowed to
+/// a minute at most (`snob_ig::pace`: `SLOW_CEILING`, the last of
+/// `RECONNECT_WAITS_SECS`), and a sitting's pause, five minutes at least,
+/// outlasted [`IDLE`] already. Somebody back between the two finds a browser
+/// starting and its document loaded again, as after five minutes before.
+pub const IDLE_UNATTENDED: Duration = Duration::from_secs(2 * 60);
+
 /// How often an efficient browser's processes are looked at again for the
 /// helpers it started since (`Headless::keep_mode`).
 const MODE_AGAIN: Duration = Duration::from_secs(30);
@@ -184,6 +198,9 @@ pub(crate) fn attended_here(attended: bool) {
             headless.keep_mode(pk, live);
         }
     }
+    // The reaper sleeps until the first browser idles out, which is sooner
+    // now, or later.
+    headless.started.notify_one();
 }
 
 /// A mode forced from the environment, `SNOB_TEST_QOS=eco` or `normal`, for the
@@ -327,8 +344,9 @@ impl Account {
 pub(crate) struct Reaped {
     /// The browsers still open, busy ones included.
     pub(crate) open: usize,
-    /// How long until the first of them has been idle for [`IDLE`], when one is
-    /// open: the next moment there may be something to close.
+    /// How long until the first of them has been idle for as long as it is
+    /// kept, when one is open: the next moment there may be something to
+    /// close.
     pub(crate) next: Option<Duration>,
 }
 
@@ -340,6 +358,23 @@ pub(crate) struct Open {
     pub(crate) idle: Duration,
     /// Instagram has pushed back on it.
     pub(crate) latched: bool,
+    /// Somebody waits on it ([`Headless::attend`], [`attended_here`]).
+    pub(crate) attended: bool,
+}
+
+impl Open {
+    /// How much longer it is kept under a command that uses it, idle as it
+    /// is: [`IDLE`] from its last request, [`IDLE_UNATTENDED`] when nobody
+    /// waits. `None` once that is over.
+    pub(crate) fn left_in_use(&self) -> Option<Duration> {
+        let kept = if self.attended { IDLE } else { IDLE_UNATTENDED };
+        Self::left(kept, self.idle)
+    }
+
+    /// How much longer something kept for `kept` and idle for `idle` stays.
+    pub(crate) fn left(kept: Duration, idle: Duration) -> Option<Duration> {
+        kept.checked_sub(idle).filter(|left| !left.is_zero())
+    }
 }
 
 impl Headless {
@@ -369,7 +404,8 @@ impl Headless {
         }
     }
 
-    /// Closes each browser once it has been idle for [`IDLE`], on a task of
+    /// Closes each browser once it has been idle for [`IDLE`], or for
+    /// [`IDLE_UNATTENDED`] when nobody waits on this process, on a task of
     /// the runtime this is called on. **Started again when that task is
     /// gone**: a host that drops the runtime it first ran the engine on
     /// (one per call, as a server might) would otherwise keep every browser,
@@ -387,10 +423,15 @@ impl Headless {
                 let Some(headless) = reaped.upgrade() else {
                     return;
                 };
-                let next = headless.reap(|open| open.idle >= IDLE).await.next;
+                let next = headless.reap(Open::left_in_use).await.next;
                 drop(headless);
                 match next {
-                    Some(wait) => tokio::time::sleep(wait).await,
+                    Some(wait) => {
+                        tokio::select! {
+                            () = tokio::time::sleep(wait) => {}
+                            () = started.notified() => {}
+                        }
+                    }
                     None => started.notified().await,
                 }
             }
@@ -427,11 +468,15 @@ impl Headless {
         if let Some(forced) = forced_mode() {
             return forced;
         }
-        let attended = lock(&self.attended)
+        crate::platform::system::power::qos::Mode::for_attention(self.is_attended(pk))
+    }
+
+    /// Whether anybody waits on the account's browser, as last said.
+    fn is_attended(&self, pk: Pk) -> bool {
+        lock(&self.attended)
             .get(&pk)
             .copied()
-            .unwrap_or_else(|| self.attended_otherwise.load(Ordering::SeqCst));
-        crate::platform::system::power::qos::Mode::for_attention(attended)
+            .unwrap_or_else(|| self.attended_otherwise.load(Ordering::SeqCst))
     }
 
     /// Moves `live` to the mode the account calls for, when it is not in it
@@ -536,17 +581,18 @@ impl Headless {
         }
     }
 
-    /// Closes the open browsers `due` says to, never one answering a request,
-    /// and says how many are still open, busy ones included, and when the
-    /// first of them idles out.
-    pub(crate) async fn reap(&self, due: impl Fn(&Open) -> bool) -> Reaped {
+    /// Closes the open browsers `left` has no time for, never one answering a
+    /// request, and says how many are still open, busy ones included, and
+    /// when the first of them is next to be looked at: how much longer `left`
+    /// keeps it.
+    pub(crate) async fn reap(&self, left: impl Fn(&Open) -> Option<Duration>) -> Reaped {
         let mut open = 0;
         let mut next: Option<Duration> = None;
         let mut sooner = |wait: Duration| next = Some(next.map_or(wait, |next| next.min(wait)));
         for (pk, account) in self.every_account() {
             let Ok(mut slot) = account.live.try_lock() else {
                 open += 1;
-                sooner(IDLE);
+                sooner(IDLE_UNATTENDED);
                 continue;
             };
             let Some(live) = slot.as_ref() else {
@@ -556,13 +602,17 @@ impl Headless {
                 pk,
                 idle: account.idle(),
                 latched: live.listened.latch.get().is_some(),
+                attended: self.is_attended(pk),
             };
-            if due(&state) {
-                tracing::debug!(account = %pk, idle = ?state.idle, latched = state.latched, "closing a browser");
-                account.close(&mut slot).await;
-            } else {
-                open += 1;
-                sooner(IDLE.saturating_sub(state.idle));
+            match left(&state) {
+                None => {
+                    tracing::debug!(account = %pk, idle = ?state.idle, latched = state.latched, attended = state.attended, "closing a browser");
+                    account.close(&mut slot).await;
+                }
+                Some(left) => {
+                    open += 1;
+                    sooner(left);
+                }
             }
         }
         Reaped { open, next }
