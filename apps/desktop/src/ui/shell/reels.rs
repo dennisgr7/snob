@@ -272,7 +272,7 @@ impl ReelsPage {
                 shell
                     .update(cx, |shell, cx| {
                         shell.engine_answered(cx);
-                        shell.quiet(|band| band.clear_kind(&Status::Loading), cx);
+                        shell.quiet(|band| band.clear_kind(&Status::LoadingReels), cx);
                     })
                     .ok();
             }
@@ -456,7 +456,7 @@ impl ReelsPage {
             .shell
             .update(cx, |shell, cx| {
                 shell.engine_answered(cx);
-                shell.quiet(|band| band.clear_kind(&Status::Loading), cx);
+                shell.quiet(|band| band.clear_kind(&Status::LoadingReels), cx);
                 shell.shown == Screen::Reels
             })
             .unwrap_or(false);
@@ -1466,7 +1466,7 @@ impl Shell {
             }
             VisitStart::Entering => {
                 self.engine_asked(cx);
-                self.say(Status::Loading, cx);
+                self.say(Status::LoadingReels, cx);
             }
             VisitStart::Inactive => {}
         }
@@ -1483,7 +1483,7 @@ impl Shell {
         self._reels_obs = None;
         if let Some(page) = self.reels.take() {
             page.update(cx, |page, _| page.leave(cause, window));
-            self.quiet(|band| band.clear_kind(&Status::Loading), cx);
+            self.quiet(|band| band.clear_kind(&Status::LoadingReels), cx);
         }
     }
 

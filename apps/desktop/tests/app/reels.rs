@@ -99,6 +99,31 @@ async fn entering_reels_starts_muted_shows_first_reel_and_reports_play_start_onc
 }
 
 #[gpui_kit::test]
+async fn the_band_says_reels_are_loading_and_a_screen_reader_stops_hearing_it_once_they_are_in(
+    cx: &mut TestAppContext,
+) {
+    let backend = with_reels(3);
+    backend.reels_script().hold_enter(true);
+    let app = open_reels(cx, backend, Settings::default()).await;
+
+    app.until(cx, |_, cx| {
+        app.shell.read(cx).status() == Some(&Status::LoadingReels)
+    })
+    .await;
+    assert_eq!(app.label_of(cx, "status"), "Loading reels\u{2026}");
+    assert_eq!(app.label_of(cx, "announcements"), "Loading reels\u{2026}");
+
+    app.backend.reels_script().release();
+    wait_for_reel_author(&app, cx, "@creator_0").await;
+    assert_eq!(app.label_of(cx, "status"), "");
+    assert_ne!(
+        app.label_of(cx, "announcements"),
+        "Loading reels\u{2026}",
+        "the reel says itself, or nothing is said"
+    );
+}
+
+#[gpui_kit::test]
 async fn every_key_in_the_table_acts_and_held_keys_ignore_repeat(cx: &mut TestAppContext) {
     let backend = with_reels(12);
     let app = open_reels(cx, backend, Settings::default()).await;

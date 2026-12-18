@@ -181,6 +181,11 @@ async fn a_profile_seen_before_shows_what_was_kept_at_once_while_the_band_says_i
             .is_some_and(|status| status.label().unwrap_or_default().is_empty())
     })
     .await;
+    assert_eq!(
+        app.label_of(cx, "announcements"),
+        "",
+        "what the band said is over, and a screen reader is not left with it"
+    );
     let tiles = app
         .backend
         .asked()

@@ -93,6 +93,7 @@ pub fn status_line(status: &Status, now: snob_core::Epoch, look: &Look) -> (&'st
         Status::Resuming => (assets::RESUMING, look.tr("status-resuming")),
         Status::Starting => (assets::RESUMING, look.tr("status-starting")),
         Status::Loading => (assets::RESUMING, look.tr("status-loading")),
+        Status::LoadingReels => (assets::RESUMING, look.tr("reels-loading")),
         Status::Downloading {
             percent: Some(percent),
         } => (

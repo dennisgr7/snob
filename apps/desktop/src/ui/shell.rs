@@ -2605,16 +2605,25 @@ impl Shell {
         self.quiet(|band| band.set(status), cx);
     }
 
-    /// Changes what is on in the band.
+    /// Changes what is on in the band. **A band that empties takes what it
+    /// said back from the screen reader**, which would read it again on the
+    /// way past though it is over; what something else said since stays.
     fn quiet(&mut self, change: impl FnOnce(&mut Band), cx: &mut Context<Self>) {
         let before = self.band.shown().cloned();
         change(&mut self.band);
         let now = self.band.shown().cloned();
-        if status::announced(before.as_ref(), now.as_ref())
-            && let Some(now) = &now
-        {
-            let said = frame::status_line(now, crate::ui::now::of(cx), Look::now(cx)).1;
-            self.announce(said, cx);
+        let line = |status: &Status, cx: &mut Context<Self>| {
+            frame::status_line(status, crate::ui::now::of(cx), Look::now(cx)).1
+        };
+        match (&before, &now) {
+            (_, Some(now)) if status::announced(before.as_ref(), Some(now)) => {
+                let said = line(now, cx);
+                self.announce(said, cx);
+            }
+            (Some(before), None) if self.announced.as_ref() == line(before, cx).as_str() => {
+                self.announced = SharedString::default();
+            }
+            _ => {}
         }
         cx.notify();
     }

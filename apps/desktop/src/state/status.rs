@@ -24,6 +24,8 @@ pub enum Status {
     /// The profile shown, or the tab shown of it, is being read: what was
     /// kept of it is shown meanwhile.
     Loading,
+    /// Reels are being read, on their way in.
+    LoadingReels,
     /// An update is being fetched: a whole number from 0 to 100, when the
     /// size is known.
     Downloading {
@@ -52,9 +54,10 @@ impl Status {
             Self::Resuming => 2,
             Self::Starting => 3,
             Self::Loading => 4,
-            Self::Downloading { .. } => 5,
-            Self::Scanning { .. } => 6,
-            Self::UpdateAvailable => 7,
+            Self::LoadingReels => 5,
+            Self::Downloading { .. } => 6,
+            Self::Scanning { .. } => 7,
+            Self::UpdateAvailable => 8,
         }
     }
 
@@ -232,6 +235,15 @@ mod tests {
         assert_eq!(band.shown(), Some(&Status::Starting));
         band.clear_kind(&Status::Starting);
         assert_eq!(band.shown(), Some(&Status::Loading));
+    }
+
+    #[test]
+    fn reels_loading_is_not_a_profile_loading() {
+        let mut band = Band::default();
+        band.set(Status::LoadingReels);
+        assert!(!band.holds(&Status::Loading));
+        band.clear_kind(&Status::Loading);
+        assert_eq!(band.shown(), Some(&Status::LoadingReels));
     }
 
     #[test]
