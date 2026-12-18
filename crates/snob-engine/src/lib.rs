@@ -62,4 +62,6 @@ pub mod session;
 pub(crate) mod store;
 pub mod telemetry;
 
-pub use engine::{Account, Engine, EngineConfig, Helper, HostKind, Layout, Opened, Transport};
+pub use engine::{
+    Account, Engine, EngineConfig, FindHelper, Helper, HostKind, Layout, Opened, Transport,
+};

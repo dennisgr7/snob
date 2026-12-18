@@ -11,7 +11,7 @@
 
 use std::ffi::{OsStr, OsString};
 use std::path::{Component, Path, PathBuf};
-use std::sync::OnceLock;
+use std::sync::{OnceLock, RwLock};
 
 /// The hidden command of the owner of the browsers.
 pub const OWNER: &str = "__browser-owner";
@@ -102,8 +102,50 @@ impl Work<'_> {
     }
 }
 
-/// Set by [`start_as`], or to `None` by [`start_nothing`].
-static PROGRAM: OnceLock<Option<PathBuf>> = OnceLock::new();
+/// The binary the engine starts: unset, named, or none at all.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+enum Program {
+    /// Nobody said: the running binary.
+    #[default]
+    Unset,
+    Named(PathBuf),
+    /// The host has none: nothing is started.
+    Nothing,
+}
+
+impl Program {
+    /// What it becomes when a front names `program`: that, unless something
+    /// was said first.
+    fn named(&mut self, program: PathBuf) {
+        if *self == Self::Unset {
+            *self = Self::Named(program);
+        }
+    }
+
+    /// What it becomes when the host has no binary: nothing, unless
+    /// something was said first.
+    fn nothing(&mut self) {
+        if *self == Self::Unset {
+            *self = Self::Nothing;
+        }
+    }
+
+    /// What it becomes when the host that had no binary finds `program`:
+    /// that, and a binary named before stays the one named.
+    fn found(&mut self, program: PathBuf) {
+        if !matches!(self, Self::Named(_)) {
+            *self = Self::Named(program);
+        }
+    }
+}
+
+/// Set by [`start_as`], or to nothing by [`start_nothing`]: once, but for a
+/// binary found after nothing was to be started ([`found_later`]).
+static PROGRAM: RwLock<Program> = RwLock::new(Program::Unset);
+
+fn the_program() -> Program {
+    PROGRAM.read().unwrap_or_else(|e| e.into_inner()).clone()
+}
 
 /// Set by [`start_with`].
 static GLOBALS: OnceLock<Vec<OsString>> = OnceLock::new();
@@ -140,7 +182,20 @@ pub fn told_of_start(program: &Path, args: &[OsString]) {
 /// call's child) and names in a configuration. Set once, before any is
 /// started; unset, it is the running binary.
 pub fn start_as(program: PathBuf) {
-    let _ = PROGRAM.set(Some(program));
+    PROGRAM
+        .write()
+        .unwrap_or_else(|e| e.into_inner())
+        .named(program);
+}
+
+/// Makes `program` the binary the engine starts where it started nothing
+/// ([`start_nothing`]): the host found, since it opened the engine, the
+/// binary it did not have then (`Engine::look_for_the_helper`).
+pub(crate) fn found_later(program: PathBuf) {
+    PROGRAM
+        .write()
+        .unwrap_or_else(|e| e.into_inner())
+        .found(program);
 }
 
 /// Makes the engine start **no** process of its own, for a host that has no
@@ -149,12 +204,12 @@ pub fn start_as(program: PathBuf) {
 /// `no_helper`), never the host itself started in its place. Set once,
 /// instead of [`start_as`], by the engine's open alone.
 pub(crate) fn start_nothing() {
-    let _ = PROGRAM.set(None);
+    PROGRAM.write().unwrap_or_else(|e| e.into_inner()).nothing();
 }
 
 /// Whether the engine was opened with no helper, so it starts nothing.
 pub fn starts_nothing() -> bool {
-    matches!(PROGRAM.get(), Some(None))
+    the_program() == Program::Nothing
 }
 
 /// What [`program`] says when the engine starts nothing.
@@ -163,7 +218,7 @@ pub const NO_HELPER: &str = "this program starts no process of its own (no_helpe
 /// Whether a front named the binary to start ([`start_as`]): an app that is
 /// not the command line has none of its hidden commands to run itself.
 pub fn was_named() -> bool {
-    matches!(PROGRAM.get(), Some(Some(_)))
+    matches!(the_program(), Program::Named(_))
 }
 
 /// Whether a `snob` binary is available to start: named via [`start_as`], or
@@ -184,10 +239,10 @@ pub fn has_snob() -> bool {
 /// The binary the engine starts for its own processes ([`start_as`]);
 /// refused when it starts nothing ([`starts_nothing`]).
 pub fn program() -> std::io::Result<PathBuf> {
-    match PROGRAM.get() {
-        Some(Some(program)) => Ok(program.clone()),
-        Some(None) => Err(std::io::Error::new(std::io::ErrorKind::NotFound, NO_HELPER)),
-        None => std::env::current_exe(),
+    match the_program() {
+        Program::Named(program) => Ok(program),
+        Program::Nothing => Err(std::io::Error::new(std::io::ErrorKind::NotFound, NO_HELPER)),
+        Program::Unset => std::env::current_exe(),
     }
 }
 
@@ -314,6 +369,27 @@ pub(crate) fn names_a_version(path: &Path) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// What is said first of the binary to start stands, but for a host that
+    /// had none and found it since.
+    #[test]
+    fn a_binary_found_later_replaces_nothing_and_never_one_named() {
+        let (snob, other) = (PathBuf::from("snob"), PathBuf::from("other"));
+        let mut program = Program::Unset;
+        program.nothing();
+        program.named(other.clone());
+        assert_eq!(program, Program::Nothing, "naming one is said once");
+        program.found(snob.clone());
+        assert_eq!(program, Program::Named(snob.clone()));
+        program.found(other.clone());
+        program.nothing();
+        assert_eq!(program, Program::Named(snob.clone()));
+
+        let mut named = Program::Unset;
+        named.named(snob.clone());
+        named.found(other);
+        assert_eq!(named, Program::Named(snob));
+    }
 
     /// An absolute path on the platform the test runs on, written with
     /// forward slashes, which both read as separators.

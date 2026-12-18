@@ -424,8 +424,10 @@ pub trait ScansBackend: Send + Sync + 'static {
         viewer: Pk,
     ) -> Answer<Option<Listed>>;
 
-    /// Whether a `snob` is beside the app to run a scan's job, as the app
-    /// found one when it started (`front::snob_beside_the_app`).
+    /// Whether a `snob` is beside the app to run a scan's job
+    /// (`front::snob_beside_the_app`): found when the app started, or since.
+    /// Asked on every frame that draws a scan's button, so it reads nothing
+    /// itself.
     fn has_snob(&self) -> bool;
 
     /// Every account whose lists are stored, as a scan, as `viewer`, the

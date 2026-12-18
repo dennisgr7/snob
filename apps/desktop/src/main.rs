@@ -315,7 +315,7 @@ fn main() -> anyhow::Result<()> {
             return Ok(());
         }
     };
-    let helper = front::helper(globals);
+    let helper = front::helper(globals.clone());
     let snob_found = helper.is_some();
     tracing::info!(
         about = about(),
@@ -324,7 +324,13 @@ fn main() -> anyhow::Result<()> {
         hidden,
         "the app started"
     );
-    let engine = backend::engine::open(&runtime, paths.clone(), secrets, helper)?;
+    let engine = backend::engine::open_finding(
+        &runtime,
+        paths.clone(),
+        secrets,
+        helper,
+        Some(front::find_helper(globals)),
+    )?;
     // Read once, before the window opens: it is drawn in the theme chosen
     // from its first frame. Reading them notes where the app runs, and has
     // an entry that starts it with the system name this copy.

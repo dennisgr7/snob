@@ -6,7 +6,10 @@
   refused (`engine_open`).
 - **The engine starts processes only through `EngineConfig::helper`** (the `snob`
   binary). With `helper: None` every start is refused (`no_helper`) and the browsers run in
-  the host's own process.
+  the host's own process. **A host whose binary may arrive while it runs says where it
+  looks** (`EngineConfig::find_helper`): a start that finds none asks again, and one found
+  is the engine's from then on, the owner of the browsers included
+  (`Engine::look_for_the_helper`).
 - **A host leaving in order calls `Engine::close` before canceling `EngineConfig::stop`**,
   so the browsers' rotated cookies are written back first.
 

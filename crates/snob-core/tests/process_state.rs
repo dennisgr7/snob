@@ -83,12 +83,12 @@ const PROCESS_STATE: &[(&str, &str, &str)] = &[
     (
         "crates/snob-engine/src/platform/system/exe.rs",
         "PROGRAM",
-        "the binary the engine starts for its own processes; set at start-up; Engine::open's alone from wave 1 (DESIGN 1.3)",
+        "the binary the engine starts for its own processes; set at start-up; Engine::open's alone from wave 1 (DESIGN 1.3), and Engine::look_for_the_helper's once more where the open had none and the host found it since",
     ),
     (
         "crates/snob-engine/src/platform/system/exe.rs",
         "GLOBALS",
-        "the globals each process it starts takes first; set at start-up; Engine::open's alone from wave 1 (DESIGN 1.3)",
+        "the globals each process it starts takes first; set at start-up; Engine::open's alone from wave 1 (DESIGN 1.3), or Engine::look_for_the_helper's with the binary found since",
     ),
     (
         "crates/snob-engine/src/platform/system/interrupt.rs",

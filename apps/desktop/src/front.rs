@@ -30,3 +30,12 @@ pub fn helper(globals: Vec<OsString>) -> Option<Helper> {
         globals,
     })
 }
+
+/// [`helper`], looked for again each time it is asked: the `snob` beside
+/// the app may be put there after the app started, by an install still
+/// copying its files or a build that makes the two one after the other, and
+/// an app that looked once would refuse every scan until it is started
+/// again.
+pub fn find_helper(globals: Vec<OsString>) -> snob_engine::FindHelper {
+    std::sync::Arc::new(move || helper(globals.clone()))
+}

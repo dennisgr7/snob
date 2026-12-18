@@ -276,6 +276,13 @@ async fn going_of(engine: &snob_engine::Engine, paths: &AppPaths, viewer: Pk) ->
     }
 }
 
+/// How often the `snob` beside the app is looked for again while a view
+/// asks and there is none: the question comes with every frame a scan's
+/// button is drawn on, and the answer is one look in the app's folder. Often
+/// enough that the button comes back while the person still looks at it; a
+/// start looks at once, whenever it is pressed (`Engine::helper_needed`).
+const SNOB_LOOKED_EVERY: std::time::Duration = std::time::Duration::from_secs(5);
+
 /// What a start's refusal is said as, the other walk named when it is one.
 async fn not_started(
     engine: &snob_engine::Engine,
@@ -850,7 +857,19 @@ impl ScansBackend for Engine {
     }
 
     fn has_snob(&self) -> bool {
-        self.engine.has_helper()
+        if self.engine.has_helper() {
+            return true;
+        }
+        let mut looked = lock(&self.snob_looked);
+        if looked.is_none_or(|at| at.elapsed() >= SNOB_LOOKED_EVERY) {
+            *looked = Some(std::time::Instant::now());
+            let engine = self.engine.clone();
+            // Said on a frame after it: this one is not held for a file.
+            drop(self.runtime.run(move || async move {
+                engine.look_for_the_helper();
+            }));
+        }
+        false
     }
 
     fn scans(&self, viewer: Pk) -> Answer<Vec<ScanRow>> {

@@ -38,6 +38,12 @@ pub struct EngineConfig {
     /// --automation`), the update fetch (`__update fetch`). `None`: every
     /// start is refused (`no_helper`), never the host started in its place.
     pub helper: Option<Helper>,
+    /// Where the host looks for its helper again, when it opened with none
+    /// and the binary may be put in place while it runs (the app, started
+    /// before the `snob` beside it was there). Asked by a start that finds
+    /// none ([`Engine::helper_needed`]) and by the host
+    /// ([`Engine::look_for_the_helper`]), never on the way of a request.
+    pub find_helper: Option<FindHelper>,
     pub transport: Transport,
     pub layout: Layout,
     /// Somebody waits on this host now, for the pace its browsers run at.
@@ -66,6 +72,10 @@ pub struct EngineConfig {
     pub host: HostKind,
 }
 
+/// Where a host looks for its helper: the same answer as
+/// [`EngineConfig::helper`] would have been, had the binary been there.
+pub type FindHelper = Arc<dyn Fn() -> Option<Helper> + Send + Sync>;
+
 /// Who opened an engine. **Only `apps/desktop/src/backend/engine/mod.rs`
 /// writes [`HostKind::DesktopApp`]** (`crates/snob-core/tests/layers.rs`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -85,6 +95,7 @@ impl EngineConfig {
             secrets,
             trust: Trust::default(),
             helper: None,
+            find_helper: None,
             transport: Transport::InProcess,
             layout: Layout::Settle,
             attended: false,
@@ -221,7 +232,12 @@ pub struct Engine(Arc<Inner>);
 struct Inner {
     paths: AppPaths,
     secrets: SecretStore,
-    helper: Option<Helper>,
+    /// The open's, or the one found since ([`Engine::look_for_the_helper`]).
+    helper: OnceLock<Helper>,
+    find_helper: Option<FindHelper>,
+    /// Whether the host asked for the owner of the browsers, which an open
+    /// with no helper answers with browsers of this process's own.
+    wants_the_owner: bool,
     transport: Transport,
     limits: OpenConfig,
     writes_a_day: u32,
@@ -352,6 +368,7 @@ impl Engine {
             secrets,
             trust,
             helper,
+            find_helper,
             transport,
             layout,
             attended,
@@ -362,6 +379,7 @@ impl Engine {
             process,
             host,
         } = config;
+        let wants_the_owner = transport == Transport::Owner;
         let opening = Opening {
             config: paths.config_dir().to_path_buf(),
             data: paths.data_dir().to_path_buf(),
@@ -421,7 +439,9 @@ impl Engine {
             engine: Self(Arc::new(Inner {
                 paths,
                 secrets,
-                helper,
+                helper: helper.map(OnceLock::from).unwrap_or_default(),
+                find_helper,
+                wants_the_owner,
                 transport,
                 limits,
                 writes_a_day,
@@ -513,7 +533,9 @@ impl Engine {
         Engine(Arc::new(Inner {
             paths,
             secrets,
-            helper: None,
+            helper: OnceLock::new(),
+            find_helper: None,
+            wants_the_owner: false,
             transport: Transport::Nothing,
             limits: OpenConfig::default(),
             writes_a_day: crate::agents::mcp_acts::WRITES_A_DAY,
@@ -528,16 +550,53 @@ impl Engine {
         &self.0.stop
     }
 
-    /// Whether the engine has a binary to start for its own processes.
+    /// Whether the engine has a binary to start for its own processes: the
+    /// open's, or one found since. Reads nothing.
     pub fn has_helper(&self) -> bool {
-        self.0.helper.is_some()
+        self.0.helper.get().is_some()
+    }
+
+    /// Asks the host for its helper again when the engine has none
+    /// ([`EngineConfig::find_helper`]), and says whether it has one now.
+    /// With one already, nothing is asked.
+    ///
+    /// **One found is the engine's from then on, as if the open had had
+    /// it**: every start goes through it, and where the host asked for the
+    /// owner of the browsers, requests go through the owner
+    /// (`owner::start_the_owner_with`). Called on a tokio runtime, which
+    /// closes the browsers this process ran itself meanwhile.
+    pub fn look_for_the_helper(&self) -> bool {
+        if self.has_helper() {
+            return true;
+        }
+        let Some(found) = self.0.find_helper.as_ref().and_then(|find| find()) else {
+            return false;
+        };
+        if self.0.helper.set(found.clone()).is_err() {
+            return true;
+        }
+        tracing::info!(
+            program = %found.program.display(),
+            "the binary the engine starts was found after it opened"
+        );
+        crate::platform::system::exe::found_later(found.program);
+        if !found.globals.is_empty() {
+            crate::platform::system::exe::start_with(found.globals);
+        }
+        if self.0.wants_the_owner {
+            crate::browser::owner::start_the_owner_with(
+                crate::platform::system::exe::Work::BrowserOwner.argv(found.owner_globals),
+            );
+        }
+        true
     }
 
     /// Refuses `doing` (a scan's job, an automation's run) with reason
     /// `no_helper` when the engine has no binary to start it with, before
-    /// anything is made: the refusal every start gives without one.
+    /// anything is made: the refusal every start gives without one. The
+    /// host is asked for it again first ([`Self::look_for_the_helper`]).
     pub fn helper_needed(&self, doing: &str) -> Result<(), Failure> {
-        if self.has_helper() {
+        if self.look_for_the_helper() {
             return Ok(());
         }
         Err(Failure::of(
@@ -785,7 +844,9 @@ mod tests {
         let engine = Engine(Arc::new(Inner {
             paths,
             secrets,
-            helper: None,
+            helper: OnceLock::new(),
+            find_helper: None,
+            wants_the_owner: false,
             transport: Transport::Nothing,
             limits: OpenConfig::default(),
             writes_a_day: crate::agents::mcp_acts::WRITES_A_DAY,

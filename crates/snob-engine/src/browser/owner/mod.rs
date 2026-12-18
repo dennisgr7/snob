@@ -121,6 +121,31 @@ pub fn install(paths: &AppPaths, start: Option<Vec<OsString>>) {
     let _ = snob_ig::client::page::send_every_request_from(factory);
 }
 
+/// The owner can be started after all, with `start`: the host that opened
+/// the engine with no binary to start found it since
+/// (`Engine::look_for_the_helper`). Every request from now on goes through
+/// the owner, as if the binary had been there at the open, and the browsers
+/// this process started itself meanwhile are closed, whose profiles the
+/// owner's start on; until they are, the owner waits for them as it does for
+/// any other snob's. Called on a tokio runtime.
+pub(crate) fn start_the_owner_with(start: Vec<OsString>) {
+    let Some(remote) = REMOTE.get() else {
+        return;
+    };
+    if !remote.starts_the_owner_with(start) {
+        return;
+    }
+    tracing::info!("requests go through the owner of the browsers from now on");
+    match tokio::runtime::Handle::try_current() {
+        Ok(runtime) => {
+            runtime.spawn(crate::browser::headless::release_own(None));
+        }
+        Err(_) => tracing::debug!(
+            "no runtime to close this process's own browsers on: they close when idle"
+        ),
+    }
+}
+
 /// Says that an engine was opened and has chosen where every request leaves
 /// from, whatever it chose (the owner, a browser of this process's, no
 /// browser, nothing at all): [`ensure`] does nothing from now on. Called by
@@ -349,9 +374,10 @@ pub async fn is_running(paths: &AppPaths) -> bool {
 /// The page every client of this process sends from.
 struct Remote {
     paths: AppPaths,
-    /// What the owner is started with; `None` when this process runs its
-    /// browsers itself for good.
-    start: Option<Vec<OsString>>,
+    /// What the owner is started with; unset while this process runs its
+    /// browsers itself, which is for good unless the host finds the binary
+    /// that starts one ([`start_the_owner_with`]).
+    start: OnceLock<Vec<OsString>>,
     link: tokio::sync::Mutex<Option<Arc<Link>>>,
     /// What the owner said it heard, per account, until this command leaves
     /// or for [`HEARD_HOLDS`].
@@ -391,7 +417,7 @@ impl Remote {
     fn new(paths: AppPaths, start: Option<Vec<OsString>>) -> Self {
         Self {
             paths,
-            start,
+            start: start.map(OnceLock::from).unwrap_or_default(),
             link: tokio::sync::Mutex::new(None),
             heard: Arc::default(),
             told: Mutex::new(HashMap::new()),
@@ -463,8 +489,20 @@ impl Remote {
     /// What the owner is started with, while this process sends through one.
     fn through_the_owner(&self) -> Option<&[OsString]> {
         self.start
-            .as_deref()
+            .get()
+            .map(Vec::as_slice)
             .filter(|_| !self.alone.load(Ordering::SeqCst))
+    }
+
+    /// The owner can be started after all, with `start`: every request from
+    /// now on goes through it. Says whether that is new.
+    fn starts_the_owner_with(&self, start: Vec<OsString>) -> bool {
+        if self.start.set(start).is_err() {
+            return false;
+        }
+        // Nothing of this process's own is left to look after.
+        lock(&self.own).clear();
+        true
     }
 
     /// The connection to the owner, made again after one that broke.
@@ -1014,6 +1052,33 @@ mod tests {
         assert!(
             own.through_the_owner().is_none(),
             "SNOB_NO_OWNER is for good"
+        );
+    }
+
+    /// A process that ran its browsers itself for want of a binary to start
+    /// the owner with goes through the owner once the host found one, and
+    /// looks after no browser of its own from then on.
+    #[tokio::test]
+    async fn a_binary_found_later_sends_every_request_through_the_owner() {
+        let root = tempfile::tempdir().unwrap();
+        let paths = AppPaths::rooted_at(root.path());
+        let remote = Remote::new(paths, None);
+        lock(&remote.own).insert(Pk::new(42), snob_core::Epoch::new(1));
+        assert!(remote.through_the_owner().is_none());
+
+        assert!(remote.starts_the_owner_with(vec!["__browser-owner".into()]));
+        assert_eq!(
+            remote.through_the_owner(),
+            Some(&["__browser-owner".into()][..])
+        );
+        assert!(lock(&remote.own).is_empty());
+        assert!(
+            !remote.starts_the_owner_with(vec!["another".into()]),
+            "what it is started with is said once"
+        );
+        assert_eq!(
+            remote.through_the_owner(),
+            Some(&["__browser-owner".into()][..])
         );
     }
 

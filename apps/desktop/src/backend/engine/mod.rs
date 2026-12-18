@@ -110,6 +110,9 @@ pub struct EngineBackend {
     stories: Arc<stories::EngineStories>,
     /// The post viewer's backend: its reads, its scratch files, its opener.
     posts: Arc<posts::EnginePosts>,
+    /// When the `snob` beside the app was last looked for and not found
+    /// ([`SNOB_LOOKED_EVERY`]).
+    snob_looked: Arc<Mutex<Option<std::time::Instant>>>,
     /// Ensures engine teardown and telemetry finish run at most once.
     shutdown: Arc<tokio::sync::OnceCell<()>>,
     /// One save before a shutdown at a time: one asked again waits for the
@@ -171,6 +174,7 @@ impl EngineBackend {
             reels,
             stories,
             posts,
+            snob_looked: Arc::default(),
             shutdown: Arc::new(tokio::sync::OnceCell::new()),
             saving: Arc::default(),
             #[cfg(feature = "testing")]
@@ -285,11 +289,24 @@ pub fn open(
     secrets: SecretStore,
     helper: Option<Helper>,
 ) -> anyhow::Result<snob_engine::Engine> {
+    open_finding(runtime, paths, secrets, helper, None)
+}
+
+/// [`open`], with where the helper is looked for again when there is none
+/// (`front::find_helper`).
+pub fn open_finding(
+    runtime: &Runtime,
+    paths: AppPaths,
+    secrets: SecretStore,
+    helper: Option<Helper>,
+    find_helper: Option<snob_engine::FindHelper>,
+) -> anyhow::Result<snob_engine::Engine> {
     // One root for both tries: the process adopts the first open's, and
     // closing the engine must cancel that one.
     let stop = CancelToken::default();
     let config = |layout| EngineConfig {
         helper: helper.clone(),
+        find_helper: find_helper.clone(),
         // Without a helper the engine sends from a browser of this
         // process's own, and still from none under `SNOB_NO_BROWSER`.
         transport: Transport::from_env(),

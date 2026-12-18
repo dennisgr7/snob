@@ -21,7 +21,7 @@ use snob_engine::api::{CancelToken, Failure, Front, Notices, WhenHeld, Who};
 use snob_engine::local::paths::{AccountPaths, AppPaths};
 use snob_engine::local::secrets::SecretStore;
 use snob_engine::platform::system::{exe, interrupt};
-use snob_engine::{Engine, EngineConfig, Layout, Opened, Transport};
+use snob_engine::{Engine, EngineConfig, Helper, Layout, Opened, Transport};
 
 const UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 \
                   (KHTML, like Gecko) Chrome/138.0.0.0 Safari/537.36";
@@ -193,6 +193,61 @@ async fn with_no_helper_a_job_is_refused_and_nothing_is_started() {
         "nothing was started to write a log"
     );
     let _ = engine.secrets().session_of(&me).delete();
+}
+
+/// A host whose binary is put in place after it opened the engine: the
+/// start that finds none asks again, and from the first answer on the engine
+/// has it, and asks no more.
+#[tokio::test]
+async fn a_helper_found_after_the_open_is_the_engines_from_then_on() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let tmp = tempfile::tempdir().unwrap();
+    let stop = CancelToken::default();
+    let asked = Arc::new(AtomicUsize::new(0));
+    let there = Arc::new(Mutex::new(None::<std::path::PathBuf>));
+    let (asks, looks) = (Arc::clone(&asked), Arc::clone(&there));
+    let Opened { engine, .. } = Engine::open(EngineConfig {
+        find_helper: Some(Arc::new(move || {
+            asks.fetch_add(1, Ordering::SeqCst);
+            looks.lock().unwrap().clone().map(|program| Helper {
+                program,
+                globals: vec!["--sandbox-root".into(), "somewhere".into()],
+                owner_globals: Vec::new(),
+            })
+        })),
+        ..host(
+            &AppPaths::rooted_at(tmp.path()),
+            &stop,
+            Arc::new(Kept::default()),
+        )
+    })
+    .await
+    .expect("the engine opens");
+
+    assert!(!engine.has_helper());
+    assert_eq!(asked.load(Ordering::SeqCst), 0, "having one asks nobody");
+    let refused = engine.helper_needed("a scan").expect_err("not there yet");
+    assert_eq!(refused.reason(), Some(Reason::NoHelper));
+    assert!(exe::starts_nothing());
+    assert_eq!(asked.load(Ordering::SeqCst), 1);
+
+    let snob = tmp.path().join("snob");
+    *there.lock().unwrap() = Some(snob.clone());
+    engine
+        .helper_needed("a scan")
+        .expect("found by the start that needed it");
+    assert!(engine.has_helper());
+    assert!(!exe::starts_nothing());
+    assert_eq!(exe::program().unwrap(), snob);
+    assert_eq!(
+        exe::globals(),
+        ["--sandbox-root", "somewhere"].map(std::ffi::OsString::from)
+    );
+
+    // Found once: gone again from where it was, it is still the engine's.
+    *there.lock().unwrap() = None;
+    assert!(engine.look_for_the_helper());
+    assert_eq!(asked.load(Ordering::SeqCst), 2);
 }
 
 /// Everything the `fmt` layer writes, kept for the test to read.
