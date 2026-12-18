@@ -294,6 +294,9 @@ header says whose it is, then when and where, the date first and the place under
 up to two lines of its own, when both do not fit; what is still cut is whole in its
 tooltip and in what a screen reader hears.
 
+- **A tab's next page is read as the person scrolls toward its end**, within a window of
+  it, or when what was read does not fill the window, which nobody can scroll: a profile
+  opened and left as it came reads no page further (`state::profile::reads_on`).
 - **A tile under the pointer or focus sends nothing.** Its counts are those the tab's
   page already holds: likes unless they are hidden, comments, and on the Reels tab
   plays. They lie over a blurred copy of its small picture, made on the CPU off the

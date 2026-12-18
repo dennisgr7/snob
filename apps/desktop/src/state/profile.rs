@@ -558,7 +558,8 @@ pub fn tab_look(room: f32, scale: f32) -> TabLook {
     }
 }
 
-/// How many windows from the end of the posts the next page is asked for.
+/// How many windows from the end of the posts the next page is asked for,
+/// once the person scrolled.
 pub const READ_ON_WITHIN: f32 = 1.0;
 
 /// What a frame of a profile knows of whether its tab's next page may be
@@ -594,8 +595,12 @@ pub struct ReadOn {
 }
 
 /// Whether a tab's next page is asked for now: **one at a time, never after
-/// a failure nobody asked again, and only near the end** of what is shown,
-/// which a page that does not fill the window is. Nothing is asked while
+/// a failure nobody asked again, and only near the end** of what is shown
+/// **that the person scrolled toward**, or of a page that does not fill the
+/// window, which nobody can scroll. A profile opened and left as it came
+/// asks for no page past the ones that fill its window: in a tall window the
+/// end of a first page is within a window of it, and three pages were read
+/// of a profile nobody scrolled. Nothing is asked while
 /// nobody looks, in a pause, with no network, of a private account not
 /// followed, or past the tab's end. **How fast pages come is the engine's**
 /// (`snob_engine::posts::page_after`): a step after the page before, and
@@ -617,7 +622,8 @@ pub fn reads_on(at: &ReadOn) -> bool {
         && !at.at_rest
         && !at.held_back;
     let left = at.content - (at.scrolled + at.seen);
-    may && left <= at.seen * READ_ON_WITHIN
+    let near = at.scrolled > 0.0 && left <= at.seen * READ_ON_WITHIN;
+    may && (left <= 0.0 || near)
 }
 
 /// What is said under a tab's posts.
@@ -1083,6 +1089,20 @@ mod tests {
     #[test]
     fn the_next_page_is_asked_for_within_a_window_of_the_end_or_while_nothing_scrolls() {
         assert!(reads_on(&near_the_end()));
+        let unscrolled = ReadOn {
+            scrolled: 0.0,
+            content: 1200.0,
+            ..near_the_end()
+        };
+        assert!(
+            !reads_on(&unscrolled),
+            "its end is within a window, and nobody scrolled toward it"
+        );
+        let scrolled = ReadOn {
+            scrolled: 1.0,
+            ..unscrolled
+        };
+        assert!(reads_on(&scrolled));
         let far = ReadOn {
             scrolled: 0.0,
             ..near_the_end()
