@@ -5,6 +5,8 @@
 
 #![cfg(feature = "testing")]
 
+use std::cell::RefCell;
+use std::rc::Rc;
 use std::time::Duration;
 
 use crate::common::{self, App, disabled, open, open_with};
@@ -1037,6 +1039,36 @@ async fn shutting_down_with_the_window_closed_still_holds_and_saves(cx: &mut Tes
             .contains(&Asked::SaveBeforeShutdown { window: false })
     );
     assert!(!app.backend.asked().contains(&Asked::PrepareShutdown));
+}
+
+/// **A window closed is let go of**: beside the clock the app rests, though
+/// the window was awake when it closed, and nothing is kept of its shell, so
+/// what it played ends with it.
+#[gpui_kit::test]
+async fn with_its_window_closed_the_app_rests_and_keeps_nothing_of_it(cx: &mut TestAppContext) {
+    use snob_desktop::background::{self, Shown};
+
+    let app = open(cx, Scripted::with(vec![account(42, "me", true)]));
+    app.until_screen(cx, |screen| *screen == Screen::Home).await;
+    let App { window, shell, .. } = app;
+    let shown: Shown = Rc::new(RefCell::new(Some((window, shell.downgrade()))));
+    drop(shell);
+    assert!(
+        !cx.update(|cx| background::rests(&shown, cx)),
+        "looked at, it does not rest"
+    );
+
+    cx.update(|cx| window.update(cx, |_, window, _| window.remove_window()))
+        .unwrap();
+    cx.run_until_parked();
+
+    assert!(cx.update(|cx| background::rests(&shown, cx)));
+    assert!(!cx.update(|cx| background::looks_at_automations(&shown, cx)));
+    let kept = shown
+        .borrow()
+        .as_ref()
+        .and_then(|(_, shell)| shell.upgrade());
+    assert!(kept.is_none(), "the closed window's shell is still held");
 }
 
 #[gpui_kit::test]

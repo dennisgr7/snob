@@ -492,6 +492,9 @@ At rest the app asks for no frame and holds about 85 MiB.
   (`Engine::let_go_of_the_browser`), unless a job of that account is going or an
   automation runs. An automation that reads as another account starts that account's
   browser when it runs, as any request does.
+- **A window closed is let go of** (`background::Shown` holds its shell weakly): beside
+  the clock nothing of it is kept, so what it played ends with it and the app rests
+  whatever the window was doing when it closed (`background::rests`).
 
 - **Every three seconds it reads one file's time** (`mcp-oauth.json`, for a client
   asking) and nothing else unless that time changed: no frame, no database.

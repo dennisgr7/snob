@@ -13,7 +13,7 @@ use std::time::Duration;
 
 use gpui_kit::base::test_support;
 use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{AnyWindowHandle, App, AsyncApp, ElementId, Entity, px, size};
+use gpui_kit::{AnyWindowHandle, App, AsyncApp, ElementId, px, size};
 use serde::{Deserialize, Serialize};
 use snob_engine::local::paths::AppPaths;
 use snob_engine::platform::system::local_socket::{self, Endpoint, Listener};
@@ -22,7 +22,6 @@ use tokio::sync::{mpsc, oneshot};
 
 use crate::system::Event;
 use crate::system::simulated::Simulated;
-use crate::ui::shell::Shell;
 
 /// Where the app listens for a test.
 pub const CONTROL: Endpoint = Endpoint {
@@ -270,8 +269,12 @@ fn id_of(id: &ElementId) -> Option<String> {
 
 /// What the window's thread needs to answer a test.
 pub struct Driven {
-    pub window: AnyWindowHandle,
-    pub shell: Entity<Shell>,
+    /// The window the app started with.
+    pub first: AnyWindowHandle,
+    /// The window last opened and its shell: one opened again from beside
+    /// the clock is driven as the first was, and one closed is not held, so
+    /// what a test build keeps of a closed window is what a release does.
+    pub shown: crate::background::Shown,
     /// The system the test speaks for, when the app was started on one.
     pub system: Option<Simulated>,
 }
@@ -302,8 +305,27 @@ impl Driven {
             .is_some_and(|system| !system.shows_windows())
     }
 
+    /// The window a test drives now.
+    fn window(&self) -> AnyWindowHandle {
+        self.shown
+            .borrow()
+            .as_ref()
+            .map_or(self.first, |(window, _)| *window)
+    }
+
     fn look(&self, cx: &mut App) -> Answer {
-        let shell = self.shell.read(cx);
+        let shell = self
+            .shown
+            .borrow()
+            .as_ref()
+            .and_then(|(_, shell)| shell.upgrade());
+        let Some(shell) = shell else {
+            return Answer {
+                error: Some("the window is gone: no window is open".to_string()),
+                ..Answer::default()
+            };
+        };
+        let shell = shell.read(cx);
         let mut answer = Answer {
             screen: shell.screen_name().to_string(),
             settings: shell.settings_open(),
@@ -334,7 +356,7 @@ impl Driven {
             answer.links = system.links();
             answer.restarts = system.restarts();
         }
-        let read = self.window.update(cx, |_, window, cx| {
+        let read = self.window().update(cx, |_, window, cx| {
             window.render_frame(cx);
             let viewport = window.viewport_size();
             let nodes = test_support::snapshots(window)
@@ -390,7 +412,7 @@ impl Driven {
         let done: Result<(), String> = match request {
             Request::Look => Ok(()),
             Request::Draw => self
-                .window
+                .window()
                 .update(cx, |_, window, cx| {
                     window.render_frame(cx);
                     // Everything that asked for a frame, the toolkit's own
@@ -405,7 +427,7 @@ impl Driven {
                 Err(format!("{id} would show the hidden window"))
             }
             Request::Click { id } => self
-                .window
+                .window()
                 .update(cx, |_, window, cx| {
                     window.render_frame(cx);
                     let target = element_id(&id);
@@ -420,11 +442,11 @@ impl Driven {
                 })
                 .unwrap_or_else(|e| Err(e.to_string())),
             Request::Press { key } => self
-                .window
+                .window()
                 .update(cx, |_, window, cx| window.press(&key, cx))
                 .map_err(|e| e.to_string()),
             Request::Type { text } => self
-                .window
+                .window()
                 .update(cx, |_, window, cx| window.input(&text, cx))
                 .map_err(|e| e.to_string()),
             Request::Copy { text } => match &self.system {
@@ -468,7 +490,7 @@ impl Driven {
                         Said::Front(front) => {
                             #[cfg(windows)]
                             {
-                                let _ = self.window.update(cx, |_, window, _| {
+                                let _ = self.window().update(cx, |_, window, _| {
                                     crate::system::hidden::set_front(window, front);
                                 });
                             }
@@ -483,7 +505,7 @@ impl Driven {
                 None => Err("the system is the real one: nothing speaks for it".to_string()),
             },
             Request::Pointer { x, y, act } => self
-                .window
+                .window()
                 .update(cx, |_, window, cx| {
                     use gpui_kit::{
                         Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
@@ -526,7 +548,7 @@ impl Driven {
                 })
                 .map_err(|e| e.to_string()),
             Request::Capture { to, pointed } => self
-                .window
+                .window()
                 .update(cx, |_, window, cx| {
                     // **The pointer is taken off the window first**: the
                     // real one lies wherever the person left it, and a
@@ -549,7 +571,7 @@ impl Driven {
                 })
                 .unwrap_or_else(|e| Err(e.to_string())),
             Request::Resize { width, height } => self
-                .window
+                .window()
                 .update(cx, |_, window, cx| {
                     resize(window, size(px(width), px(height)), cx)
                 })

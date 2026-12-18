@@ -126,9 +126,38 @@ pub fn follow_sessions_ending(
 /// their client's page hears of it within seconds.
 pub const CLIENTS_LOOKED_EVERY: Duration = Duration::from_secs(3);
 
-/// The window open now, and its shell, when one is: where a client asking
-/// is listed, and what a click on its notification shows.
+/// The window last opened, and its shell while it is open: where a client
+/// asking is listed, and what a click on its notification shows. **The shell
+/// is not held**, so a window closed takes with it what it played and drew.
 pub type Shown = Rc<RefCell<Option<(AnyWindowHandle, WeakEntity<Shell>)>>>;
+
+/// The shell of the window, while that window is open.
+fn open_shell(shown: &Shown, cx: &gpui_kit::App) -> Option<gpui_kit::Entity<Shell>> {
+    let (window, shell) = shown.borrow().clone()?;
+    cx.windows().contains(&window).then(|| shell.upgrade())?
+}
+
+/// Whether the app rests: its window does, or it has none and is beside the
+/// clock.
+pub fn rests(shown: &Shown, cx: &gpui_kit::App) -> bool {
+    open_shell(shown, cx).is_none_or(|shell| shell.read(cx).is_resting())
+}
+
+/// Whether the person has the automations in front of them now.
+pub fn looks_at_automations(shown: &Shown, cx: &mut gpui_kit::App) -> bool {
+    let Some(shell) = open_shell(shown, cx) else {
+        return false;
+    };
+    let Some((window, _)) = shown.borrow().clone() else {
+        return false;
+    };
+    window
+        .update(cx, |_, window, cx| {
+            window.is_window_active()
+                && *shell.read(cx).shown() == crate::state::flow::Screen::Automations
+        })
+        .unwrap_or(false)
+}
 
 /// What the app last heard of the clients asking.
 #[derive(Debug, Default)]

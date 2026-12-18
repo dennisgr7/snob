@@ -202,8 +202,8 @@ fn system(
 fn be_driven(
     paths: &AppPaths,
     runtime: &Runtime,
-    window: gpui_kit::AnyWindowHandle,
-    shell: gpui_kit::Entity<ui::shell::Shell>,
+    first: gpui_kit::AnyWindowHandle,
+    shown: background::Shown,
     system: Spoken,
     cx: &mut gpui_kit::App,
 ) {
@@ -221,8 +221,8 @@ fn be_driven(
     let (asked, heard) = tokio::sync::mpsc::unbounded_channel();
     runtime.handle().spawn(control::serve(listener, asked));
     let driven = control::Driven {
-        window,
-        shell,
+        first,
+        shown,
         system,
     };
     cx.spawn(async move |cx| driven.answer(heard, cx).await)
@@ -234,7 +234,7 @@ fn be_driven(
     _: &AppPaths,
     _: &Runtime,
     _: gpui_kit::AnyWindowHandle,
-    _: gpui_kit::Entity<ui::shell::Shell>,
+    _: background::Shown,
     _: Spoken,
     _: &mut gpui_kit::App,
 ) {
@@ -257,12 +257,6 @@ fn in_the_foreground(cx: &mut gpui_kit::App) {
 
 /// What opens the window: at the start, and again from the Dock.
 type Opens = Box<dyn Fn(&mut gpui_kit::App)>;
-
-/// The window open now, and the view in it.
-type Shown = (
-    gpui_kit::AnyWindowHandle,
-    gpui_kit::Entity<ui::shell::Shell>,
-);
 
 /// What this program is, for a crash report and a diagnostic one.
 fn about() -> String {
@@ -469,33 +463,12 @@ fn main() -> anyhow::Result<()> {
             Rc::clone(&asking_shown),
             cx,
         );
-        // The window open now and its view, for what asks what is looked
-        // at, and for a notification pressed.
-        let shown: Rc<RefCell<Option<Shown>>> = Rc::default();
         let telling = {
-            let seen = Rc::clone(&shown);
-            let looking = Rc::new(move |cx: &mut gpui_kit::App| {
-                let Some((window, shell)) = seen.borrow().clone() else {
-                    return false;
-                };
-                window
-                    .update(cx, |_, window, cx| {
-                        window.is_window_active()
-                            && *shell.read(cx).shown()
-                                == snob_desktop::state::flow::Screen::Automations
-                    })
-                    .unwrap_or(false)
-            });
-            // No window is the app beside the clock, which rests.
-            let resting = {
-                let shown = Rc::clone(&shown);
-                Rc::new(move |cx: &mut gpui_kit::App| {
-                    shown
-                        .borrow()
-                        .as_ref()
-                        .is_none_or(|(_, shell)| shell.read(cx).is_resting())
-                })
-            };
+            let shown = Rc::clone(&asking_shown);
+            let looking =
+                Rc::new(move |cx: &mut gpui_kit::App| background::looks_at_automations(&shown, cx));
+            let shown = Rc::clone(&asking_shown);
+            let resting = Rc::new(move |cx: &mut gpui_kit::App| background::rests(&shown, cx));
             ui::notices::follow_runs(Rc::clone(&system), backend.clone(), looking, resting, cx)
         };
         let pressed = native.as_ref().map(|native| native.pressed());
@@ -507,8 +480,8 @@ fn main() -> anyhow::Result<()> {
         let unattended = Rc::clone(&system);
         let tray_host = native.clone();
         let woke = native.as_ref().map(|native| native.woke());
+        let driven_shown = Rc::clone(&asking_shown);
         let open = {
-            let shown = Rc::clone(&shown);
             let asking_shown = Rc::clone(&asking_shown);
             move |placement: Option<Placement>, cx: &mut gpui_kit::App| {
                 let opened = ui::window::open(backend.clone(), system.clone(), placement, cx);
@@ -540,7 +513,6 @@ fn main() -> anyhow::Result<()> {
                     }
                 }
                 *asking_shown.borrow_mut() = Some((window, shell.downgrade()));
-                *shown.borrow_mut() = Some((window, shell.clone()));
                 Some((window, shell))
             }
         };
@@ -571,7 +543,7 @@ fn main() -> anyhow::Result<()> {
             unattended.attended(false);
             in_the_background(cx);
         } else {
-            let Some((window, shell)) = open(prefs.window, cx) else {
+            let Some((window, _)) = open(prefs.window, cx) else {
                 cx.quit();
                 return;
             };
@@ -582,7 +554,7 @@ fn main() -> anyhow::Result<()> {
             if !real_system {
                 cx.activate(true);
             }
-            be_driven(&paths, &runtime, window, shell, spoken, cx);
+            be_driven(&paths, &runtime, window, driven_shown, spoken, cx);
         }
         let kept = paths.clone();
         *reopen.borrow_mut() = Some(Box::new(move |cx| {
