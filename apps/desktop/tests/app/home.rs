@@ -321,6 +321,66 @@ async fn a_posts_picture_is_of_its_cards_shape_whatever_its_file_measures(cx: &m
     );
 }
 
+/// **Only the screen shown and the one before keep their pictures decoded**:
+/// Home's leave memory two screens on, and are read from their files again
+/// when Home is come back to.
+#[gpui_kit::test]
+async fn homes_pictures_leave_memory_two_screens_on_and_are_read_again_from_their_files(
+    cx: &mut TestAppContext,
+) {
+    use gpui_kit::{ImgResourceLoader, Resource};
+    use snob_desktop::state::pictures::LET_GO_AFTER;
+
+    the_day_of_the_scan(cx);
+    let dir = tempfile::tempdir().unwrap();
+    snob_desktop::backend::feed::invented::draw(dir.path()).unwrap();
+    let backend = me();
+    backend.script(|script| {
+        script.feed(Some(dir.path().to_path_buf()));
+    });
+    let app = open(cx, backend.clone());
+    app.until_screen(cx, |screen| *screen == Screen::Home).await;
+    let picture = Resource::from(dir.path().join(format!(
+        "post-{}.png",
+        snob_desktop::backend::feed::invented::code(0)
+    )));
+    let decoded = |app: &App, cx: &mut TestAppContext| {
+        let picture = picture.clone();
+        app.in_window(cx, move |_, cx| cx.has_asset::<ImgResourceLoader>(&picture))
+    };
+    let settle = |cx: &mut TestAppContext| {
+        cx.executor().advance_clock(LET_GO_AFTER * 2);
+        cx.run_until_parked();
+    };
+    app.until(cx, |window, _| {
+        window.try_find(("home-post-picture", 0usize)).is_some()
+    })
+    .await;
+    settle(cx);
+    assert!(decoded(&app, cx));
+
+    app.click(cx, "rail-automations");
+    app.until_screen(cx, |screen| *screen == Screen::Automations)
+        .await;
+    settle(cx);
+    assert!(decoded(&app, cx), "Home is the screen before");
+
+    app.click(cx, "rail-reels");
+    app.until_screen(cx, |screen| *screen == Screen::Reels)
+        .await;
+    settle(cx);
+    assert!(!decoded(&app, cx), "two screens on");
+
+    app.click(cx, "rail-home");
+    app.until_screen(cx, |screen| *screen == Screen::Home).await;
+    app.until(cx, |window, _| {
+        window.try_find(("home-post-picture", 0usize)).is_some()
+    })
+    .await;
+    settle(cx);
+    assert!(decoded(&app, cx), "read from its file again");
+}
+
 #[gpui_kit::test]
 async fn home_shows_the_stories_not_seen_first_and_the_feed_beside_its_summary(
     cx: &mut TestAppContext,

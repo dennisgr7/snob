@@ -400,6 +400,11 @@ with what the app shows instead:
   requests, which keeps the day's check; offline it waits for the network, for the
   account the window opened as alone: one switched to, or signed in again, keeps the
   day's check. Left alone the browser closes as before (`snob_engine::browser::IDLE`).
+- **Only the screen shown and the one before it keep their pictures decoded**
+  (`state::pictures`, `ui::pictures`): GPUI keeps every picture it decoded, in memory and
+  on the graphics card, so those drawn on neither are let go of a moment after a screen
+  is entered, and a screen come back to draws its own again from the files of the
+  account's cache, nothing asked of Instagram. An account's own picture stays.
 - **An engine's sentence is never shown as it is written**, in English inside an app that
   may speak another: the backend answers why in a word of the app's (`RunRefused`,
   `NotKept`), the page says it in its own words, and the engine's sentence goes to the

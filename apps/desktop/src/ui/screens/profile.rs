@@ -1615,7 +1615,7 @@ fn highlights(
                 .child(match &highlight.cover {
                     Some(cover) => {
                         let letter = letter.clone();
-                        img(cover.clone())
+                        crate::ui::pictures::of(cover)
                             .w(width)
                             .h(height)
                             .aspect_ratio(HIGHLIGHT_WIDTH / HIGHLIGHT_HEIGHT)
@@ -2163,7 +2163,7 @@ fn thumb(
         .child(match &tile.thumb {
             // As its place is: an image given no proportions takes its own,
             // and a reel's would run out of a square.
-            Some(path) => img(path.clone())
+            Some(path) => crate::ui::pictures::of(path)
                 .size_full()
                 .aspect_ratio(shape)
                 .object_fit(ObjectFit::Cover)

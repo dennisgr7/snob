@@ -359,7 +359,7 @@ fn squares(
             let available = kept.available;
             let face = match kept.kind {
                 KeptKind::Picture | KeptKind::Media if available && is_a_picture(&kept.path) => {
-                    gpui_kit::img(path.clone())
+                    crate::ui::pictures::of(&path)
                         .size_full()
                         .object_fit(gpui_kit::ObjectFit::Cover)
                         .with_fallback(|| div().into_any_element())

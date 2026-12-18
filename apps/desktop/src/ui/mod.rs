@@ -38,6 +38,7 @@ pub mod offer;
 pub mod overlays;
 pub mod palette;
 pub mod parts;
+pub mod pictures;
 pub mod rail;
 pub mod screens;
 pub mod scroll;

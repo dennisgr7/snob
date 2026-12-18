@@ -2390,6 +2390,20 @@ impl Shell {
         self.menu = None;
         self.signing_out = None;
         self.settle_the_pages(window, cx);
+        super::pictures::turn(cx);
+        cx.spawn_in(window, async move |this, cx| {
+            cx.background_executor()
+                .timer(crate::state::pictures::LET_GO_AFTER)
+                .await;
+            this.update_in(cx, |this, window, cx| {
+                // The accounts' own pictures are the shell's, on every screen.
+                let kept = |path: &std::path::Path| this.pictures.contains_key(path);
+                let went = super::pictures::let_go(kept, window, cx);
+                tracing::debug!(went, "pictures of screens no longer shown let go of");
+            })
+            .ok();
+        })
+        .detach();
 
         let look = Look::now(cx).clone();
         match &self.shown {

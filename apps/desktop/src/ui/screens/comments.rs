@@ -19,7 +19,7 @@ use std::rc::Rc;
 
 use gpui_kit::base::{Button, TestSupportExt as _};
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Div, ElementId, FontWeight, Role, Window, div, img, px};
+use gpui_kit::{AnyElement, App, Div, ElementId, FontWeight, Role, Window, div, px};
 use snob_core::Pk;
 
 use crate::backend::reels::CommentItem;
@@ -377,7 +377,7 @@ pub(crate) fn author_drawn(
         .child(initial)
         .when_some(picture.cloned(), |circle, (picture, shown)| {
             circle.child(
-                img(picture)
+                crate::ui::pictures::of(&picture)
                     .absolute()
                     .inset_0()
                     .size_full()

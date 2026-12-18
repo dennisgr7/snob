@@ -23,7 +23,7 @@ use gpui_kit::{
     Anchor, AnyElement, AnyView, App, Bounds, BoxShadow, Context, Div, ElementId, Entity,
     FocusHandle, FontWeight, MouseDownEvent, PathBuilder, Pixels, Point, Rems, Role, ScrollHandle,
     SharedString, Stateful, StyleRefinement, Text, Toggled, Window, anchored, canvas, deferred,
-    div, img, point, px, svg,
+    div, point, px, svg,
 };
 
 pub mod dialog;
@@ -1430,7 +1430,7 @@ pub fn avatar(account: &Account, size: f32, look: &Look, shown: f32) -> Div {
                     )
                 })
                 .child(
-                    img(picture.clone())
+                    super::pictures::of(picture)
                         .size(px(drawn))
                         .rounded_full()
                         .opacity(shown)

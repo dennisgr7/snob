@@ -45,6 +45,7 @@ pub mod pace;
 pub mod panel;
 pub mod paste;
 pub mod people;
+pub mod pictures;
 pub mod post;
 pub mod prefs;
 pub mod profile;

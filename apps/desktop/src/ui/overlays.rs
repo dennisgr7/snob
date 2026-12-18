@@ -17,7 +17,7 @@ use gpui_kit::base::{Button, FocusTrapElement as _, TestSupportExt as _};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, Context, CursorStyle, Div, FontWeight, ImgResourceLoader, KeyDownEvent,
-    MouseButton, ObjectFit, Resource, Role, ScrollDelta, Window, div, img, point, px,
+    MouseButton, ObjectFit, Resource, Role, ScrollDelta, Window, div, point, px,
 };
 
 use super::assets;
@@ -1250,7 +1250,7 @@ fn placed_picture(
     };
     let large = large.filter(|_| large_shown > 0.0);
     let under = (large_shown < 1.0).then(|| match small {
-        Some(path) => img(path)
+        Some(path) => super::pictures::of(&path)
             .absolute()
             .size_full()
             .rounded(px(corner))
@@ -1260,7 +1260,7 @@ fn placed_picture(
         None => fallback(),
     });
     let over = large.map(|path| {
-        img(path)
+        super::pictures::of(&path)
             .absolute()
             .size_full()
             .rounded(px(corner))

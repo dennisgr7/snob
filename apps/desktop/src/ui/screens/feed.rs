@@ -9,9 +9,7 @@
 
 use gpui_kit::base::{Button, ObservedElement, TestSupportExt as _};
 use gpui_kit::prelude::*;
-use gpui_kit::{
-    Context, Div, FocusHandle, FontWeight, ObjectFit, Role, Stateful, Window, div, img, px,
-};
+use gpui_kit::{Context, Div, FocusHandle, FontWeight, ObjectFit, Role, Stateful, Window, div, px};
 use snob_core::Epoch;
 
 use super::profile::grouped;
@@ -368,7 +366,7 @@ fn card(
             .aspect_ratio(shape)
             .overflow_hidden()
             .child(
-                img(path.clone())
+                crate::ui::pictures::of(path)
                     .size_full()
                     .aspect_ratio(shape)
                     .object_fit(ObjectFit::Cover)
