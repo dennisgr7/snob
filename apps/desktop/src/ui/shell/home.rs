@@ -826,23 +826,8 @@ impl HomeFeed {
                     return;
                 }
                 let look = Look::now(cx).clone();
-                let count = |count: usize| count.to_string();
                 let said = match saved {
-                    Ok(PostKept::One(Saved::Saved { name })) => {
-                        look.tr_with("stories-saved", &[("name", &name)])
-                    }
-                    Ok(PostKept::One(Saved::AlreadySaved { .. })) => look.tr("home-already-saved"),
-                    Ok(PostKept::Several(all)) if all.failed > 0 => look.tr_with(
-                        "stories-saved-some",
-                        &[
-                            ("saved", &count(all.saved + all.already)),
-                            ("failed", &count(all.failed)),
-                        ],
-                    ),
-                    Ok(PostKept::Several(all)) => look.tr_with(
-                        "stories-saved-all",
-                        &[("saved", &count(all.saved + all.already))],
-                    ),
+                    Ok(kept) => kept_words(&kept, &look),
                     Err(FeedUnread::Paused(until)) => {
                         this.paused_until = until;
                         unread_words(&FeedUnread::Paused(until), &look)
@@ -880,6 +865,27 @@ pub(crate) fn unread_words(why: &FeedUnread, look: &Look) -> String {
         ),
         FeedUnread::NoSession => look.tr("profile-no-session"),
         FeedUnread::Failed(_) => look.tr("home-feed-failed"),
+    }
+}
+
+/// What a post's download says it kept: its one file's name, or how many
+/// and how many could not be.
+pub(crate) fn kept_words(kept: &PostKept, look: &Look) -> String {
+    let count = |count: usize| count.to_string();
+    match kept {
+        PostKept::One(Saved::Saved { name }) => look.tr_with("stories-saved", &[("name", name)]),
+        PostKept::One(Saved::AlreadySaved { .. }) => look.tr("home-already-saved"),
+        PostKept::Several(all) if all.failed > 0 => look.tr_with(
+            "stories-saved-some",
+            &[
+                ("saved", &count(all.saved + all.already)),
+                ("failed", &count(all.failed)),
+            ],
+        ),
+        PostKept::Several(all) => look.tr_with(
+            "stories-saved-all",
+            &[("saved", &count(all.saved + all.already))],
+        ),
     }
 }
 

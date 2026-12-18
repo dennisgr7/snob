@@ -100,7 +100,8 @@ whether or not it is enabled.
   item under the name a download gives it and never over a file there, so a press again
   finds them and fetches none. It says it began, then what was kept and how many could not
   be; nothing is asked again. A pause leaves it unavailable with the others. The post
-  viewer offers none.
+  viewer offers the same download beside its link, for any post it shows, the post read
+  again by its code for it.
 - **The last scan's card names nobody**: it says how many came and went, as Home did, with
   no faces. **No line of AI agents or downloads today**: the app reads neither; the
   settings' MCP section lists the clients set up.

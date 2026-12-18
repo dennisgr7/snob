@@ -523,6 +523,27 @@ async fn the_post_is_copied_or_opened_on_instagram_at_its_own_address(cx: &mut T
 }
 
 #[gpui_kit::test]
+async fn the_posts_files_are_kept_on_a_press_of_its_download_once_at_a_time(
+    cx: &mut TestAppContext,
+) {
+    cx.executor().allow_parking();
+    let backend = me();
+    let app = own_profile(cx, backend.clone()).await;
+    opened(&app, cx, 0).await;
+    let kept = |backend: &Scripted| {
+        backend
+            .asked()
+            .into_iter()
+            .filter(|asked| matches!(asked, Asked::KeepFeedPost(code) if code == "C00invented"))
+            .count()
+    };
+    assert_eq!(kept(&backend), 0, "nothing is kept before a press");
+    app.click(cx, "post-save");
+    until_said(&app, cx, "Saved as C00invented.jpg").await;
+    assert_eq!(kept(&backend), 1);
+}
+
+#[gpui_kit::test]
 async fn an_account_switched_under_an_open_viewer_closes_it_and_asks_nothing(
     cx: &mut TestAppContext,
 ) {

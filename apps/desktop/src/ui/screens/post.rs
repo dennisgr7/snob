@@ -1271,7 +1271,8 @@ fn round_button(
 
 /// Whose post it is, when and where; the post on Instagram, in the
 /// person's browser, **where Instagram counts the visit**, which its
-/// tooltip says, or its address copied; and the way out. Whose it is is a
+/// tooltip says, its address copied, or its files kept in the system's
+/// downloads; and the way out. Whose it is is a
 /// way to their profile where it is not the profile's own. A post that
 /// names `others` stacks them behind its owner, says how many, and the
 /// stack and its words are one way to the list of them, which is then the
@@ -1334,6 +1335,19 @@ fn header(
             look,
         )
         .on_click(move |_, window, cx| page.update(cx, |page, cx| page.copy_link(window, cx)))
+    };
+    let keep = {
+        let page_entity = entity.clone();
+        let label = look.tr("home-post-save");
+        round_button(
+            "post-save",
+            label.clone(),
+            label,
+            assets::DOWNLOAD,
+            there && !page.keeping,
+            look,
+        )
+        .on_click(move |_, window, cx| page_entity.update(cx, |page, cx| page.keep(window, cx)))
     };
     // Cut where it is longer than the panel is wide, and whole under the
     // pointer.
@@ -1471,7 +1485,8 @@ fn header(
                 .items_center()
                 .gap(px(2.))
                 .child(browse)
-                .child(copy),
+                .child(copy)
+                .child(keep),
         )
         .child(
             Button::new("post-close")

@@ -13,8 +13,9 @@
 //! everything as it closes.
 //!
 //! **Nothing here likes, comments, marks anything as seen or reports a
-//! play** (the backend it asks has no such call), and nothing is read
-//! ahead: an item is fetched when it is the one shown, an author's
+//! play** (the backend it asks has no such call), **the post's files are
+//! kept only on a press of its download**, as Home's are
+//! (`api::media::DownloadPost`), and nothing is read ahead: an item is fetched when it is the one shown, an author's
 //! picture once their comment or reply is read, and a person's of the
 //! post once the header stacks them or their list first opens, **each
 //! once a visit**, an author and a person alike, never again when it did
@@ -39,8 +40,10 @@ use snob_engine::api::CancelToken;
 use tokio::sync::mpsc;
 
 use super::Shell;
+use super::home::kept_words;
 use super::pages::{ProfilePage, TabRead, eased};
 use super::stories::stage;
+use crate::backend::feed::FeedUnread;
 use crate::backend::posts::{ItemId, Opened, PostComments, PostsError, Shown};
 use crate::backend::reels::{CommentId, CommentItem, RepliesPage};
 use crate::backend::{Backend, MOST_PICTURES, Tile, TileKind};
@@ -263,6 +266,8 @@ pub(crate) struct PostPage {
     viewer: Pk,
     /// Opened from Home's feed.
     from_home: bool,
+    /// Its files are being kept: one download at a time.
+    pub keeping: bool,
     player: Option<Player>,
     visit: u64,
     prepare_gen: u64,
@@ -356,6 +361,7 @@ impl PostPage {
             },
             viewer: opening.viewer,
             from_home: opening.from_home,
+            keeping: false,
             player: None,
             visit: opening.visit,
             prepare_gen: 0,
@@ -1166,6 +1172,54 @@ impl PostPage {
         self.system.copy(&address, cx);
         let said = Look::now(cx).tr("reels-link-copied");
         self.say(said, window, cx);
+    }
+
+    /// Keeps the post's files in the system's downloads, as `snob post -d`
+    /// does and Home's download: **only on a press**, one at a time, the
+    /// post read by its code and its files fetched, none of them asked
+    /// again when one fails. Nothing is sent in a pause.
+    pub(crate) fn keep(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.alive || self.keeping {
+            return;
+        }
+        let look = Look::now(cx).clone();
+        let paused = self
+            .shell
+            .upgrade()
+            .and_then(|shell| shell.read(cx).band.paused_until());
+        if paused.is_some() {
+            return self.say_paused(paused, window, cx);
+        }
+        let Some(folder) = self.system.downloads() else {
+            return self.say(look.tr("reels-no-downloads"), window, cx);
+        };
+        self.keeping = true;
+        self.say(look.tr("home-post-saving"), window, cx);
+        let saving = self
+            .backend
+            .keep_feed_post(self.code.clone(), folder, self.viewer);
+        cx.spawn_in(window, async move |this, cx| {
+            let saved = saving
+                .await
+                .unwrap_or_else(|_| Err(FeedUnread::Failed(String::new())));
+            this.update_in(cx, |page, window, cx| {
+                page.keeping = false;
+                if !page.alive {
+                    return;
+                }
+                let look = Look::now(cx).clone();
+                match saved {
+                    Ok(kept) => page.say(kept_words(&kept, &look), window, cx),
+                    Err(FeedUnread::Paused(until)) => page.say_paused(until, window, cx),
+                    Err(FeedUnread::NoSession) => {
+                        page.say(look.tr("profile-no-session"), window, cx);
+                    }
+                    Err(_) => page.say(look.tr("stories-save-failed"), window, cx),
+                }
+            })
+            .ok();
+        })
+        .detach();
     }
 
     /// Hands the person's own browser the post's address on Instagram,
