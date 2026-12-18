@@ -366,7 +366,7 @@ pub fn render(
                 &look,
             )
             .when(checking, |button| {
-                button.child(parts::ring(16., &look, window))
+                button.child(parts::ring(16., &look, window, cx))
             })
             .on_click(cx.listener(|shell, _, window, cx| shell.submit_the_paste(window, cx))),
         )

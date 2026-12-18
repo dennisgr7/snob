@@ -97,7 +97,7 @@ pub(super) fn column(
                 .py(sp(40.))
                 .flex()
                 .justify_center()
-                .child(parts::ring(28., look, window)),
+                .child(parts::ring(28., look, window, cx)),
         ),
         Load::NotYet => column.child(
             parts::paragraph("home-feed-not-yet", look.tr("home-feed-not-yet"), look).text_left(),
@@ -712,7 +712,7 @@ fn further(
                 .py(sp(12.))
                 .flex()
                 .justify_center()
-                .child(parts::ring(22., look, window)),
+                .child(parts::ring(22., look, window, cx)),
         )
     })
 }

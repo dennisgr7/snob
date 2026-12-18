@@ -1507,7 +1507,7 @@ fn disk(storage: &Storage, look: &Look) -> Option<Div> {
 }
 
 /// The buttons of a line, and a ring while what they do runs.
-fn actions(id: &str, working: bool, look: &Look, window: &mut Window) -> Div {
+fn actions(id: &str, working: bool, look: &Look, window: &mut Window, cx: &App) -> Div {
     div()
         .flex_none()
         .flex()
@@ -1521,7 +1521,7 @@ fn actions(id: &str, working: bool, look: &Look, window: &mut Window) -> Div {
                     .test_support()
                     .role(Role::ProgressIndicator)
                     .aria_label(look.tr("storage-working"))
-                    .child(parts::ring(16., look, window)),
+                    .child(parts::ring(16., look, window, cx)),
             )
         })
 }
@@ -1727,7 +1727,7 @@ fn row(
                     first,
                     look,
                 )
-                .child(div().flex_none().child(parts::ring(18., look, window)))
+                .child(div().flex_none().child(parts::ring(18., look, window, cx)))
                 .into_any_element();
             };
             let note = match storage.disk {
@@ -1828,6 +1828,7 @@ fn row(
                     shell.storage_work == Some(None),
                     look,
                     window,
+                    cx,
                 )
                 .child(
                     parts::small_danger_button(
@@ -2583,7 +2584,7 @@ fn row(
                                 .text_color(color(palette.secondary)),
                         )
                         .child(
-                            actions(&id, shell.storage_work == Some(Some(pk)), look, window)
+                            actions(&id, shell.storage_work == Some(Some(pk)), look, window, cx)
                                 .child(clear)
                                 .child(forget),
                         ),
@@ -2613,7 +2614,7 @@ fn row(
                 look,
             )
             .child(
-                actions("settings-update", working, look, window).child(
+                actions("settings-update", working, look, window, cx).child(
                     parts::small_button_of(
                         "settings-update",
                         offers,

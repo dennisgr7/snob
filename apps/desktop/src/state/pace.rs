@@ -10,6 +10,12 @@ use std::time::{Duration, Instant};
 /// and lines on whole pixels step once every three frames or so.
 pub const PACED: Duration = Duration::from_millis(33);
 
+/// The interval of the loading ring: about 60 frames a second, 6 degrees
+/// of its turn between frames. At every refresh a 165 Hz display drew the
+/// screen under it 173 to 182 times a second while something loaded
+/// (2026-12-18).
+pub const RING: Duration = Duration::from_millis(16);
+
 /// How long after a frame the next is due, so that it is drawn at the
 /// display's refresh nearest `every` rather than the first after it: half a
 /// refresh early. (At 60 Hz, 33 ms would wait for the 3rd refresh, 50 ms.)

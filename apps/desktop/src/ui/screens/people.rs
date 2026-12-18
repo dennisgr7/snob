@@ -473,7 +473,7 @@ pub fn body(
                 .flex()
                 .items_center()
                 .gap(sp(10.))
-                .children(going.map(|_| parts::ring(16., look, window)))
+                .children(going.map(|_| parts::ring(16., look, window, cx)))
                 .child(
                     div()
                         .id("people-progress")

@@ -311,7 +311,7 @@ fn stage_of(
             .items_center()
             .justify_center()
             .gap(sp(12.))
-            .child(parts::ring(28.0, look, window))
+            .child(parts::ring(28.0, look, window, cx))
             .when(state.phase == Phase::Opening, |waiting| {
                 waiting.child(
                     div()
@@ -1841,7 +1841,7 @@ fn comments_of(
                 .py(sp(8.))
                 .flex()
                 .justify_center()
-                .child(parts::ring(18.0, look, window)),
+                .child(parts::ring(18.0, look, window, cx)),
         );
     } else if c.more_failed {
         let page = entity.clone();
