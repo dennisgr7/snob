@@ -61,6 +61,12 @@ invented Instagram, never a real account.
 
 Linux gets the install script because many Linux machines have no Homebrew.
 
+### The roadmap
+
+A page of its own, reached from the bar by a control beside Star in the same shape. The
+big goal leads, outlined in the accent; every goal wears a chip saying where it stands,
+and the page ends on what is installable today, so a plan is never read as a release.
+
 ## Behavior and its limits
 
 - **Everything works without JavaScript**; the copy buttons stay hidden then, because

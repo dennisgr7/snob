@@ -1,15 +1,19 @@
 ---
 import Wordmark from '@/components/Wordmark.astro';
-import { NAV, STAR } from '@/lib/content';
+import { NAV, ROADMAP_LINK, STAR } from '@/lib/content';
 import { SITE } from '@/lib/site';
 
 /**
  * The bar on top: the mark, the sections in brackets, and the repository as a
  * Star link. A plain link on purpose: GitHub has no button another site can
  * embed that stars for the visitor, and the third-party widgets that show a
- * count load a script and a frame the page's policy refuses.
+ * count load a script and a frame the page's policy refuses. The roadmap sits
+ * beside it in the same shape, as the one other page a visitor goes to.
  */
 const links = NAV.links;
+const onRoadmap = Astro.url.pathname.startsWith(ROADMAP_LINK.href);
+const control =
+  'inline-flex items-center gap-1.5 rounded-control border px-2.5 py-1 no-underline hover:border-accent hover:text-accent';
 ---
 
 <header class="mx-auto flex w-full max-w-page items-center justify-between gap-4 px-4 py-5 sm:px-6">
@@ -27,9 +31,15 @@ const links = NAV.links;
       }
       <li class="ml-2 sm:ml-3">
         <a
-          href={SITE.repository}
-          class="inline-flex items-center gap-1.5 rounded-control border border-line px-2.5 py-1 text-text no-underline hover:border-accent hover:text-accent"
+          href={ROADMAP_LINK.href}
+          aria-current={onRoadmap ? 'page' : undefined}
+          class:list={[control, onRoadmap ? 'border-accent text-accent' : 'border-line text-text']}
         >
+          {ROADMAP_LINK.label}
+        </a>
+      </li>
+      <li class="ml-1 sm:ml-0">
+        <a href={SITE.repository} class:list={[control, 'border-line text-text']}>
           <span aria-hidden="true" class="text-accent">★</span>
           <span>{STAR.label}<span class="sr-only sm:not-sr-only"> {STAR.where}</span></span>
         </a>

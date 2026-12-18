@@ -13,6 +13,7 @@ import {
   INSTALL_SECTION,
   ARM,
   PLATFORMS,
+  ROADMAP,
   SCRIPTS,
   STAR,
   STATUS,
@@ -160,6 +161,41 @@ ${STAR.line} [${STAR.link}](${SITE.repository})
 ---
 
 Source: ${SITE.repository} · License: ${FOOTER.license} · ${FOOTER.disclaimer}
+
+HTML version: ${url}
+`;
+}
+
+/** The roadmap as Markdown, for agents: the same words as the page, in its order. */
+export function roadmapToMarkdown(site: URL | string): string {
+  const url = new URL('/roadmap/', site).href;
+  const { big, next } = ROADMAP;
+  const parts = (big.parts ?? []).map((part) => `- **${part.name}**: ${part.description}`).join('\n');
+  const also = ROADMAP.also.points.map((item) => `- **${item.term}**: ${item.means}`).join('\n');
+
+  return `# ${heading(ROADMAP.title, ROADMAP.accent)}
+
+> ${ROADMAP.lead}
+
+## ${ROADMAP.bigLabel}: ${big.name} (${big.stage})
+
+${big.description}
+
+${parts}
+
+## ${next.name} (${next.stage})
+
+${next.description}
+
+## ${ROADMAP.also.title}
+
+${also}
+
+---
+
+${ROADMAP.today} [${ROADMAP.todayLink}](${new URL('/#install', site).href})
+
+${ROADMAP.ideas} [${ROADMAP.ideasLink}](${SITE.repository}/issues)
 
 HTML version: ${url}
 `;
