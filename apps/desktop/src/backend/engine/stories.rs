@@ -751,9 +751,7 @@ impl Stories for EngineStories {
     }
 
     fn opener(&self) -> Arc<dyn MediaOpener> {
-        Arc::new(EngineOpener {
-            sources: Arc::clone(&self.sources),
-        })
+        Arc::new(EngineOpener::over(Arc::clone(&self.sources)))
     }
 
     fn open(

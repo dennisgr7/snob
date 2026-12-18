@@ -402,6 +402,11 @@ with what the app shows instead:
   requests, which keeps the day's check; offline it waits for the network, for the
   account the window opened as alone: one switched to, or signed in again, keeps the
   day's check. Left alone the browser closes as before (`snob_engine::browser::IDLE`).
+- **A video's sound is decoded once where it is short** (`player::sound`): read to its
+  end, up to 16 MiB of samples (43 s of stereo at 48 kHz), it is kept for as long as its
+  player has the video, the playing one's and the one before it, and a loop, a resume or a
+  change of output reads the copy: each loop then starts an ffmpeg for the picture alone.
+  A longer sound is decoded each time.
 - **Only the screen shown and the one before it keep their pictures decoded**
   (`state::pictures`, `ui::pictures`): GPUI keeps every picture it decoded, in memory and
   on the graphics card, so those drawn on neither are let go of a moment after a screen

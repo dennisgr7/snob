@@ -20,6 +20,7 @@ use snob_engine::platform::ffmpeg::play::{Audio, FrameRate, Frames, Picture, Sou
 use snob_engine::platform::system::sync::lock;
 
 use super::clock::AudioTrack;
+use super::sound::KeptSounds;
 use super::yuv::{self, Matrix};
 
 /// Decoded BGRA frames buffered between the video reader thread and the
@@ -177,10 +178,12 @@ pub struct FfmpegReel {
     pub bt709: bool,
 }
 
-/// [`MediaOpener`] backed by `snob_engine::ffmpeg::play`.
+/// [`MediaOpener`] backed by `snob_engine::ffmpeg::play`, a sound decoded
+/// whole opened again from its copy (`super::sound`).
 pub struct FfmpegOpener {
     ffmpeg: Ffmpeg,
     reels: HashMap<u64, FfmpegReel>,
+    sounds: Arc<KeptSounds>,
 }
 
 impl FfmpegOpener {
@@ -188,7 +191,16 @@ impl FfmpegOpener {
         Self {
             ffmpeg,
             reels: reels.into_iter().collect(),
+            sounds: Arc::default(),
         }
+    }
+
+    fn sound(&self, reel: u64, from: u64, rate: u32) -> Result<AudioStream> {
+        let entry = self.reel(reel)?;
+        let from_secs = entry.source.rate.seconds_at(from);
+        self.sounds.open(reel, rate, from_secs, || {
+            open_ffmpeg_audio(&self.ffmpeg, entry, from, rate)
+        })
     }
 
     fn reel(&self, id: u64) -> Result<&FfmpegReel> {
@@ -252,7 +264,12 @@ impl MediaOpener for FfmpegOpener {
     }
 
     fn open_pair(&self, req: OpenRequest) -> Result<OpenedPair> {
-        open_ffmpeg_pair(&self.ffmpeg, self.reel(req.reel)?, req)
+        let silent = OpenRequest { sound: None, ..req };
+        let mut pair = open_ffmpeg_pair(&self.ffmpeg, self.reel(req.reel)?, silent)?;
+        if let Some(rate) = req.sound {
+            pair.audio = Some(self.sound(req.reel, req.from, rate)?);
+        }
+        Ok(pair)
     }
 
     fn open_video(
@@ -266,7 +283,7 @@ impl MediaOpener for FfmpegOpener {
     }
 
     fn open_audio(&self, reel: u64, from: u64, rate: u32) -> Result<AudioStream> {
-        open_ffmpeg_audio(&self.ffmpeg, self.reel(reel)?, from, rate)
+        self.sound(reel, from, rate)
     }
 }
 

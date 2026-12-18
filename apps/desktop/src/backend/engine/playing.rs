@@ -1,7 +1,9 @@
 //! What the Reels section and the story viewer share on the engine: the
 //! sources a visit prepared for the player ([`PreparedSource`]), the
 //! [`MediaOpener`] that opens them ([`EngineOpener`]), and how a failure is
-//! said to either ([`from_unread`]).
+//! said to either ([`from_unread`]). **A sound decoded whole is opened again
+//! from its copy** (`player::sound`): a loop starts an ffmpeg for the video
+//! alone.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -19,6 +21,7 @@ use crate::backend::reels::ReelsError;
 #[cfg(feature = "testing")]
 use crate::backend::reels::{StillAudio, StillVideo};
 use crate::player::read::{ffmpeg_meta, open_ffmpeg_audio, open_ffmpeg_pair, open_ffmpeg_video};
+use crate::player::sound::KeptSounds;
 use crate::player::{
     AudioStream, FfmpegReel, MediaOpener, OpenRequest, OpenedPair, OpenedVideo, ReelMeta,
 };
@@ -56,7 +59,45 @@ impl PreparedSource {
 
 /// Dynamic [`MediaOpener`] backed by the reels prepared for the current visit.
 pub(super) struct EngineOpener {
-    pub(super) sources: Sources,
+    sources: Sources,
+    /// The sounds of this player's reels decoded whole.
+    sounds: Arc<KeptSounds>,
+}
+
+impl EngineOpener {
+    pub(super) fn over(sources: Sources) -> Self {
+        Self {
+            sources,
+            sounds: Arc::default(),
+        }
+    }
+
+    /// The reel's source, and no sound kept of a reel no longer prepared.
+    fn source(&self, reel: u64) -> Result<PreparedSource> {
+        let sources = lock(&self.sources);
+        self.sounds.keep_only(|reel| sources.contains_key(&reel));
+        sources
+            .get(&reel)
+            .cloned()
+            .ok_or_else(|| anyhow!("reel {reel} is not prepared"))
+    }
+
+    /// The reel's sound from frame `from`: its copy when it was decoded
+    /// whole, or an ffmpeg's, kept as it plays when it plays from the start.
+    fn sound(
+        &self,
+        ffmpeg: Option<&Ffmpeg>,
+        reel: u64,
+        entry: &FfmpegReel,
+        from: u64,
+        rate: u32,
+    ) -> Result<AudioStream> {
+        let from_secs = entry.source.rate.seconds_at(from);
+        self.sounds.open(reel, rate, from_secs, || match ffmpeg {
+            Some(ffmpeg) => open_ffmpeg_audio(ffmpeg, entry, from, rate),
+            None => open_ffmpeg_audio(&find_ffmpeg()?, entry, from, rate),
+        })
+    }
 }
 
 impl MediaOpener for EngineOpener {
@@ -65,15 +106,16 @@ impl MediaOpener for EngineOpener {
     }
 
     fn open_pair(&self, req: OpenRequest) -> Result<OpenedPair> {
-        let entry = lock(&self.sources)
-            .get(&req.reel)
-            .cloned()
-            .ok_or_else(|| anyhow!("reel {} is not prepared", req.reel))?;
-        match entry {
+        match self.source(req.reel)? {
             PreparedSource::Ffmpeg { reel, has_audio } => {
                 let ffmpeg = find_ffmpeg()?;
-                let sound = if has_audio { req.sound } else { None };
-                open_ffmpeg_pair(&ffmpeg, &reel, OpenRequest { sound, ..req })
+                let mut pair =
+                    open_ffmpeg_pair(&ffmpeg, &reel, OpenRequest { sound: None, ..req })?;
+                if let Some(rate) = req.sound.filter(|_| has_audio) {
+                    pair.audio =
+                        Some(self.sound(Some(&ffmpeg), req.reel, &reel, req.from, rate)?);
+                }
+                Ok(pair)
             }
             #[cfg(feature = "testing")]
             PreparedSource::Still { meta, has_audio } => {
@@ -96,11 +138,7 @@ impl MediaOpener for EngineOpener {
         decode: (u32, u32),
         when: When,
     ) -> Result<OpenedVideo> {
-        let entry = lock(&self.sources)
-            .get(&reel)
-            .cloned()
-            .ok_or_else(|| anyhow!("reel {reel} is not prepared"))?;
-        match entry {
+        match self.source(reel)? {
             PreparedSource::Ffmpeg { reel: entry, .. } => {
                 open_ffmpeg_video(&find_ffmpeg()?, &entry, from, decode, when)
             }
@@ -110,11 +148,7 @@ impl MediaOpener for EngineOpener {
     }
 
     fn open_audio(&self, reel: u64, from: u64, rate: u32) -> Result<AudioStream> {
-        let entry = lock(&self.sources)
-            .get(&reel)
-            .cloned()
-            .ok_or_else(|| anyhow!("reel {reel} is not prepared"))?;
-        match entry {
+        match self.source(reel)? {
             PreparedSource::Ffmpeg {
                 reel: entry,
                 has_audio,
@@ -122,7 +156,7 @@ impl MediaOpener for EngineOpener {
                 if !has_audio {
                     return Err(anyhow!("reel {reel} has no audio track"));
                 }
-                open_ffmpeg_audio(&find_ffmpeg()?, &entry, from, rate)
+                self.sound(None, reel, &entry, from, rate)
             }
             #[cfg(feature = "testing")]
             PreparedSource::Still { meta, has_audio } => {

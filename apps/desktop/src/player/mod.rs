@@ -5,7 +5,8 @@
 //! BGRA converter ([`yuv`]). The engine (`snob_engine::ffmpeg::play`) starts
 //! the two ffmpeg processes on local files and hands back their readers;
 //! everything about timing, audio devices, looping, resizing, pausing and
-//! presenting lives here, and what it counts of how each reel played.
+//! presenting lives here, and what it counts of how each reel played. A
+//! sound decoded whole is kept to play again with no process ([`sound`]).
 
 use std::sync::Arc;
 use std::sync::mpsc::Sender;
@@ -16,6 +17,7 @@ use tokio::sync::mpsc::{self, UnboundedReceiver};
 pub mod clock;
 pub mod pace;
 pub mod read;
+pub mod sound;
 pub mod yuv;
 
 pub use pace::{

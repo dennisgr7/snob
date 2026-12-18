@@ -693,9 +693,7 @@ impl Posts for EnginePosts {
     }
 
     fn opener(&self) -> Arc<dyn MediaOpener> {
-        Arc::new(EngineOpener {
-            sources: Arc::clone(&self.sources),
-        })
+        Arc::new(EngineOpener::over(Arc::clone(&self.sources)))
     }
 
     fn open(&self, code: String, from: Tab, viewer: Pk) -> Answer<Result<Opened, PostsError>> {

@@ -386,9 +386,7 @@ impl Reels for EngineReels {
     }
 
     fn opener(&self) -> Arc<dyn MediaOpener> {
-        Arc::new(EngineOpener {
-            sources: Arc::clone(&self.sources),
-        })
+        Arc::new(EngineOpener::over(Arc::clone(&self.sources)))
     }
 
     fn enter(&self, viewer: Pk) -> Answer<Result<FeedUpdate, ReelsError>> {

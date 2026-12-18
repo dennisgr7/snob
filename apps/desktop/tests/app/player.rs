@@ -980,17 +980,67 @@ fn quiet_command(program: &Path) -> Command {
     cmd
 }
 
-/// Plays a real clip made at test time through `FfmpegOpener` and `Player`,
-/// looping once. Skips cleanly when no `ffmpeg` is found on the machine.
+/// A real clip's sound, read to its end once, is opened again with no
+/// process behind it, the same samples from the start and from a later
+/// frame as an ffmpeg of its own gives. Skips when no `ffmpeg` is found.
 #[test]
-fn real_ffmpeg_clip_plays_and_loops_through_the_player_when_ffmpeg_is_found() {
+fn a_real_sound_read_to_its_end_is_opened_again_without_a_process() {
+    use std::io::Read as _;
+
     let Some(ffmpeg) = Ffmpeg::find(None) else {
         eprintln!("skipped: no ffmpeg on this machine");
         return;
     };
     let dir = tempfile::tempdir().unwrap();
-    let video = dir.path().join("video.mp4");
-    let audio = dir.path().join("audio.m4a");
+    let (video, audio) = real_clip(&ffmpeg, dir.path());
+    let reel = || FfmpegReel {
+        source: Source {
+            video: video.clone(),
+            audio: audio.clone(),
+            width: 64,
+            height: 96,
+            rate: FrameRate::new(30, 1).unwrap(),
+        },
+        duration: Duration::from_millis(500),
+        bt709: false,
+    };
+    let whole = |mut stream: AudioStream| {
+        let mut read = Vec::new();
+        stream.reader.read_to_end(&mut read).unwrap();
+        read
+    };
+    let request = OpenRequest {
+        reel: 1,
+        from: 0,
+        decode: (64, 96),
+        when: When::Now,
+        sound: Some(48_000),
+    };
+
+    let opener = FfmpegOpener::new(ffmpeg.clone(), [(1, reel())]);
+    let first = opener.open_pair(request).unwrap().audio.unwrap();
+    assert!(first.guard.is_some(), "an ffmpeg decodes it the first time");
+    let decoded = whole(first);
+    assert!(decoded.len() > 48_000 * 8 / 4, "{} bytes", decoded.len());
+
+    let again = opener.open_pair(request).unwrap().audio.unwrap();
+    assert!(again.guard.is_none(), "no process the second time");
+    assert_eq!(whole(again), decoded);
+
+    // From frame 6, 0.2 s in: what an ffmpeg of its own cuts there.
+    let later = opener.open_audio(1, 6, 48_000).unwrap();
+    assert!(later.guard.is_none());
+    let fresh = FfmpegOpener::new(ffmpeg, [(1, reel())])
+        .open_audio(1, 6, 48_000)
+        .unwrap();
+    assert!(fresh.guard.is_some());
+    assert_eq!(whole(later), whole(fresh));
+}
+
+/// A half-second clip made with `ffmpeg`: its video and its sound.
+fn real_clip(ffmpeg: &Ffmpeg, dir: &std::path::Path) -> (std::path::PathBuf, std::path::PathBuf) {
+    let video = dir.join("video.mp4");
+    let audio = dir.join("audio.m4a");
     for args in [
         vec![
             "-nostdin",
@@ -1042,6 +1092,19 @@ fn real_ffmpeg_clip_plays_and_loops_through_the_player_when_ffmpeg_is_found() {
             String::from_utf8_lossy(&out.stderr)
         );
     }
+    (video, audio)
+}
+
+/// Plays a real clip made at test time through `FfmpegOpener` and `Player`,
+/// looping once. Skips cleanly when no `ffmpeg` is found on the machine.
+#[test]
+fn real_ffmpeg_clip_plays_and_loops_through_the_player_when_ffmpeg_is_found() {
+    let Some(ffmpeg) = Ffmpeg::find(None) else {
+        eprintln!("skipped: no ffmpeg on this machine");
+        return;
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let (video, audio) = real_clip(&ffmpeg, dir.path());
 
     let opener = Arc::new(FfmpegOpener::new(
         ffmpeg,
