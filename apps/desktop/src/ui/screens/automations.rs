@@ -558,10 +558,12 @@ fn card_view(
         running,
     } = card;
     let going = look.tr("run-running");
+    // A card with no step says so in a sentence of its own.
+    let steps_said = steps.trim_end_matches('.');
     let said = if running {
-        format!("{name}. {steps}. {when}. {going}")
+        format!("{name}. {steps_said}. {when}. {going}")
     } else {
-        format!("{name}. {steps}. {when}")
+        format!("{name}. {steps_said}. {when}")
     };
     let small = |text: String, size: f32, line: f32| {
         div()

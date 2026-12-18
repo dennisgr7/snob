@@ -761,7 +761,7 @@ fn showing_stage(
     let play_pause_icon = if paused { assets::PLAY } else { assets::PAUSE };
 
     let like_label = if can_like {
-        look.tr("reels-like")
+        look.tr(if liked { "home-unlike" } else { "reels-like" })
     } else {
         look.tr("reels-like-paused")
     };

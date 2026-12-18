@@ -576,6 +576,8 @@ async fn a_held_key_moves_one_reel_and_likes_once(cx: &mut TestAppContext) {
     assert_eq!(app.backend.reels_script().likes_asked().len(), 1);
     app.in_window(cx, |window, _| {
         assert_eq!(window.find("reels-like").checked(), Some(true));
+        // Named as what a press does now, as Home's heart and a story's are.
+        assert_eq!(window.find("reels-like").label(), Some("Unlike"));
     });
 }
 
