@@ -157,6 +157,32 @@ pub fn trouble(event: &PlayerEvent, shown: Option<u64>) -> Option<PlayerProblem>
     }
 }
 
+/// Where the window last settled, and as what: what was remembered and
+/// recorded of it.
+///
+/// **The system says the window moved when only which window is in front
+/// changed**: on Windows each look at the app or away from it came with a
+/// change of bounds that changed nothing, recorded half a second later as
+/// the window maximized once more.
+#[derive(Debug, Default)]
+pub struct Settled(Option<(crate::state::prefs::Placement, recorded::WindowEvent)>);
+
+impl Settled {
+    /// Whether the window settled somewhere else than the last time, or as
+    /// something else; what it is told is the last time from now on.
+    pub fn anew(
+        &mut self,
+        placed: crate::state::prefs::Placement,
+        what: recorded::WindowEvent,
+    ) -> bool {
+        if self.0 == Some((placed, what)) {
+            return false;
+        }
+        self.0 = Some((placed, what));
+        true
+    }
+}
+
 /// The longest a run of frames is summed before it is recorded: a reel that
 /// plays on is a run for as long as it plays, summed by the frame meter
 /// every 2 s (`frames::REPORTED_EVERY`), which recorded as it comes would
@@ -372,6 +398,29 @@ fn first_number(name: &str) -> Option<u16> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_window_that_settles_where_it_was_is_told_once() {
+        use crate::state::prefs::Placement;
+        let placed = Placement {
+            x: 10.0,
+            y: 20.0,
+            width: 800.0,
+            height: 600.0,
+            maximized: true,
+        };
+        let mut settled = Settled::default();
+        assert!(settled.anew(placed, recorded::WindowEvent::Maximized));
+        assert!(!settled.anew(placed, recorded::WindowEvent::Maximized));
+        assert!(!settled.anew(placed, recorded::WindowEvent::Maximized));
+        let restored = Placement {
+            maximized: false,
+            ..placed
+        };
+        assert!(settled.anew(restored, recorded::WindowEvent::Resized));
+        assert!(!settled.anew(restored, recorded::WindowEvent::Resized));
+        assert!(settled.anew(placed, recorded::WindowEvent::Maximized));
+    }
 
     #[test]
     fn a_video_left_behind_that_fails_is_no_trouble() {

@@ -69,6 +69,11 @@ whether or not it is enabled.
   shown again sends nothing. Home left before they answered lets them go, so the engine
   is free for the screen shown, and reads them when shown next. The summary's profile is its cache's and the automations
   their files: nothing is sent for them.
+- **Home is drawn before anything of Instagram's is read**: the summary from files, a
+  ring where the feed will be, and the band saying the engine is being prepared
+  (`Shell::engine_asked`) until the tray answers. That first read waits for the browser
+  to open Instagram's home document, which takes seconds after a start; nothing of it
+  runs on the window's thread.
 - **The engine reads the tray and the feed's pages** (`api::media::StoriesTray`,
   `api::content::HomeFeed`), through `backend::feed`'s seam: the feed reads its next page
   as a profile's posts do (`state::profile::reads_on`), one at a time, none while a rest

@@ -218,9 +218,18 @@ impl HomeFeed {
         !(no_tray && matches!(self.feed, Load::NotYet))
     }
 
+    /// Whether the tray or the first page is being read for an account:
+    /// Home's first reads, which wait for the engine's browser to open
+    /// Instagram's home page.
+    pub(crate) fn reads_first(&self) -> bool {
+        self.of.is_some()
+            && (matches!(self.tray, Load::Reading) || matches!(self.feed, Load::Reading))
+    }
+
     /// Everything of the account before let go of: another is in use, or
-    /// nobody.
-    pub(crate) fn forget(&mut self, cx: &mut Context<Self>) {
+    /// nobody. Says whether a first read was let go of with it.
+    pub(crate) fn forget(&mut self, cx: &mut Context<Self>) -> bool {
+        let reading = self.reads_first();
         if let Some((_, stop)) = self.further.reading.take() {
             stop.cancel();
         }
@@ -229,25 +238,33 @@ impl HomeFeed {
         let (backend, shell) = (Arc::clone(&self.backend), self.shell.clone());
         *self = Self::new(backend, shell);
         cx.notify();
+        reading
     }
 
     /// Home left with its tray or its first page still being read: both
     /// are let go of, so the engine is free for the screen shown, and read
-    /// again when Home is shown next.
-    pub(crate) fn left(&mut self, cx: &mut Context<Self>) {
-        if matches!(self.tray, Load::Reading) || matches!(self.feed, Load::Reading) {
-            self.forget(cx);
-        }
+    /// again when Home is shown next. Says whether they were.
+    pub(crate) fn left(&mut self, cx: &mut Context<Self>) -> bool {
+        (matches!(self.tray, Load::Reading) || matches!(self.feed, Load::Reading))
+            && self.forget(cx)
     }
 
     /// Home is shown for `own`, the account in use: the tray and the feed
     /// read the first time for it, the profile and the automations each
-    /// time, from files. **The band is not told the engine was asked**:
-    /// while the engine cannot read the feed it answers at once, without
-    /// its browser; the answer says when it went through it.
-    pub(crate) fn shown(&mut self, own: Named, window: &mut Window, cx: &mut Context<Self>) {
+    /// time, from files. Says whether the first read started, which the
+    /// shell tells the band: it waits for the engine's browser to open
+    /// Instagram's home page, some seconds in which Home has its summary
+    /// and nothing else to show. An answer that did not go through the
+    /// browser says so, and the band is told that too.
+    pub(crate) fn shown(
+        &mut self,
+        own: Named,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
         let viewer = own.pk;
-        if self.of != Some(viewer) {
+        let first = self.of != Some(viewer);
+        if first {
             self.forget(cx);
             self.of = Some(viewer);
             // The two are read off one page: one after the other, as the
@@ -256,6 +273,7 @@ impl HomeFeed {
         }
         self.read_the_profile(own, cx);
         self.read_the_automations(cx);
+        first
     }
 
     fn read_the_tray(&mut self, viewer: Pk, window: &mut Window, cx: &mut Context<Self>) {
@@ -274,6 +292,17 @@ impl HomeFeed {
                     Err(FeedUnread::NotYet) => Load::NotYet,
                     Err(why) => Load::Failed(why),
                 };
+                // An answer of "not yet" did not go through the browser.
+                let through = !matches!(this.tray, Load::NotYet);
+                this.shell
+                    .update(cx, |shell, cx| {
+                        if through {
+                            shell.engine_answered(cx);
+                        } else {
+                            shell.engine_let_go(cx);
+                        }
+                    })
+                    .ok();
                 cx.notify();
                 this.read_the_first_page(viewer, window, cx);
             })
@@ -840,12 +869,17 @@ impl Shell {
         let Some(own) = self.active().map(|account| account.named.clone()) else {
             return;
         };
-        self.home.update(cx, |home, cx| home.shown(own, window, cx));
+        if self.home.update(cx, |home, cx| home.shown(own, window, cx)) {
+            self.engine_asked(cx);
+        }
     }
 
     /// "Try again" under Home's feed, or under a page of it past the first.
     pub(crate) fn feed_again(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.home.update(cx, |home, cx| home.try_again(window, cx));
+        if self.home.read(cx).reads_first() {
+            self.engine_asked(cx);
+        }
     }
 
     /// A press of the heart, the repost or the bookmark of the feed's post
@@ -881,7 +915,9 @@ impl Shell {
     /// Let go of the tray and the feed: nobody is signed in, or another
     /// account is in use.
     pub(crate) fn forget_home(&mut self, cx: &mut Context<Self>) {
-        self.home.update(cx, |home, cx| home.forget(cx));
+        if self.home.update(cx, |home, cx| home.forget(cx)) {
+            self.engine_let_go(cx);
+        }
     }
 
     /// A press on the story of `pk` in Home's tray: the story viewer opens

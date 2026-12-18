@@ -250,6 +250,8 @@ pub struct Shell {
     attempt: usize,
     /// How many times the window was moved or resized.
     moved: usize,
+    /// Where it settled last, so the same place is told once.
+    settled: crate::state::telemetry::Settled,
     /// The account whose expired session the sign-in under way renews.
     renewing: Option<Pk>,
     /// Until when Instagram asked to wait, when the failure shown said so.
@@ -524,9 +526,7 @@ impl Shell {
                 cx.background_executor().timer(SETTLED_AFTER).await;
                 this.update_in(cx, |this, window, _| {
                     if this.moved == moved {
-                        this.backend
-                            .remember_window(super::window::placement(window));
-                        this.record_the_window(window);
+                        this.window_settled(window);
                     }
                 })
                 .ok();
@@ -562,6 +562,7 @@ impl Shell {
             browser: None,
             attempt: 0,
             moved: 0,
+            settled: crate::state::telemetry::Settled::default(),
             renewing: None,
             failed_until: None,
             details_open: false,
@@ -1798,7 +1799,11 @@ impl Shell {
                         return this.session_expired(account, window, cx);
                     }
                     // The band does not say the browser is being prepared
-                    // at the first read.
+                    // at the first read; while Home waits for its own page
+                    // to open, it goes on saying so until that answers.
+                    SessionChecked::BrowserAnswered if this.home.read(cx).reads_first() => {
+                        this.engine_answered = Some(Instant::now());
+                    }
                     SessionChecked::BrowserAnswered => this.engine_answered(cx),
                     SessionChecked::NoBrowserAnswer => {}
                 }
@@ -2376,8 +2381,11 @@ impl Shell {
         if self.shown == Screen::Reels {
             self.enter_reels(window, cx);
         }
-        if before == Screen::Home && self.shown != Screen::Home {
-            self.home.update(cx, |home, cx| home.left(cx));
+        if before == Screen::Home
+            && self.shown != Screen::Home
+            && self.home.update(cx, |home, cx| home.left(cx))
+        {
+            self.engine_let_go(cx);
         }
         self.menu = None;
         self.signing_out = None;
@@ -2567,6 +2575,13 @@ impl Shell {
     /// browser is up, whatever the answer.
     pub(crate) fn engine_answered(&mut self, cx: &mut Context<Self>) {
         self.engine_answered = Some(Instant::now());
+        self.quiet(|band| band.clear_kind(&Status::Starting), cx);
+    }
+
+    /// A read that asked for the engine's browser was let go of before it
+    /// answered, or answered without it: the band stops saying the engine
+    /// is being prepared, and nothing is learned of the browser.
+    pub(crate) fn engine_let_go(&mut self, cx: &mut Context<Self>) {
         self.quiet(|band| band.clear_kind(&Status::Starting), cx);
     }
 
@@ -2781,9 +2796,11 @@ fn record_what_the_window_is_on(backend: &dyn Backend, window: &Window, cx: &App
 }
 
 impl Shell {
-    /// Records the window resized once it has stopped moving, and whether
-    /// it now fills the screen.
-    fn record_the_window(&mut self, window: &Window) {
+    /// The window has stopped moving: where it is is remembered, and it is
+    /// recorded as resized, or as filling the screen. Once for each place
+    /// it settles in (`Settled`).
+    fn window_settled(&mut self, window: &Window) {
+        let placed = super::window::placement(window);
         let what = if window.is_fullscreen() {
             recorded::WindowEvent::Fullscreen
         } else if window.is_maximized() {
@@ -2791,6 +2808,10 @@ impl Shell {
         } else {
             recorded::WindowEvent::Resized
         };
+        if !self.settled.anew(placed, what) {
+            return;
+        }
+        self.backend.remember_window(placed);
         self.backend.record(recorded::Event::Window { what });
     }
 }
