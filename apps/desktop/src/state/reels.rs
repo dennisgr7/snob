@@ -203,7 +203,8 @@ impl Wheel {
     }
 }
 
-/// Every reason playback pauses (E.5). None auto-resumes.
+/// Every reason playback pauses (E.5). None plays again by itself but a
+/// window hidden and shown again (`state::away`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PauseCause {
     User,
@@ -313,6 +314,8 @@ pub struct ReelsState {
     pub muted: bool,
     pub paused: bool,
     pub last_pause: Option<PauseCause>,
+    /// What the window going away paused, to play again when it is back.
+    away: super::away::Away,
     /// Under `reduce_motion`, each reel starts paused on its first frame until
     /// the person presses Play once during this visit.
     pub reduce_motion: bool,
@@ -352,6 +355,7 @@ impl ReelsState {
             muted,
             paused: reduce_motion,
             last_pause: reduce_motion.then_some(PauseCause::ReduceMotion),
+            away: super::away::Away::default(),
             reduce_motion,
             played_once_under_reduce_motion: false,
             feed_paused: false,
@@ -865,6 +869,7 @@ impl ReelsState {
         self.share_open = false;
         self.share_no_downloads = false;
         self.comments.open = false;
+        self.away.forget();
         self.paused = self.should_start_paused();
         self.last_pause = if self.paused && self.reduce_motion {
             Some(PauseCause::ReduceMotion)
@@ -887,6 +892,7 @@ impl ReelsState {
         ) {
             return false;
         }
+        self.away.forget();
         self.paused = !self.paused;
         if self.paused {
             self.last_pause = Some(PauseCause::User);
@@ -900,7 +906,7 @@ impl ReelsState {
     }
 
     /// Pauses playback for `cause`. Returns `true` if playback was running and
-    /// is now paused. Never auto-resumes.
+    /// is now paused.
     pub fn pause(&mut self, cause: PauseCause) -> bool {
         if self.paused {
             return false;
@@ -910,26 +916,54 @@ impl ReelsState {
         true
     }
 
-    /// Updates window activation (`looked_at`). Losing focus pauses immediately;
-    /// regaining focus never auto-resumes.
+    /// Updates window activation (`looked_at`): whether playback changed.
+    /// Losing focus pauses immediately; regaining it plays again only what a
+    /// hidden window had paused (`state::away`).
     pub fn set_looked_at(&mut self, active: bool) -> bool {
         self.looked_at = active;
-        if !active {
-            self.pause(PauseCause::WindowInactive)
-        } else {
-            false
+        if active {
+            return self.back();
         }
+        let paused = self.pause(PauseCause::WindowInactive);
+        if paused {
+            self.away.paused_it();
+        }
+        paused
     }
 
-    /// Updates window visibility. Becoming hidden pauses immediately; becoming
-    /// visible again never auto-resumes.
+    /// Updates window visibility: whether playback changed. Becoming hidden
+    /// pauses immediately; shown and looked at again, what that paused plays
+    /// from where it stopped, and what the person had paused stays paused.
     pub fn set_visible(&mut self, visible: bool) -> bool {
         self.visible = visible;
-        if !visible {
-            self.pause(PauseCause::WindowHidden)
-        } else {
-            false
+        if visible {
+            return self.back();
         }
+        self.away.hidden();
+        let paused = self.pause(PauseCause::WindowHidden);
+        if paused {
+            self.away.paused_it();
+        }
+        paused
+    }
+
+    /// The window shown and looked at again: plays what its going away
+    /// paused, when it was hidden meanwhile.
+    fn back(&mut self) -> bool {
+        if !(self.visible && self.looked_at) {
+            return false;
+        }
+        let again = self.away.back()
+            && self.paused
+            && matches!(
+                self.last_pause,
+                Some(PauseCause::WindowInactive | PauseCause::WindowHidden | PauseCause::Rest)
+            );
+        if again {
+            self.paused = false;
+            self.last_pause = None;
+        }
+        again
     }
 
     /// Toggles mute and returns the new muted state (persisted to `prefs`).
@@ -1267,8 +1301,33 @@ mod tests {
         s.on_frame(id, Duration::ZERO);
         assert!(s.set_visible(false));
         assert!(s.paused);
-        assert!(!s.set_visible(true));
-        assert!(s.paused, "becoming visible never auto-resumes");
+        assert!(s.set_visible(true));
+        assert!(!s.paused, "what a hidden window paused plays again");
+
+        // Minimized: the keys go, then the window; back, the window first.
+        let mut s = loaded_state(2, true);
+        let id = s.current_id().unwrap();
+        s.on_prepared(id, Ok(()));
+        s.on_frame(id, Duration::ZERO);
+        assert!(s.set_looked_at(false));
+        assert!(!s.set_visible(false));
+        assert!(!s.set_visible(true), "not before it is looked at");
+        assert!(s.set_looked_at(true));
+        assert!(!s.paused);
+        assert_eq!(s.last_pause, None);
+
+        // Paused by the person before the window went: it stays paused.
+        let mut s = loaded_state(2, true);
+        let id = s.current_id().unwrap();
+        s.on_prepared(id, Ok(()));
+        s.on_frame(id, Duration::ZERO);
+        assert!(s.toggle_pause());
+        s.set_looked_at(false);
+        s.set_visible(false);
+        s.set_visible(true);
+        assert!(!s.set_looked_at(true));
+        assert!(s.paused);
+        assert_eq!(s.last_pause, Some(PauseCause::User));
     }
 
     #[test]
@@ -1282,9 +1341,8 @@ mod tests {
         s.set_visible(false);
         s.on_frame(id0, Duration::ZERO);
         assert_eq!(s.take_play_report(id0), None);
-        // Visible & resumed -> reports once.
-        s.set_visible(true);
-        s.toggle_pause();
+        // Visible again, it plays again -> reports once.
+        assert!(s.set_visible(true));
         assert_eq!(
             s.take_play_report(id0),
             Some(PlayStart {

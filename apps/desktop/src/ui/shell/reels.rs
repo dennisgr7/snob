@@ -313,7 +313,7 @@ impl ReelsPage {
         self.backend.reels().leave();
     }
 
-    /// Pauses a playing reel without leaving the section. Never auto-resumes.
+    /// Pauses a playing reel without leaving the section.
     fn pause(&mut self, cause: PauseCause, cx: &mut Context<Self>) {
         if self.state.pause(cause) {
             if let Some(player) = &self.player {
@@ -323,21 +323,23 @@ impl ReelsPage {
         }
     }
 
-    /// Updates window activation on the Reels state.
+    /// Updates window activation on the Reels state: the player pauses, or
+    /// plays again what a hidden window had paused (`state::away`).
     fn set_window_active(&mut self, active: bool, cx: &mut Context<Self>) {
         if self.state.set_looked_at(active) {
             if let Some(player) = &self.player {
-                player.set_paused(true);
+                player.set_paused(self.state.paused);
             }
             cx.notify();
         }
     }
 
-    /// Updates window visibility on the Reels state.
+    /// Updates window visibility on the Reels state, as
+    /// [`Self::set_window_active`] does.
     fn set_window_visible(&mut self, visible: bool, cx: &mut Context<Self>) {
         if self.state.set_visible(visible) {
             if let Some(player) = &self.player {
-                player.set_paused(true);
+                player.set_paused(self.state.paused);
             }
             cx.notify();
         }
@@ -1486,7 +1488,8 @@ impl Shell {
     }
 
     /// Pauses a playing reel without leaving the section (focus lost, window
-    /// hidden, sleep, shutdown, rest). Never auto-resumes.
+    /// hidden, sleep, shutdown, rest). Only a window hidden and shown again
+    /// plays it again (`state::away`).
     pub(crate) fn pause_reels(&mut self, cause: PauseCause, cx: &mut Context<Self>) {
         if let Some(page) = &self.reels {
             page.update(cx, |page, cx| page.pause(cause, cx));

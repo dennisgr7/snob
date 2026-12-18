@@ -1471,7 +1471,7 @@ impl StoriesPage {
         }
     }
 
-    /// Pauses what plays. Nothing plays again by itself.
+    /// Pauses what plays.
     fn pause(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.state.pause() {
             self.arm(window, cx);
@@ -1908,7 +1908,8 @@ impl Shell {
     }
 
     /// Pauses a story playing (the window lost, hidden or locked, sleep,
-    /// rest, the session ending). Nothing plays again by itself.
+    /// rest, the session ending). Only a window hidden and shown again
+    /// plays it again (`state::away`).
     pub(crate) fn pause_stories(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(page) = &self.stories {
             page.update(cx, |page, cx| page.pause(window, cx));

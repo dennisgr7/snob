@@ -212,13 +212,15 @@ pub struct PostState {
     /// The item shown.
     pub at: usize,
     pub media: Media,
-    /// Paused by the person, or by what took the window away: it never
-    /// plays again by itself.
+    /// Paused by the person, or by what took the window away: it plays
+    /// again by itself only when a hidden window is back (`state::away`).
     pub paused: bool,
     pub muted: bool,
     pub reduce_motion: bool,
     pub looked_at: bool,
     pub visible: bool,
+    /// What the window going away paused, to play again when it is back.
+    away: super::away::Away,
     pub comments: Comments,
     /// Where the video shown is.
     pub video_at: Duration,
@@ -243,6 +245,7 @@ impl PostState {
             reduce_motion,
             looked_at: true,
             visible: true,
+            away: super::away::Away::default(),
             comments: Comments::default(),
             video_at: Duration::ZERO,
             people: Opening::default(),
@@ -394,6 +397,7 @@ impl PostState {
         if self.phase != Phase::Showing || !self.is_video() {
             return None;
         }
+        self.away.forget();
         self.paused = !self.paused;
         Some(self.paused)
     }
@@ -405,16 +409,46 @@ impl PostState {
         was
     }
 
-    /// The window was given or taken focus: taken, what plays pauses, and
-    /// it does not play again by itself.
+    /// The window was given or taken focus: whether what plays changed.
+    /// Taken, it pauses, and given back it plays again only when the window
+    /// was hidden meanwhile (`state::away`).
     pub fn set_looked_at(&mut self, active: bool) -> bool {
         self.looked_at = active;
-        !active && self.pause()
+        if active {
+            return self.back();
+        }
+        let paused = self.pause();
+        if paused {
+            self.away.paused_it();
+        }
+        paused
     }
 
+    /// The window was hidden or shown: whether what plays changed.
     pub fn set_visible(&mut self, visible: bool) -> bool {
         self.visible = visible;
-        !visible && self.pause()
+        if visible {
+            return self.back();
+        }
+        self.away.hidden();
+        let paused = self.pause();
+        if paused {
+            self.away.paused_it();
+        }
+        paused
+    }
+
+    /// The window shown and looked at again: plays what its going away
+    /// paused, when it was hidden meanwhile.
+    fn back(&mut self) -> bool {
+        if !(self.visible && self.looked_at) {
+            return false;
+        }
+        let again = self.away.back() && self.paused;
+        if again {
+            self.paused = false;
+        }
+        again
     }
 
     pub fn toggle_mute(&mut self) -> bool {
@@ -1244,8 +1278,17 @@ mod tests {
         assert!(state.player_paused(), "a window back does not play it");
         assert_eq!(state.toggle_pause(), Some(false));
         assert!(state.set_visible(false));
-        assert!(!state.set_visible(true));
-        assert!(state.player_paused());
+        assert!(state.set_visible(true));
+        assert!(
+            !state.player_paused(),
+            "what a hidden window paused plays again"
+        );
+        assert_eq!(state.toggle_pause(), Some(true));
+        state.set_looked_at(false);
+        state.set_visible(false);
+        state.set_visible(true);
+        assert!(!state.set_looked_at(true));
+        assert!(state.player_paused(), "paused by the person, it stays so");
         assert_eq!(state.toggle_pause(), Some(false));
         assert!(state.pause());
         assert!(!state.pause(), "already paused");

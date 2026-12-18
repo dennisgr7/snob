@@ -28,6 +28,7 @@
 
 pub mod about;
 pub mod automations;
+pub mod away;
 pub mod commands;
 pub mod comments;
 pub mod editing;

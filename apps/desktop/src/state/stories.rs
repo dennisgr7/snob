@@ -171,8 +171,8 @@ pub struct StoriesState {
     /// The card shown.
     pub at: usize,
     pub media: Media,
-    /// Paused by the person, or by what took the window away: it never
-    /// plays again by itself.
+    /// Paused by the person, or by what took the window away: it plays
+    /// again by itself only when a hidden window is back (`state::away`).
     pub paused: bool,
     /// Held under the pointer: the item waits and its controls are hidden.
     pub held: bool,
@@ -184,6 +184,8 @@ pub struct StoriesState {
     pub reduce_motion: bool,
     pub looked_at: bool,
     pub visible: bool,
+    /// What the window going away paused, to play again when it is back.
+    away: super::away::Away,
     /// A copy of the item shown is being kept.
     pub saving: bool,
     /// A download of more than one item is going.
@@ -226,6 +228,7 @@ impl StoriesState {
             reduce_motion,
             looked_at: true,
             visible: true,
+            away: super::away::Away::default(),
             saving: false,
             saving_all: false,
             no_downloads: false,
@@ -607,6 +610,7 @@ impl StoriesState {
         if self.phase != Phase::Showing {
             return None;
         }
+        self.away.forget();
         self.paused = !self.paused;
         Some(self.paused)
     }
@@ -618,14 +622,46 @@ impl StoriesState {
         was
     }
 
+    /// The window was given or taken focus: whether what plays changed.
+    /// Taken, it pauses, and given back it plays again only when the window
+    /// was hidden meanwhile (`state::away`).
     pub fn set_looked_at(&mut self, active: bool) -> bool {
         self.looked_at = active;
-        !active && self.pause()
+        if active {
+            return self.back();
+        }
+        let paused = self.pause();
+        if paused {
+            self.away.paused_it();
+        }
+        paused
     }
 
+    /// The window was hidden or shown: whether what plays changed.
     pub fn set_visible(&mut self, visible: bool) -> bool {
         self.visible = visible;
-        !visible && self.pause()
+        if visible {
+            return self.back();
+        }
+        self.away.hidden();
+        let paused = self.pause();
+        if paused {
+            self.away.paused_it();
+        }
+        paused
+    }
+
+    /// The window shown and looked at again: plays what its going away
+    /// paused, when it was hidden meanwhile.
+    fn back(&mut self) -> bool {
+        if !(self.visible && self.looked_at) {
+            return false;
+        }
+        let again = self.away.back() && self.paused;
+        if again {
+            self.paused = false;
+        }
+        again
     }
 
     pub fn toggle_mute(&mut self) -> bool {

@@ -10,7 +10,7 @@
 // No console window behind the app on Windows.
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::ffi::OsString;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -480,42 +480,6 @@ fn main() -> anyhow::Result<()> {
         let unattended = Rc::clone(&system);
         let tray_host = native.clone();
         let woke = native.as_ref().map(|native| native.woke());
-        let driven_shown = Rc::clone(&asking_shown);
-        let open = {
-            let asking_shown = Rc::clone(&asking_shown);
-            move |placement: Option<Placement>, cx: &mut gpui_kit::App| {
-                let opened = ui::window::open(backend.clone(), system.clone(), placement, cx);
-                let (window, shell) = match opened {
-                    Ok(opened) => opened,
-                    Err(e) => {
-                        tracing::error!(error = %e, "the window could not be opened");
-                        return None;
-                    }
-                };
-                // Somebody looks at what the app reads again (`state::rest`).
-                system.attended(true);
-                if let Some(native) = native.clone() {
-                    let vis = native.clone();
-                    let followed = window.update(cx, |_, window, _| {
-                        window
-                            .observe_window_appearance(move |window, _| {
-                                native.appearance_changed(window.appearance());
-                            })
-                            .detach();
-                        window
-                            .observe_window_visibility(move |visibility, _, _| {
-                                vis.visibility_changed(visibility.is_visible());
-                            })
-                            .detach();
-                    });
-                    if let Err(e) = followed {
-                        tracing::warn!(error = %e, "the system's theme is not followed");
-                    }
-                }
-                *asking_shown.borrow_mut() = Some((window, shell.downgrade()));
-                Some((window, shell))
-            }
-        };
         // The real system's icon next to the clock; none for a system a
         // test speaks for.
         let tray = real_system.then(|| {
@@ -537,6 +501,83 @@ fn main() -> anyhow::Result<()> {
                 true
             }
             _ => false,
+        };
+        let driven_shown = Rc::clone(&asking_shown);
+        let closing = Arc::clone(&backend);
+        let open = {
+            let asking_shown = Rc::clone(&asking_shown);
+            // Whether the window is hidden beside the clock.
+            let in_tray = Rc::new(Cell::new(false));
+            move |placement: Option<Placement>, cx: &mut gpui_kit::App| {
+                let opened = ui::window::open(backend.clone(), system.clone(), placement, cx);
+                let (window, shell) = match opened {
+                    Ok(opened) => opened,
+                    Err(e) => {
+                        tracing::error!(error = %e, "the window could not be opened");
+                        return None;
+                    }
+                };
+                // Somebody looks at what the app reads again (`state::rest`).
+                system.attended(true);
+                if let Some(native) = native.clone() {
+                    let vis = native.clone();
+                    let (back, attends) = (Rc::clone(&in_tray), Rc::clone(&system));
+                    let (hides, unattended) = (Rc::clone(&system), Rc::clone(&system));
+                    let (away, closing) = (Rc::clone(&in_tray), Arc::clone(&closing));
+                    let followed = window.update(cx, |_, window, cx| {
+                        window
+                            .observe_window_appearance(move |window, _| {
+                                native.appearance_changed(window.appearance());
+                            })
+                            .detach();
+                        window
+                            .observe_window_visibility(move |visibility, _, _| {
+                                let visible = visibility.is_visible();
+                                if visible && back.replace(false) {
+                                    tracing::info!("the window is shown again, as it was");
+                                    attends.attended(true);
+                                }
+                                vis.visibility_changed(visible);
+                            })
+                            .detach();
+                        if !tray_up {
+                            return;
+                        }
+                        // Beside the clock the window is hidden where the
+                        // system can show it again, so it comes back as it
+                        // was left; whether the person keeps the app there is
+                        // read as the settings say now, and closes it if not.
+                        window.on_window_should_close(cx, move |window, cx| {
+                            if !tray::is_seen() || !hides.hide(window) {
+                                return true;
+                            }
+                            away.set(true);
+                            unattended.attended(false);
+                            let keeps = closing.keeps_in_tray();
+                            let handle = window.window_handle();
+                            cx.spawn(async move |cx| {
+                                if keeps.await.unwrap_or(true) {
+                                    tracing::info!(
+                                        "the window is hidden: snob stays next to the clock"
+                                    );
+                                    return;
+                                }
+                                cx.update(|cx| {
+                                    let _ =
+                                        handle.update(cx, |_, window, _| window.remove_window());
+                                });
+                            })
+                            .detach();
+                            false
+                        });
+                    });
+                    if let Err(e) = followed {
+                        tracing::warn!(error = %e, "the system's theme is not followed");
+                    }
+                }
+                *asking_shown.borrow_mut() = Some((window, shell.downgrade()));
+                Some((window, shell))
+            }
         };
         if hidden {
             tracing::info!(tray_up, "started with the system: no window until asked");

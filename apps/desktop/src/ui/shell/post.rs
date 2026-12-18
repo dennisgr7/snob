@@ -1220,7 +1220,7 @@ impl PostPage {
         }
     }
 
-    /// Pauses what plays. Nothing plays again by itself.
+    /// Pauses what plays.
     fn pause(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
         if self.state.pause() {
             self.sync_player();
@@ -1450,7 +1450,8 @@ impl Shell {
     }
 
     /// Pauses a post's video (the window lost, hidden or locked, sleep,
-    /// rest, the session ending). Nothing plays again by itself.
+    /// rest, the session ending). Only a window hidden and shown again
+    /// plays it again (`state::away`).
     pub(crate) fn pause_post(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(page) = &self.post {
             page.update(cx, |page, cx| page.pause(window, cx));

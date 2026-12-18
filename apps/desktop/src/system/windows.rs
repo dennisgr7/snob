@@ -39,11 +39,12 @@ use windows_sys::Win32::UI::Accessibility::{HCF_HIGHCONTRASTON, HIGHCONTRASTW};
 use windows_sys::Win32::UI::Shell::SetCurrentProcessExplicitAppUserModelID;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DEVICE_NOTIFY_WINDOW_HANDLE, DefWindowProcW, DispatchMessageW, GWLP_USERDATA,
-    GetMessageW, GetWindowLongPtrW, MSG, PBT_APMPOWERSTATUSCHANGE, PBT_APMRESUMESUSPEND,
-    PBT_APMSUSPEND, PostMessageW, RegisterClassW, SPI_GETCLIENTAREAANIMATION, SPI_GETHIGHCONTRAST,
-    SetWindowLongPtrW, SystemParametersInfoW, WM_APP, WM_DISPLAYCHANGE, WM_DPICHANGED,
-    WM_ENDSESSION, WM_POWERBROADCAST, WM_QUERYENDSESSION, WM_SETTINGCHANGE, WM_THEMECHANGED,
-    WM_WTSSESSION_CHANGE, WNDCLASSW, WS_OVERLAPPED, WTS_SESSION_LOCK, WTS_SESSION_UNLOCK,
+    GetMessageW, GetWindowLongPtrW, IsWindowVisible, MSG, PBT_APMPOWERSTATUSCHANGE,
+    PBT_APMRESUMESUSPEND, PBT_APMSUSPEND, PostMessageW, RegisterClassW, SPI_GETCLIENTAREAANIMATION,
+    SPI_GETHIGHCONTRAST, SW_HIDE, SW_SHOW, SetWindowLongPtrW, ShowWindowAsync,
+    SystemParametersInfoW, WM_APP, WM_DISPLAYCHANGE, WM_DPICHANGED, WM_ENDSESSION,
+    WM_POWERBROADCAST, WM_QUERYENDSESSION, WM_SETTINGCHANGE, WM_THEMECHANGED, WM_WTSSESSION_CHANGE,
+    WNDCLASSW, WS_OVERLAPPED, WTS_SESSION_LOCK, WTS_SESSION_UNLOCK,
 };
 
 use super::holds::Holds;
@@ -57,6 +58,41 @@ const CLASS: &str = "snob-desktop-system";
 const HOLD: u32 = WM_APP + 1;
 /// Sent to the window when a hold is dropped.
 const RELEASE: u32 = WM_APP + 2;
+
+/// The handle of a window of GPUI's.
+fn handle_of(window: &gpui_kit::Window) -> Option<HWND> {
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    match HasWindowHandle::window_handle(window).ok()?.as_raw() {
+        RawWindowHandle::Win32(handle) => Some(handle.hwnd.get() as HWND),
+        _ => None,
+    }
+}
+
+/// Takes the window off the screen and the taskbar, whole, and says whether
+/// it will: nothing of it is let go of, so shown again ([`show`]) it is as
+/// it was. **Posted, never sent**: the window is told at once of a change
+/// sent, and it may be in an update of its own.
+pub fn hide(window: &gpui_kit::Window) -> bool {
+    let Some(hwnd) = handle_of(window) else {
+        return false;
+    };
+    // SAFETY: a plain call on a window of this thread, by its handle; on a
+    // handle gone it fails and changes nothing.
+    unsafe { ShowWindowAsync(hwnd, SW_HIDE) != 0 }
+}
+
+/// Shows a window [`hide`] took away, where and as it was.
+pub fn show(window: &gpui_kit::Window) {
+    let Some(hwnd) = handle_of(window) else {
+        return;
+    };
+    // SAFETY: as in `hide`.
+    unsafe {
+        if IsWindowVisible(hwnd) == 0 {
+            ShowWindowAsync(hwnd, SW_SHOW);
+        }
+    }
+}
 
 fn wide(text: &str) -> Vec<u16> {
     text.encode_utf16().chain(Some(0)).collect()

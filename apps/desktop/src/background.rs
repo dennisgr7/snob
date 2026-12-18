@@ -10,7 +10,9 @@
 //! **Closing the window leaves the app running next to the clock** while
 //! its icon is there to be found (`system::tray`) and the person did not
 //! turn that off; otherwise closing is leaving, as before, but on macOS,
-//! where an app stays in the Dock.
+//! where an app stays in the Dock. Where the system can show a window again
+//! as it was (`System::hide`, Windows), the window is hidden there and never
+//! closed, so it comes back on the screen it was left on.
 
 use std::cell::RefCell;
 use std::collections::HashSet;

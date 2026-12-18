@@ -273,7 +273,9 @@ it, or to the cover of the highlight it shows by then, which takes focus.
 - **A song, whose story it shares, whom it tags and what it was made with are labels**:
   none opens a profile, and no sticker, reply or reaction is drawn.
 - **Reduced motion opens it paused**, and the window hidden, minimized, locked or asleep
-  pauses it: no story goes by unseen.
+  pauses it: no story goes by unseen. What a window hidden or minimized paused plays on
+  once the window is back and looked at; what the person paused stays paused
+  (`state::away`).
 - **A video needs `ffmpeg`**, as a reel does; without it the viewer shows the video's
   cover and the command that installs it, and photos as ever.
 - **A story opened from Home's tray has a heart**, pressed or `l`: one like in flight at a
@@ -324,7 +326,8 @@ tooltip and in what a screen reader hears.
   motion the next fades in over it.
 - **Its sound is the Reels section's**, and a video waits on its first frame where a
   story's waits: under reduced motion, and with the window hidden, minimized, locked or
-  asleep. **A video needs `ffmpeg`**; without it the viewer shows its cover and the
+  asleep, and plays on as a story's does when that window is back. **A video needs
+  `ffmpeg`**; without it the viewer shows its cover and the
   command that installs it.
 - **A comment's or a reply's author is a way to their profile**, their picture and name
   one control: pressed, the viewer closes and the profile opens, and the band's back
@@ -460,7 +463,8 @@ with what the app shows instead:
 - **Not tested**: a display scaled past 100% (every run of the harness draws at 100%);
   Windows ARM64, Linux ARM64, Wayland and macOS; the same material on macOS and Linux,
   where the app follows only the theme; staying in the Dock on macOS and opening the
-  window again from it, written and never run; a screen reader's own speech (Narrator,
+  window again from it, written and never run; keeping the window's screen beside the
+  clock anywhere but Windows, where it is closed and opens again at Home; a screen reader's own speech (Narrator,
   VoiceOver, Orca), since the tree is checked by role and name; the list of several
   browsers under the field, drawn and audited from a test build told to list three and
   never seen with several installed.
@@ -492,9 +496,16 @@ At rest the app asks for no frame and holds about 85 MiB.
   (`Engine::let_go_of_the_browser`), unless a job of that account is going or an
   automation runs. An automation that reads as another account starts that account's
   browser when it runs, as any request does.
-- **A window closed is let go of** (`background::Shown` holds its shell weakly): beside
-  the clock nothing of it is kept, so what it played ends with it and the app rests
-  whatever the window was doing when it closed (`background::rests`).
+- **Beside the clock on Windows the window is hidden, not closed** (`System::hide`): it
+  keeps its screen and everything on it, what it played pauses as under a minimized
+  window and its decoders go after `player::pace::RELEASE_AFTER`, and the icon, a second
+  start or a notification shows the same window again, nothing read again; a video that
+  played plays on, and one paused stays paused (`state::away`). Hidden so on Reels a
+  release build held 94 MiB and spent 0.8% of one processor (2026-12-18).
+- **Elsewhere, and where the person turned staying off, a window closed is let go of**
+  (`background::Shown` holds its shell weakly): nothing of it is kept, what it played
+  ends with it, the app rests whatever the window was doing when it closed
+  (`background::rests`), and a window opened again starts at Home.
 
 - **Every three seconds it reads one file's time** (`mcp-oauth.json`, for a client
   asking) and nothing else unless that time changed: no frame, no database.

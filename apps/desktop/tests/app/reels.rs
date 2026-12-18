@@ -272,8 +272,19 @@ async fn wheel_moves_one_reel_per_gesture_and_ignores_burst(cx: &mut TestAppCont
     wait_for_reel_author(&app, cx, "@creator_2").await;
 }
 
+async fn play_pause_says(app: &App, cx: &mut TestAppContext, word: &'static str) {
+    app.until(cx, move |window, _| {
+        window
+            .try_find("reels-play-pause")
+            .and_then(|n| n.label().map(str::to_string))
+            .as_deref()
+            == Some(word)
+    })
+    .await;
+}
+
 #[gpui_kit::test]
-async fn pausing_on_visibility_sleep_shutdown_never_auto_resumes_and_leaving_cleans_up(
+async fn a_hidden_window_gives_its_reel_back_and_sleep_or_shutdown_do_not_and_leaving_cleans_up(
     cx: &mut TestAppContext,
 ) {
     let backend = with_reels(12);
@@ -281,22 +292,23 @@ async fn pausing_on_visibility_sleep_shutdown_never_auto_resumes_and_leaving_cle
     wait_for_reel_author(&app, cx, "@creator_0").await;
     wait_for_play_reports(&app, cx, 1).await;
 
-    // Hidden -> paused; visible again -> stays paused (no auto-resume).
+    // Hidden -> paused; shown again -> it plays on, having played before.
     app.system.say(Event::Visible(false));
-    app.until(cx, |window, _| {
-        window
-            .try_find("reels-play-pause")
-            .and_then(|n| n.label().map(str::to_string))
-            .as_deref()
-            == Some("Play")
-    })
-    .await;
+    play_pause_says(&app, cx, "Play").await;
     app.system.say(Event::Visible(true));
+    play_pause_says(&app, cx, "Pause").await;
+
+    // Paused by the person before the window went: shown again, still paused.
+    app.press(cx, "space");
+    play_pause_says(&app, cx, "Play").await;
+    app.system.say(Event::Visible(false));
+    app.system.say(Event::Visible(true));
+    cx.run_until_parked();
     app.in_window(cx, |window, _| {
         assert_eq!(
             window.find("reels-play-pause").label(),
             Some("Play"),
-            "becoming visible never auto-resumes"
+            "what the person paused stays paused"
         );
     });
 

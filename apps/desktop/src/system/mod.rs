@@ -366,6 +366,15 @@ pub trait System {
         window.activate_window();
     }
 
+    /// Takes the window off the screen without closing it, and says whether
+    /// it did: for an app that stays beside the clock, where the system can
+    /// show the same window again as it was ([`Self::bring_forward`]). Only
+    /// Windows does; elsewhere such a window closes.
+    fn hide(&self, window: &mut Window) -> bool {
+        let _ = window;
+        false
+    }
+
     /// Whether a window the app opens goes on the screen: always, but in a
     /// test build's hidden run (`hidden`).
     fn shows_windows(&self) -> bool {

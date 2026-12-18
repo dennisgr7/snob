@@ -835,9 +835,7 @@ async fn under_reduce_motion_it_opens_paused_until_the_first_play(cx: &mut TestA
 }
 
 #[gpui_kit::test]
-async fn it_pauses_when_the_window_is_hidden_and_never_plays_again_by_itself(
-    cx: &mut TestAppContext,
-) {
+async fn it_pauses_when_the_window_is_hidden_and_plays_on_when_it_is_back(cx: &mut TestAppContext) {
     let backend = someone();
     backend.stories_advance(true);
     backend
@@ -856,6 +854,19 @@ async fn it_pauses_when_the_window_is_hidden_and_never_plays_again_by_itself(
             == Some("Play")
     })
     .await;
+    app.system.say(Event::Visible(true));
+    app.until(cx, |window, _| {
+        window
+            .try_find("stories-play-pause")
+            .and_then(|found| found.label().map(str::to_string))
+            .as_deref()
+            == Some("Pause")
+    })
+    .await;
+
+    // Paused by the person before the window went, it stays paused.
+    app.press(cx, "space");
+    app.system.say(Event::Visible(false));
     app.system.say(Event::Visible(true));
     cx.executor().advance_clock(Duration::from_secs(30));
     card_says(&app, cx, "Story 1 of 2").await;

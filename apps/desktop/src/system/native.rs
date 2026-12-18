@@ -411,6 +411,17 @@ impl System for Native {
         self.engine.set_attended(attended);
     }
 
+    #[cfg(windows)]
+    fn hide(&self, window: &mut gpui_kit::Window) -> bool {
+        super::windows::hide(window)
+    }
+
+    #[cfg(windows)]
+    fn bring_forward(&self, window: &mut gpui_kit::Window, _: &mut App) {
+        super::windows::show(window);
+        window.activate_window();
+    }
+
     fn rest(&self, resting: bool) {
         use snob_engine::platform::system::power::qos::{Mode, this_program};
         tracing::debug!(resting, "the app rests");
