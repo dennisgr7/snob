@@ -144,6 +144,9 @@ pub enum Said {
     Accounts(u64),
     /// About how long it reads, the fewest and the most seconds.
     Time(u64, u64),
+    /// Every list was read recently: nothing is read unless one changed,
+    /// and then about that long.
+    TimeIfMoved(u64, u64),
     /// A list's size is not known: the time counts its first page alone.
     SizeUnknown,
     /// About how many days it waits for the day's accounts.
@@ -190,7 +193,15 @@ pub fn question(
             if cost.accounts > 0 || !cost.unknown {
                 lines.push(Said::Accounts(cost.accounts));
             }
-            lines.push(Said::Time(cost.seconds.0, cost.seconds.1));
+            // The time is that of reading them all: said as what a list
+            // that changed costs, when none is read otherwise.
+            let only_if_moved = !cost.lists.is_empty()
+                && cost.lists.iter().all(|list| list.fate == Fate::ReadIfMoved);
+            lines.push(if only_if_moved {
+                Said::TimeIfMoved(cost.seconds.0, cost.seconds.1)
+            } else {
+                Said::Time(cost.seconds.0, cost.seconds.1)
+            });
             if cost.unknown {
                 lines.push(Said::SizeUnknown);
             }
@@ -200,6 +211,7 @@ pub fn question(
             lines.push(Said::Left(cost.accounts_left));
             for list in &cost.lists {
                 match list.fate {
+                    Fate::ReadIfMoved if only_if_moved => {}
                     Fate::ReadIfMoved => lines.push(Said::ReadIfMoved(list.side)),
                     Fate::Elsewhere => lines.push(Said::Elsewhere(list.side)),
                     Fate::Read | Fate::SizeUnknown => {}
@@ -745,6 +757,38 @@ mod tests {
         assert!(asked.can_go);
         assert!(asked.lines.contains(&Said::ReadIfMoved(Side::Followers)));
         assert!(!asked.lines.contains(&Said::ReadIfMoved(Side::Following)));
+        assert!(
+            asked
+                .lines
+                .iter()
+                .any(|said| matches!(said, Said::Time(..)))
+        );
+    }
+
+    /// Both lists read recently, the scan reads nothing unless one changed:
+    /// the time is not said as reading that will happen.
+    #[test]
+    fn a_scan_that_reads_only_what_moved_does_not_promise_a_read() {
+        let mut recent = cost();
+        for list in &mut recent.lists {
+            list.fate = Fate::ReadIfMoved;
+        }
+        let seconds = recent.seconds;
+        let asked = question(me(), ME, &Ok(recent), &[]);
+        assert!(asked.can_go);
+        assert!(
+            asked
+                .lines
+                .contains(&Said::TimeIfMoved(seconds.0, seconds.1))
+        );
+        assert!(
+            !asked
+                .lines
+                .iter()
+                .any(|said| matches!(said, Said::Time(..) | Said::ReadIfMoved(_))),
+            "{:?}",
+            asked.lines
+        );
     }
 
     #[test]

@@ -65,6 +65,17 @@ pub fn said_words(said: &Said, now: Epoch, look: &Look) -> String {
                 look.tr_with("scan-question-time", &[("least", &least), ("most", &most)])
             }
         }
+        Said::TimeIfMoved(least, most) => {
+            let (least, most) = (span_words(*least, look), span_words(*most, look));
+            if least == most {
+                look.tr_with("scan-question-time-if-moved-same", &[("time", &least)])
+            } else {
+                look.tr_with(
+                    "scan-question-time-if-moved",
+                    &[("least", &least), ("most", &most)],
+                )
+            }
+        }
         Said::SizeUnknown => look.tr("scan-question-size-unknown"),
         Said::Days(count) => look.tr_count(
             "scan-question-days",
