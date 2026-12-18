@@ -95,7 +95,8 @@ whether or not it is enabled.
   would hold longer than half a minute goes back at once, saying when the next can go. **The bookmark and the repost know only this run's
   presses**: no read says whether a post is saved or reposted, so both start unpressed
   whatever was done before.
-  The download keeps nothing yet, and says so.
+  **A post offers no download**: the app keeps no post's files ("What it does not
+  offer").
 - **The last scan's card names nobody**: it says how many came and went, as Home did, with
   no faces. **No line of AI agents or downloads today**: the app reads neither; the
   settings' MCP section lists the clients set up.

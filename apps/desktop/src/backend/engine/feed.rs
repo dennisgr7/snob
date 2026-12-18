@@ -15,7 +15,8 @@
 //! code spells: the engine sends them for a post its home feed served and
 //! refuses any other. A repost the write bucket would hold is refused at
 //! once, and said as when it could go ([`FeedUnread::Later`]).
-//! **No post's files kept from the app**: that answers
+//! **No post's files kept from the app** (`api::media::DownloadPost`, not
+//! offered to it): no post offers its download, and asking for one answers
 //! [`FeedUnread::NotYet`] at once, sending nothing.
 //!
 //! A test build told `--feed-fixtures` answers the invented tray and feed of
@@ -398,6 +399,10 @@ impl FeedBackend for EngineBackend {
             PostVerb::UndoRepost
         };
         self.write_feed_post(code, verb, viewer)
+    }
+
+    fn keeps_feed_posts(&self) -> bool {
+        false
     }
 
     fn keep_feed_post(

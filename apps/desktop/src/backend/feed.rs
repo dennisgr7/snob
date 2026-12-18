@@ -153,6 +153,10 @@ pub trait FeedBackend: Send + Sync + 'static {
         viewer: Pk,
     ) -> Answer<Result<bool, FeedUnread>>;
 
+    /// Whether [`Self::keep_feed_post`] keeps anything: a post offers its
+    /// download only then.
+    fn keeps_feed_posts(&self) -> bool;
+
     /// Keeps the files of the post `code` of the feed in `folder`, the
     /// system's downloads, as `snob post -d` does, never over a file.
     fn keep_feed_post(

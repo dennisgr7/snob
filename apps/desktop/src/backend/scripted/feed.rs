@@ -185,6 +185,10 @@ impl FeedBackend for Scripted {
         })
     }
 
+    fn keeps_feed_posts(&self) -> bool {
+        true
+    }
+
     fn keep_feed_post(
         &self,
         code: String,
