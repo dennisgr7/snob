@@ -18,7 +18,7 @@ use snob_engine::platform::system::sync::lock;
 use snob_engine::session::account;
 use snob_engine::session::app::{OpenConfig, Viewer};
 
-use super::{EngineBackend, accounts_here, paused, signed_in};
+use super::{EngineBackend, accounts_here, only_the_browser_in_use, paused, signed_in};
 use crate::backend::reels::Reels as _;
 use crate::backend::{
     Account, Answer, AuthBackend, Browsers, Loaded, SessionCheck, SessionChecked, SignIn,
@@ -204,7 +204,7 @@ impl AuthBackend for EngineBackend {
         lock(&self.cursors).let_go();
         lock(&self.feed_cursors).let_go();
         let (paths, secrets) = (self.paths.clone(), self.secrets.clone());
-        let limits = self.engine.limits();
+        let (engine, limits) = (self.engine.clone(), self.engine.limits());
         self.runtime.run(move || async move {
             tracing::info!(method = "paste", "signing in");
             // The session is sent as the browser it was copied from, which
@@ -237,7 +237,9 @@ impl AuthBackend for EngineBackend {
                     Prefs::change(&paths, |prefs| {
                         prefs.browser = Some(browser.name.to_string());
                     });
-                    done(&paths, &secrets, stored.viewer, limits).await
+                    let done = done(&paths, &secrets, stored.viewer, limits).await;
+                    only_the_browser_in_use(&engine).await;
+                    done
                 }
                 Err(e) => {
                     let pk = snob_core::session::Session::from_sessionid(
@@ -257,7 +259,7 @@ impl AuthBackend for EngineBackend {
         lock(&self.cursors).let_go();
         lock(&self.feed_cursors).let_go();
         let (paths, secrets) = (self.paths.clone(), self.secrets.clone());
-        let limits = self.engine.limits();
+        let (engine, limits) = (self.engine.clone(), self.engine.limits());
         self.runtime.run(move || async move {
             tracing::info!(method = "browser", "signing in");
             let Some(browser) = browser::detect() else {
@@ -300,7 +302,11 @@ impl AuthBackend for EngineBackend {
                 Err(e) => Err(e),
             };
             match stored {
-                Ok(Some(stored)) => done(&paths, &secrets, stored.viewer, limits).await,
+                Ok(Some(stored)) => {
+                    let done = done(&paths, &secrets, stored.viewer, limits).await;
+                    only_the_browser_in_use(&engine).await;
+                    done
+                }
                 Ok(None) => SignIn::GaveUp,
                 // Closing the window is a change of mind.
                 Err(e) if login::failure_of(&e) == Failure::WindowClosed => SignIn::GaveUp,
@@ -343,6 +349,7 @@ impl AuthBackend for EngineBackend {
             {
                 log::failed(&failure.into_error());
             }
+            only_the_browser_in_use(&engine).await;
             signed_in(&engine).await
         })
     }
@@ -588,5 +595,63 @@ mod tests {
         runtime
             .block_on(signed_out(&engine, &paths, me, ran))
             .expect_err("said: nothing was signed out");
+    }
+
+    /// The browser of an account not in use is let go of, never the one in
+    /// use, and not one with a job of its own queued or running.
+    #[test]
+    fn only_an_account_not_in_use_and_with_no_job_going_loses_its_browser() {
+        use snob_engine::local::paths::JobId;
+        use snob_engine::{EngineConfig, Layout, Transport};
+
+        let root = tempfile::tempdir().unwrap();
+        let paths = AppPaths::rooted_at(root.path());
+        paths.ensure_dirs().unwrap();
+        let secrets = SecretStore::new(paths.clone(), true).with_service(&format!(
+            "snob-ig-test-desktop-one-browser-{}",
+            std::process::id()
+        ));
+        let (me, other) = (Pk::new(42), Pk::new(43));
+        for (pk, name, id) in [(me, "me", "42%3Aabc%3A1"), (other, "other", "43%3Aabc%3A1")] {
+            let account = paths.account(pk);
+            let session = Session::from_sessionid(id, "Mozilla/5.0", SessionOrigin::Paste).unwrap();
+            account.admit_session(session.created_at).unwrap();
+            secrets.session_of(&account).save(&session).unwrap();
+            account::register_for_test(&paths, pk, name, pk == me).unwrap();
+        }
+        let runtime = crate::runtime::Runtime::start().unwrap();
+        let engine = runtime
+            .block_on(snob_engine::Engine::open(EngineConfig {
+                transport: Transport::Nothing,
+                layout: Layout::LeaveAsIs,
+                ..EngineConfig::new(paths.clone(), secrets.clone())
+            }))
+            .unwrap()
+            .engine;
+
+        assert_eq!(runtime.block_on(super::super::not_in_use(&engine)), [other]);
+
+        // A job made a moment ago and not started yet: queued.
+        let account = paths.account(other);
+        assert!(account.create_jobs_dir().unwrap());
+        let queued = JobId::parse("j0123456789ABCDEFGHJKMNPQRS").unwrap();
+        std::fs::create_dir(account.job_dir(&queued)).unwrap();
+        assert!(
+            runtime
+                .block_on(super::super::not_in_use(&engine))
+                .is_empty()
+        );
+
+        // And the other way round once the other one is in use.
+        runtime.block_on(async {
+            let request = api::accounts::use_account::Request {
+                target: other.to_string(),
+            };
+            engine
+                .run::<api::accounts::UseAccount>(Call::quiet(Who::Pk(other)), request)
+                .await
+                .unwrap();
+        });
+        assert_eq!(runtime.block_on(super::super::not_in_use(&engine)), [me]);
     }
 }

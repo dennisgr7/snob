@@ -417,6 +417,76 @@ async fn accounts_here(engine: &snob_engine::Engine) -> (Vec<Account>, Option<Na
     (signed_in, active)
 }
 
+/// Whether a job of `pk`'s is queued or running: a scan, or an automation's
+/// run. One whose jobs cannot be read is taken for busy.
+async fn has_a_job_going(engine: &snob_engine::Engine, pk: Pk) -> bool {
+    let request = snob_engine::api::jobs::list::Request { all: false };
+    match engine
+        .run::<snob_engine::api::jobs::JobList>(snob_engine::api::Call::quiet(Who::Pk(pk)), request)
+        .await
+    {
+        Ok(listed) => listed.jobs.jobs.iter().any(|job| !job.status.is_over()),
+        Err(failure) => {
+            tracing::debug!(error = %failure.error(), "the account's jobs were not read");
+            true
+        }
+    }
+}
+
+/// Whether a run of any automation goes now. One that cannot be told is
+/// taken to.
+async fn an_automation_runs(engine: &snob_engine::Engine) -> bool {
+    let request = snob_engine::api::automations::list::Request {};
+    match engine
+        .run::<snob_engine::api::automations::AutomationsList>(
+            snob_engine::api::Call::quiet(Who::Nobody),
+            request,
+        )
+        .await
+    {
+        Ok(listed) => listed
+            .document
+            .automations
+            .iter()
+            .any(|automation| automation.runs.iter().any(|run| run.running)),
+        Err(refused) => {
+            tracing::debug!(why = %refused.doc.message, "the automations were not read");
+            true
+        }
+    }
+}
+
+/// Closes the browser of every account signed in here but the one in use:
+/// **the app reads as one account at a time**, and a browser is some 550 MB
+/// kept for five minutes after its last request (measured on Windows,
+/// December 2026: nine processes an account). **Not one with a job going**,
+/// which reads through it between its pauses, **and none while an automation
+/// runs**, which reads as the accounts its steps name. An automation of
+/// another account starts that account's browser when it runs, as any
+/// request does.
+async fn only_the_browser_in_use(engine: &snob_engine::Engine) {
+    for pk in not_in_use(engine).await {
+        tracing::debug!(account = %pk, "letting go of the browser of an account not in use");
+        engine.let_go_of_the_browser(pk).await;
+    }
+}
+
+/// The accounts signed in here whose browser [`only_the_browser_in_use`]
+/// closes.
+async fn not_in_use(engine: &snob_engine::Engine) -> Vec<Pk> {
+    let mut idle = Vec::new();
+    if an_automation_runs(engine).await {
+        return idle;
+    }
+    for account in signed_in(engine).await {
+        let pk = account.named.pk;
+        if !account.active && !has_a_job_going(engine, pk).await {
+            idle.push(pk);
+        }
+    }
+    idle
+}
+
 /// Every account signed in here, the one in use first.
 async fn signed_in(engine: &snob_engine::Engine) -> Vec<Account> {
     accounts_here(engine).await.0

@@ -484,6 +484,11 @@ At rest the app asks for no frame and holds about 85 MiB.
   in the system's efficient mode while the app rests and for as long as no window is
   open, and back when a window is looked at. Each closes five minutes after its last
   request, with or without a window (`browser::headless::IDLE`).
+- **Only the account in use keeps a browser**: changing account, or signing in as another,
+  closes the browser of every other account signed in here
+  (`Engine::let_go_of_the_browser`), unless a job of that account is going or an
+  automation runs. An automation that reads as another account starts that account's
+  browser when it runs, as any request does.
 
 - **Every three seconds it reads one file's time** (`mcp-oauth.json`, for a client
   asking) and nothing else unless that time changed: no frame, no database.

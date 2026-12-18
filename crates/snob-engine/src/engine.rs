@@ -620,6 +620,15 @@ impl Engine {
         crate::browser::owner::attended(attended);
     }
 
+    /// Closes the browser `pk`'s requests leave from, once the one in flight
+    /// on it is answered: what a host that shows one account at a time says
+    /// of the account it left, rather than keep a whole browser for
+    /// [`crate::browser::headless::IDLE`] with nobody reading through it.
+    /// The account's next request, whoever sends it, starts it again.
+    pub async fn let_go_of_the_browser(&self, pk: Pk) {
+        crate::browser::owner::release(self.paths(), Some(pk)).await;
+    }
+
     /// Which account `who` is, from files only: `None` when nobody is
     /// signed in here (or, for [`Who::ActiveIfChosen`], none is chosen). A
     /// name or a pk not signed in here is `no_such_account`, never another
