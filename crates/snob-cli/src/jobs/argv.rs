@@ -1,79 +1,41 @@
 //! What a job may run, checked where it is started and again where it runs.
 //!
-//! **A job runs a list walk and nothing else**, with a handful of flags that
-//! shape what the walk returns and none that change where it reads or writes.
-//! The command line is stored in `job.json`, a file on disk that anything
-//! running as this user can edit, so the supervisor checks it again before it
-//! runs it ([`check`] in `supervise.rs` as in `start.rs`) and refuses what does
-//! not pass, running nothing. It is never re-planned from the call's
-//! arguments: `-y` is in the stored command line because the call that
-//! started the job was given it, and re-planning would put it there for a
-//! call that never was.
-//!
-//! The command is judged by clap, on the subcommand it parses to, and the
-//! flags token by token against [`ALLOWED`]: an account called `follow` is a
-//! positional argument of `followers`, not a `follow`.
-//!
-//! The global flags a job's processes run with are never read from disk:
-//! [`globals`] builds them from the command line of the process that starts
-//! the supervisor, and the supervisor's own command line is what it passes on.
+//! **A job runs a list walk and nothing else** (a list, a crossing, or `scan`,
+//! which walks both lists), with a handful of flags that shape what the walk
+//! returns and none that change where it reads or writes.
 
 use std::ffi::OsString;
 
 use clap::Parser;
 use snob_core::Pk;
 use snob_core::model::ListKind;
+use snob_core::sets::Crossing;
+// The flags a job's command may carry are the engine's, which reads a stored
+// line without clap (`jobs::line`).
+use snob_engine::jobs::line::{ALLOWED, TAKES_A_VALUE};
 
-use crate::cli::{Cli, Command, ListArgs};
+use crate::cli::{Cli, Command, WalkArgs};
 
 /// A list command a job may run, checked.
-pub(crate) struct Checked {
+pub struct Checked {
     /// The command line, as it will be run: what was given, less
     /// `--no-progress`, which would otherwise silence the progress the job is
     /// read by (`--progress-json` wins over it in `progress.rs` as well).
-    pub(crate) args: Vec<String>,
+    pub args: Vec<String>,
     /// The command, by the name the help gives it.
-    pub(crate) command: &'static str,
+    pub command: &'static str,
     /// The lists it walks, in order.
-    pub(crate) kinds: &'static [ListKind],
+    pub kinds: &'static [ListKind],
     /// Whose lists, as typed less a leading `@`; `None` is the viewer's own.
-    pub(crate) target: Option<String>,
-    /// What clap made of it, for the estimate.
-    pub(crate) list: ListArgs,
+    pub target: Option<String>,
+    /// The account as it was typed, for the estimate.
+    pub typed: Option<String>,
+    /// How the walk is made, as clap read it, for the estimate.
+    pub walk: WalkArgs,
 }
 
-/// The flags a job's command may carry, beside the account it names.
-/// `--format` only as `json`, and `--no-progress` is taken out rather than
-/// refused (see [`Checked::args`]); the two `--confirmed-*` are how a walk run
-/// on a yes is recorded (`cli::AgentArgs`).
-const ALLOWED: &[&str] = &[
-    "--format",
-    "--no-interactive",
-    "--offline",
-    "--refresh",
-    "--limit",
-    "--max-pages",
-    "-y",
-    "--yes",
-    "--confirmed-via",
-    "--confirmed-for",
-    "--no-progress",
-];
-
-/// Of [`ALLOWED`], the flags that take a value.
-const TAKES_A_VALUE: &[&str] = &[
-    "--format",
-    "--limit",
-    "--max-pages",
-    "--confirmed-via",
-    "--confirmed-for",
-];
-
 /// Checks `args`, a command line with no program name, as one a job may run.
-///
-/// The error says why in words a person can read, and names no more of the
-/// command line than the flag that was refused.
-pub(crate) fn check(args: &[String]) -> Result<Checked, String> {
+pub fn check(args: &[String]) -> Result<Checked, String> {
     let Some(first) = args.first() else {
         return Err("a job needs a command to run".into());
     };
@@ -89,31 +51,46 @@ pub(crate) fn check(args: &[String]) -> Result<Checked, String> {
                     e.kind().as_str().unwrap_or("it was refused")
                 )
             })?;
-    let (command, kinds, list) = match parsed.command {
-        Command::Followers(list) => ("followers", &[ListKind::Followers][..], list),
-        Command::Following(list) => ("following", &[ListKind::Following][..], list),
+    let (command, kinds, typed, walk) = match parsed.command {
+        Command::Followers(list) => (
+            "followers",
+            &[ListKind::Followers][..],
+            list.target,
+            list.walk,
+        ),
+        Command::Following(list) => (
+            "following",
+            &[ListKind::Following][..],
+            list.target,
+            list.walk,
+        ),
         Command::Unfollowers(list) => (
             "unfollowers",
-            &[ListKind::Followers, ListKind::Following][..],
-            list,
+            Crossing::Unfollowers.walk_order(),
+            list.target,
+            list.walk,
         ),
-        Command::Fans(list) => (
-            "fans",
-            &[ListKind::Followers, ListKind::Following][..],
-            list,
-        ),
+        Command::Fans(list) => ("fans", Crossing::Fans.walk_order(), list.target, list.walk),
         Command::Friends(list) => (
             "friends",
+            Crossing::Friends.walk_order(),
+            list.target,
+            list.walk,
+        ),
+        Command::Scan(scan) => (
+            "scan",
             &[ListKind::Followers, ListKind::Following][..],
-            list,
+            scan.target,
+            scan.walk,
         ),
         _ => {
             return Err(
-                "a job walks a list: followers, following, unfollowers, fans or friends".into(),
+                "a job walks a list: followers, following, unfollowers, fans, friends or scan"
+                    .into(),
             );
         }
     };
-    if list.walk.dry_run {
+    if walk.dry_run {
         return Err("a job walks a list; an estimate is not one".into());
     }
 
@@ -163,8 +140,7 @@ pub(crate) fn check(args: &[String]) -> Result<Checked, String> {
         }
     }
 
-    let target = list
-        .target
+    let target = typed
         .as_deref()
         .map(|t| t.strip_prefix('@').unwrap_or(t).to_string());
     Ok(Checked {
@@ -172,19 +148,28 @@ pub(crate) fn check(args: &[String]) -> Result<Checked, String> {
         command,
         kinds,
         target,
-        list,
+        typed,
+        walk,
     })
 }
 
-/// Whether two jobs walk a list in common: the same account, by name, and a
-/// list each of them walks.
-pub(crate) fn overlap(one: &Checked, other: &Checked) -> bool {
-    let same_account = match (&one.target, &other.target) {
-        (None, None) => true,
-        (Some(a), Some(b)) => a.eq_ignore_ascii_case(b),
-        _ => false,
-    };
-    same_account && one.kinds.iter().any(|kind| other.kinds.contains(kind))
+impl Checked {
+    /// The walk, as the engine's jobs read it (`jobs::line::read` gives the
+    /// same for every line [`check`] takes).
+    pub fn walk(&self) -> snob_engine::jobs::Walk {
+        snob_engine::jobs::Walk {
+            max_pages: self.walk.max_pages,
+            args: self.args.clone(),
+            command: self.command,
+            kinds: self.kinds,
+            target: self.target.clone(),
+        }
+    }
+}
+
+/// [`check`], as the walk the engine's jobs read.
+pub fn walk_of(args: &[String]) -> Result<snob_engine::jobs::Walk, String> {
+    check(args).map(|checked| checked.walk())
 }
 
 /// The global flags a job's processes are started with: the account, by its
@@ -195,6 +180,14 @@ pub(crate) fn overlap(one: &Checked, other: &Checked) -> bool {
 /// at once, nor `--max-wait` or `--spend-alone`, which the caller adds once.
 pub(crate) fn globals(cli: &Cli, account: Pk) -> std::io::Result<Vec<OsString>> {
     let mut args: Vec<OsString> = vec!["--account".into(), account.to_string().into()];
+    args.extend(settings(cli)?);
+    Ok(args)
+}
+
+/// [`globals`] but the account: where files are, what TLS trusts and, in a
+/// test build, where Instagram is.
+pub fn settings(cli: &Cli) -> std::io::Result<Vec<OsString>> {
+    let mut args: Vec<OsString> = Vec::new();
     if cli.no_keyring {
         args.push("--no-keyring".into());
     }
@@ -221,30 +214,10 @@ pub(crate) fn globals(cli: &Cli, account: Pk) -> std::io::Result<Vec<OsString>> 
 }
 
 /// [`globals`] and the job's `--max-wait`, **once**: what a supervisor is
-/// started with ahead of `__job run <id>`. The value is the one the process
-/// starting the job was given, and is never appended to one already there,
-/// which clap refuses (a global flag given twice is an error).
+/// started with ahead of `__job run <id>`.
 pub(crate) fn supervisor(cli: &Cli, account: Pk) -> std::io::Result<Vec<OsString>> {
     let mut args = globals(cli, account)?;
     push_max_wait(&mut args, cli.max_wait);
-    Ok(args)
-}
-
-/// What a job's walk is started with, by its supervisor, from the
-/// supervisor's own command line: [`globals`], the three flags every job's
-/// walk gets, the job's `--max-wait` once, and the command as checked.
-pub(crate) fn walk(cli: &Cli, account: Pk, command: &[String]) -> std::io::Result<Vec<OsString>> {
-    let mut args = globals(cli, account)?;
-    args.extend(
-        [
-            "--spend-alone",
-            "--stop-when-stdin-closes",
-            "--progress-json",
-        ]
-        .map(OsString::from),
-    );
-    push_max_wait(&mut args, cli.max_wait);
-    args.extend(command.iter().map(OsString::from));
     Ok(args)
 }
 
@@ -271,7 +244,6 @@ mod tests {
             "follow someone -y --json",
             "unfollow someone -y",
             "status --json",
-            "scan someone",
             "profile someone",
             "purge --yes",
             "followers --dry-run",
@@ -284,6 +256,11 @@ mod tests {
             "followers",
             "following someone -y --format json --no-interactive",
             "unfollowers --refresh --limit 5 --max-pages 3",
+            "fans --hide=verified,no-pfp --only private",
+            "followers --max-age 6h",
+            "followers someone -y --same-day",
+            "scan",
+            "scan someone -y --format json --max-pages 2 --max-age=2d --refresh",
             "fans @someone --offline",
             "friends",
             "mutuals",
@@ -299,7 +276,27 @@ mod tests {
         assert_eq!(checked.target.as_deref(), Some("follow"));
         let checked = check(&line("fans @status")).expect("a list of an account");
         assert_eq!(checked.target.as_deref(), Some("status"));
-        assert_eq!(checked.kinds, [ListKind::Followers, ListKind::Following]);
+        assert_eq!(checked.kinds, [ListKind::Following, ListKind::Followers]);
+    }
+
+    /// A job's estimate and its time left are priced over `kinds`, so the
+    /// lists of a crossing come in the order the crossing walks them, from
+    /// either reader of a job's line.
+    #[test]
+    fn a_crossing_job_reads_its_lists_in_the_order_they_are_walked() {
+        for crossing in snob_core::sets::Crossing::ALL {
+            let line = line(crossing.as_str());
+            assert_eq!(
+                check(&line).unwrap().kinds,
+                crossing.walk_order(),
+                "{crossing:?}"
+            );
+            assert_eq!(
+                snob_engine::jobs::line::read(&line).unwrap().kinds,
+                crossing.walk_order(),
+                "{crossing:?}"
+            );
+        }
     }
 
     #[test]
@@ -309,7 +306,6 @@ mod tests {
             "followers --output=out.json",
             "followers --format csv",
             "followers --format=xlsx",
-            "followers --same-day",
             "followers --exclude-list names.txt",
             "followers --max-wait 5s",
             "followers --account other",
@@ -349,15 +345,6 @@ mod tests {
     }
 
     #[test]
-    fn two_jobs_overlap_when_they_walk_a_list_of_the_same_account() {
-        let job = |text: &str| check(&line(text)).unwrap();
-        assert!(overlap(&job("followers"), &job("unfollowers")));
-        assert!(!overlap(&job("followers"), &job("following")));
-        assert!(overlap(&job("fans someone"), &job("following @Someone")));
-        assert!(!overlap(&job("fans someone"), &job("fans")));
-    }
-
-    #[test]
     fn a_jobs_globals_name_the_account_by_id_and_never_stop_on_stdin() {
         let cli = Cli::try_parse_from([
             "snob",
@@ -394,7 +381,7 @@ mod tests {
         assert_eq!(supervisor[at + 1], "90s");
 
         let command = line("followers --limit 3");
-        let walk = walk(&cli, Pk::new(42), &command).unwrap();
+        let walk = walk(&cli, &command);
         assert_eq!(times(&walk), 1);
         assert!(walk.ends_with(&command.iter().map(OsString::from).collect::<Vec<_>>()));
         for flag in [
@@ -410,7 +397,168 @@ mod tests {
         assert_eq!(times(&walk_of(&cli)), 0);
     }
 
+    /// What a supervisor started by `cli` starts the walk `command` with
+    /// (`dispatch`): its globals, then the walk the engine writes.
+    fn walk(cli: &Cli, command: &[String]) -> Vec<OsString> {
+        snob_engine::platform::system::exe::Work::Walk {
+            max_wait: cli.max_wait,
+            command,
+        }
+        .argv(globals(cli, Pk::new(42)).unwrap())
+    }
+
     fn walk_of(cli: &Cli) -> Vec<OsString> {
-        walk(cli, Pk::new(42), &line("followers")).unwrap()
+        walk(cli, &line("followers"))
+    }
+
+    /// A running job of a crossing whose estimate names `lists`.
+    fn crossing(lists: serde_json::Value) -> snob_engine::jobs::Seen {
+        let now = snob_core::clock::now_ms().get();
+        snob_engine::jobs::Seen {
+            id: snob_engine::local::paths::JobId::parse("j01M661CR224ZNFPRANE9AWWZDM").unwrap(),
+            dir: std::path::PathBuf::from("nowhere"),
+            job: Some(snob_engine::jobs::Job {
+                schema: snob_engine::jobs::SCHEMA,
+                id: "j01M661CR224ZNFPRANE9AWWZDM".into(),
+                created_at: now,
+                viewer_pk: snob_core::Pk::new(42),
+                tool: None,
+                arguments: serde_json::Value::Null,
+                argv: vec![],
+                globals: vec![],
+                estimate: Some(serde_json::json!({ "lists": lists })),
+                detached: None,
+                started_by: None,
+                max_wait_seconds: None,
+            }),
+            state: None,
+            held: true,
+            stop_asked: false,
+            status: snob_engine::jobs::Status::Running,
+        }
+    }
+
+    /// The time a walk takes, by the pace alone, from a fresh sitting.
+    fn walking(pages: &[(u64, u64)], into_sitting: u64) -> (u64, u64) {
+        snob_engine::actions::lists::estimate::walks_seconds(pages, into_sitting, 0)
+    }
+
+    /// A walk given `--max-pages` stops there whatever the list's size, so
+    /// the time left counts no page past it.
+    #[test]
+    fn the_time_left_counts_no_page_past_the_walks_cap() {
+        let now = snob_core::clock::now_ms().get();
+        let mut seen = crossing(serde_json::json!([
+            {"list": "followers", "fate": "walked", "pages": {"least": 40, "most": 40}},
+        ]));
+        seen.job.as_mut().unwrap().argv = ["followers", "--format", "json", "--max-pages", "40"]
+            .map(String::from)
+            .to_vec();
+        let line = serde_json::json!({
+            "event": "page", "at": now, "page": 5, "accounts": 60, "of": 5000,
+            "list": "followers", "sitting": 5, "rest_until": null,
+        });
+        assert_eq!(
+            snob_engine::jobs::show::eta(&seen, Some(&line), &[], now).unwrap(),
+            walking(&[(35, 35)], 5)
+        );
+        seen.job.as_mut().unwrap().argv = ["followers", "--max-pages=1"].map(String::from).to_vec();
+        let first = serde_json::json!({
+            "event": "page", "at": now, "page": 1, "accounts": 12, "of": 5000,
+            "list": "followers", "sitting": 1, "rest_until": null,
+        });
+        assert_eq!(
+            snob_engine::jobs::show::eta(&seen, Some(&first), &[], now).unwrap(),
+            walking(&[(0, 0)], 1)
+        );
+    }
+
+    #[test]
+    fn the_scan_command_the_engine_builds_is_one_a_job_takes() {
+        for target in [None, Some("someone".to_string())] {
+            let scan = snob_engine::jobs::scan::ScanJob { target };
+            let checked = check(&scan.command()).unwrap();
+            assert_eq!(checked.command, "scan");
+            assert_eq!(checked.args, scan.command());
+            assert_eq!(checked.target, scan.target);
+        }
+    }
+
+    #[test]
+    fn the_scan_job_s_query_is_the_one_its_command_line_reads() {
+        for target in [None, Some("someone".to_string())] {
+            let scan = snob_engine::jobs::scan::ScanJob { target };
+            let checked = check(&scan.command()).unwrap();
+            let read = crate::commands::common::query(&checked.typed, &checked.walk);
+            assert_eq!(format!("{:?}", scan.query()), format!("{read:?}"));
+        }
+    }
+
+    /// The same answer from the clap-free reader as from the check, for
+    /// every line the check takes: lines drawn from the allowed flags, their
+    /// values and accounts, by a generator seeded for the same lines each run.
+    #[test]
+    fn the_engine_and_the_command_line_read_every_job_line_alike() {
+        const COMMANDS: [&str; 7] = [
+            "followers",
+            "following",
+            "unfollowers",
+            "fans",
+            "friends",
+            "scan",
+            "mutuals",
+        ];
+        const TOKENS: [&str; 30] = [
+            "--format",
+            "json",
+            "--format=json",
+            "--format=csv",
+            "--no-interactive",
+            "--offline",
+            "--refresh",
+            "--limit",
+            "--limit=3",
+            "--max-pages",
+            "--max-pages=2",
+            "7",
+            "--max-age",
+            "6h",
+            "--max-age=2d",
+            "--hide",
+            "--hide=verified,no-pfp",
+            "--only=private",
+            "-y",
+            "--yes",
+            "--confirmed-via=chat",
+            "--confirmed-for",
+            "client 1",
+            "--no-progress",
+            "--same-day",
+            "someone",
+            "@other",
+            "--dry-run",
+            "--",
+            "-i",
+        ];
+        let mut seed: u64 = 0x005e_ed0f_11e5;
+        let mut next = |below: usize| {
+            seed = seed
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            (seed >> 33) as usize % below
+        };
+        let mut agreed = 0;
+        for _ in 0..2_000 {
+            let mut line = vec![COMMANDS[next(COMMANDS.len())].to_string()];
+            for _ in 0..next(7) {
+                line.push(TOKENS[next(TOKENS.len())].to_string());
+            }
+            let Ok(walk) = super::walk_of(&line) else {
+                continue;
+            };
+            assert_eq!(snob_engine::jobs::line::read(&line), Ok(walk), "{line:?}");
+            agreed += 1;
+        }
+        assert!(agreed > 200, "too few lines were taken: {agreed}");
     }
 }

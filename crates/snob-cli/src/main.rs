@@ -1,95 +1,108 @@
+//! The `snob` binary: the command line parsed, the run wired (paths, the
+//! keyring, the updater, Ctrl+C), the engine opened on it (`Engine::open`),
+//! and the command dispatched as the account it resolves to.
+
 use anyhow::Context;
 use clap::Parser;
-use snob_cli::account::Unresolved;
 use snob_cli::cli::{Cli, Command};
 use snob_cli::commands;
 use snob_cli::commands::sets::SetOp;
-use snob_cli::exit::ExitCode;
 use snob_core::model::ListKind;
-use snob_store::paths::{AccountPaths, AppPaths};
-use snob_store::registry::Registry;
-use snob_store::secrets::SecretStore;
+use snob_core::outcome::Outcome;
+use snob_engine::local::paths::{AccountPaths, AppPaths};
+use snob_engine::local::secrets::SecretStore;
+use snob_engine::session::account::Registry;
+use snob_engine::session::account::Unresolved;
+use snob_engine::{Engine, EngineConfig, Helper, Layout, Opened, Transport};
 
 /// Two workers, always two, whatever the machine has.
 ///
-/// The default is one per core, which is both too many and — on the machines
-/// this project explicitly supports — too few. Too many because the program
-/// makes one request at a time and spends most of its life asleep between them,
-/// so thirty-two worker threads on a thirty-two core desktop are thirty-one
-/// doing nothing. Too few because on a one-vCPU server or container the default
-/// is **one**, and that is the case that breaks something.
-///
-/// It breaks Ctrl+C. `tokio::signal::ctrl_c()` permanently disables the process
-/// default handler from the first call onwards, so the only thing that can stop
-/// a run is the task waiting on that signal. Give it a single worker and let
-/// anything block that worker — the consent prompt waiting on a human, a
-/// request budget waiting out the busy timeout — and the signal task cannot be
-/// scheduled at all. Ctrl+C then does nothing, twice, and the run cannot be
-/// stopped. A homelab is a first-class place to run this, and a one-vCPU box is
-/// what a homelab is.
-///
-/// The second worker is what guarantees there is always somewhere for that task
-/// to go.
+/// Too few because on a one-vCPU server or container the default is **one**,
+/// and that is the case that breaks something.
 #[tokio::main(flavor = "multi_thread", worker_threads = 2)]
 async fn main() -> std::process::ExitCode {
-    let cli = match Cli::try_parse() {
-        Ok(cli) => cli,
+    use clap::{CommandFactory, FromArgMatches};
+    let began = std::time::Instant::now();
+    // First, so even `snob` typed with no command (`no_command`) has it.
+    snob_cli::front::install();
+    let matches = match Cli::command().try_get_matches() {
+        Ok(matches) => matches,
         Err(e) if e.kind() == clap::error::ErrorKind::MissingSubcommand => {
-            return no_command();
+            return no_command(began);
         }
         Err(e) => e.exit(),
     };
-    if let Err(refused) = cli.refuse_a_named_account() {
+    let cli = Cli::from_arg_matches(&matches)
+        .map_err(|e| e.format(&mut Cli::command()))
+        .unwrap_or_else(|e| e.exit());
+    // What was typed, for the recorder: the command and the flags, never a
+    // value.
+    let used = snob_cli::telemetry::Used::of(&matches);
+    drop(matches);
+    if let Err(refused) = cli.validate() {
         refused.exit();
     }
     init_tracing(cli.verbose, matches!(cli.command, Command::BrowserOwner));
     restore_terminal_on_panic();
 
     let wording = wording_for(&cli);
+    let process = snob_cli::telemetry::process(&cli);
     // Awaited in place, the future of `run` would be part of this function's
     // own, which a debug build copies from frame to frame on its way into
     // the runtime (`boxed`, below, has the numbers).
-    let code = match boxed(|| run(cli)).await {
-        Ok(code) => code,
+    let code = match boxed(|| {
+        snob_engine::foundations::host::with_notices(
+            snob_cli::front::notices(),
+            boxed(|| run(cli, wording, process.clone())),
+        )
+    })
+    .await
+    {
+        Ok(code) => {
+            snob_cli::telemetry::finish(used, code, began.elapsed());
+            code
+        }
         Err(e) => {
             snob_cli::report::print_error(&e, wording);
-            snob_cli::exit::exit_code_for(&e)
+            let code = snob_engine::foundations::exit::exit_code_for(&e);
+            snob_engine::telemetry::failed(&e);
+            snob_cli::telemetry::finish(used, code, began.elapsed());
+            snob_cli::telemetry::after_failure(&e, &process, wording);
+            code
         }
     };
-    std::process::ExitCode::from(snob_cli::exit::code(code))
+    std::process::ExitCode::from(snob_engine::foundations::exit::code(code))
 }
 
-/// Makes a future in a frame of its own and hands it back on the heap, so
-/// that whoever awaits it holds a pointer.
+/// `snob mcp key` and `snob mcp grants`, which the engine answers like
+/// `config` and `settings`.
+#[cfg(feature = "mcp")]
+fn is_mcp_key(command: &Option<snob_cli::cli::McpCommand>) -> bool {
+    #[cfg(feature = "mcp-http")]
+    return matches!(
+        command,
+        Some(snob_cli::cli::McpCommand::Key(_) | snob_cli::cli::McpCommand::Grants(_))
+    );
+    #[cfg(not(feature = "mcp-http"))]
+    {
+        let _ = command;
+        false
+    }
+}
+
+/// Makes a future in a frame of its own and hands it back on the heap.
 ///
 /// **Every future `main`, `run` and `dispatch` await is made through this,
-/// and a new command's must be.** `dispatch` awaits a different command in
-/// each arm of one `match`, and a build that does not optimize gives every
-/// one of those futures a place of its own in `dispatch`'s frame, all of
-/// them at once, whichever arm runs. That frame was about 290 KiB, on a main
-/// thread Windows gives 1 MiB, and it grew with any command's future: the
-/// interactive views' waits adding 9 KiB to ten commands at once was enough
-/// for `snob status --jobs --json`, which draws nothing, to end in "thread
-/// 'main' has overflowed its stack".
+/// and a new command's must be** (docs/engine.md, "Rust"): a debug
+/// build gives every arm's future a place in `dispatch`'s frame at once, on a
+/// main thread Windows gives 1 MiB. Measured on `snob status --jobs --json`
+/// with a job running, a debug build with `testing` on Windows, November
+/// 2026: 402 KiB down with only `run`'s future boxed, 60 KiB with every one;
+/// to spare, 96 to 112 KiB with nothing boxed, 480 to 512 now.
 ///
-/// Measured on that command with a job running, the deepest found, in a
-/// debug build with `testing` on Windows, November 2026. Where it starts to
-/// read the job's command line back (`jobs::argv::check`) it stood 402 KiB
-/// down with only `run`'s future boxed, and stands 60 KiB down with every
-/// future made here. What it has to spare, found by eating the stack ahead
-/// of `main` until the sandbox test
-/// `a_job_polled_to_its_end_gives_the_walks_answer` overflowed: between 96
-/// and 112 KiB with nothing boxed, between 160 and 176 with `run`'s alone,
-/// between 480 and 512 now.
-///
-/// **A closure and not the future**, because an argument is made in the
-/// caller's frame before the call, wherever it ends up: `boxed(run(cli))`
-/// would leave the place for it exactly where it was. `#[inline(never)]`
-/// says the same to a build that does optimize.
-///
-/// What is left is not a frame of these three. From that point the command
-/// needs between 440 and 472 KiB more, and the first thing it does there is
-/// have clap read a command line; nothing here changes what that costs.
+/// **A closure and not the future**: an argument is made in the caller's
+/// frame before the call, so `boxed(run(cli))` would leave its place where it
+/// was. `#[inline(never)]` says the same to a build that does optimize.
 #[inline(never)]
 fn boxed<F: Future>(make: impl FnOnce() -> F) -> std::pin::Pin<Box<F>> {
     Box::pin(make())
@@ -109,17 +122,7 @@ fn in_the_background(command: &Command) -> Option<(&'static str, &snob_cli::cli:
 }
 
 /// `snob` typed with no command.
-///
-/// On a terminal, where to start (`commands::start`). Anywhere else, the
-/// error and exit 2 of any other mistake on the command line, but with
-/// clap's list of commands left out: clap lists every one, the hidden
-/// plumbing included, and `snob --help` lists those a person types.
-///
-/// The global flags typed are read by parsing the same line again with a
-/// command that takes no argument of its own, so the screen finds the
-/// sandbox and the account a real command would. A line that does not parse
-/// even then is reported as clap reports it.
-fn no_command() -> std::process::ExitCode {
+fn no_command(began: std::time::Instant) -> std::process::ExitCode {
     use clap::CommandFactory;
     use std::io::IsTerminal;
     if !std::io::stdout().is_terminal() {
@@ -133,25 +136,27 @@ fn no_command() -> std::process::ExitCode {
     let line = std::env::args_os().chain(std::iter::once("status".into()));
     let cli = Cli::try_parse_from(line).unwrap_or_else(|e| e.exit());
     let env = std::env::var("SNOB_ACCOUNT").ok();
-    let shown = wiring(&cli).and_then(|(paths, _, _)| {
-        commands::start::run(&paths, cli.account.as_deref(), env.as_deref())
-    });
+    // The roots are checked as every command checks them, though nothing here
+    // is sent.
+    let shown = trust_from(&cli)
+        .and_then(|_| wiring(&cli))
+        .and_then(|(paths, _, _)| {
+            snob_engine::telemetry::begin(&paths, snob_cli::telemetry::process(&cli));
+            commands::start::run(&paths, cli.account.as_deref(), env.as_deref())
+        });
     let code = shown.unwrap_or_else(|e| {
         snob_cli::report::print_error(&e, snob_cli::report::Wording::Prose);
-        snob_cli::exit::exit_code_for(&e)
+        snob_engine::foundations::exit::exit_code_for(&e)
     });
-    std::process::ExitCode::from(snob_cli::exit::code(code))
+    snob_cli::telemetry::finish(snob_cli::telemetry::Used::nothing(), code, began.elapsed());
+    std::process::ExitCode::from(snob_engine::foundations::exit::code(code))
 }
 
 /// Whether a failure is told in JSON: when the answer was going to be.
-///
-/// The same decision the command makes about its result, made once more
-/// here for its failure -- `--format json`, `--json`, an extension that
-/// means JSON, or standard output not being a terminal, which is what turns
-/// a list into JSON on its own. A program reading one stream should not
-/// have to read the other in English.
 fn wording_for(cli: &Cli) -> snob_cli::report::Wording {
-    use snob_cli::cli::{AccountCommand, Format, JobsCommand, WatchCommand};
+    use snob_cli::cli::{
+        AccountCommand, FlagsCommand, Format, JobsCommand, TelemetryCommand, WatchCommand,
+    };
     use snob_cli::output::effective_format;
     use snob_cli::report::Wording;
 
@@ -166,20 +171,21 @@ fn wording_for(cli: &Cli) -> snob_cli::report::Wording {
         | Command::Friends(args) => document(args.output.format, args.output.path.as_deref()),
         Command::Scan(args) => document(args.output.format, args.output.path.as_deref()),
         Command::Snapshots(args) => document(args.output.format, args.output.path.as_deref()),
+        Command::Scans(args) => document(args.output.format, args.output.path.as_deref()),
         Command::Changes(args) => document(args.output.format, args.output.path.as_deref()),
         // `-o` is where the listing goes only when listing; with `-d` it is
         // where the download goes, and names no format.
         Command::Stories(args) => {
-            document(args.list.format.map(Format::from), args.action.listing_to())
+            args.tell.json || document(args.list.format.map(Format::from), args.action.listing_to())
         }
         Command::Highlights(args) => {
-            document(args.list.format.map(Format::from), args.action.listing_to())
+            args.tell.json || document(args.list.format.map(Format::from), args.action.listing_to())
         }
         Command::Posts(args) => {
             document(args.list.format.map(Format::from), args.action.listing_to())
         }
         Command::Post(args) => {
-            args.json || document(args.list.format.map(Format::from), args.action.listing_to())
+            args.tell.json || document(args.list.format.map(Format::from), args.action.listing_to())
         }
         Command::Likers(args) => document(args.output.format, args.output.path.as_deref()),
         Command::Profile(args) => matches!(
@@ -187,9 +193,13 @@ fn wording_for(cli: &Cli) -> snob_cli::report::Wording {
             Format::Json
         ),
         Command::Whoami(args) => args.output.json,
+        Command::Tray(args) => args.output.json,
+        Command::HomeFeed(args) => args.output.json,
         Command::Status(args) => args.output.json,
         Command::Account(AccountCommand::List(args)) => args.output.json,
+        Command::Account(AccountCommand::Use(_)) | Command::Purge(_) => cli.stop_when_stdin_closes,
         Command::Follow(args) | Command::Unfollow(args) => args.output.json,
+        Command::Like(args) | Command::Unlike(args) => args.output.json,
         // It takes no format flag and answers in JSON down a pipe, the way
         // `commands::import::run` decides it.
         Command::Import(_) => document(None, None),
@@ -202,17 +212,35 @@ fn wording_for(cli: &Cli) -> snob_cli::report::Wording {
             Some(WatchCommand::Unit(_)) => false,
             Some(WatchCommand::Diff(diff)) => diff.output.json,
             Some(WatchCommand::Setup(_)) => false,
+            Some(WatchCommand::Automations(listed)) => listed.output.json,
+            Some(WatchCommand::Start(start)) => start.output.json,
+            Some(WatchCommand::Library(library)) => library.output.json,
         },
-        Command::Account(AccountCommand::Use(_))
-        | Command::Login(_)
-        | Command::Purge(_)
-        | Command::Pfp(_)
-        | Command::Fetch(_)
-        | Command::BrowserOwner => false,
-        // Read by a program only as `snob mcp` runs it (`--only`), which
-        // tells its refusal apart by the reason.
-        Command::Logout(args) => args.only.is_some(),
+        Command::Login(_) | Command::BrowserOwner => false,
+        Command::Pfp(args) => args.json,
+        Command::Fetch(args) => args.json,
+        // Read by a program only as `snob mcp` runs it (`--all` with
+        // `--stop-when-stdin-closes`), which tells its refusal apart by the
+        // reason.
+        Command::Logout(args) => args.all && cli.stop_when_stdin_closes,
         Command::Update(args) => args.json,
+        Command::Telemetry(args) => match &args.command {
+            None => args.output.json,
+            Some(
+                TelemetryCommand::Status(output)
+                | TelemetryCommand::On(output)
+                | TelemetryCommand::Off(output)
+                | TelemetryCommand::Forget(output),
+            ) => output.json,
+            Some(TelemetryCommand::Show(show)) => show.output.json,
+            Some(TelemetryCommand::Export(export)) => export.json.json,
+        },
+        Command::App(args) => args.output.json,
+        Command::Flags(args) => match &args.command {
+            None => args.output.json,
+            Some(FlagsCommand::On(named) | FlagsCommand::Off(named)) => named.output.json,
+            Some(FlagsCommand::Reset(reset)) => reset.output.json,
+        },
         // Detached, with nobody reading: their errors go to the log.
         Command::Updater(_) => false,
         // A job's own processes answer in JSON, as the server reading them
@@ -227,7 +255,12 @@ fn wording_for(cli: &Cli) -> snob_cli::report::Wording {
         },
         // The protocol is on standard output; its failures are JSON-RPC.
         #[cfg(feature = "mcp")]
-        Command::Mcp(_) => false,
+        Command::Mcp(args) => match &args.command {
+            Some(snob_cli::cli::McpCommand::Settings(settings)) => settings.json,
+            #[cfg(feature = "mcp-http")]
+            Some(snob_cli::cli::McpCommand::Grants(grants)) => grants.json,
+            _ => false,
+        },
     };
     if json { Wording::Json } else { Wording::Prose }
 }
@@ -235,25 +268,16 @@ fn wording_for(cli: &Cli) -> snob_cli::report::Wording {
 /// Whether a file really holds PEM certificates.
 ///
 /// **Emptiness is the case that matters**, and it is why this is not a bare
-/// `is_err()`. `from_pem_bundle` scans for BEGIN/END blocks and answers `Ok`
-/// with an empty list when there are none, so a text file, a DER file or a
-/// mistyped path that happened to exist would pass in silence — and
-/// `tls_certs_only` would then be handed Mozilla's roots and nothing of the
-/// user's, which is the one outcome `--tls-extra-root` exists to prevent. It
-/// would fail at the handshake, hours later, against Instagram and nowhere else.
+/// `is_err()`.
 fn holds_a_certificate(pem: &[u8]) -> anyhow::Result<()> {
-    match snob_ig::http::reqwest::Certificate::from_pem_bundle(pem) {
-        Ok(found) if !found.is_empty() => Ok(()),
-        Ok(_) => anyhow::bail!("it holds no PEM certificates"),
-        Err(e) => Err(anyhow::anyhow!("{e}")),
-    }
+    snob_engine::foundations::tls::holds_pem_certificates(pem)
 }
 
-fn trust_from(cli: &Cli) -> anyhow::Result<snob_ig::http::Trust> {
+fn trust_from(cli: &Cli) -> anyhow::Result<snob_engine::foundations::tls::Trust> {
     if !cli.strict_roots {
-        return Ok(snob_ig::http::Trust::Platform);
+        return Ok(snob_engine::foundations::tls::Trust::Platform);
     }
-    if !snob_ig::http::CAN_NARROW {
+    if !snob_engine::foundations::tls::CAN_NARROW {
         anyhow::bail!(
             "--strict-roots does nothing on this build, so it is refused rather than \
              ignored.\n\
@@ -274,113 +298,59 @@ fn trust_from(cli: &Cli) -> anyhow::Result<snob_ig::http::Trust> {
             .with_context(|| format!("{} is not usable as an extra root", path.display()))?;
         extra.push(pem);
     }
-    Ok(snob_ig::http::Trust::Narrow { extra })
+    Ok(snob_engine::foundations::tls::Trust::Narrow { extra })
 }
 
 /// Where this run keeps its files, whether the keyring is off, and — for a
 /// sandbox — the keyring namespace it is confined to.
 ///
-/// One place, so the sandbox seam is one `cfg` block rather than a condition at
-/// every site that opens something. In a release build it is
-/// `AppPaths::discover()` and the flag the user typed, and nothing else exists.
-///
-/// A sandbox forces the file backend as well as the directory. Not a
-/// convenience: the keyring is per user and not per directory, so a sandbox run
-/// that used it would read, overwrite and — through `purge` — delete the real
-/// stored session of whoever is running the tests. The same rule
-/// `crates/snob-core/tests/keyring.rs` holds the test suite to, applied to the
-/// binary.
-///
-/// **Forcing the backend is not enough on its own.** `SecretStore` keeps
-/// talking to the keyring whatever backend it is on, and it must: `save`
-/// deletes the keyring entry so that `load`, which reads the keyring first,
-/// cannot go on serving a session the file has replaced, and the two watch
-/// secrets have no file form at all, so they never consult the backend. Every
-/// one of those entries is named by the service, so on the real service a
-/// sandbox `login` would delete the developer's session, a sandbox `purge`
-/// would take the webhook secrets with it, and a sandbox that had not logged in
-/// yet would load the real cookie and carry it to the redirected server, which
-/// the flag pairing is documented to make impossible. So the third element
-/// gives the sandbox a keyring namespace of its own, and every one of those
-/// operations lands on entries nothing outside the sandbox can see.
+/// **Forcing the backend is not enough on its own.**
 fn wiring(cli: &Cli) -> anyhow::Result<(AppPaths, bool, Option<String>)> {
-    // Before any client exists, which is what `use_trust` requires: a run
-    // cannot change what it trusts halfway through. A second answer is an
-    // error and not a shrug: `http.rs` says a security option that silently
-    // does nothing is worse than one that is not offered. The same value twice
-    // is accepted, because the tests below call this more than once in one
-    // process and a repeat of the same answer changes nothing.
-    let trust = trust_from(cli)?;
-    if let Err(already) = snob_ig::http::use_trust(trust.clone())
-        && already != trust
-    {
-        anyhow::bail!("the trust store was already decided for this run");
-    }
-
     #[cfg(feature = "testing")]
     if let Some(root) = &cli.sandbox_root {
-        if let Some(base) = cli.ig_base_url.clone() {
-            // Before any client is built, and once. Clap has already refused
-            // this flag without a sandbox root, so a redirected client can only
-            // carry a session out of the store inside `root`.
-            snob_ig::client::point_every_client_at(base)
-                .map_err(|already| anyhow::anyhow!("already pointed at {already}"))?;
-        }
-        // The browser path against the fake server too, so it can be driven
-        // end to end. Off by default: the rest of the suite reaches its mock
-        // servers directly, with no browser on the machine required.
-        if cli.through_the_browser {
-            snob_ig::client::page::use_the_page_off_instagram();
-        }
-        return Ok((
-            AppPaths::rooted_at(root),
-            true,
-            Some(sandbox_keyring_namespace(root)),
-        ));
+        let sandbox = snob_engine::sandbox::Sandbox::under(
+            root,
+            cli.ig_base_url.clone(),
+            cli.through_the_browser,
+        )?;
+        return Ok((sandbox.paths, true, Some(sandbox.service)));
     }
     Ok((AppPaths::discover()?, cli.no_keyring, None))
 }
 
-/// The keyring service name a sandbox run is confined to.
-///
-/// Derived from the root rather than one shared constant, so two sandboxes
-/// running at the same time — which is the normal case, the suite runs in
-/// parallel — cannot delete each other's entries.
-///
-/// FNV-1a rather than `DefaultHasher`: the name has to come out the same on the
-/// *next* invocation, because one process writes the entry and another reads it
-/// back, and `DefaultHasher`'s output is explicitly not promised to be stable
-/// between Rust releases. It is not a security boundary and does not need to be
-/// one — the isolation comes from the name being different, not from it being
-/// hard to guess.
-#[cfg(feature = "testing")]
-fn sandbox_keyring_namespace(root: &std::path::Path) -> String {
-    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
-    for byte in root.as_os_str().as_encoded_bytes() {
-        hash ^= u64::from(*byte);
-        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
-    }
-    format!("snob-ig-sandbox-{hash:016x}")
-}
-
-async fn run(cli: Cli) -> anyhow::Result<ExitCode> {
+async fn run(
+    cli: Cli,
+    wording: snob_cli::report::Wording,
+    process: snob_core::telemetry::Process,
+) -> anyhow::Result<Outcome> {
+    // First, so a typo in a root's path is an error before anything is done.
+    let trust = trust_from(&cli)?;
     let (paths, no_keyring, keyring_namespace) = wiring(&cli)?;
-    snob_cli::app::wait_at_most(cli.max_wait);
+    snob_engine::telemetry::begin(&paths, process.clone());
+    snob_cli::telemetry::at_start(&paths, &process, wording);
+    if let Some(role) = unwatched(&cli.command) {
+        snob_engine::platform::log::keep_crashes(
+            &snob_engine::platform::log::dir(&paths),
+            about(role),
+        );
+    }
+    snob_cli::front::set_open_config(snob_engine::session::app::OpenConfig {
+        max_wait: cli.max_wait,
+        spend_alone: cli.spend_alone,
+    });
     let sandboxed = keyring_namespace.is_some();
 
     // The updater: its own processes, `snob update`, and every other command
-    // taking part (`update::at_start`), first, since applying a version may
-    // run this command again from the new binary. `snob mcp` and the owner
-    // of the browsers do not count as running (`update::running`); a job's
-    // supervisor counts and does nothing more.
+    // taking part (`update::at_start`), first, since applying a version may run
+    // this command again from the new binary.
     match &cli.command {
         Command::Updater(snob_cli::cli::UpdaterCommand::Fetch) => {
-            boxed(|| snob_cli::update::fetch(&paths)).await?;
-            return Ok(ExitCode::Ok);
+            boxed(|| snob_engine::platform::update::fetch(&paths)).await?;
+            return Ok(Outcome::Ok);
         }
         Command::Updater(snob_cli::cli::UpdaterCommand::Apply(apply)) => {
-            snob_cli::update::apply_detached(&paths, &apply.exe)?;
-            return Ok(ExitCode::Ok);
+            snob_engine::platform::update::apply_detached(&paths, &apply.exe)?;
+            return Ok(Outcome::Ok);
         }
         _ => {}
     }
@@ -391,12 +361,14 @@ async fn run(cli: Cli) -> anyhow::Result<ExitCode> {
         Command::BrowserOwner | Command::Updater(_) | Command::Update(_) => None,
         #[cfg(feature = "mcp")]
         Command::Mcp(_) => None,
-        Command::Job(snob_cli::cli::JobCommand::Run(_)) => Some(snob_cli::update::Role::Counted),
+        Command::Job(snob_cli::cli::JobCommand::Run(_)) => {
+            Some(snob_engine::platform::update::Role::Counted)
+        }
         Command::Job(_) => None,
-        _ => Some(snob_cli::update::Role::Command),
+        _ => Some(snob_engine::platform::update::Role::Command),
     };
     let _updating = match role {
-        Some(role) => Some(snob_cli::update::at_start(
+        Some(role) => Some(snob_engine::platform::update::at_start(
             &paths,
             sandboxed,
             role,
@@ -405,105 +377,46 @@ async fn run(cli: Cli) -> anyhow::Result<ExitCode> {
         None => None,
     };
     if cli.stop_when_stdin_closes {
-        snob_cli::app::stop_when_stdin_closes();
+        snob_engine::session::app::stop_when_stdin_closes();
     }
     // The owner of the browsers and a job's supervisor are started to
     // outlive the command that started them (`detach`); everything else stops
     // with a program that drove it and went (`parent`).
-    snob_cli::app::stop_when_parent_exits(matches!(
+    snob_engine::session::app::stop_when_parent_exits(matches!(
         cli.command,
         Command::BrowserOwner
             | Command::Job(snob_cli::cli::JobCommand::Run(_))
             | Command::Updater(_)
     ));
-    if cli.spend_alone {
-        snob_cli::app::spend_alone();
-    }
     if cli.progress_json {
-        snob_cli::app::progress_json();
+        snob_cli::progress::progress_json();
     }
     // Before the layout, the owner and the session: the server spends nothing
-    // and stores nothing itself. Each tool call is a child `snob`, which does
-    // all of that for itself.
+    // and stores nothing itself. A client's configuration and the settings
+    // are the engine's, answered below once it is open.
     #[cfg(feature = "mcp")]
-    if let Command::Mcp(args) = &cli.command {
-        return match &args.command {
-            Some(snob_cli::cli::McpCommand::Config(config)) => commands::mcp::config::run(
-                config,
-                mcp_globals(&cli, cli.max_wait)?,
-                cli.max_wait.unwrap_or(commands::mcp::MAX_WAIT),
-            ),
-            // The key is the machine's, in the keyring whatever
-            // `--no-keyring` says (`commands::mcp::key`); a sandbox's under
-            // its own name, like everything else it keeps there.
-            #[cfg(feature = "mcp-http")]
-            Some(snob_cli::cli::McpCommand::Key(key)) => {
-                let store = SecretStore::new(paths.clone(), no_keyring);
-                let store = match &keyring_namespace {
-                    Some(service) => store.with_service(service),
-                    None => store,
-                };
-                commands::mcp::key::run(key, &store)
-            }
-            None => {
-                // `--max-wait` is the server's to hand each child, which
-                // waits as long as what it runs allows (`mcp::Waits`).
-                let launch = commands::mcp::child::Launch::new(
-                    std::env::current_exe()?,
-                    mcp_globals(&cli, None)?,
-                );
-                // The account the server is held to, by a flag or by the
-                // environment its children inherit; a server for any account
-                // is held to none, so the two are refused together.
-                let env = std::env::var("SNOB_ACCOUNT").ok();
-                let pinned = snob_cli::account::given(cli.account.as_deref(), env.as_deref());
-                if args.any_account && pinned.is_some() {
-                    return Err(snob_cli::exit::ExitError::new(
-                        ExitCode::Error,
-                        "--any-account lets a call say which account it acts as, and \
-                         SNOB_ACCOUNT holds this server to one",
-                    )
-                    .with_hint("unset SNOB_ACCOUNT for this server, or leave --any-account out")
-                    .into());
-                }
-                let settings = commands::mcp::Settings {
-                    writes: args.allow_writes,
-                    any_account: args.any_account,
-                    pinned: pinned.and_then(commands::mcp::tools::acting_name),
-                    downloads: args.downloads_dir.clone(),
-                    in_chat: args.confirm_in_chat,
-                    writes_a_day: args.max_writes_per_day,
-                    max_wait: cli.max_wait,
-                };
-                // Over HTTP the one thing the server reads is the key its
-                // clients present, from where `snob mcp key` keeps it.
-                #[cfg(feature = "mcp-http")]
-                if let Some(at) = args.listen {
-                    let store = SecretStore::new(paths.clone(), no_keyring);
-                    let store = match &keyring_namespace {
-                        Some(service) => store.with_service(service),
-                        None => store,
-                    };
-                    let listen = commands::mcp::http::Listen {
-                        at,
-                        public: args.public_url.clone(),
-                        data_dir: paths.data_dir().to_path_buf(),
-                    };
-                    return boxed(|| commands::mcp::http::serve(launch, settings, listen, &store))
-                        .await;
-                }
-                boxed(|| commands::mcp::serve(launch, settings)).await
-            }
+    if let Command::Mcp(args) = &cli.command
+        && !matches!(
+            args.command,
+            Some(snob_cli::cli::McpCommand::Config(_) | snob_cli::cli::McpCommand::Settings(_))
+        )
+        && !is_mcp_key(&args.command)
+    {
+        let store = SecretStore::new(paths.clone(), no_keyring);
+        let store = match &keyring_namespace {
+            Some(service) => store.with_service(service),
+            None => store,
         };
+        return boxed(|| serve_mcp(&cli, args, paths, store, trust)).await;
     }
     if let Command::BrowserOwner = cli.command {
         let linger = if keyring_namespace.is_some() {
-            snob_cli::owner::Linger::for_a_sandbox()
+            snob_engine::browser::owner::Linger::for_a_sandbox()
         } else {
-            snob_cli::owner::Linger::for_people()
+            snob_engine::browser::owner::Linger::for_people()
         };
-        boxed(|| snob_cli::owner::serve(&paths, linger)).await?;
-        return Ok(ExitCode::Ok);
+        boxed(|| snob_engine::browser::owner::serve(&paths, linger)).await?;
+        return Ok(Outcome::Ok);
     }
     let store = SecretStore::new(paths.clone(), no_keyring);
     let store = match &keyring_namespace {
@@ -511,65 +424,122 @@ async fn run(cli: Cli) -> anyhow::Result<ExitCode> {
         None => store,
     };
 
-    // The single-account layout moves under its account before anything reads
-    // it, with no browser of an older layout's owner still writing into it.
-    // Not for `purge`, which removes it whole and must work when the move
-    // cannot, nor for `import` and `fetch`, which store nothing.
-    if !matches!(
-        cli.command,
-        Command::Purge(_) | Command::Import(_) | Command::Fetch(_)
-    ) && snob_store::layout::pending(&paths)
-    {
-        boxed(|| snob_cli::owner::quit(&paths)).await;
-        let settled = snob_store::layout::settle(&paths, &store)?;
-        if let Some(parked) = settled.parked {
-            snob_cli::ui::warn(&format!(
-                "a database from before several accounts could be signed in was set aside \
-                 at {}, because its account already had one; nothing reads it now",
-                parked.display()
-            ));
-        }
-        if let Some(why) = settled.unreadable {
-            snob_cli::ui::warn(&format!(
-                "the session stored before several accounts could be signed in does not \
-                 read ({why}), so it was set aside and nobody is signed in; log in again \
-                 with \"snob login\". It may still be active on Instagram."
-            ));
-        }
-    }
-
     // The jobs send nothing themselves and use no browser: a walk a job runs
     // is a process of its own, which comes through here again.
-    if matches!(cli.command, Command::Job(_) | Command::Jobs(_)) {
-        return boxed(|| snob_cli::jobs::dispatch(&cli, &store, &paths)).await;
+    let jobs = matches!(cli.command, Command::Job(_) | Command::Jobs(_));
+    // A client's configuration and the server's settings send nothing and
+    // read no account.
+    #[cfg(feature = "mcp")]
+    let mcp_settings = matches!(cli.command, Command::Mcp(_));
+    #[cfg(not(feature = "mcp"))]
+    let mcp_settings = false;
+    // Neither does what snob recorded of itself, its flags, nor the app's
+    // settings.
+    let telemetry = matches!(
+        cli.command,
+        Command::Telemetry(_) | Command::Flags(_) | Command::App(_)
+    );
+    // Its own lines carry the command line's flags; the owner of the browsers
+    // is given where its files are.
+    let helper = Helper::this_binary(Vec::new(), detached_globals(&cli)?)?;
+    // The command line owns Ctrl+C, after the watches above that it also
+    // hears: every call's cancel is a child of this stop.
+    let stop = snob_engine::platform::system::interrupt::install();
+    let Opened { engine, settled } = boxed(|| {
+        Engine::open(EngineConfig {
+            trust,
+            helper: Some(helper),
+            transport: if jobs || mcp_settings || telemetry {
+                Transport::Nothing
+            } else {
+                Transport::from_env()
+            },
+            // `purge` removes the old layout with the rest, an import reads
+            // its own file, and a fetch reads no account's files.
+            layout: if mcp_settings
+                || telemetry
+                || matches!(
+                    cli.command,
+                    Command::Purge(_) | Command::Import(_) | Command::Fetch(_)
+                ) {
+                Layout::LeaveAsIs
+            } else {
+                Layout::Settle
+            },
+            attended: somebody_waits(&cli),
+            limits: snob_engine::session::app::OpenConfig {
+                max_wait: cli.max_wait,
+                spend_alone: cli.spend_alone,
+            },
+            writes_a_day: snob_engine::agents::mcp_acts::WRITES_A_DAY,
+            notices: snob_cli::front::notices(),
+            stop,
+            process,
+            ..EngineConfig::new(paths, store)
+        })
+    })
+    .await?;
+    if let Some(settled) = settled {
+        say_settled(settled);
     }
-
-    // Every request to Instagram goes out from a browser from here on, unless
-    // this run was told not to — see `headless/`. The switch is for a
-    // machine with no Chromium browser on it, and for comparing the two. The
-    // browsers are the owner's (`owner`), shared with every other command,
-    // unless this run was told to keep its own.
-    if !snob_cli::headless::env_flag("SNOB_NO_BROWSER") {
-        let start = if snob_cli::headless::env_flag("SNOB_NO_OWNER") {
-            None
-        } else {
-            Some(owner_args(&cli)?)
-        };
-        snob_cli::owner::install(&paths, start);
-    }
-    snob_cli::owner::attended(somebody_waits(&cli));
-    // A copy for the command, which consumes its store; the write-back needs
-    // the same store, on the same keyring service, once it is done.
-    let for_the_command = store.clone();
-    let outcome = boxed(|| dispatch(cli, for_the_command, &paths, sandboxed)).await;
+    snob_cli::front::set_engine(engine.clone());
+    let env = std::env::var("SNOB_ACCOUNT").ok();
+    snob_cli::front::set_caller(
+        snob_engine::api::Who::given(cli.account.as_deref().or(env.as_deref())),
+        by(&cli.command),
+    );
+    let outcome = if jobs {
+        boxed(|| snob_cli::jobs::dispatch::dispatch(&cli, engine.secrets(), engine.paths())).await
+    } else {
+        let store = engine.secrets().clone();
+        boxed(|| dispatch(cli, store, engine.paths())).await
+    };
     // Whatever the command came to: the browser kept the session current
     // while it ran, and the stored copy learns what it kept.
-    boxed(|| snob_cli::owner::finish(&store, &paths)).await;
+    boxed(|| engine.close()).await;
     outcome
 }
 
+/// What settling the single-account layout set aside, said once.
+fn say_settled(settled: snob_engine::local::layout::Settled) {
+    if let Some(parked) = settled.parked {
+        snob_cli::ui::warn(&format!(
+            "a database from before several accounts could be signed in was set aside \
+             at {}, because its account already had one; nothing reads it now",
+            parked.display()
+        ));
+    }
+    if let Some(why) = settled.unreadable {
+        snob_cli::ui::warn(&format!(
+            "the session stored before several accounts could be signed in does not \
+             read ({why}), so it was set aside and nobody is signed in; log in again \
+             with \"snob login\". It may still be active on Instagram."
+        ));
+    }
+}
+
+/// Who is on the other side of this run: an agent when the run carries a yes
+/// given through `snob mcp` (`--confirmed-via`), else a person.
+fn by(command: &Command) -> snob_engine::api::By {
+    let agent = match command {
+        Command::Followers(args)
+        | Command::Following(args)
+        | Command::Unfollowers(args)
+        | Command::Fans(args)
+        | Command::Friends(args) => &args.agent,
+        Command::Scan(args) => &args.agent,
+        Command::Likers(args) => &args.agent,
+        _ => return snob_engine::api::By::Person,
+    };
+    if agent.confirmed_via.is_some() {
+        snob_engine::api::By::Agent
+    } else {
+        snob_engine::api::By::Person
+    }
+}
+
 /// Whether somebody is waiting on this command, for the pace its browsers
-/// run at (`owner::attended`): a command typed in a terminal, and not the
+/// run at (`EngineConfig::attended`): a command typed in a terminal, and not the
 /// scheduled monitor, which runs for days and is waited on by nobody.
 fn somebody_waits(cli: &Cli) -> bool {
     use std::io::IsTerminal;
@@ -578,16 +548,7 @@ fn somebody_waits(cli: &Cli) -> bool {
 }
 
 /// Runs the command, as the account it resolves to when it acts as one.
-///
-/// Every command that acts as an account is handed that account's paths and
-/// session, and nothing else of any account's: `account::resolve` is the one
-/// place that decides which.
-async fn dispatch(
-    cli: Cli,
-    store: SecretStore,
-    paths: &AppPaths,
-    sandboxed: bool,
-) -> anyhow::Result<ExitCode> {
+async fn dispatch(cli: Cli, store: SecretStore, paths: &AppPaths) -> anyhow::Result<Outcome> {
     // Read here rather than by clap: `purge` is narrowed to one account only
     // by a flag somebody typed, never by the environment.
     let env = std::env::var("SNOB_ACCOUNT").ok();
@@ -595,22 +556,26 @@ async fn dispatch(
     // not stop `purge` from removing it.
     let resolved = || {
         let registry = Registry::load(paths)?;
-        let found =
-            snob_cli::account::resolve_if_any(cli.account.as_deref(), env.as_deref(), &registry)?;
+        let found = snob_engine::session::account::resolve_if_any(
+            cli.account.as_deref(),
+            env.as_deref(),
+            &registry,
+        )?;
         if let Some(found) = &found {
-            snob_cli::report::act_as(found.clone());
+            snob_cli::front::act_as(found.clone());
         }
         Ok::<_, anyhow::Error>(found.map(|found| paths.account(found.pk)))
     };
     // A command that has nothing to do without an account refuses as every
     // command does with no session.
-    let required =
-        || -> anyhow::Result<AccountPaths> { resolved()?.ok_or_else(commands::common::no_session) };
-    let session = |account: &AccountPaths| store.session_of(account);
+    let required = || -> anyhow::Result<AccountPaths> {
+        resolved()?.ok_or_else(snob_engine::foundations::sentences::no_session)
+    };
 
     // Whether this run was told which account, rather than left to the
     // registry.
-    let named = snob_cli::account::given(cli.account.as_deref(), env.as_deref()).is_some();
+    let named =
+        snob_engine::session::account::given(cli.account.as_deref(), env.as_deref()).is_some();
 
     // A list walk asked for in the background is a job's to run, and needs
     // the whole command line (`jobs::argv::globals`), which the match below
@@ -618,6 +583,21 @@ async fn dispatch(
     if let Some((command, args)) = in_the_background(&cli.command) {
         let account = required()?;
         return boxed(|| commands::background::run(&cli, command, args, &store, &account)).await;
+    }
+
+    // So does a run of an automation started now (`jobs::argv::settings`). It
+    // acts as the account resolved, when any, as `watch once` does.
+    if let Command::Watch(snob_cli::cli::WatchArgs {
+        command: Some(snob_cli::cli::WatchCommand::Start(args)),
+        ..
+    }) = &cli.command
+    {
+        let account = if named {
+            resolved()?
+        } else {
+            resolved().ok().flatten()
+        };
+        return commands::watch::start(&cli, args, paths, account.as_ref()).await;
     }
 
     match cli.command {
@@ -628,10 +608,13 @@ async fn dispatch(
                 None
             } else {
                 let registry = Registry::load(paths)?;
-                match snob_cli::account::resolve(cli.account.as_deref(), env.as_deref(), &registry)
-                {
+                match snob_engine::session::account::resolve(
+                    cli.account.as_deref(),
+                    env.as_deref(),
+                    &registry,
+                ) {
                     Ok(found) => {
-                        snob_cli::report::act_as(found.clone());
+                        snob_cli::front::act_as(found.clone());
                         Some(found)
                     }
                     Err(Unresolved::NoAccount | Unresolved::NoneChosen) => None,
@@ -641,50 +624,20 @@ async fn dispatch(
             boxed(|| commands::login::run(args, store, paths, renewing, named)).await
         }
         Command::Whoami(args) => {
-            let account = resolved()?;
-            boxed(|| commands::whoami::run(args, store, account)).await
+            // As every command: a name nobody signed in as is refused here.
+            resolved()?;
+            boxed(|| commands::whoami::run(args)).await
         }
-        Command::Status(args) => commands::status::run(args, &store, paths, resolved()?, sandboxed),
-        Command::Logout(args) => {
-            let account = if args.all { None } else { resolved()? };
-            // `--only` (`snob_logout`): the account this run resolved has to
-            // be the one named, or nothing is signed out. With none resolved
-            // `logout` signs every account out, and with another resolved it
-            // would sign out an account nobody was asked about.
-            if let Some(only) = &args.only {
-                let registry = Registry::load(paths)?;
-                let named = snob_cli::account::named(only, &registry)
-                    .ok()
-                    .map(|named| named.pk);
-                let acting = account.as_ref().map(AccountPaths::pk);
-                if named.is_none() || named != acting {
-                    return Err(snob_cli::exit::ExitError::new(
-                        ExitCode::Error,
-                        "This run acts as another account than the one it was asked to sign \
-                         out, or the account is not one signed in here. Nothing was signed out.",
-                    )
-                    .with_reason("not_this_account")
-                    .into());
-                }
-            }
-            boxed(|| commands::logout::run(args, store, paths, account)).await
+        Command::Status(args) => {
+            // As every command: a name nobody signed in as is refused here.
+            resolved()?;
+            boxed(|| commands::status::run(args)).await
         }
-        Command::Purge(args) => match cli.account.as_deref() {
-            Some(name) => {
-                boxed(|| commands::purge::run_for_account(args, store, paths, name)).await
-            }
-            // The whole data directory goes, the owner's log with it, so the
-            // owner is asked to leave, not only to close its browsers, once
-            // the jobs that would start it again have stopped.
-            None => boxed(|| commands::purge::run_everything(args, store, paths)).await,
-        },
-        Command::Account(command) => commands::account::run(
-            command,
-            &store,
-            paths,
-            cli.account.as_deref(),
-            env.as_deref(),
-        ),
+        // Which accounts leave is the use case's: a name signs out the
+        // account it names or nobody, whatever the registry holds.
+        Command::Logout(args) => boxed(|| commands::logout::run(args)).await,
+        Command::Purge(args) => boxed(|| commands::purge::run(args, cli.account.as_deref())).await,
+        Command::Account(command) => boxed(|| commands::account::run(command)).await,
         Command::Followers(args) => {
             let account = required()?;
             boxed(|| commands::lists::run(args, store, &account, ListKind::Followers)).await
@@ -701,8 +654,18 @@ async fn dispatch(
             let account = required()?;
             boxed(|| commands::scan::run(args, store, &account)).await
         }
-        Command::Snapshots(args) => commands::snapshots::run(args, &required()?),
-        Command::Changes(args) => commands::changes::run(args, &required()?),
+        Command::Snapshots(args) => {
+            required()?;
+            boxed(|| commands::snapshots::run(args)).await
+        }
+        Command::Scans(args) => {
+            required()?;
+            boxed(|| commands::scans::run(args)).await
+        }
+        Command::Changes(args) => {
+            required()?;
+            boxed(|| commands::changes::run(args)).await
+        }
         Command::Unfollowers(args) => {
             let account = required()?;
             boxed(|| commands::sets::run(args, store, &account, SetOp::Unfollowers)).await
@@ -737,30 +700,46 @@ async fn dispatch(
         }
         Command::Likers(args) => {
             let account = required()?;
-            boxed(|| commands::likers::run(args, store, &account)).await
+            boxed(|| commands::likers::run(args, &account)).await
+        }
+        Command::Tray(args) => {
+            required()?;
+            boxed(|| commands::home::tray(args)).await
+        }
+        Command::HomeFeed(args) => {
+            required()?;
+            boxed(|| commands::home::feed(args)).await
         }
         Command::Follow(args) => {
-            let account = required()?;
-            let verb = commands::follow::Verb::Follow;
-            let secrets = session(&account);
-            boxed(|| commands::follow::run(args, verb, secrets, &account)).await
+            required()?;
+            boxed(|| commands::follow::run(args, commands::follow::Verb::Follow)).await
         }
         Command::Unfollow(args) => {
-            let account = required()?;
-            let verb = commands::follow::Verb::Unfollow;
-            let secrets = session(&account);
-            boxed(|| commands::follow::run(args, verb, secrets, &account)).await
+            required()?;
+            boxed(|| commands::follow::run(args, commands::follow::Verb::Unfollow)).await
+        }
+        Command::Like(args) => {
+            required()?;
+            boxed(|| commands::like::run(args, commands::like::Verb::Like)).await
+        }
+        Command::Unlike(args) => {
+            required()?;
+            boxed(|| commands::like::run(args, commands::like::Verb::Unlike)).await
         }
         Command::Watch(args) => {
             use snob_cli::cli::WatchCommand;
-            // `status`, `deliver` and `unit` act as no account: they read
-            // every account's database, or none. With several signed in and
-            // none active, the account they would be handed cannot be
-            // settled, which is no reason to refuse them; an account named
-            // with --account or SNOB_ACCOUNT that is not here still is.
+            // `status`, `deliver`, `unit`, `automations` and `library` act as
+            // no account:
+            // they read every account's database, or none.
             let needs_none = matches!(
                 args.command,
-                Some(WatchCommand::Status(_) | WatchCommand::Deliver(_) | WatchCommand::Unit(_))
+                Some(
+                    WatchCommand::Status(_)
+                        | WatchCommand::Deliver(_)
+                        | WatchCommand::Unit(_)
+                        | WatchCommand::Automations(_)
+                        | WatchCommand::Library(_)
+                )
             );
             let account = if needs_none && !named {
                 resolved().ok().flatten()
@@ -769,50 +748,24 @@ async fn dispatch(
             };
             boxed(|| commands::watch::run(args, store, paths, account)).await
         }
-        Command::Import(command) => commands::import::run(command),
-        Command::Fetch(args) => {
-            // Only the User-Agent is read off the account, and only when one
-            // was not given; a registry or session that will not read is no
-            // reason not to fetch a public file. An account named with
-            // --account or SNOB_ACCOUNT that is not signed in here is a
-            // mistake to say, though, not one to pass over.
-            let account_ua = || -> anyhow::Result<Option<String>> {
-                let account = match resolved() {
-                    Ok(Some(account)) => account,
-                    Ok(None) => return Ok(None),
-                    Err(e) if named => return Err(e),
-                    Err(_) => return Ok(None),
-                };
-                Ok(session(&account)
-                    .load()
-                    .ok()
-                    .flatten()
-                    .map(|session| session.user_agent))
-            };
-            boxed(|| commands::fetch::run(args, account_ua)).await
-        }
+        Command::Import(command) => boxed(|| commands::import::run(command)).await,
+        Command::Fetch(args) => boxed(|| commands::fetch::run(args)).await,
+        Command::Telemetry(args) => boxed(|| commands::telemetry::run(args)).await,
+        Command::Flags(args) => boxed(|| commands::flags::run(args)).await,
+        Command::App(args) => boxed(|| commands::app::run(args)).await,
         // Answered at the top, and in `run`.
         Command::BrowserOwner
         | Command::Job(_)
         | Command::Jobs(_)
         | Command::Update(_)
-        | Command::Updater(_) => Ok(ExitCode::Ok),
-        // Answered in `run`.
+        | Command::Updater(_) => Ok(Outcome::Ok),
+        // The server is answered above, its key and settings here.
         #[cfg(feature = "mcp")]
-        Command::Mcp(_) => Ok(ExitCode::Ok),
+        Command::Mcp(ref args) => {
+            let globals = mcp_globals(&cli, cli.max_wait)?;
+            boxed(|| snob_cli::commands::mcp::run(args, globals, cli.max_wait)).await
+        }
     }
-}
-
-/// What the owner of the browsers is started with: the global flags that
-/// decide where its files are, so that it lands on the same ones, and the
-/// hidden command. A sandbox root is made absolute, since the owner does not
-/// run from here (`owner::spawn`). `--verbose` too, which then holds for
-/// every command that owner serves, and for none it serves when the command
-/// that started it did not ask.
-fn owner_args(cli: &Cli) -> anyhow::Result<Vec<std::ffi::OsString>> {
-    let mut args = detached_globals(cli)?;
-    args.push(snob_cli::owner::COMMAND.into());
-    Ok(args)
 }
 
 /// The global flags a process started detached is given ahead of its hidden
@@ -832,16 +785,123 @@ fn detached_globals(cli: &Cli) -> anyhow::Result<Vec<std::ffi::OsString>> {
     Ok(args)
 }
 
-/// What every command `snob mcp` runs for a tool call is started with, ahead
-/// of its own arguments: the global flags the server was given, so the child
-/// lands on the same files, account and trust, and `--max-wait` when
-/// `max_wait` is given.
-///
-/// `snob mcp config` prints the same flags in front of `mcp`, so the server
-/// a client starts is the one this command line describes, `--max-wait`
-/// among them when it was given. The server itself passes none here: it
-/// hands each child the wait that child's kind of run allows
-/// (`commands::mcp::Waits`), and clap refuses the flag twice.
+/// `snob mcp`: serves on standard input and output, or with `--listen` over
+/// HTTP, on the engine this command line would open (`EngineConfig`), with
+/// the settings kept here and the flags given added to them
+/// (`mcp_server::resolve`).
+#[cfg(feature = "mcp")]
+async fn serve_mcp(
+    cli: &Cli,
+    args: &snob_cli::cli::McpArgs,
+    paths: AppPaths,
+    store: SecretStore,
+    trust: snob_engine::foundations::tls::Trust,
+) -> anyhow::Result<Outcome> {
+    use snob_engine::agents::mcp_server;
+    // The account the server is held to, by a flag or by the environment its
+    // children inherit; a server for any account is held to none, so the two
+    // are refused together.
+    let env = std::env::var("SNOB_ACCOUNT").ok();
+    let pinned = snob_engine::session::account::given(cli.account.as_deref(), env.as_deref());
+    if args.any_account && pinned.is_some() {
+        return Err(snob_engine::foundations::exit::ExitError::new(
+            Outcome::Error,
+            "--any-account lets a call say which account it acts as, and \
+             SNOB_ACCOUNT holds this server to one",
+        )
+        .with_hint("unset SNOB_ACCOUNT for this server, or leave --any-account out")
+        .into());
+    }
+    let kept = mcp_server::stored(&paths)?;
+    let resolved = mcp_server::resolve(
+        &kept,
+        &mcp_server::Given {
+            allow_writes: args.allow_writes,
+            allow_follows: args.allow_follows,
+            allow_likes: args.allow_likes,
+            confirm_in_chat: args.confirm_in_chat.map(Into::into),
+            max_writes_per_day: args.max_writes_per_day,
+            any_account: args.any_account,
+            downloads_dir: args.downloads_dir.clone(),
+            no_ui: args.no_ui,
+        },
+        pinned.is_some(),
+    );
+    let settings = snob_mcp::Settings {
+        writes: resolved.writes,
+        any_account: resolved.any_account,
+        naming: mcp_server::naming(
+            resolved.any_account,
+            pinned.is_some(),
+            mcp_server::exposed_count(&paths, &kept),
+        ),
+        pinned: pinned.and_then(snob_mcp::tools::acting_name),
+        downloads: resolved
+            .downloads_dir
+            .or_else(|| mcp_server::system_downloads(&paths)),
+        in_chat: resolved.confirm_in_chat.map(Into::into),
+        writes_a_day: resolved.max_writes_per_day,
+        max_wait: cli.max_wait,
+        card: resolved.card,
+    };
+    // `--max-wait` is the server's to hand each child, which waits as long as
+    // what it runs allows (`mcp::Waits`).
+    let program = snob_engine::platform::system::exe::program()?;
+    let launch = snob_mcp::child::Launch::new(program.clone(), mcp_globals(cli, None)?);
+    // What this command line would open the engine with: the server sets
+    // its limits, its notices and its stop when it opens it, at its first
+    // call.
+    let config = EngineConfig {
+        trust,
+        helper: Some(Helper {
+            program,
+            globals: snob_cli::jobs::argv::settings(cli)?,
+            owner_globals: detached_globals(cli)?,
+        }),
+        transport: Transport::from_env(),
+        ..EngineConfig::new(paths.clone(), store)
+    };
+    #[cfg(feature = "mcp-http")]
+    if let Some(given) = args.listen {
+        let at = match given {
+            Some(at) => at,
+            None => match kept.listen.as_deref() {
+                Some(kept) => snob_mcp::http::listen_at(kept).map_err(anyhow::Error::msg)?,
+                None => {
+                    return Err(snob_engine::foundations::exit::ExitError::new(
+                        Outcome::Error,
+                        "--listen was given no address, and none is kept",
+                    )
+                    .with_hint(
+                        "give one, such as --listen 127.0.0.1:8750, or keep one with \
+                         \"snob mcp settings --listen <ADDRESS>\"",
+                    )
+                    .into());
+                }
+            },
+        };
+        let public = match (&args.public_url, &kept.public_url) {
+            (Some(given), _) => Some(given.clone()),
+            (None, Some(kept)) if given.is_none() => {
+                Some(snob_mcp::http::public_url(kept).map_err(anyhow::Error::msg)?)
+            }
+            _ => None,
+        };
+        let listen = snob_mcp::http::Listen {
+            at,
+            public,
+            data_dir: paths.data_dir().to_path_buf(),
+            oauth: args.oauth,
+        };
+        return snob_mcp::http::serve(config, launch, settings, listen).await;
+    }
+    snob_mcp::serve(config, launch, settings).await
+}
+
+/// What every command `snob mcp` runs for a tool call is started with, ahead of
+/// its own arguments: the global flags the server was given, so the child lands
+/// on the same files, account and trust, and `--max-wait` when `max_wait` is
+/// given.
 #[cfg(feature = "mcp")]
 fn mcp_globals(
     cli: &Cli,
@@ -852,16 +912,7 @@ fn mcp_globals(
         args.push("--account".into());
         args.push(account.into());
     }
-    if cli.no_keyring {
-        args.push("--no-keyring".into());
-    }
-    if cli.strict_roots {
-        args.push("--strict-roots".into());
-        for root in &cli.tls_extra_root {
-            args.push("--tls-extra-root".into());
-            args.push(std::path::absolute(root)?.into());
-        }
-    }
+    args.extend(snob_cli::jobs::argv::settings(cli)?);
     // Whole seconds, which is all `--max-wait` can be written in. **Zero
     // stays zero**: it means "never wait for the budget", and a floor of one
     // second here would hand every child a wait the person did not allow.
@@ -869,32 +920,45 @@ fn mcp_globals(
         args.push("--max-wait".into());
         args.push(format!("{}s", max_wait.as_secs()).into());
     }
-    #[cfg(feature = "testing")]
-    if let Some(root) = &cli.sandbox_root {
-        args.push("--sandbox-root".into());
-        args.push(std::path::absolute(root)?.into());
-        if let Some(base) = &cli.ig_base_url {
-            args.push("--ig-base-url".into());
-            args.push(base.as_str().into());
-        }
-        if cli.through_the_browser {
-            args.push("--through-the-browser".into());
-        }
-    }
     Ok(args)
 }
 
+/// What a process nobody watches is, for a crash report to say, or `None`
+/// for a command a person typed, whose panic is on the terminal in front of
+/// them: the server an agent's client started, and the processes the
+/// commands, the app and a timer start. Their crash reports stay in the log's
+/// directory (`log::keep_crashes`), sent nowhere.
+fn unwatched(command: &Command) -> Option<&'static str> {
+    match command {
+        #[cfg(feature = "mcp")]
+        Command::Mcp(args) if args.command.is_none() => Some("mcp"),
+        Command::BrowserOwner => Some("browser owner"),
+        Command::Updater(_) => Some("updater"),
+        Command::Job(snob_cli::cli::JobCommand::Run(_)) => Some("job"),
+        Command::Watch(args) => match &args.command {
+            Some(snob_cli::cli::WatchCommand::Once(once))
+                if once.automation.is_some() || once.when_due =>
+            {
+                Some("watch once")
+            }
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// The program, its role, its version and the system, at the top of a crash
+/// report.
+fn about(role: &str) -> String {
+    format!(
+        "snob {} ({role}) on {} {}",
+        env!("CARGO_PKG_VERSION"),
+        std::env::consts::OS,
+        std::env::consts::ARCH
+    )
+}
+
 /// Gives the cursor back if the process dies with a menu on screen.
-///
-/// The release profile is `panic = "abort"`, so nothing runs on the way out —
-/// and `ui::menu` hides the cursor and takes the terminal raw while a menu
-/// is up, as the story browser does. A panic during the login menu would
-/// otherwise leave the user with an invisible cursor for the rest of their
-/// shell session, which reads as the terminal being broken rather than as this
-/// program having failed.
-///
-/// The hook still runs under an aborting runtime: `set_hook` is documented to
-/// run with both runtimes.
 fn restore_terminal_on_panic() {
     let previous = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
@@ -903,112 +967,25 @@ fn restore_terminal_on_panic() {
     }));
 }
 
-/// What is logged, and at which level.
-///
-/// `--verbose` turns on `debug` for this workspace's crates and nothing else;
-/// without it, `SNOB_LOG` is read as a list of `target=level` directives --
-/// `snob_ig=debug,warn` -- and `warn` is the answer when it is unset or does not
-/// parse. A directive that does not parse is said so, once, rather than
-/// silently read as `warn`: somebody who set the variable is debugging and is
-/// the one person who needs to know it was ignored.
-///
-/// The owner of the browsers says, besides, when it starts: one owner after
-/// another appends to the same log.
-///
-/// `Targets` rather than `EnvFilter`, which is the obvious type: `EnvFilter`
-/// understands span and field matchers, and to do so it links a
-/// regular-expression engine. Nothing here logs a span. The manifest says what
-/// that costs.
-fn log_filter(
-    verbose: bool,
-    spec: Option<&str>,
-    owner: bool,
-) -> tracing_subscriber::filter::Targets {
-    use tracing::Level;
-    use tracing_subscriber::filter::Targets;
-
-    if verbose {
-        return Targets::new()
-            .with_target("snob", Level::DEBUG)
-            .with_target("snob_ig", Level::DEBUG)
-            .with_target("snob_core", Level::DEBUG)
-            .with_target("snob_store", Level::DEBUG)
-            .with_target("snob_cli", Level::DEBUG);
-    }
-    let quiet = || {
-        let quiet = Targets::new().with_default(Level::WARN);
-        if owner {
-            quiet.with_target("snob_cli::owner::server", Level::INFO)
-        } else {
-            quiet
-        }
-    };
-    match spec {
-        Some(spec) => spec.parse::<Targets>().unwrap_or_else(|e| {
-            eprintln!("warning: SNOB_LOG was ignored: {e}");
-            quiet()
-        }),
-        None => quiet(),
-    }
-}
-
 /// A command's lines are read as it runs; the owner's, in its log, later, so
-/// they say when. So do a command's under `--verbose`, which is for reading
-/// the pacing back: the wait before a list and between its pages is only
-/// visible in the gaps between the lines.
+/// they say when.
 fn init_tracing(verbose: bool, owner: bool) {
     use tracing_subscriber::layer::SubscriberExt as _;
     use tracing_subscriber::util::SubscriberInitExt as _;
 
     let spec = std::env::var("SNOB_LOG").ok();
-    let filter = log_filter(verbose, spec.as_deref(), owner);
+    let (filter, ignored) = snob_engine::platform::log::filter(verbose, spec.as_deref(), owner);
+    if let Some(why) = ignored {
+        eprintln!("warning: SNOB_LOG was ignored: {why}");
+    }
     let lines = tracing_subscriber::fmt()
         .with_writer(std::io::stderr)
-        // **The filter decides, and nothing before it.** The builder's own
-        // ceiling, INFO by default, would drop every debug event before
-        // `log_filter` sees it.
+        // **The filter decides, and nothing before it.**
         .with_max_level(tracing::Level::TRACE);
     if owner || verbose {
         lines.finish().with(filter).init();
     } else {
         lines.without_time().finish().with(filter).init();
-    }
-}
-
-#[cfg(test)]
-mod filter_tests {
-    use super::log_filter;
-    use tracing::Level;
-
-    /// The two settings a person reaches for, and the one they mistype.
-    #[test]
-    fn the_filter_reads_what_was_asked_for() {
-        let verbose = log_filter(true, None, false);
-        assert!(verbose.would_enable("snob_ig::client", &Level::DEBUG));
-        assert!(!verbose.would_enable("hyper_util::client", &Level::DEBUG));
-        assert!(!verbose.would_enable("snob_ig::client", &Level::TRACE));
-
-        let quiet = log_filter(false, None, false);
-        assert!(quiet.would_enable("snob_ig::client", &Level::WARN));
-        assert!(!quiet.would_enable("snob_ig::client", &Level::INFO));
-        assert!(!quiet.would_enable("snob_cli::owner::server", &Level::INFO));
-
-        // The owner says when it starts, and otherwise no more than a command.
-        let owner = log_filter(false, None, true);
-        assert!(owner.would_enable("snob_cli::owner::server", &Level::INFO));
-        assert!(!owner.would_enable("snob_cli::owner::server", &Level::DEBUG));
-        assert!(!owner.would_enable("snob_cli::headless", &Level::INFO));
-
-        let chosen = log_filter(false, Some("snob_store=debug,warn"), false);
-        assert!(chosen.would_enable("snob_store::secrets", &Level::DEBUG));
-        assert!(!chosen.would_enable("snob_ig::client", &Level::DEBUG));
-        assert!(chosen.would_enable("snob_ig::client", &Level::WARN));
-
-        // A spec that does not parse falls back to the quiet default rather
-        // than to nothing at all, so a typo does not also silence warnings.
-        let typo = log_filter(false, Some("snob_ig=loud"), false);
-        assert!(typo.would_enable("snob_ig::client", &Level::WARN));
-        assert!(!typo.would_enable("snob_ig::client", &Level::INFO));
     }
 }
 
@@ -1028,7 +1005,7 @@ mod mcp_tests {
             .expect("the limit is passed on");
         assert_eq!(globals[at + 1], "0s");
         // And handed by the server to every child, a job's walk included.
-        let waits = commands::mcp::Waits::given(cli.max_wait);
+        let waits = snob_mcp::Waits::given(cli.max_wait);
         assert_eq!(waits.call, std::time::Duration::ZERO);
         assert_eq!(waits.job, std::time::Duration::ZERO);
 
@@ -1039,9 +1016,34 @@ mod mcp_tests {
             !globals.iter().any(|arg| arg == "--max-wait"),
             "{globals:?}"
         );
-        let waits = commands::mcp::Waits::given(cli.max_wait);
-        assert_eq!(waits.call, commands::mcp::MAX_WAIT);
-        assert_eq!(waits.job, commands::mcp::JOB_MAX_WAIT);
+        let waits = snob_mcp::Waits::given(cli.max_wait);
+        assert_eq!(waits.call, snob_mcp::MAX_WAIT);
+        assert_eq!(waits.job, snob_mcp::JOB_MAX_WAIT);
+    }
+
+    /// The server an agent's client starts, the processes the commands, the
+    /// app and a timer start, and nothing a person types, keep their crashes.
+    #[test]
+    fn only_a_process_nobody_watches_keeps_its_crashes() {
+        let role =
+            |args: &[&str]| unwatched(&Cli::try_parse_from(args).expect("it parses").command);
+        assert_eq!(role(&["snob", "mcp"]), Some("mcp"));
+        assert_eq!(
+            role(&["snob", snob_engine::browser::owner::COMMAND]),
+            Some("browser owner")
+        );
+        assert_eq!(
+            role(&["snob", "watch", "once", "--automation", "a1"]),
+            Some("watch once")
+        );
+        assert_eq!(
+            role(&["snob", "watch", "once", "--when-due"]),
+            Some("watch once")
+        );
+        assert_eq!(role(&["snob", "mcp", "config", "claude-code"]), None);
+        assert_eq!(role(&["snob", "watch", "once"]), None);
+        assert_eq!(role(&["snob", "followers"]), None);
+        assert!(about("mcp").starts_with(&format!("snob {} (mcp) on ", env!("CARGO_PKG_VERSION"))));
     }
 }
 
@@ -1069,21 +1071,6 @@ mod tests {
             "a sandbox on the real service deletes the real session"
         );
         assert!(namespace.starts_with("snob-ig-sandbox-"), "{namespace}");
-    }
-
-    /// One process writes the entry and another reads it back, so a name that
-    /// changed between invocations would lose the session every time.
-    #[test]
-    fn the_namespace_is_the_same_answer_twice_and_differs_per_root() {
-        let one = sandbox_keyring_namespace(std::path::Path::new("/tmp/one"));
-        let again = sandbox_keyring_namespace(std::path::Path::new("/tmp/one"));
-        let other = sandbox_keyring_namespace(std::path::Path::new("/tmp/two"));
-
-        assert_eq!(one, again, "the same root has to name the same entries");
-        assert_ne!(
-            one, other,
-            "two sandboxes at once must not be able to delete each other's entries"
-        );
     }
 
     /// Without the flag there is no namespace, so a real run is untouched by
@@ -1128,9 +1115,11 @@ not base64
         );
 
         // One of Mozilla's own, so the accepting half is exercised too.
-        let real = snob_ig::http::reqwest::Certificate::from_der(
-            &webpki_root_certs::TLS_SERVER_ROOT_CERTS[0],
+        assert!(
+            snob_engine::foundations::tls::is_der_certificate(
+                &webpki_root_certs::TLS_SERVER_ROOT_CERTS[0]
+            ),
+            "the bundled roots are certificates"
         );
-        assert!(real.is_ok(), "the bundled roots are certificates");
     }
 }

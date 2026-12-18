@@ -1,0 +1,11 @@
+---
+source: crates/snob-core/src/doc/lists.rs
+expression: "serde_json::to_string_pretty(&walked().to_json()).unwrap()"
+---
+{
+  "cooldown_until": null,
+  "from": "walked",
+  "list": "followers",
+  "reason": "completed",
+  "taken_at": 1800000000
+}

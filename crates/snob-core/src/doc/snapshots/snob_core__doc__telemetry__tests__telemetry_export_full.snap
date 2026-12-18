@@ -1,0 +1,2385 @@
+---
+source: crates/snob-core/src/doc/telemetry.rs
+expression: "serde_json::to_string_pretty(&told).unwrap()"
+---
+{
+  "covers": {
+    "from_day": 1764547200000,
+    "to_day": 1764547200000
+  },
+  "depth": "full",
+  "failures": [
+    {
+      "around": [
+        {
+          "at": 1764547200000,
+          "event": {
+            "kind": "started",
+            "machine": {
+              "arch": "aarch64",
+              "container": false,
+              "cores": 4,
+              "distro": "debian",
+              "lang": "es",
+              "os": "linux",
+              "os_build": 60,
+              "os_major": 6,
+              "os_minor": 18,
+              "ram": "to_8",
+              "region": "ES",
+              "seat": "seen"
+            },
+            "process": {
+              "front": "cli",
+              "role": "command"
+            },
+            "version": {
+              "major": 0,
+              "minor": 40,
+              "patch": 1,
+              "pre": false
+            }
+          },
+          "run": 1,
+          "seq": 0
+        },
+        {
+          "at": 1764547200250,
+          "event": {
+            "kind": "ended",
+            "ms": 812,
+            "outcome": "ok"
+          },
+          "run": 1,
+          "seq": 1
+        },
+        {
+          "at": 1764547200500,
+          "event": {
+            "events": 12,
+            "kind": "dropped"
+          },
+          "run": 1,
+          "seq": 2
+        },
+        {
+          "at": 1764547200750,
+          "event": {
+            "kind": "setting",
+            "on": false
+          },
+          "run": 1,
+          "seq": 3
+        },
+        {
+          "at": 1764547201250,
+          "event": {
+            "about": "write",
+            "answer": "given",
+            "case": "follow",
+            "kind": "asked"
+          },
+          "run": 1,
+          "seq": 5
+        },
+        {
+          "at": 1764547201500,
+          "event": {
+            "body": "json",
+            "bytes": 48211,
+            "error": null,
+            "kind": "request",
+            "ms": 640,
+            "op": "followers",
+            "page": 3,
+            "pushed_back": false,
+            "reaction": "retry",
+            "shape": 1311768467463790320,
+            "status": 200,
+            "via": "browser"
+          },
+          "run": 1,
+          "seq": 6
+        },
+        {
+          "at": 1764547201750,
+          "event": {
+            "kind": "undecoded",
+            "op": "profile_page",
+            "shape": 7
+          },
+          "run": 1,
+          "seq": 7
+        },
+        {
+          "at": 1764547202000,
+          "event": {
+            "kind": "waited",
+            "ms": 4000,
+            "why": "pace"
+          },
+          "run": 1,
+          "seq": 8
+        },
+        {
+          "at": 1764547202250,
+          "event": {
+            "cause": "rate_limited",
+            "hours": 24,
+            "kind": "cooldown"
+          },
+          "run": 1,
+          "seq": 9
+        },
+        {
+          "at": 1764547202500,
+          "event": {
+            "bytes": 12582912,
+            "count": 9,
+            "failed": 1,
+            "kind": "fetches",
+            "ms": 3400,
+            "purpose": "story"
+          },
+          "run": 1,
+          "seq": 10
+        },
+        {
+          "at": 1764547202750,
+          "event": {
+            "browser": "chromium",
+            "kind": "browser",
+            "major": 143,
+            "ms": 1250,
+            "what": "launched"
+          },
+          "run": 1,
+          "seq": 11
+        },
+        {
+          "at": 1764547203000,
+          "event": {
+            "kind": "ffmpeg",
+            "major": 7,
+            "minor": 1,
+            "what": "found"
+          },
+          "run": 1,
+          "seq": 12
+        },
+        {
+          "at": 1764547203250,
+          "event": {
+            "kind": "job",
+            "outcome": "ok",
+            "what": "finished"
+          },
+          "run": 1,
+          "seq": 13
+        },
+        {
+          "at": 1764547203500,
+          "event": {
+            "attempt": 2,
+            "kind": "monitor",
+            "outcome": "error",
+            "what": "delivery_failed"
+          },
+          "run": 1,
+          "seq": 14
+        }
+      ],
+      "record": {
+        "at": 1764547201000,
+        "event": {
+          "by": "cli",
+          "case": "list",
+          "error": "decode",
+          "kind": "use_case",
+          "ms": 2315,
+          "outcome": "error",
+          "reason": "consent_required"
+        },
+        "run": 1,
+        "seq": 4
+      },
+      "run": 1
+    },
+    {
+      "around": [
+        {
+          "at": 1764547200000,
+          "event": {
+            "kind": "started",
+            "machine": {
+              "arch": "aarch64",
+              "container": false,
+              "cores": 4,
+              "distro": "debian",
+              "lang": "es",
+              "os": "linux",
+              "os_build": 60,
+              "os_major": 6,
+              "os_minor": 18,
+              "ram": "to_8",
+              "region": "ES",
+              "seat": "seen"
+            },
+            "process": {
+              "front": "cli",
+              "role": "command"
+            },
+            "version": {
+              "major": 0,
+              "minor": 40,
+              "patch": 1,
+              "pre": false
+            }
+          },
+          "run": 1,
+          "seq": 0
+        },
+        {
+          "at": 1764547200250,
+          "event": {
+            "kind": "ended",
+            "ms": 812,
+            "outcome": "ok"
+          },
+          "run": 1,
+          "seq": 1
+        },
+        {
+          "at": 1764547200500,
+          "event": {
+            "events": 12,
+            "kind": "dropped"
+          },
+          "run": 1,
+          "seq": 2
+        },
+        {
+          "at": 1764547200750,
+          "event": {
+            "kind": "setting",
+            "on": false
+          },
+          "run": 1,
+          "seq": 3
+        },
+        {
+          "at": 1764547201000,
+          "event": {
+            "by": "cli",
+            "case": "list",
+            "error": "decode",
+            "kind": "use_case",
+            "ms": 2315,
+            "outcome": "error",
+            "reason": "consent_required"
+          },
+          "run": 1,
+          "seq": 4
+        },
+        {
+          "at": 1764547201250,
+          "event": {
+            "about": "write",
+            "answer": "given",
+            "case": "follow",
+            "kind": "asked"
+          },
+          "run": 1,
+          "seq": 5
+        },
+        {
+          "at": 1764547201500,
+          "event": {
+            "body": "json",
+            "bytes": 48211,
+            "error": null,
+            "kind": "request",
+            "ms": 640,
+            "op": "followers",
+            "page": 3,
+            "pushed_back": false,
+            "reaction": "retry",
+            "shape": 1311768467463790320,
+            "status": 200,
+            "via": "browser"
+          },
+          "run": 1,
+          "seq": 6
+        },
+        {
+          "at": 1764547202000,
+          "event": {
+            "kind": "waited",
+            "ms": 4000,
+            "why": "pace"
+          },
+          "run": 1,
+          "seq": 8
+        },
+        {
+          "at": 1764547202250,
+          "event": {
+            "cause": "rate_limited",
+            "hours": 24,
+            "kind": "cooldown"
+          },
+          "run": 1,
+          "seq": 9
+        },
+        {
+          "at": 1764547202500,
+          "event": {
+            "bytes": 12582912,
+            "count": 9,
+            "failed": 1,
+            "kind": "fetches",
+            "ms": 3400,
+            "purpose": "story"
+          },
+          "run": 1,
+          "seq": 10
+        },
+        {
+          "at": 1764547202750,
+          "event": {
+            "browser": "chromium",
+            "kind": "browser",
+            "major": 143,
+            "ms": 1250,
+            "what": "launched"
+          },
+          "run": 1,
+          "seq": 11
+        },
+        {
+          "at": 1764547203000,
+          "event": {
+            "kind": "ffmpeg",
+            "major": 7,
+            "minor": 1,
+            "what": "found"
+          },
+          "run": 1,
+          "seq": 12
+        },
+        {
+          "at": 1764547203250,
+          "event": {
+            "kind": "job",
+            "outcome": "ok",
+            "what": "finished"
+          },
+          "run": 1,
+          "seq": 13
+        },
+        {
+          "at": 1764547203500,
+          "event": {
+            "attempt": 2,
+            "kind": "monitor",
+            "outcome": "error",
+            "what": "delivery_failed"
+          },
+          "run": 1,
+          "seq": 14
+        },
+        {
+          "at": 1764547203750,
+          "event": {
+            "kind": "update",
+            "what": "staged"
+          },
+          "run": 1,
+          "seq": 15
+        },
+        {
+          "at": 1764547204000,
+          "event": {
+            "error": "unexpected",
+            "kind": "failed",
+            "outcome": "error",
+            "reason": null
+          },
+          "run": 1,
+          "seq": 16
+        },
+        {
+          "at": 1764547204250,
+          "event": {
+            "file": 3074286950,
+            "kind": "panicked",
+            "line": 120
+          },
+          "run": 1,
+          "seq": 17
+        }
+      ],
+      "record": {
+        "at": 1764547201750,
+        "event": {
+          "kind": "undecoded",
+          "op": "profile_page",
+          "shape": 7
+        },
+        "run": 1,
+        "seq": 7
+      },
+      "run": 1
+    },
+    {
+      "around": [
+        {
+          "at": 1764547200000,
+          "event": {
+            "kind": "started",
+            "machine": {
+              "arch": "aarch64",
+              "container": false,
+              "cores": 4,
+              "distro": "debian",
+              "lang": "es",
+              "os": "linux",
+              "os_build": 60,
+              "os_major": 6,
+              "os_minor": 18,
+              "ram": "to_8",
+              "region": "ES",
+              "seat": "seen"
+            },
+            "process": {
+              "front": "cli",
+              "role": "command"
+            },
+            "version": {
+              "major": 0,
+              "minor": 40,
+              "patch": 1,
+              "pre": false
+            }
+          },
+          "run": 1,
+          "seq": 0
+        },
+        {
+          "at": 1764547200250,
+          "event": {
+            "kind": "ended",
+            "ms": 812,
+            "outcome": "ok"
+          },
+          "run": 1,
+          "seq": 1
+        },
+        {
+          "at": 1764547200500,
+          "event": {
+            "events": 12,
+            "kind": "dropped"
+          },
+          "run": 1,
+          "seq": 2
+        },
+        {
+          "at": 1764547200750,
+          "event": {
+            "kind": "setting",
+            "on": false
+          },
+          "run": 1,
+          "seq": 3
+        },
+        {
+          "at": 1764547201000,
+          "event": {
+            "by": "cli",
+            "case": "list",
+            "error": "decode",
+            "kind": "use_case",
+            "ms": 2315,
+            "outcome": "error",
+            "reason": "consent_required"
+          },
+          "run": 1,
+          "seq": 4
+        },
+        {
+          "at": 1764547201250,
+          "event": {
+            "about": "write",
+            "answer": "given",
+            "case": "follow",
+            "kind": "asked"
+          },
+          "run": 1,
+          "seq": 5
+        },
+        {
+          "at": 1764547201500,
+          "event": {
+            "body": "json",
+            "bytes": 48211,
+            "error": null,
+            "kind": "request",
+            "ms": 640,
+            "op": "followers",
+            "page": 3,
+            "pushed_back": false,
+            "reaction": "retry",
+            "shape": 1311768467463790320,
+            "status": 200,
+            "via": "browser"
+          },
+          "run": 1,
+          "seq": 6
+        },
+        {
+          "at": 1764547201750,
+          "event": {
+            "kind": "undecoded",
+            "op": "profile_page",
+            "shape": 7
+          },
+          "run": 1,
+          "seq": 7
+        },
+        {
+          "at": 1764547202000,
+          "event": {
+            "kind": "waited",
+            "ms": 4000,
+            "why": "pace"
+          },
+          "run": 1,
+          "seq": 8
+        },
+        {
+          "at": 1764547202250,
+          "event": {
+            "cause": "rate_limited",
+            "hours": 24,
+            "kind": "cooldown"
+          },
+          "run": 1,
+          "seq": 9
+        },
+        {
+          "at": 1764547202500,
+          "event": {
+            "bytes": 12582912,
+            "count": 9,
+            "failed": 1,
+            "kind": "fetches",
+            "ms": 3400,
+            "purpose": "story"
+          },
+          "run": 1,
+          "seq": 10
+        },
+        {
+          "at": 1764547202750,
+          "event": {
+            "browser": "chromium",
+            "kind": "browser",
+            "major": 143,
+            "ms": 1250,
+            "what": "launched"
+          },
+          "run": 1,
+          "seq": 11
+        },
+        {
+          "at": 1764547203000,
+          "event": {
+            "kind": "ffmpeg",
+            "major": 7,
+            "minor": 1,
+            "what": "found"
+          },
+          "run": 1,
+          "seq": 12
+        },
+        {
+          "at": 1764547203250,
+          "event": {
+            "kind": "job",
+            "outcome": "ok",
+            "what": "finished"
+          },
+          "run": 1,
+          "seq": 13
+        },
+        {
+          "at": 1764547203500,
+          "event": {
+            "attempt": 2,
+            "kind": "monitor",
+            "outcome": "error",
+            "what": "delivery_failed"
+          },
+          "run": 1,
+          "seq": 14
+        },
+        {
+          "at": 1764547203750,
+          "event": {
+            "kind": "update",
+            "what": "staged"
+          },
+          "run": 1,
+          "seq": 15
+        },
+        {
+          "at": 1764547204250,
+          "event": {
+            "file": 3074286950,
+            "kind": "panicked",
+            "line": 120
+          },
+          "run": 1,
+          "seq": 17
+        },
+        {
+          "at": 1764547204500,
+          "event": {
+            "code": 11,
+            "in_snob": true,
+            "kind": "crashed",
+            "offset": 272912
+          },
+          "run": 1,
+          "seq": 18
+        },
+        {
+          "at": 1764547204750,
+          "event": {
+            "command": "unfollowers",
+            "flags": [
+              "json",
+              "offline"
+            ],
+            "kind": "cli",
+            "ms": 95,
+            "outcome": "ok",
+            "tty": {
+              "stderr": true,
+              "stdin": true,
+              "stdout": false
+            }
+          },
+          "run": 1,
+          "seq": 19
+        },
+        {
+          "at": 1764547205000,
+          "event": {
+            "args": [
+              "list",
+              "limit"
+            ],
+            "kind": "tool",
+            "ms": 30,
+            "outcome": "asked",
+            "tool": "snob_list",
+            "transport": "stdio",
+            "unknown_args": 1
+          },
+          "run": 1,
+          "seq": 20
+        },
+        {
+          "at": 1764547205250,
+          "event": {
+            "answer": "declined",
+            "asked": "elicitation",
+            "kind": "yes",
+            "tool": "snob_follow"
+          },
+          "run": 1,
+          "seq": 21
+        },
+        {
+          "at": 1764547205500,
+          "event": {
+            "kind": "limit",
+            "which": "writes_a_day"
+          },
+          "run": 1,
+          "seq": 22
+        },
+        {
+          "at": 1764547205750,
+          "event": {
+            "kind": "screen",
+            "screen": "reels"
+          },
+          "run": 1,
+          "seq": 23
+        },
+        {
+          "at": 1764547206000,
+          "event": {
+            "event": "open_profile",
+            "kind": "flow"
+          },
+          "run": 1,
+          "seq": 24
+        },
+        {
+          "at": 1764547206250,
+          "event": {
+            "action": "reels_toggle_like",
+            "how": "key",
+            "kind": "action"
+          },
+          "run": 1,
+          "seq": 25
+        },
+        {
+          "at": 1764547206500,
+          "event": {
+            "down": true,
+            "kind": "scrolled",
+            "pages": 4,
+            "screen": "people"
+          },
+          "run": 1,
+          "seq": 26
+        }
+      ],
+      "record": {
+        "at": 1764547204000,
+        "event": {
+          "error": "unexpected",
+          "kind": "failed",
+          "outcome": "error",
+          "reason": null
+        },
+        "run": 1,
+        "seq": 16
+      },
+      "run": 1
+    },
+    {
+      "around": [
+        {
+          "at": 1764547200000,
+          "event": {
+            "kind": "started",
+            "machine": {
+              "arch": "aarch64",
+              "container": false,
+              "cores": 4,
+              "distro": "debian",
+              "lang": "es",
+              "os": "linux",
+              "os_build": 60,
+              "os_major": 6,
+              "os_minor": 18,
+              "ram": "to_8",
+              "region": "ES",
+              "seat": "seen"
+            },
+            "process": {
+              "front": "cli",
+              "role": "command"
+            },
+            "version": {
+              "major": 0,
+              "minor": 40,
+              "patch": 1,
+              "pre": false
+            }
+          },
+          "run": 1,
+          "seq": 0
+        },
+        {
+          "at": 1764547200250,
+          "event": {
+            "kind": "ended",
+            "ms": 812,
+            "outcome": "ok"
+          },
+          "run": 1,
+          "seq": 1
+        },
+        {
+          "at": 1764547200500,
+          "event": {
+            "events": 12,
+            "kind": "dropped"
+          },
+          "run": 1,
+          "seq": 2
+        },
+        {
+          "at": 1764547200750,
+          "event": {
+            "kind": "setting",
+            "on": false
+          },
+          "run": 1,
+          "seq": 3
+        },
+        {
+          "at": 1764547201000,
+          "event": {
+            "by": "cli",
+            "case": "list",
+            "error": "decode",
+            "kind": "use_case",
+            "ms": 2315,
+            "outcome": "error",
+            "reason": "consent_required"
+          },
+          "run": 1,
+          "seq": 4
+        },
+        {
+          "at": 1764547201250,
+          "event": {
+            "about": "write",
+            "answer": "given",
+            "case": "follow",
+            "kind": "asked"
+          },
+          "run": 1,
+          "seq": 5
+        },
+        {
+          "at": 1764547201500,
+          "event": {
+            "body": "json",
+            "bytes": 48211,
+            "error": null,
+            "kind": "request",
+            "ms": 640,
+            "op": "followers",
+            "page": 3,
+            "pushed_back": false,
+            "reaction": "retry",
+            "shape": 1311768467463790320,
+            "status": 200,
+            "via": "browser"
+          },
+          "run": 1,
+          "seq": 6
+        },
+        {
+          "at": 1764547201750,
+          "event": {
+            "kind": "undecoded",
+            "op": "profile_page",
+            "shape": 7
+          },
+          "run": 1,
+          "seq": 7
+        },
+        {
+          "at": 1764547202000,
+          "event": {
+            "kind": "waited",
+            "ms": 4000,
+            "why": "pace"
+          },
+          "run": 1,
+          "seq": 8
+        },
+        {
+          "at": 1764547202250,
+          "event": {
+            "cause": "rate_limited",
+            "hours": 24,
+            "kind": "cooldown"
+          },
+          "run": 1,
+          "seq": 9
+        },
+        {
+          "at": 1764547202500,
+          "event": {
+            "bytes": 12582912,
+            "count": 9,
+            "failed": 1,
+            "kind": "fetches",
+            "ms": 3400,
+            "purpose": "story"
+          },
+          "run": 1,
+          "seq": 10
+        },
+        {
+          "at": 1764547202750,
+          "event": {
+            "browser": "chromium",
+            "kind": "browser",
+            "major": 143,
+            "ms": 1250,
+            "what": "launched"
+          },
+          "run": 1,
+          "seq": 11
+        },
+        {
+          "at": 1764547203000,
+          "event": {
+            "kind": "ffmpeg",
+            "major": 7,
+            "minor": 1,
+            "what": "found"
+          },
+          "run": 1,
+          "seq": 12
+        },
+        {
+          "at": 1764547203250,
+          "event": {
+            "kind": "job",
+            "outcome": "ok",
+            "what": "finished"
+          },
+          "run": 1,
+          "seq": 13
+        },
+        {
+          "at": 1764547203500,
+          "event": {
+            "attempt": 2,
+            "kind": "monitor",
+            "outcome": "error",
+            "what": "delivery_failed"
+          },
+          "run": 1,
+          "seq": 14
+        },
+        {
+          "at": 1764547203750,
+          "event": {
+            "kind": "update",
+            "what": "staged"
+          },
+          "run": 1,
+          "seq": 15
+        },
+        {
+          "at": 1764547204000,
+          "event": {
+            "error": "unexpected",
+            "kind": "failed",
+            "outcome": "error",
+            "reason": null
+          },
+          "run": 1,
+          "seq": 16
+        },
+        {
+          "at": 1764547204500,
+          "event": {
+            "code": 11,
+            "in_snob": true,
+            "kind": "crashed",
+            "offset": 272912
+          },
+          "run": 1,
+          "seq": 18
+        },
+        {
+          "at": 1764547204750,
+          "event": {
+            "command": "unfollowers",
+            "flags": [
+              "json",
+              "offline"
+            ],
+            "kind": "cli",
+            "ms": 95,
+            "outcome": "ok",
+            "tty": {
+              "stderr": true,
+              "stdin": true,
+              "stdout": false
+            }
+          },
+          "run": 1,
+          "seq": 19
+        },
+        {
+          "at": 1764547205000,
+          "event": {
+            "args": [
+              "list",
+              "limit"
+            ],
+            "kind": "tool",
+            "ms": 30,
+            "outcome": "asked",
+            "tool": "snob_list",
+            "transport": "stdio",
+            "unknown_args": 1
+          },
+          "run": 1,
+          "seq": 20
+        },
+        {
+          "at": 1764547205250,
+          "event": {
+            "answer": "declined",
+            "asked": "elicitation",
+            "kind": "yes",
+            "tool": "snob_follow"
+          },
+          "run": 1,
+          "seq": 21
+        },
+        {
+          "at": 1764547205500,
+          "event": {
+            "kind": "limit",
+            "which": "writes_a_day"
+          },
+          "run": 1,
+          "seq": 22
+        },
+        {
+          "at": 1764547205750,
+          "event": {
+            "kind": "screen",
+            "screen": "reels"
+          },
+          "run": 1,
+          "seq": 23
+        },
+        {
+          "at": 1764547206000,
+          "event": {
+            "event": "open_profile",
+            "kind": "flow"
+          },
+          "run": 1,
+          "seq": 24
+        },
+        {
+          "at": 1764547206250,
+          "event": {
+            "action": "reels_toggle_like",
+            "how": "key",
+            "kind": "action"
+          },
+          "run": 1,
+          "seq": 25
+        },
+        {
+          "at": 1764547206500,
+          "event": {
+            "down": true,
+            "kind": "scrolled",
+            "pages": 4,
+            "screen": "people"
+          },
+          "run": 1,
+          "seq": 26
+        },
+        {
+          "at": 1764547206750,
+          "event": {
+            "kind": "window",
+            "what": "resized"
+          },
+          "run": 1,
+          "seq": 27
+        }
+      ],
+      "record": {
+        "at": 1764547204250,
+        "event": {
+          "file": 3074286950,
+          "kind": "panicked",
+          "line": 120
+        },
+        "run": 1,
+        "seq": 17
+      },
+      "run": 1
+    },
+    {
+      "around": [
+        {
+          "at": 1764547200000,
+          "event": {
+            "kind": "started",
+            "machine": {
+              "arch": "aarch64",
+              "container": false,
+              "cores": 4,
+              "distro": "debian",
+              "lang": "es",
+              "os": "linux",
+              "os_build": 60,
+              "os_major": 6,
+              "os_minor": 18,
+              "ram": "to_8",
+              "region": "ES",
+              "seat": "seen"
+            },
+            "process": {
+              "front": "cli",
+              "role": "command"
+            },
+            "version": {
+              "major": 0,
+              "minor": 40,
+              "patch": 1,
+              "pre": false
+            }
+          },
+          "run": 1,
+          "seq": 0
+        },
+        {
+          "at": 1764547200250,
+          "event": {
+            "kind": "ended",
+            "ms": 812,
+            "outcome": "ok"
+          },
+          "run": 1,
+          "seq": 1
+        },
+        {
+          "at": 1764547200500,
+          "event": {
+            "events": 12,
+            "kind": "dropped"
+          },
+          "run": 1,
+          "seq": 2
+        },
+        {
+          "at": 1764547200750,
+          "event": {
+            "kind": "setting",
+            "on": false
+          },
+          "run": 1,
+          "seq": 3
+        },
+        {
+          "at": 1764547201000,
+          "event": {
+            "by": "cli",
+            "case": "list",
+            "error": "decode",
+            "kind": "use_case",
+            "ms": 2315,
+            "outcome": "error",
+            "reason": "consent_required"
+          },
+          "run": 1,
+          "seq": 4
+        },
+        {
+          "at": 1764547201250,
+          "event": {
+            "about": "write",
+            "answer": "given",
+            "case": "follow",
+            "kind": "asked"
+          },
+          "run": 1,
+          "seq": 5
+        },
+        {
+          "at": 1764547201500,
+          "event": {
+            "body": "json",
+            "bytes": 48211,
+            "error": null,
+            "kind": "request",
+            "ms": 640,
+            "op": "followers",
+            "page": 3,
+            "pushed_back": false,
+            "reaction": "retry",
+            "shape": 1311768467463790320,
+            "status": 200,
+            "via": "browser"
+          },
+          "run": 1,
+          "seq": 6
+        },
+        {
+          "at": 1764547201750,
+          "event": {
+            "kind": "undecoded",
+            "op": "profile_page",
+            "shape": 7
+          },
+          "run": 1,
+          "seq": 7
+        },
+        {
+          "at": 1764547202000,
+          "event": {
+            "kind": "waited",
+            "ms": 4000,
+            "why": "pace"
+          },
+          "run": 1,
+          "seq": 8
+        },
+        {
+          "at": 1764547202250,
+          "event": {
+            "cause": "rate_limited",
+            "hours": 24,
+            "kind": "cooldown"
+          },
+          "run": 1,
+          "seq": 9
+        },
+        {
+          "at": 1764547202500,
+          "event": {
+            "bytes": 12582912,
+            "count": 9,
+            "failed": 1,
+            "kind": "fetches",
+            "ms": 3400,
+            "purpose": "story"
+          },
+          "run": 1,
+          "seq": 10
+        },
+        {
+          "at": 1764547202750,
+          "event": {
+            "browser": "chromium",
+            "kind": "browser",
+            "major": 143,
+            "ms": 1250,
+            "what": "launched"
+          },
+          "run": 1,
+          "seq": 11
+        },
+        {
+          "at": 1764547203000,
+          "event": {
+            "kind": "ffmpeg",
+            "major": 7,
+            "minor": 1,
+            "what": "found"
+          },
+          "run": 1,
+          "seq": 12
+        },
+        {
+          "at": 1764547203250,
+          "event": {
+            "kind": "job",
+            "outcome": "ok",
+            "what": "finished"
+          },
+          "run": 1,
+          "seq": 13
+        },
+        {
+          "at": 1764547203500,
+          "event": {
+            "attempt": 2,
+            "kind": "monitor",
+            "outcome": "error",
+            "what": "delivery_failed"
+          },
+          "run": 1,
+          "seq": 14
+        },
+        {
+          "at": 1764547203750,
+          "event": {
+            "kind": "update",
+            "what": "staged"
+          },
+          "run": 1,
+          "seq": 15
+        },
+        {
+          "at": 1764547204000,
+          "event": {
+            "error": "unexpected",
+            "kind": "failed",
+            "outcome": "error",
+            "reason": null
+          },
+          "run": 1,
+          "seq": 16
+        },
+        {
+          "at": 1764547204250,
+          "event": {
+            "file": 3074286950,
+            "kind": "panicked",
+            "line": 120
+          },
+          "run": 1,
+          "seq": 17
+        },
+        {
+          "at": 1764547204750,
+          "event": {
+            "command": "unfollowers",
+            "flags": [
+              "json",
+              "offline"
+            ],
+            "kind": "cli",
+            "ms": 95,
+            "outcome": "ok",
+            "tty": {
+              "stderr": true,
+              "stdin": true,
+              "stdout": false
+            }
+          },
+          "run": 1,
+          "seq": 19
+        },
+        {
+          "at": 1764547205000,
+          "event": {
+            "args": [
+              "list",
+              "limit"
+            ],
+            "kind": "tool",
+            "ms": 30,
+            "outcome": "asked",
+            "tool": "snob_list",
+            "transport": "stdio",
+            "unknown_args": 1
+          },
+          "run": 1,
+          "seq": 20
+        },
+        {
+          "at": 1764547205250,
+          "event": {
+            "answer": "declined",
+            "asked": "elicitation",
+            "kind": "yes",
+            "tool": "snob_follow"
+          },
+          "run": 1,
+          "seq": 21
+        },
+        {
+          "at": 1764547205500,
+          "event": {
+            "kind": "limit",
+            "which": "writes_a_day"
+          },
+          "run": 1,
+          "seq": 22
+        },
+        {
+          "at": 1764547205750,
+          "event": {
+            "kind": "screen",
+            "screen": "reels"
+          },
+          "run": 1,
+          "seq": 23
+        },
+        {
+          "at": 1764547206000,
+          "event": {
+            "event": "open_profile",
+            "kind": "flow"
+          },
+          "run": 1,
+          "seq": 24
+        },
+        {
+          "at": 1764547206250,
+          "event": {
+            "action": "reels_toggle_like",
+            "how": "key",
+            "kind": "action"
+          },
+          "run": 1,
+          "seq": 25
+        },
+        {
+          "at": 1764547206500,
+          "event": {
+            "down": true,
+            "kind": "scrolled",
+            "pages": 4,
+            "screen": "people"
+          },
+          "run": 1,
+          "seq": 26
+        },
+        {
+          "at": 1764547206750,
+          "event": {
+            "kind": "window",
+            "what": "resized"
+          },
+          "run": 1,
+          "seq": 27
+        },
+        {
+          "at": 1764547207000,
+          "event": {
+            "count": 2,
+            "kind": "display",
+            "refresh_hz": 60,
+            "scale_pct": 150
+          },
+          "run": 1,
+          "seq": 28
+        }
+      ],
+      "record": {
+        "at": 1764547204500,
+        "event": {
+          "code": 11,
+          "in_snob": true,
+          "kind": "crashed",
+          "offset": 272912
+        },
+        "run": 1,
+        "seq": 18
+      },
+      "run": 1
+    }
+  ],
+  "machine": {
+    "arch": "aarch64",
+    "cores": 4,
+    "os": "linux",
+    "os_major": 6,
+    "ram": "to_8",
+    "seen": [
+      {
+        "count": 2,
+        "kind": "display",
+        "refresh_hz": 60,
+        "scale_pct": 150
+      },
+      {
+        "kind": "gpu",
+        "model": 3,
+        "software": false,
+        "vendor": "broadcom"
+      },
+      {
+        "browser": "chromium",
+        "kind": "browser",
+        "major": 143,
+        "ms": 1250,
+        "what": "launched"
+      },
+      {
+        "kind": "ffmpeg",
+        "major": 7,
+        "minor": 1,
+        "what": "found"
+      }
+    ],
+    "whole": {
+      "arch": "aarch64",
+      "container": false,
+      "cores": 4,
+      "distro": "debian",
+      "lang": "es",
+      "os": "linux",
+      "os_build": 60,
+      "os_major": 6,
+      "os_minor": 18,
+      "ram": "to_8",
+      "region": "ES",
+      "seat": "seen"
+    }
+  },
+  "performance": {
+    "frames": [
+      {
+        "at": 1764547207500,
+        "event": {
+          "frames": 1800,
+          "hz": 60,
+          "kind": "frames",
+          "label": "reels",
+          "mean_ms": 16,
+          "p95_ms": 18,
+          "worst_ms": 41
+        },
+        "run": 1,
+        "seq": 30
+      }
+    ],
+    "played": [
+      {
+        "at": 1764547208000,
+        "event": {
+          "ended": "next",
+          "frames": 426,
+          "kind": "reel_played",
+          "late": 3,
+          "loops": 1,
+          "muted": false,
+          "stalls": 1,
+          "start": "ready",
+          "start_ms": 85,
+          "underruns": 0,
+          "watched_ms": 14200,
+          "worst_ms": 48
+        },
+        "run": 1,
+        "seq": 32
+      }
+    ]
+  },
+  "schema": 1,
+  "shapes": [
+    {
+      "id": 24301,
+      "op": "followers",
+      "skeleton": {
+        "fields": [
+          {
+            "key": "next_max_id",
+            "value": {
+              "fields": [],
+              "items": null,
+              "kinds": 1
+            }
+          },
+          {
+            "key": "users",
+            "value": {
+              "fields": [],
+              "items": {
+                "fields": [
+                  {
+                    "key": "pk",
+                    "value": {
+                      "fields": [],
+                      "items": null,
+                      "kinds": 4
+                    }
+                  },
+                  {
+                    "key": "username",
+                    "value": {
+                      "fields": [],
+                      "items": null,
+                      "kinds": 8
+                    }
+                  }
+                ],
+                "items": null,
+                "kinds": 32
+              },
+              "kinds": 16
+            }
+          }
+        ],
+        "items": null,
+        "kinds": 32
+      },
+      "times": 12
+    }
+  ],
+  "snob": {
+    "major": 0,
+    "minor": 9,
+    "patch": 0,
+    "pre": false
+  },
+  "summary": {
+    "actions": [
+      {
+        "action": "reels_toggle_like",
+        "count": 1
+      }
+    ],
+    "cases": [
+      {
+        "calls": 1,
+        "case": "list",
+        "ms": {
+          "buckets": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            1
+          ]
+        },
+        "outcomes": [
+          {
+            "count": 1,
+            "outcome": "error"
+          }
+        ],
+        "reasons": [
+          {
+            "count": 1,
+            "reason": "consent_required"
+          }
+        ]
+      }
+    ],
+    "commands": [
+      {
+        "command": "unfollowers",
+        "ms": {
+          "buckets": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            1
+          ]
+        },
+        "outcomes": [
+          {
+            "count": 1,
+            "outcome": "ok"
+          }
+        ],
+        "runs": 1
+      }
+    ],
+    "crashes": 1,
+    "events": 36,
+    "failures": [
+      {
+        "count": 1,
+        "error": "unexpected"
+      }
+    ],
+    "first": 1764547200000,
+    "kinds": [
+      {
+        "count": 1,
+        "kind": "started"
+      },
+      {
+        "count": 1,
+        "kind": "ended"
+      },
+      {
+        "count": 1,
+        "kind": "dropped"
+      },
+      {
+        "count": 1,
+        "kind": "setting"
+      },
+      {
+        "count": 1,
+        "kind": "use_case"
+      },
+      {
+        "count": 1,
+        "kind": "asked"
+      },
+      {
+        "count": 1,
+        "kind": "request"
+      },
+      {
+        "count": 1,
+        "kind": "undecoded"
+      },
+      {
+        "count": 1,
+        "kind": "waited"
+      },
+      {
+        "count": 1,
+        "kind": "cooldown"
+      },
+      {
+        "count": 1,
+        "kind": "fetches"
+      },
+      {
+        "count": 1,
+        "kind": "browser"
+      },
+      {
+        "count": 1,
+        "kind": "ffmpeg"
+      },
+      {
+        "count": 1,
+        "kind": "job"
+      },
+      {
+        "count": 1,
+        "kind": "monitor"
+      },
+      {
+        "count": 1,
+        "kind": "update"
+      },
+      {
+        "count": 1,
+        "kind": "failed"
+      },
+      {
+        "count": 1,
+        "kind": "panicked"
+      },
+      {
+        "count": 1,
+        "kind": "crashed"
+      },
+      {
+        "count": 1,
+        "kind": "cli"
+      },
+      {
+        "count": 1,
+        "kind": "tool"
+      },
+      {
+        "count": 1,
+        "kind": "yes"
+      },
+      {
+        "count": 1,
+        "kind": "limit"
+      },
+      {
+        "count": 1,
+        "kind": "screen"
+      },
+      {
+        "count": 1,
+        "kind": "flow"
+      },
+      {
+        "count": 1,
+        "kind": "action"
+      },
+      {
+        "count": 1,
+        "kind": "scrolled"
+      },
+      {
+        "count": 1,
+        "kind": "window"
+      },
+      {
+        "count": 1,
+        "kind": "display"
+      },
+      {
+        "count": 1,
+        "kind": "gpu"
+      },
+      {
+        "count": 1,
+        "kind": "frames"
+      },
+      {
+        "count": 1,
+        "kind": "reel"
+      },
+      {
+        "count": 1,
+        "kind": "reel_played"
+      },
+      {
+        "count": 1,
+        "kind": "player"
+      },
+      {
+        "count": 1,
+        "kind": "offer"
+      },
+      {
+        "count": 1,
+        "kind": "exported"
+      }
+    ],
+    "last": 1764547208750,
+    "ops": [
+      {
+        "bytes": 48211,
+        "calls": 1,
+        "errors": [],
+        "ms": {
+          "buckets": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            1
+          ]
+        },
+        "op": "followers",
+        "pushed_back": 0,
+        "statuses": [
+          {
+            "count": 1,
+            "status": 200
+          }
+        ]
+      }
+    ],
+    "panics": 1,
+    "reels": {
+      "ends": [
+        {
+          "count": 1,
+          "ended": "next"
+        }
+      ],
+      "frames": 426,
+      "late": 3,
+      "loops": 1,
+      "muted": 0,
+      "played": 1,
+      "problems": [
+        {
+          "count": 1,
+          "problem": "audio_reopened"
+        }
+      ],
+      "stalls": 1,
+      "start_ms": {
+        "buckets": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          1
+        ]
+      },
+      "starts": [
+        {
+          "count": 1,
+          "start": "ready"
+        }
+      ],
+      "underruns": 0,
+      "watched_ms": {
+        "buckets": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          1
+        ]
+      },
+      "worst_ms": 48
+    },
+    "runs": 1,
+    "screens": [
+      {
+        "count": 1,
+        "screen": "reels"
+      }
+    ],
+    "shapes": [
+      7,
+      1311768467463790320
+    ],
+    "tools": [
+      {
+        "calls": 1,
+        "ms": {
+          "buckets": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            1
+          ]
+        },
+        "outcomes": [
+          {
+            "count": 1,
+            "outcome": "asked"
+          }
+        ],
+        "tool": "snob_list"
+      }
+    ]
+  },
+  "timeline": [
+    {
+      "at": 1764547200000,
+      "event": {
+        "kind": "started",
+        "machine": {
+          "arch": "aarch64",
+          "container": false,
+          "cores": 4,
+          "distro": "debian",
+          "lang": "es",
+          "os": "linux",
+          "os_build": 60,
+          "os_major": 6,
+          "os_minor": 18,
+          "ram": "to_8",
+          "region": "ES",
+          "seat": "seen"
+        },
+        "process": {
+          "front": "cli",
+          "role": "command"
+        },
+        "version": {
+          "major": 0,
+          "minor": 40,
+          "patch": 1,
+          "pre": false
+        }
+      },
+      "run": 1,
+      "seq": 0
+    },
+    {
+      "at": 1764547200250,
+      "event": {
+        "kind": "ended",
+        "ms": 812,
+        "outcome": "ok"
+      },
+      "run": 1,
+      "seq": 1
+    },
+    {
+      "at": 1764547200500,
+      "event": {
+        "events": 12,
+        "kind": "dropped"
+      },
+      "run": 1,
+      "seq": 2
+    },
+    {
+      "at": 1764547200750,
+      "event": {
+        "kind": "setting",
+        "on": false
+      },
+      "run": 1,
+      "seq": 3
+    },
+    {
+      "at": 1764547201000,
+      "event": {
+        "by": "cli",
+        "case": "list",
+        "error": "decode",
+        "kind": "use_case",
+        "ms": 2315,
+        "outcome": "error",
+        "reason": "consent_required"
+      },
+      "run": 1,
+      "seq": 4
+    },
+    {
+      "at": 1764547201250,
+      "event": {
+        "about": "write",
+        "answer": "given",
+        "case": "follow",
+        "kind": "asked"
+      },
+      "run": 1,
+      "seq": 5
+    },
+    {
+      "at": 1764547201500,
+      "event": {
+        "body": "json",
+        "bytes": 48211,
+        "error": null,
+        "kind": "request",
+        "ms": 640,
+        "op": "followers",
+        "page": 3,
+        "pushed_back": false,
+        "reaction": "retry",
+        "shape": 1311768467463790320,
+        "status": 200,
+        "via": "browser"
+      },
+      "run": 1,
+      "seq": 6
+    },
+    {
+      "at": 1764547201750,
+      "event": {
+        "kind": "undecoded",
+        "op": "profile_page",
+        "shape": 7
+      },
+      "run": 1,
+      "seq": 7
+    },
+    {
+      "at": 1764547202000,
+      "event": {
+        "kind": "waited",
+        "ms": 4000,
+        "why": "pace"
+      },
+      "run": 1,
+      "seq": 8
+    },
+    {
+      "at": 1764547202250,
+      "event": {
+        "cause": "rate_limited",
+        "hours": 24,
+        "kind": "cooldown"
+      },
+      "run": 1,
+      "seq": 9
+    },
+    {
+      "at": 1764547202500,
+      "event": {
+        "bytes": 12582912,
+        "count": 9,
+        "failed": 1,
+        "kind": "fetches",
+        "ms": 3400,
+        "purpose": "story"
+      },
+      "run": 1,
+      "seq": 10
+    },
+    {
+      "at": 1764547202750,
+      "event": {
+        "browser": "chromium",
+        "kind": "browser",
+        "major": 143,
+        "ms": 1250,
+        "what": "launched"
+      },
+      "run": 1,
+      "seq": 11
+    },
+    {
+      "at": 1764547203000,
+      "event": {
+        "kind": "ffmpeg",
+        "major": 7,
+        "minor": 1,
+        "what": "found"
+      },
+      "run": 1,
+      "seq": 12
+    },
+    {
+      "at": 1764547203250,
+      "event": {
+        "kind": "job",
+        "outcome": "ok",
+        "what": "finished"
+      },
+      "run": 1,
+      "seq": 13
+    },
+    {
+      "at": 1764547203500,
+      "event": {
+        "attempt": 2,
+        "kind": "monitor",
+        "outcome": "error",
+        "what": "delivery_failed"
+      },
+      "run": 1,
+      "seq": 14
+    },
+    {
+      "at": 1764547203750,
+      "event": {
+        "kind": "update",
+        "what": "staged"
+      },
+      "run": 1,
+      "seq": 15
+    },
+    {
+      "at": 1764547204000,
+      "event": {
+        "error": "unexpected",
+        "kind": "failed",
+        "outcome": "error",
+        "reason": null
+      },
+      "run": 1,
+      "seq": 16
+    },
+    {
+      "at": 1764547204250,
+      "event": {
+        "file": 3074286950,
+        "kind": "panicked",
+        "line": 120
+      },
+      "run": 1,
+      "seq": 17
+    },
+    {
+      "at": 1764547204500,
+      "event": {
+        "code": 11,
+        "in_snob": true,
+        "kind": "crashed",
+        "offset": 272912
+      },
+      "run": 1,
+      "seq": 18
+    },
+    {
+      "at": 1764547204750,
+      "event": {
+        "command": "unfollowers",
+        "flags": [
+          "json",
+          "offline"
+        ],
+        "kind": "cli",
+        "ms": 95,
+        "outcome": "ok",
+        "tty": {
+          "stderr": true,
+          "stdin": true,
+          "stdout": false
+        }
+      },
+      "run": 1,
+      "seq": 19
+    },
+    {
+      "at": 1764547205000,
+      "event": {
+        "args": [
+          "list",
+          "limit"
+        ],
+        "kind": "tool",
+        "ms": 30,
+        "outcome": "asked",
+        "tool": "snob_list",
+        "transport": "stdio",
+        "unknown_args": 1
+      },
+      "run": 1,
+      "seq": 20
+    },
+    {
+      "at": 1764547205250,
+      "event": {
+        "answer": "declined",
+        "asked": "elicitation",
+        "kind": "yes",
+        "tool": "snob_follow"
+      },
+      "run": 1,
+      "seq": 21
+    },
+    {
+      "at": 1764547205500,
+      "event": {
+        "kind": "limit",
+        "which": "writes_a_day"
+      },
+      "run": 1,
+      "seq": 22
+    },
+    {
+      "at": 1764547205750,
+      "event": {
+        "kind": "screen",
+        "screen": "reels"
+      },
+      "run": 1,
+      "seq": 23
+    },
+    {
+      "at": 1764547206000,
+      "event": {
+        "event": "open_profile",
+        "kind": "flow"
+      },
+      "run": 1,
+      "seq": 24
+    },
+    {
+      "at": 1764547206250,
+      "event": {
+        "action": "reels_toggle_like",
+        "how": "key",
+        "kind": "action"
+      },
+      "run": 1,
+      "seq": 25
+    },
+    {
+      "at": 1764547206500,
+      "event": {
+        "down": true,
+        "kind": "scrolled",
+        "pages": 4,
+        "screen": "people"
+      },
+      "run": 1,
+      "seq": 26
+    },
+    {
+      "at": 1764547206750,
+      "event": {
+        "kind": "window",
+        "what": "resized"
+      },
+      "run": 1,
+      "seq": 27
+    },
+    {
+      "at": 1764547207000,
+      "event": {
+        "count": 2,
+        "kind": "display",
+        "refresh_hz": 60,
+        "scale_pct": 150
+      },
+      "run": 1,
+      "seq": 28
+    },
+    {
+      "at": 1764547207250,
+      "event": {
+        "kind": "gpu",
+        "model": 3,
+        "software": false,
+        "vendor": "broadcom"
+      },
+      "run": 1,
+      "seq": 29
+    },
+    {
+      "at": 1764547207500,
+      "event": {
+        "frames": 1800,
+        "hz": 60,
+        "kind": "frames",
+        "label": "reels",
+        "mean_ms": 16,
+        "p95_ms": 18,
+        "worst_ms": 41
+      },
+      "run": 1,
+      "seq": 30
+    },
+    {
+      "at": 1764547207750,
+      "event": {
+        "kind": "reel",
+        "what": "shown"
+      },
+      "run": 1,
+      "seq": 31
+    },
+    {
+      "at": 1764547208000,
+      "event": {
+        "ended": "next",
+        "frames": 426,
+        "kind": "reel_played",
+        "late": 3,
+        "loops": 1,
+        "muted": false,
+        "stalls": 1,
+        "start": "ready",
+        "start_ms": 85,
+        "underruns": 0,
+        "watched_ms": 14200,
+        "worst_ms": 48
+      },
+      "run": 1,
+      "seq": 32
+    },
+    {
+      "at": 1764547208250,
+      "event": {
+        "kind": "player",
+        "what": "audio_reopened"
+      },
+      "run": 1,
+      "seq": 33
+    },
+    {
+      "at": 1764547208500,
+      "event": {
+        "after": "failure",
+        "answer": "shown",
+        "kind": "offer"
+      },
+      "run": 1,
+      "seq": 34
+    },
+    {
+      "at": 1764547208750,
+      "event": {
+        "depth": "failures",
+        "events": 1204,
+        "kind": "exported"
+      },
+      "run": 1,
+      "seq": 35
+    }
+  ]
+}

@@ -1,38 +1,23 @@
 //! Client for the web API that instagram.com itself uses.
 //!
-//! **Almost all of it reads.** Two write operations exist — follow and unfollow
-//! — and a third one does not compile: `IgClient::post` is the only function
-//! here that sends a method other than GET to Instagram, and it takes a
-//! [`graphql::Mutation`] rather than a path, so what this crate can write is the
-//! set of variants that enum has. No block, no remove-follower, no like, no
-//! comment, no message, and **nothing that marks a story as seen** — which is a
-//! write dressed as a read, because it puts the user in somebody else's viewer
-//! list.
+//! **Almost all of it reads. Five writes exist: follow, unfollow, a like of
+//! a reel or of a post of the home feed, a post's save, and a post's repost
+//! to the person's followers, a like, a save and a repost each of which can
+//! be taken back.** Ten [`graphql::Mutation`] variants carry them, and an
+//! eleventh does not compile: `client/write.rs` is the only
+//! file that writes, and every write takes a [`graphql::Mutation`], never a
+//! path. No block, no remove-follower, no comment, no comment's like, no
+//! message, no share. **One report exists, the play
+//! start of a reel the app's Reels viewer shows ([`graphql::Report::Play`]),
+//! and nothing marks a story as seen**, which would put the user in somebody
+//! else's viewer list.
 //!
-//! The two verbs come with a regime rather than a permission: one account per
-//! invocation, a budget of its own for writes, and a question asked before the
-//! request. `AGENTS.md` carries the whole of it.
-//!
-//! Two things hold the line, and neither is a promise. [`graphql::Mutation::ALL`]
-//! makes "there are two" a value a test can read, and the three matches it feeds
-//! have no wildcard arm, so a new variant is a build error until somebody has
-//! written it into all of them. And `crates/snob-core/tests/no_seen.rs` is the
-//! backstop for the one write that must never appear at all: it reads all three
-//! crates for the call that registers a view, in every spelling it is known by,
-//! including the Relay operation the web client really sends. It is a denylist
-//! and it says so — the identifier Instagram acts on is a `doc_id`, and no list
-//! of words contains a number — which is why the line above it, the one that
-//! makes a third mutation fail to compile, is the rule and this is the net.
-//!
-//! From the browser, [`allowlist`] holds it as well: every page a client
-//! sends through refuses, before it leaves, any call that is not one of the
-//! reads and two writes it names. That is snob's own calls; the app's, on
-//! the documents the tab loads, it does not see.
-//!
-//! Each endpoint is documented above the method that calls it, in
-//! `client/read.rs` and `client/write.rs`; the calls the web app itself reads
-//! with are built in [`web`], and [`allowlist`] names every call that may be
-//! sent.
+//! [`graphql::Mutation::ALL`] and [`graphql::Report::ALL`] make those counts
+//! values tests read, and their matches have no wildcard arm.
+//! `crates/snob-core/tests/no_seen.rs` is the backstop for calls that must
+//! never appear, and [`allowlist`] refuses, before it leaves, every call from
+//! the page that it does not name. The regime the five writes come with is in
+//! docs/instagram.md, "The write regime".
 
 pub mod allowlist;
 pub mod awake;
@@ -43,14 +28,15 @@ pub mod graphql;
 pub mod http;
 pub mod login;
 pub mod model;
+pub mod observe;
 pub mod pace;
 pub mod page_values;
 pub mod pager;
 pub mod shortcode;
 pub mod web;
 
-/// Identifies the request as coming from Instagram's web app. Without this
-/// header several endpoints answer 401 or 403.
+/// Identifies the request as Instagram's web app; several endpoints answer
+/// 401 or 403 without it.
 pub const IG_APP_ID: &str = "936619743392459";
 
 pub const BASE_URL: &str = "https://www.instagram.com";

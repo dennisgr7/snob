@@ -1,0 +1,21 @@
+---
+source: crates/snob-engine/src/actions/posts/viewer.rs
+expression: "serde_json::to_string_pretty(&comments.to_json()).unwrap()"
+---
+{
+  "comments": [
+    {
+      "author": "b",
+      "author_pk": null,
+      "created_at": 1790510450,
+      "edited": null,
+      "likes": 1,
+      "more_replies": null,
+      "pk": "18000000000000002",
+      "replies": 2,
+      "shown_replies": [],
+      "text": "words"
+    }
+  ],
+  "more_comments": false
+}

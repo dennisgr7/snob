@@ -1,24 +1,15 @@
-//! Reading the two syntaxes.
-//!
-//! `--on`/`--at` and a five-field cron expression, and the bitmask both of
-//! them end up in. Nothing here decides when a run happens: what it produces
-//! is a `Calendar`, and asking that calendar anything is `next`'s job.
+//! Reading the two syntaxes, `--on`/`--days`/`--months`/`--at` and a
+//! five-field cron expression, into the bitmasks a `Calendar` is made of.
 
 use super::ScheduleError;
 use super::calendar::{Calendar, Times};
 
-/// A set of small numbers, as a bitmask.
-///
-/// Every cron field fits in 64 bits — the widest is day-of-month at 31 — so a
-/// field is one integer and testing membership is one shift.
+/// A set of small numbers, as a bitmask: every cron field fits in 64 bits.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct FieldSet(pub(super) u64);
 
 impl FieldSet {
     /// Everything in `range`, which is what `*` means.
-    ///
-    /// A mask rather than a loop. `Calendar::allows` asks `is_all` twice per
-    /// minute it looks at, and the search looks at a lot of minutes.
     pub(super) fn all(range: std::ops::RangeInclusive<u32>) -> Self {
         if range.is_empty() {
             return Self(0);
@@ -30,23 +21,37 @@ impl FieldSet {
         Self(through_end & !below_start)
     }
 
+    /// These days of the week, Sunday as bit 0.
+    pub(super) fn weekdays(days: &[Weekday]) -> Self {
+        Self(days.iter().fold(0, |bits, day| bits | (1 << day.number())))
+    }
+
     pub(super) fn contains(self, value: u32) -> bool {
         value < 64 && self.0 & (1 << value) != 0
     }
 
-    /// Whether this field was left unrestricted over `range`.
-    ///
-    /// Only day-of-month and day-of-week need to know, and only to settle how
-    /// they combine. It is asked of the set rather than remembered from the
-    /// text so that `*` and `1-31` behave identically, which is what a reader
-    /// of the expression would expect.
+    pub(super) fn is_empty(self) -> bool {
+        self.0 == 0
+    }
+
+    /// These numbers; one past 63 has no bit and is left out.
+    pub(super) fn of(values: impl IntoIterator<Item = u32>) -> Self {
+        Self(
+            values
+                .into_iter()
+                .fold(0, |bits, value| bits | 1u64.checked_shl(value).unwrap_or(0)),
+        )
+    }
+
+    /// Whether this field is unrestricted over `range`. Asked of the set, not
+    /// remembered from the text, so `*` and `1-31` behave alike.
     pub(super) fn is_all(self, range: std::ops::RangeInclusive<u32>) -> bool {
         self == Self::all(range)
     }
 }
 
 /// A day of the week, as `--on mon,thu` names them.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Weekday {
     Sun,
     Mon,
@@ -58,8 +63,32 @@ pub enum Weekday {
 }
 
 impl Weekday {
-    /// Sunday is 0, matching cron and `chrono`'s `num_days_from_sunday`.
-    pub(super) fn number(self) -> u32 {
+    /// Sunday first, as cron numbers them.
+    pub const ALL: [Weekday; 7] = [
+        Self::Sun,
+        Self::Mon,
+        Self::Tue,
+        Self::Wed,
+        Self::Thu,
+        Self::Fri,
+        Self::Sat,
+    ];
+
+    /// The short name `--on` is written with.
+    pub fn token(self) -> &'static str {
+        match self {
+            Self::Sun => "sun",
+            Self::Mon => "mon",
+            Self::Tue => "tue",
+            Self::Wed => "wed",
+            Self::Thu => "thu",
+            Self::Fri => "fri",
+            Self::Sat => "sat",
+        }
+    }
+
+    /// Sunday is 0, matching cron and jiff's `to_sunday_zero_offset`.
+    pub fn number(self) -> u32 {
         match self {
             Self::Sun => 0,
             Self::Mon => 1,
@@ -85,49 +114,169 @@ impl Weekday {
     }
 }
 
+/// Which of a month's weekdays of one name: the first Monday, the last Friday.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Nth {
+    First,
+    Second,
+    Third,
+    Fourth,
+    Last,
+}
+
+impl Nth {
+    pub const ALL: [Nth; 5] = [
+        Self::First,
+        Self::Second,
+        Self::Third,
+        Self::Fourth,
+        Self::Last,
+    ];
+
+    pub fn token(self) -> &'static str {
+        match self {
+            Self::First => "first",
+            Self::Second => "second",
+            Self::Third => "third",
+            Self::Fourth => "fourth",
+            Self::Last => "last",
+        }
+    }
+
+    /// 0 for the first through 3 for the fourth, and 4 for the last.
+    pub(super) fn number(self) -> u32 {
+        match self {
+            Self::First => 0,
+            Self::Second => 1,
+            Self::Third => 2,
+            Self::Fourth => 3,
+            Self::Last => 4,
+        }
+    }
+
+    fn parse(text: &str) -> Option<Self> {
+        Some(match text {
+            "first" | "1st" => Self::First,
+            "second" | "2nd" => Self::Second,
+            "third" | "3rd" => Self::Third,
+            "fourth" | "4th" => Self::Fourth,
+            "last" => Self::Last,
+            _ => return None,
+        })
+    }
+}
+
+/// A day of the month, as `--days 1,15` or `--days "first mon"` names it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum MonthDay {
+    /// A date, 1 to 31.
+    Date(u32),
+    /// A weekday of the month.
+    Nth(Nth, Weekday),
+}
+
+impl MonthDay {
+    /// Reads `15`, `first mon`, `first-mon`, `1st monday` and `last fri`.
+    pub fn parse(text: &str) -> Option<Self> {
+        let text = text.trim().to_ascii_lowercase();
+        if let Ok(date) = text.parse::<u32>() {
+            return (1..=31).contains(&date).then_some(Self::Date(date));
+        }
+        let mut words = text.split([' ', '-']).filter(|word| !word.is_empty());
+        let (Some(nth), Some(day), None) = (words.next(), words.next(), words.next()) else {
+            return None;
+        };
+        Some(Self::Nth(Nth::parse(nth)?, Weekday::parse(day)?))
+    }
+
+    /// The form it is written back in: `15`, `first mon`.
+    pub fn token(self) -> String {
+        match self {
+            Self::Date(date) => date.to_string(),
+            Self::Nth(nth, day) => format!("{} {}", nth.token(), day.token()),
+        }
+    }
+}
+
+const MONTH_TOKENS: [&str; 12] = [
+    "jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec",
+];
+
+/// Reads a month, `jan`, `january` or `1`, as 1 to 12.
+pub fn parse_month(text: &str) -> Option<u32> {
+    let text = text.trim().to_ascii_lowercase();
+    if let Ok(number) = text.parse::<u32>() {
+        return (1..=12).contains(&number).then_some(number);
+    }
+    let full = [
+        "january",
+        "february",
+        "march",
+        "april",
+        "may",
+        "june",
+        "july",
+        "august",
+        "september",
+        "october",
+        "november",
+        "december",
+    ];
+    (1..=12u32).find(|&month| {
+        let at = (month - 1) as usize;
+        text == MONTH_TOKENS[at] || text == full[at] || (month == 9 && text == "sept")
+    })
+}
+
+/// The short name a month is written back with, `jan` for 1; empty for a
+/// number that is no month.
+pub fn month_token(month: u32) -> &'static str {
+    month
+        .checked_sub(1)
+        .and_then(|at| MONTH_TOKENS.get(at as usize))
+        .copied()
+        .unwrap_or("")
+}
+
 /// Parses `HH:MM`.
 pub fn parse_time(text: &str) -> Result<(u32, u32), ScheduleError> {
     let text = text.trim();
-    let (hour, minute) = text.split_once(':').ok_or_else(|| {
-        ScheduleError::Unreadable(format!("\"{text}\" is not a time (try 09:00)"))
-    })?;
-
-    let bad = || ScheduleError::Unreadable(format!("\"{text}\" is not a time (try 09:00)"));
-    let hour: u32 = hour.trim().parse().map_err(|_| bad())?;
-    let minute: u32 = minute.trim().parse().map_err(|_| bad())?;
-    if hour > 23 || minute > 59 {
-        return Err(bad());
-    }
-    Ok((hour, minute))
+    let time = || {
+        let (hour, minute) = text.split_once(':')?;
+        let hour: u32 = hour.trim().parse().ok()?;
+        let minute: u32 = minute.trim().parse().ok()?;
+        (hour <= 23 && minute <= 59).then_some((hour, minute))
+    };
+    time().ok_or_else(|| ScheduleError::Unreadable(format!("\"{text}\" is not a time (try 09:00)")))
 }
 
 /// Parses a five-field cron expression into the same calendar `--on`/`--at`
 /// produces.
 pub(super) fn parse_cron(expression: &str) -> Result<Calendar, ScheduleError> {
     let fields: Vec<&str> = expression.split_whitespace().collect();
-    if fields.len() != 5 {
+    let &[minutes, hours, days_of_month, months, days_of_week] = fields.as_slice() else {
         return Err(ScheduleError::Unreadable(format!(
             "a cron expression has five fields (minute hour day month weekday), \
              and \"{expression}\" has {}",
             fields.len()
         )));
-    }
+    };
 
     Ok(Calendar {
-        // Crossed, not paired: for cron that is the correct reading and the one
-        // anybody writing an expression expects.
+        // Crossed, not paired: what a cron expression means.
         times: Times::Crossed {
-            minutes: cron_field(fields[0], 0..=59, "minute")?,
-            hours: cron_field(fields[1], 0..=23, "hour")?,
+            minutes: cron_field(minutes, 0..=59, "minute")?,
+            hours: cron_field(hours, 0..=23, "hour")?,
         },
-        days_of_month: cron_field(fields[2], 1..=31, "day of month")?,
-        months: cron_field(fields[3], 1..=12, "month")?,
-        // Seven and zero are both Sunday, which is what every cron accepts.
-        days_of_week: cron_field(fields[4], 0..=7, "day of week").map(fold_sunday)?,
+        days_of_month: cron_field(days_of_month, 1..=31, "day of month")?,
+        months: cron_field(months, 1..=12, "month")?,
+        days_of_week: cron_field(days_of_week, 0..=7, "day of week").map(fold_sunday)?,
+        nth_weekdays: FieldSet(0),
     })
 }
 
-/// Seven means Sunday, and Sunday is zero everywhere else here.
+/// Seven means Sunday, as every cron accepts, and Sunday is zero everywhere
+/// else here.
 fn fold_sunday(set: FieldSet) -> FieldSet {
     if set.contains(7) {
         FieldSet((set.0 & !(1 << 7)) | 1)
@@ -145,16 +294,17 @@ fn cron_field(
 ) -> Result<FieldSet, ScheduleError> {
     let mut bits = 0u64;
     for part in text.split(',') {
-        let (spec, step, stepped) = match part.split_once('/') {
+        let (spec, step) = match part.split_once('/') {
             Some((spec, step)) => (
                 spec,
-                step.parse::<u32>()
-                    .ok()
-                    .filter(|&s| s > 0)
-                    .ok_or_else(|| unreadable_field(part, name))?,
-                true,
+                Some(
+                    step.parse::<u32>()
+                        .ok()
+                        .filter(|&s| s > 0)
+                        .ok_or_else(|| unreadable_field(part, name))?,
+                ),
             ),
-            None => (part, 1, false),
+            None => (part, None),
         };
 
         let (from, to) = if spec == "*" {
@@ -163,20 +313,19 @@ fn cron_field(
             (number(from, &range, name)?, number(to, &range, name)?)
         } else {
             let value = number(spec, &range, name)?;
-            // `5/15` means "from 5 onwards, every 15", which is what cron does
-            // with a bare number and a step, and `5/1` from 5 onwards, every
-            // one: a step written is a step, whatever its size.
-            if stepped {
-                (value, *range.end())
-            } else {
-                (value, value)
+            // `5/15` is "from 5 onwards, every 15", as cron reads a bare
+            // number with a step, whatever the step's size.
+            match step {
+                Some(_) => (value, *range.end()),
+                None => (value, value),
             }
         };
 
         if from > to {
             return Err(unreadable_field(part, name));
         }
-        for value in (from..=to).step_by(step as usize) {
+        // `number` held both ends to `range`, which ends below 64.
+        for value in (from..=to).step_by(step.unwrap_or(1) as usize) {
             bits |= 1 << value;
         }
     }
@@ -207,8 +356,7 @@ fn number(
     Ok(value)
 }
 
-/// "an hour", "a minute": the field names are few and one of them starts
-/// with a vowel sound, and "24 is not a hour" is what a person was shown.
+/// "an hour", "a minute".
 fn article(name: &str) -> &'static str {
     if name.starts_with(['a', 'e', 'i', 'o', 'u', 'h']) {
         "an"
@@ -226,7 +374,7 @@ fn unreadable_field(text: &str, name: &str) -> ScheduleError {
 
 #[cfg(test)]
 mod tests {
-    use chrono::Utc;
+    use jiff::tz::TimeZone;
 
     use super::super::Schedule;
     use super::super::next::next_after;
@@ -238,14 +386,14 @@ mod tests {
         // Every six hours on the hour.
         let every_six = Schedule::cron("0 */6 * * *").unwrap();
         assert_eq!(
-            next_after(&every_six, None, at(hours(1)), &Utc),
+            next_after(&every_six, None, at(hours(1)), &TimeZone::UTC),
             Some(at(hours(6)))
         );
 
         // A list of days.
         let mon_thu = Schedule::cron("0 9 * * 1,4").unwrap();
         assert_eq!(
-            next_after(&mon_thu, None, at(hours(10)), &Utc),
+            next_after(&mon_thu, None, at(hours(10)), &TimeZone::UTC),
             Some(at(3 * hours(24) + hours(9)))
         );
     }
@@ -332,11 +480,77 @@ mod tests {
     }
 
     #[test]
+    fn days_of_the_month_are_read_the_ways_people_write_them() {
+        assert_eq!(MonthDay::parse("15"), Some(MonthDay::Date(15)));
+        assert_eq!(MonthDay::parse(" 1 "), Some(MonthDay::Date(1)));
+        for first_monday in ["first mon", "first-mon", "1st Monday", "FIRST  MON"] {
+            assert_eq!(
+                MonthDay::parse(first_monday),
+                Some(MonthDay::Nth(Nth::First, Weekday::Mon)),
+                "{first_monday}"
+            );
+        }
+        assert_eq!(
+            MonthDay::parse("last fri"),
+            Some(MonthDay::Nth(Nth::Last, Weekday::Fri))
+        );
+        for bad in ["0", "32", "fifth mon", "first", "mon", "first mon tue", ""] {
+            assert_eq!(MonthDay::parse(bad), None, "\"{bad}\" should be refused");
+        }
+        assert_eq!(MonthDay::Nth(Nth::Third, Weekday::Wed).token(), "third wed");
+    }
+
+    #[test]
+    fn months_are_read_the_ways_people_write_them() {
+        assert_eq!(parse_month("jan"), Some(1));
+        assert_eq!(parse_month("July"), Some(7));
+        assert_eq!(parse_month("sept"), Some(9));
+        assert_eq!(parse_month("12"), Some(12));
+        for bad in ["0", "13", "smarch", ""] {
+            assert_eq!(parse_month(bad), None, "\"{bad}\" should be refused");
+        }
+        assert_eq!(month_token(1), "jan");
+        assert_eq!(month_token(13), "");
+        assert_eq!(month_token(0), "");
+    }
+
+    #[test]
     fn times_are_read_and_refused_as_written() {
         assert_eq!(parse_time("09:00").unwrap(), (9, 0));
         assert_eq!(parse_time(" 21:30 ").unwrap(), (21, 30));
         for bad in ["9", "25:00", "09:60", "nine", "09:"] {
             assert!(parse_time(bad).is_err(), "\"{bad}\" should be refused");
+        }
+    }
+
+    use proptest::prelude::*;
+
+    proptest! {
+        #![proptest_config(ProptestConfig { failure_persistence: None, ..ProptestConfig::with_cases(256) })]
+
+        /// User-written weekday names, days of the month, months, wall-clock
+        /// times and five-field cron expressions never panic the schedule
+        /// parsers, and a day or month read is written back as one that
+        /// reads the same.
+        #[test]
+        fn parsing_a_weekday_day_month_time_or_cron_expression_never_panics(
+            text in prop_oneof![
+                any::<String>(),
+                "[0-9A-Za-z*,/: -]{0,40}",
+                "(first|second|third|fourth|last|1st|[0-9]{1,3})[ -]?[a-z]{0,9}",
+            ],
+        ) {
+            let _ = Weekday::parse(&text);
+            let _ = parse_time(&text);
+            let _ = parse_cron(&text);
+            let _ = Schedule::cron(&text);
+            if let Some(day) = MonthDay::parse(&text) {
+                prop_assert_eq!(MonthDay::parse(&day.token()), Some(day));
+            }
+            if let Some(month) = parse_month(&text) {
+                prop_assert!((1..=12).contains(&month));
+                prop_assert_eq!(parse_month(month_token(month)), Some(month));
+            }
         }
     }
 }

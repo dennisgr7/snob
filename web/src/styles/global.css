@@ -1,7 +1,7 @@
 @import 'tailwindcss';
 
 /*
- * The tokens of DESIGN.md. Each color is a variable that the dark media query
+ * The design tokens. Each color is a variable that the dark media query
  * swaps, handed to Tailwind through `@theme inline` so a utility resolves the
  * variable where it is used: `bg-bg` or `text-muted` follow the system with
  * nothing else to write.

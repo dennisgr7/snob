@@ -37,12 +37,6 @@ const THIS_FILE: &str = "crates/snob-core/tests/language.rs";
 /// out by its extension.
 const GENERATED: [&str; 1] = ["pnpm-lock.yaml"];
 
-/// Top-level directories of other people's prose, kept in the repository
-/// as their authors wrote it. `.agents/` holds the agent skills installed with
-/// `skills-lock.json`: third-party guides, some in British spelling, which are
-/// replaced wholesale on update rather than edited here.
-const VENDORED: [&str; 1] = [".agents"];
-
 /// What one guard reads, which lines it lets through, and what it looks for.
 struct Guard {
     extensions: &'static [&'static str],
@@ -56,8 +50,8 @@ struct Guard {
 impl Guard {
     /// Every offending line in `files`, as `path:line: found`, with the path
     /// named relative to `root`. A file with an extension this guard does not
-    /// read, [`THIS_FILE`], a [`GENERATED`] one, one under a [`VENDORED`]
-    /// directory, and a file that cannot be read are skipped.
+    /// read, [`THIS_FILE`], a [`GENERATED`] one and a file that cannot be read are
+    /// skipped.
     fn violations(&self, root: &Path, files: &[PathBuf]) -> Vec<String> {
         let mut violations = Vec::new();
         for file in files {
@@ -70,10 +64,7 @@ impl Guard {
                 .file_name()
                 .and_then(|n| n.to_str())
                 .is_some_and(|n| GENERATED.contains(&n));
-            let vendored = relative
-                .split_once('/')
-                .is_some_and(|(top, _)| VENDORED.contains(&top));
-            if !read_here || generated || vendored || relative == THIS_FILE {
+            if !read_here || generated || relative == THIS_FILE {
                 continue;
             }
 
@@ -236,7 +227,7 @@ fn no_spanish_is_left_in_the_repository() {
 
 /// British spellings of words this project writes the US way.
 ///
-/// AGENTS.md says "US spelling. A test enforces it", and this is the test.
+/// AGENTS.md says "US spelling", and this is the test that holds it.
 ///
 /// Longer forms come first, so `neighbouring` is reported as itself rather than
 /// as `neighbour`. **`cancellation` is deliberately absent**: it is spelled
@@ -432,10 +423,10 @@ fn stray_spaces_in(line: &str) -> Option<String> {
         // spaces inside the value. `concat!` of separate literals is the form
         // that survives it.
         //
-        // The second clause catches a run between a comma or a dash and the
-        // next word or quote, which is where a sentence continues and where a
-        // column never begins: SQL alignment runs into an uppercase keyword,
-        // and a fixture's run sits inside its own quotes.
+        // The second clause catches a run between a comma, a dash or a word
+        // and the next word or quote, which is where a sentence continues and
+        // where a column never begins: SQL alignment runs into an uppercase
+        // keyword, and a fixture's run sits inside its own quotes.
         let mid_sentence =
             before.is_ascii_lowercase() && (after.is_ascii_lowercase() || after == '{');
         // The length is what separates the two. Deliberate alignment inside a
@@ -443,7 +434,7 @@ fn stray_spaces_in(line: &str) -> Option<String> {
         // continuation is thirteen to thirty-three, because it is the source
         // file's indentation. Eight is comfortably between them.
         let after_a_break = i - start >= 8
-            && matches!(before, ',' | '-')
+            && (matches!(before, ',' | '-') || before.is_ascii_lowercase())
             // The backslash is not decoration: when the run runs into an
             // escaped quote, what follows it in the source is `\` and not `"`.
             && (after.is_ascii_lowercase() || after == '"' || after == '\\');
@@ -454,7 +445,7 @@ fn stray_spaces_in(line: &str) -> Option<String> {
     None
 }
 
-/// Four shapes a rejoined continuation leaves, and three kinds of deliberate
+/// Five shapes a rejoined continuation leaves, and three kinds of deliberate
 /// alignment that must be left alone.
 #[test]
 fn a_rejoined_continuation_is_caught_and_deliberate_alignment_is_not() {
@@ -463,6 +454,7 @@ fn a_rejoined_continuation_is_caught_and_deliberate_alignment_is_not() {
         r#"    "at least 32 characters. Generate one --              \"openssl rand -hex 32\"""#,
         r#"    "id, account_pk, kind,                                 declared_count""#,
         r#"    "a secret has to be at least {FLOOR} and this one is              {length}.""#,
+        r#"    "the session stored for account {} is account {}'s; log in again with              \"snob login\"","#,
     ] {
         assert!(
             stray_spaces_in(caught).is_some(),
@@ -713,12 +705,6 @@ fn planted(
         let generated = dir.join(name);
         std::fs::write(&generated, &contents).unwrap();
         files.push(generated);
-    }
-    for top in VENDORED {
-        let vendored = dir.join(top).join("planted.md");
-        std::fs::create_dir_all(vendored.parent().unwrap()).unwrap();
-        std::fs::write(&vendored, &contents).unwrap();
-        files.push(vendored);
     }
     files.push(dir.join("missing.rs"));
 

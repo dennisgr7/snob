@@ -1,9 +1,4 @@
 //! Comma-separated rows.
-//!
-//! The columns are the six JSON keys of `User`, in the order the struct
-//! declares them. JSON leaves an unknown attribute out; a table cannot, so
-//! here it is an empty field. That keeps every row the same width, which is
-//! the whole point of the format.
 
 use anyhow::{Context, Result};
 use snob_core::model::{User, printable};
@@ -18,13 +13,16 @@ pub(crate) fn rows(users: &[User]) -> Result<String> {
         .context("could not write the csv header")?;
 
     for user in users {
-        let fields: [String; 6] = [
+        let fields: [String; HEADER.len()] = [
             user.pk.to_string(),
             clean(&user.username),
             optional(user.full_name.as_deref()),
             flag(user.is_private),
             flag(user.is_verified),
             optional(user.pfp_url.as_deref()),
+            flag(user.pfp_anonymous),
+            flag(user.you_follow),
+            flag(user.you_requested),
         ];
         writer
             .write_record(&fields)
@@ -37,15 +35,7 @@ pub(crate) fn rows(users: &[User]) -> Result<String> {
 /// A header and one row, for the summary, which is counts rather than
 /// accounts.
 pub(crate) fn single_row(header: &[&str], row: &[String]) -> Result<String> {
-    let mut writer = csv::WriterBuilder::new().from_writer(Vec::new());
-    writer
-        .write_record(header)
-        .context("could not write the csv header")?;
-    let fields: Vec<String> = row.iter().map(|field| clean(field)).collect();
-    writer
-        .write_record(&fields)
-        .context("could not write the csv row")?;
-    finish(writer)
+    many_rows(header, &[row.to_vec()])
 }
 
 /// A header and any number of rows, for what is not accounts
@@ -86,31 +76,13 @@ fn optional(value: Option<&str>) -> String {
     value.map(clean).unwrap_or_default()
 }
 
-/// What a field from a profile has to survive before it is written.
+/// A field somebody else wrote, made safe to open: through `printable`, and
+/// with an apostrophe ahead of one a spreadsheet would run as a formula, which
+/// is one that begins with `=`, `+`, `-` or `@`.
 ///
-/// Two hazards live in the same value, and a csv meets both: it is the one
-/// machine format that routinely goes to a terminal, because `--format csv`
-/// with no `-o` writes to standard output, and it is also the one that gets
-/// opened in a spreadsheet.
-///
-/// So the control characters come out first — the terminal obeys those, and
-/// every other format goes through `safe_username` too. Then the formula is
-/// defused: Excel and LibreOffice
-/// evaluate any cell that opens with `=`, `+`, `-` or `@`, and a full name is
-/// whatever its owner typed. A leading apostrophe is the marker both of them
-/// read as "this is text", and it costs one character of fidelity in a field
-/// that is decoration anyway.
-///
-/// Order matters, and this way round. Defusing first would look at the control
-/// character, decide the field is not a formula, and only then take that
-/// character out — handing the spreadsheet a bare `=1+1` that nothing marked.
-///
-/// The **first non-blank** character, not the first, and that is the other half
-/// of the same trap. `printable` turns whitespace into a space rather than
-/// removing it, deliberately, so that deleting a newline does not join two
-/// words — which means `"\t=1+1"` survives as `" =1+1"`, whose first character
-/// is a space. Excel and LibreOffice both trim leading whitespace when they
-/// import, so what they then evaluate is the formula that nothing marked.
+/// **The first non-blank character decides, not the first**: a spreadsheet
+/// skips leading spaces before it looks, and `printable` has turned a leading
+/// tab or carriage return into one.
 fn clean(field: &str) -> String {
     let field = printable(field);
     match field.chars().find(|c| !c.is_whitespace()) {
@@ -133,6 +105,9 @@ mod tests {
                 is_private: Some(false),
                 is_verified: Some(true),
                 pfp_url: Some("https://example.test/a.jpg".into()),
+                pfp_anonymous: Some(false),
+                you_follow: Some(true),
+                you_requested: Some(false),
             },
             User {
                 pk: Pk::new(2),
@@ -141,6 +116,9 @@ mod tests {
                 is_private: None,
                 is_verified: None,
                 pfp_url: None,
+                pfp_anonymous: None,
+                you_follow: None,
+                you_requested: None,
             },
         ]
     }
@@ -154,19 +132,36 @@ mod tests {
             .collect()
     }
 
+    /// A script reading a column by its position keeps reading the same one.
     #[test]
-    fn the_header_names_the_six_frozen_keys() {
+    fn the_first_six_columns_stay_where_they_were_and_three_follow() {
         let out = rows(&users()).unwrap();
         assert_eq!(
             out.lines().next().unwrap(),
-            "pk,username,full_name,is_private,is_verified,pfp_url"
+            "pk,username,full_name,is_private,is_verified,pfp_url,\
+             pfp_anonymous,you_follow,you_requested"
+        );
+        let records = parse(&out);
+        assert_eq!(
+            records[1],
+            [
+                "1",
+                "one",
+                "One Person",
+                "false",
+                "true",
+                "https://example.test/a.jpg",
+                "false",
+                "true",
+                "false"
+            ]
         );
     }
 
     #[test]
     fn an_unknown_attribute_is_empty_not_false() {
         let records = parse(&rows(&users()).unwrap());
-        assert!(records.iter().all(|r| r.len() == 6), "{records:?}");
+        assert!(records.iter().all(|r| r.len() == 9), "{records:?}");
 
         let known = &records[1];
         assert_eq!(known[3], "false");
@@ -176,6 +171,7 @@ mod tests {
         assert_eq!(unknown[2], "");
         assert_eq!(unknown[3], "");
         assert_eq!(unknown[5], "");
+        assert_eq!(&unknown[6..], ["", "", ""], "how it stands is not known");
     }
 
     /// Commas and quotes are the writer's problem and it handles them. A

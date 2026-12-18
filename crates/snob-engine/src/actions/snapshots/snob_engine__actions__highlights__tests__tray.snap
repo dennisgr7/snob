@@ -1,0 +1,25 @@
+---
+source: crates/snob-engine/src/actions/highlights.rs
+expression: "serde_json::to_string_pretty(&tray.to_json()).unwrap()"
+---
+{
+  "highlights": [
+    {
+      "created_at": 1773400000,
+      "id": "highlight:1",
+      "items": 5,
+      "number": 1,
+      "title": "trip",
+      "updated_at": 1773489600
+    },
+    {
+      "created_at": null,
+      "id": "highlight:2",
+      "items": null,
+      "number": 2,
+      "title": "",
+      "updated_at": null
+    }
+  ],
+  "username": "someone"
+}

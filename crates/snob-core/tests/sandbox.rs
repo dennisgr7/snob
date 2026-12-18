@@ -19,8 +19,14 @@
 //! `#[cfg(feature = "testing")]` above it **with no blank line in between**,
 //! which is what makes the guard the item's own rather than the previous
 //! item's. Test files are skipped, because a test is already the feature's own
-//! build, and so is this file, which names every one of them in the sentence
-//! you are reading.
+//! build, and so are examples, which no release holds, and this file, which
+//! names every one of them in the sentence you are reading.
+//!
+//! **And the fixtures stay behind theirs** ([`FIXTURE`]): what other crates'
+//! tests seed and read the databases with, and the clients and apps they
+//! build by hand, is defined under `#[cfg(test)]` or a `cfg` naming the
+//! `fixtures` feature, which only `[dev-dependencies]` turn on. Among them is
+//! a helper that lifts a cooldown, which a release build must not offer.
 //!
 //! It is a source check and not a runtime one for the same reason
 //! `tests/keyring.rs` is: a test binary cannot see how another crate was
@@ -37,14 +43,45 @@ use common::{relative, repo_root, source_files};
 /// a user would type; the identifiers are what clap derives them from, so both
 /// are listed and either one appearing unguarded is the same defect. And
 /// `with_page`, which hands a client a page of the caller's making: a fake
-/// tab in a test, and in a release build a way round the browser.
-const SEAM: [&str; 6] = [
+/// tab in a test, and in a release build a way round the browser. And the
+/// engine's module that does all of it for whichever program runs it. And
+/// `scripted_window`, which hands a login a session of a test's making in
+/// place of a browser window: in a release build, a session nobody typed. And
+/// the desktop app's start flags, which point it at a fake Instagram, a
+/// simulated system, invented browsers, invented sizes, a moment that is
+/// not now, a window never shown, deterministic still Reels frames, and
+/// signing in through the browser by the app's own start, with the functions
+/// they call; and the module of the control channel a harness drives the app
+/// over, whose own file is gated whole where it is declared, so its socket's
+/// name is not listed.
+const SEAM: [&str; 27] = [
+    "scripted_window",
     "point_every_client_at",
     "SANDBOX_BASE",
     "sandbox_root",
     "ig_base_url",
     "--ig-base-url",
     "with_page",
+    "mod sandbox",
+    "Sandbox::under",
+    "--test-root",
+    "--instagram",
+    "--simulate-system",
+    "--browsers",
+    "listing_browsers",
+    "--fixed-storage",
+    "fixing_storage",
+    "--fixed-now",
+    "fix_now",
+    "--hidden-window",
+    "hiding_windows",
+    "at_one_scale",
+    "pub mod hidden",
+    "--still-reels",
+    "still_reels",
+    "--through-the-browser",
+    "through_the_browser",
+    "mod control",
 ];
 
 #[test]
@@ -59,7 +96,18 @@ fn the_sandbox_seam_stays_behind_its_feature() {
 
         // A test is the feature's own build, so a mention there is not a
         // release-build mention. This file names the seam in its own header.
-        if relative.contains("/tests/") || relative.contains("\\tests\\") {
+        // Nor is a crate's example in a release: the app's harness starts a
+        // test build with these flags. A module named so under `src` is, and
+        // so is a module's tests moved out of it (`tests.rs`).
+        let under = |dir: &str| {
+            relative.contains(&format!("/{dir}/")) || relative.contains(&format!("\\{dir}\\"))
+        };
+        let segments: Vec<&str> = relative.split(['/', '\\']).collect();
+        let an_example = segments
+            .iter()
+            .take_while(|segment| **segment != "src")
+            .any(|segment| *segment == "examples");
+        if under("tests") || relative.ends_with("/tests.rs") || an_example {
             continue;
         }
 
@@ -74,6 +122,180 @@ fn the_sandbox_seam_stays_behind_its_feature() {
         "{} line(s) put the sandbox seam in a released binary:\n{}",
         violations.len(),
         violations.join("\n")
+    );
+}
+
+/// The fixtures, by the names they are defined under: every function whose
+/// name says it is for a test (`for_test`), the modules of fixtures, and
+/// the helpers that point a client at a mock server, let it pay nothing,
+/// or move the monitor's marks by hand.
+const FIXTURE: [&str; 6] = [
+    "fixtures",
+    "testing",
+    "test_fixtures",
+    "with_base_url",
+    "unlimited",
+    "record_from_store",
+];
+
+#[test]
+fn the_fixtures_stay_behind_their_feature() {
+    let Some(root) = repo_root() else {
+        return; // packaged build, nothing to walk
+    };
+
+    let mut violations = Vec::new();
+    for file in source_files(&root, &["rs"]) {
+        let relative = relative(&root, &file);
+        // Tests and examples are test builds already, as for the seam.
+        let under = |dir: &str| {
+            relative.contains(&format!("/{dir}/")) || relative.contains(&format!("\\{dir}\\"))
+        };
+        let an_example = relative
+            .split(['/', '\\'])
+            .take_while(|segment| *segment != "src")
+            .any(|segment| segment == "examples");
+        if under("tests") || relative.ends_with("/tests.rs") || an_example {
+            continue;
+        }
+        let Ok(contents) = std::fs::read_to_string(&file) else {
+            continue;
+        };
+        violations.extend(fixtures_unguarded_in(&relative, &contents));
+    }
+
+    assert!(
+        violations.is_empty(),
+        "{} fixture(s) defined where a released binary compiles them; gate each \
+         with #[cfg(any(test, feature = \"fixtures\"))]:\n{}",
+        violations.len(),
+        violations.join("\n")
+    );
+}
+
+/// Every fixture defined in `contents` outside an item gated for tests or
+/// for the `fixtures` feature. A gated item is stepped over whole, as
+/// [`unguarded_in`] steps over test code, so a fixture inside a gated module
+/// or `impl` is the gate's.
+fn fixtures_unguarded_in(relative: &str, contents: &str) -> Vec<String> {
+    let lines: Vec<&str> = contents.lines().collect();
+    let mut violations = Vec::new();
+    let mut number = 0;
+    while number < lines.len() {
+        let line = lines[number];
+        // A gate that leaves the item out of tests compiles it everywhere else.
+        let negated = line.contains("not(test") || line.contains("not(feature = \"fixtures\"");
+        if (is_a_test_gate(line) || is_the_fixtures_gate(line)) && !negated {
+            number += lines_in_the_item_after(&lines[number..]);
+            continue;
+        }
+        number += 1;
+        if line.trim_start().starts_with("//") {
+            continue;
+        }
+        if defined_names(line).into_iter().any(is_a_fixture) {
+            violations.push(format!("{relative}:{number}: {}", line.trim()));
+        }
+    }
+    violations
+}
+
+/// The names a line defines as a function or a module.
+fn defined_names(line: &str) -> Vec<&str> {
+    let words: Vec<&str> = line
+        .split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+        .filter(|word| !word.is_empty())
+        .collect();
+    words
+        .windows(2)
+        .filter(|pair| pair[0] == "fn" || pair[0] == "mod")
+        .map(|pair| pair[1])
+        .collect()
+}
+
+fn is_a_fixture(name: &str) -> bool {
+    name.contains("for_test") || FIXTURE.contains(&name)
+}
+
+/// Whether a line is a `cfg` that carries the `fixtures` feature, alone or
+/// beside `test`.
+fn is_the_fixtures_gate(line: &str) -> bool {
+    line.contains("#[cfg(") && line.contains("feature = \"fixtures\"")
+}
+
+/// And the fixtures' guard sees a fixture defined where a release build
+/// compiles it, whatever gate it lacks, and lets one under either gate be.
+#[test]
+fn the_guard_would_notice_an_ungated_fixture() {
+    let gated = "\
+/// Lifts the cooldown.
+#[cfg(any(test, feature = \"fixtures\"))]
+#[doc(hidden)]
+pub fn clear_session_cooldown_for_test(account: &AccountPaths) -> Result<()> {
+    Ok(())
+}
+
+#[cfg(any(test, feature = \"fixtures\"))]
+#[doc(hidden)]
+pub mod fixtures;
+
+#[cfg(any(test, feature = \"fixtures\"))]
+impl App {
+    pub fn for_test_in_memory(client: IgClient) -> Self {
+        todo!()
+    }
+}
+
+#[cfg(test)]
+mod test_fixtures;
+";
+    assert_eq!(
+        fixtures_unguarded_in("x.rs", gated),
+        Vec::<String>::new(),
+        "a gated fixture is not a breach"
+    );
+
+    let bare = "\
+impl App {
+    /// An app wired by hand.
+    #[doc(hidden)]
+    pub fn for_test_at(client: IgClient) -> Self {
+        todo!()
+    }
+}
+
+#[doc(hidden)]
+pub mod fixtures;
+
+#[cfg(feature = \"testing\")]
+pub fn with_base_url(self, base: Url) -> Self {
+    self
+}
+
+pub fn clear_session_cooldown_for_test(account: &AccountPaths) {}
+
+#[cfg(not(feature = \"fixtures\"))]
+pub fn seed_sitting_for_test() {}
+";
+    assert_eq!(
+        fixtures_unguarded_in("x.rs", bare),
+        [
+            "x.rs:4: pub fn for_test_at(client: IgClient) -> Self {",
+            "x.rs:10: pub mod fixtures;",
+            "x.rs:13: pub fn with_base_url(self, base: Url) -> Self {",
+            "x.rs:17: pub fn clear_session_cooldown_for_test(account: &AccountPaths) {}",
+            "x.rs:20: pub fn seed_sitting_for_test() {}",
+        ],
+        "ungated, behind the seam's gate or behind one that drops it from tests, each is one"
+    );
+
+    assert_eq!(
+        fixtures_unguarded_in(
+            "x.rs",
+            "// the fn for_test_at helper\nfn not_for_tests() {}\n"
+        ),
+        ["x.rs:2: fn not_for_tests() {}"],
+        "a comment defines nothing; a name that says it is for tests is one"
     );
 }
 
@@ -286,4 +508,23 @@ mod tests {
             .all(|found| !found.contains("ig-base-url")),
         "the test module is test code and is not examined"
     );
+}
+
+/// The app's control channel and its browser sign-in flag are in the seam: the
+/// one without its gate is caught, the same one with it is not.
+#[test]
+fn the_guard_would_notice_an_ungated_control_module_or_browser_flag() {
+    for (bare, guarded) in [
+        (
+            "pub mod control;\n",
+            "#[cfg(feature = \"testing\")]\npub mod control;\n",
+        ),
+        (
+            "globals.push(\"--through-the-browser\".into());\n",
+            "#[cfg(feature = \"testing\")]\nglobals.push(\"--through-the-browser\".into());\n",
+        ),
+    ] {
+        assert_eq!(unguarded_in("x.rs", bare).len(), 1, "{bare}");
+        assert!(unguarded_in("x.rs", guarded).is_empty(), "{guarded}");
+    }
 }

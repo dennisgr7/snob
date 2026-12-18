@@ -61,6 +61,47 @@ impl<'de> Deserialize<'de> for MediaPk {
     }
 }
 
+/// A comment's id: the `<comment_pk>` of a thread's replies,
+/// `media/<pk>/comments/<comment_pk>/child_comments/`. Its own type, as
+/// [`MediaPk`] is, since it is neither a post's nor an account's.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct CommentPk(u64);
+
+/// The most digits a comment's id is taken with: every one of the captures
+/// of 2026-11-13 and 2026-11-14 had 17, and twenty is the most a `u64`
+/// spells.
+pub const MOST_COMMENT_PK_DIGITS: usize = 20;
+
+impl CommentPk {
+    pub const fn new(pk: u64) -> Self {
+        Self(pk)
+    }
+
+    pub const fn get(self) -> u64 {
+        self.0
+    }
+
+    /// `text` as a comment's id: one to [`MOST_COMMENT_PK_DIGITS`] ASCII
+    /// digits that make a number other than zero, and nothing else, no sign
+    /// and no space among them. What a person or an agent names a comment
+    /// with, so it is checked before it is ever put in an address.
+    pub fn parse(text: &str) -> Option<Self> {
+        let digits = (1..=MOST_COMMENT_PK_DIGITS).contains(&text.len())
+            && text.bytes().all(|b| b.is_ascii_digit());
+        if !digits {
+            return None;
+        }
+        text.parse::<u64>().ok().filter(|n| *n != 0).map(Self)
+    }
+}
+
+impl fmt::Display for CommentPk {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.0.fmt(f)
+    }
+}
+
 /// Which page of the app a code opens on: a post's, or a reel's.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -154,6 +195,13 @@ impl Shortcode {
         Self::of(code, opens.unwrap_or(Opens::Post))
     }
 
+    /// `code` alone, opened on the page `opens` names: what a front that
+    /// holds a post's code rather than its link asks with. Never read as a
+    /// link: a slash or a dot is no code's.
+    pub fn of_code(code: &str, opens: Opens) -> Result<Self, NotALink> {
+        Self::of(code, opens)
+    }
+
     fn of(code: &str, opens: Opens) -> Result<Self, NotALink> {
         // A code is never a dash first: eleven characters hold 66 bits and a
         // pk 64, so its first is one of `A` to `P`, which `pk_of` holds to;
@@ -241,6 +289,33 @@ pub fn pk_of(code: &str) -> Option<MediaPk> {
 mod tests {
     use super::*;
 
+    /// A comment is named by its digits alone, as many as a `u64` holds,
+    /// never by anything that would put more than a number in an address.
+    #[test]
+    fn a_comment_pk_is_digits_and_nothing_else() {
+        assert_eq!(
+            CommentPk::parse("18012345678901234"),
+            Some(CommentPk::new(18_012_345_678_901_234))
+        );
+        assert_eq!(CommentPk::parse("7"), Some(CommentPk::new(7)));
+        for bad in [
+            "",
+            "0",
+            "00",
+            "-1",
+            "+1",
+            " 1",
+            "1 ",
+            "12a",
+            "1/2",
+            "\u{ff11}\u{ff12}",
+            "99999999999999999999",
+            "123456789012345678901",
+        ] {
+            assert_eq!(CommentPk::parse(bad), None, "{bad}");
+        }
+    }
+
     /// Codes and pks the captures of 2026-10-01 pair: a post, a carousel's
     /// item, and a private account's long code, whose first eleven
     /// characters carry the pk.
@@ -248,7 +323,7 @@ mod tests {
     fn a_code_is_its_pk_in_base64() {
         for (code, pk) in [
             ("DTYHCKvDNxy", 3_807_824_420_233_075_826),
-            ("DbGwql4IMei", 3_947_056_156_557_494_178),
+            ("DYflVZABgAL", 3_900_000_000_000_000_011),
             ("DdzD6j1xc7w", 3_995_554_512_760_065_776),
             (
                 "DdzEShhEWCRnxelCuqsxG5vhMRx3FuF81XXoEM0",
@@ -269,13 +344,13 @@ mod tests {
                 Opens::Post,
             ),
             (
-                "https://www.instagram.com/reel/DbGwql4IMei/?utm_source=ig_web_copy_link&igsh=x",
-                "DbGwql4IMei",
+                "https://www.instagram.com/reel/DYflVZABgAL/?utm_source=ig_web_copy_link&igsh=x",
+                "DYflVZABgAL",
                 Opens::Reel,
             ),
             (
-                "instagram.com/reels/DbGwql4IMei",
-                "DbGwql4IMei",
+                "instagram.com/reels/DYflVZABgAL",
+                "DYflVZABgAL",
                 Opens::Reel,
             ),
             (
@@ -294,11 +369,37 @@ mod tests {
             assert_eq!(parsed.code(), code, "{link}");
             assert_eq!(parsed.opens(), opens, "{link}");
         }
-        let reel = Shortcode::parse("https://www.instagram.com/reel/DbGwql4IMei/?a=b").unwrap();
-        assert_eq!(reel.page(), "/reel/DbGwql4IMei/");
-        assert_eq!(reel.pk(), MediaPk::new(3_947_056_156_557_494_178));
+        let reel = Shortcode::parse("https://www.instagram.com/reel/DYflVZABgAL/?a=b").unwrap();
+        assert_eq!(reel.page(), "/reel/DYflVZABgAL/");
+        assert_eq!(reel.pk(), MediaPk::new(3_900_000_000_000_000_011));
         let post = Shortcode::parse("DTYHCKvDNxy").unwrap();
         assert_eq!(post.page(), "/p/DTYHCKvDNxy/");
+    }
+
+    #[test]
+    fn a_bare_code_opens_on_the_page_named_and_nothing_else_is_one() {
+        let reel = Shortcode::of_code("DYflVZABgAL", Opens::Reel).unwrap();
+        assert_eq!(reel.page(), "/reel/DYflVZABgAL/");
+        assert_eq!(reel.pk(), MediaPk::new(3_900_000_000_000_000_011));
+        let post = Shortcode::of_code("DYflVZABgAL", Opens::Post).unwrap();
+        assert_eq!(post.page(), "/p/DYflVZABgAL/");
+        for bad in [
+            "",
+            "DYflVZABgA",
+            "instagram.com/p/DYflVZABgAL/",
+            "/p/DYflVZABgAL/",
+            "DYflVZABgAL/..",
+            "DYflVZABgAL?a=b",
+            "-YflVZABgAL",
+            "AAAAAAAAAAA",
+            " DYflVZABgAL",
+        ] {
+            assert_eq!(
+                Shortcode::of_code(bad, Opens::Reel),
+                Err(NotALink::Code),
+                "{bad}"
+            );
+        }
     }
 
     /// The links the app makes under a post, to its likers, a comment and a
@@ -370,5 +471,33 @@ mod tests {
         let pk: MediaPk = serde_json::from_str(r#""3807824420233075826""#).unwrap();
         assert_eq!(pk.to_string(), "3807824420233075826");
         assert!(serde_json::from_str::<MediaPk>(r#""x""#).is_err());
+    }
+
+    use proptest::prelude::*;
+
+    proptest! {
+        #![proptest_config(ProptestConfig { failure_persistence: None, ..ProptestConfig::with_cases(256) })]
+
+        /// User-supplied post links, shortcodes and comment ids never panic
+        /// either parser.
+        #[test]
+        fn parsing_a_shortcode_or_comment_pk_never_panics_on_any_text(
+            text in prop_oneof![
+                any::<String>(),
+                "[A-Za-z0-9_/:.?=&%#-]{0,80}",
+                (
+                    prop::sample::select(&[
+                        "https://www.instagram.com/p/",
+                        "https://instagram.com/reel/",
+                        "https://www.instagram.com/u/tv/",
+                    ][..]),
+                    any::<String>(),
+                )
+                    .prop_map(|(prefix, rest)| format!("{prefix}{rest}")),
+            ],
+        ) {
+            let _ = Shortcode::parse(&text);
+            let _ = CommentPk::parse(&text);
+        }
     }
 }

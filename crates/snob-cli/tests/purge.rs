@@ -7,15 +7,20 @@
 //!
 //! Every store here points at a keyring service of its own. The real one
 //! belongs to the operating system rather than to this process, and these tests
-//! delete.
+//! delete. **Each runs the command as `main` runs it**: on an engine opened
+//! over its sandbox, through `api::accounts::Purge`, its jobs stopped and its
+//! browsers let go of before anything is removed.
 
 use snob_cli::cli::{ConsentArgs, PurgeArgs};
 use snob_cli::commands::purge;
-use snob_cli::exit::ExitCode;
+use snob_core::outcome::Outcome;
 use snob_core::session::{Session, SessionOrigin};
-use snob_store::paths::{AccountPaths, AppPaths};
-use snob_store::secrets::SecretStore;
-use snob_store::store::Store;
+use snob_engine::fixtures;
+use snob_engine::local::paths::{AccountPaths, AppPaths};
+use snob_engine::local::secrets::{Kind, SecretStore};
+use snob_engine::session::account;
+use snob_engine::session::budget;
+use snob_engine::{Engine, EngineConfig, Layout, Transport};
 
 mod common;
 use common::{ME, SID, UA};
@@ -51,18 +56,28 @@ fn keyring_lock() -> std::sync::MutexGuard<'static, ()> {
     LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
-fn setup(
-    name: &str,
-) -> (
-    tempfile::TempDir,
-    AppPaths,
-    SecretStore,
-    std::sync::MutexGuard<'static, ()>,
-) {
-    let held = keyring_lock();
+/// Held while a test has the keyring. Dropped, it removes what the test left
+/// there, which one that fails would otherwise leave for good.
+struct Held {
+    store: SecretStore,
+    _lock: std::sync::MutexGuard<'static, ()>,
+}
+
+impl Drop for Held {
+    fn drop(&mut self) {
+        let _ = self.store.delete_all(&[ME, snob_core::Pk::new(43)]);
+    }
+}
+
+fn setup(name: &str) -> (tempfile::TempDir, AppPaths, SecretStore, Held) {
+    let lock = keyring_lock();
     let tmp = tempfile::tempdir().unwrap();
     let paths = AppPaths::rooted_at(tmp.path());
     let store = SecretStore::new(paths.clone(), true).with_service(&service(name));
+    let held = Held {
+        store: store.clone(),
+        _lock: lock,
+    };
     (tmp, paths, store, held)
 }
 
@@ -76,11 +91,45 @@ fn populate(paths: &AppPaths, store: &SecretStore) {
 
     // Dropped straight away so nothing holds the file open: on Windows a live
     // handle is enough to make the removal fail.
-    drop(Store::open(&mine(paths)).unwrap());
+    drop(budget::rate_budget_for_test(&mine(paths)).unwrap());
 
     let profile = mine(paths).browser_profile();
     std::fs::create_dir_all(&profile).unwrap();
     std::fs::write(profile.join("Cookies"), b"a logged-in profile").unwrap();
+}
+
+/// `snob purge`, of `only` or of everything, on an engine opened over
+/// `paths`, with whether anybody is there to be asked.
+fn purge_as(
+    paths: &AppPaths,
+    store: SecretStore,
+    args: PurgeArgs,
+    only: Option<&str>,
+    someone_is_there: bool,
+) -> anyhow::Result<Outcome> {
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap()
+        .block_on(async {
+            let engine = Engine::open(EngineConfig {
+                transport: Transport::Nothing,
+                layout: Layout::LeaveAsIs,
+                ..EngineConfig::new(paths.clone(), store)
+            })
+            .await?
+            .engine;
+            purge::run_on(&engine, args, only, someone_is_there).await
+        })
+}
+
+/// `snob purge` of everything, with nobody there to be asked.
+fn purge_everything(
+    paths: &AppPaths,
+    store: SecretStore,
+    args: PurgeArgs,
+) -> anyhow::Result<Outcome> {
+    purge_as(paths, store, args, None, false)
 }
 
 /// The only way to run the deletion path without a terminal.
@@ -100,7 +149,7 @@ fn purge_removes_the_session_the_database_and_the_browser_profile() {
     assert!(mine(&paths).db_file().exists());
     assert!(paths.browser_profile().exists());
 
-    purge::run(purge_now(), store, &paths).unwrap();
+    purge_everything(&paths, store, purge_now()).unwrap();
 
     assert!(
         !mine(&paths).session_file().exists(),
@@ -121,7 +170,7 @@ fn the_session_an_earlier_version_left_behind_goes_too() {
     std::fs::create_dir_all(legacy.parent().unwrap()).unwrap();
     std::fs::write(&legacy, b"{\"protection\":\"plain\",\"payload\":\"{}\"}").unwrap();
 
-    purge::run(purge_now(), store, &paths).unwrap();
+    purge_everything(&paths, store, purge_now()).unwrap();
 
     assert!(!legacy.exists());
     assert!(!legacy.parent().unwrap().exists());
@@ -138,16 +187,13 @@ fn purge_removes_every_accounts_session() {
         .session_of(&other)
         .save(&Session::from_sessionid("43%3AZyXwVuTs%3A20", UA, SessionOrigin::Paste).unwrap())
         .unwrap();
-    snob_store::registry::Registry::update(&paths, |r| {
-        r.upsert(ME, "me", snob_core::Epoch::new(1_700_000_000));
-    })
-    .unwrap();
+    account::register_for_test(&paths, ME, "me", false).unwrap();
 
-    let plan = purge::survey(&store, &paths);
+    let plan = snob_engine::accounts::purge::survey(&store, &paths);
     assert!(plan.session);
     assert!(plan.accounts.contains(&ME) && plan.accounts.contains(&other.pk()));
 
-    purge::run(purge_now(), store, &paths).unwrap();
+    purge_everything(&paths, store, purge_now()).unwrap();
 
     let after = SecretStore::new(paths.clone(), true).with_service(&service("every-account"));
     assert!(!after.sessions_stored(&[ME, other.pk()]));
@@ -164,7 +210,7 @@ fn a_dry_run_deletes_nothing() {
         consent: ConsentArgs { yes: false },
         dry_run: true,
     };
-    purge::run(args, store, &paths).unwrap();
+    purge_everything(&paths, store, args).unwrap();
 
     assert!(mine(&paths).session_file().exists());
     assert!(mine(&paths).db_file().exists());
@@ -176,10 +222,10 @@ fn a_dry_run_deletes_nothing() {
 fn purging_a_machine_with_nothing_on_it_succeeds() {
     let (_tmp, paths, store, _keyring) = setup("nothing");
 
-    let plan = purge::survey(&store, &paths);
+    let plan = snob_engine::accounts::purge::survey(&store, &paths);
     assert!(plan.is_empty());
 
-    purge::run(purge_now(), store, &paths).unwrap();
+    purge_everything(&paths, store, purge_now()).unwrap();
 }
 
 /// The listing shown before the question has to name what will actually go: an
@@ -189,7 +235,7 @@ fn the_plan_names_the_session_and_every_directory_that_exists() {
     let (_tmp, paths, store, _keyring) = setup("plan");
     populate(&paths, &store);
 
-    let plan = purge::survey(&store, &paths);
+    let plan = snob_engine::accounts::purge::survey(&store, &paths);
 
     assert!(plan.session);
     assert!(plan.directories.contains(&paths.data_dir().to_path_buf()));
@@ -208,9 +254,9 @@ fn a_corrupt_session_is_still_something_to_remove() {
     mine(&paths).ensure_dirs().unwrap();
     std::fs::write(mine(&paths).session_file(), b"this is not json").unwrap();
 
-    assert!(purge::survey(&store, &paths).session);
+    assert!(snob_engine::accounts::purge::survey(&store, &paths).session);
 
-    purge::run(purge_now(), store, &paths).unwrap();
+    purge_everything(&paths, store, purge_now()).unwrap();
     assert!(!mine(&paths).session_file().exists());
 }
 
@@ -236,13 +282,16 @@ fn a_session_that_will_not_go_is_reported_and_the_exit_is_not_zero() {
     std::fs::create_dir(&holding).unwrap();
 
     assert!(
-        purge::survey(&store, &paths).session,
+        snob_engine::accounts::purge::survey(&store, &paths).session,
         "a session that cannot be read is still one to remove"
     );
 
-    let error = purge::run(purge_now(), store, &paths)
+    let error = purge_everything(&paths, store, purge_now())
         .expect_err("a credential that survived is not a success");
-    assert_eq!(snob_cli::exit::from_chain(&error), Some(ExitCode::Error));
+    assert_eq!(
+        snob_engine::foundations::exit::from_chain(&error),
+        Some(Outcome::Error)
+    );
 
     // And the other half: one item refusing does not spare the rest. The
     // browser profile holds a logged-in session of its own, so leaving it
@@ -267,14 +316,14 @@ fn an_unattended_run_without_yes_is_refused_rather_than_assumed_no() {
         consent: ConsentArgs { yes: false },
         dry_run: false,
     };
-    let error = purge::run_with(args, store, &paths, false)
+    let error = purge_everything(&paths, store, args)
         .expect_err("silence is not consent, and it is not success either");
 
     // The code the README's table and `--help` both promise for a confirmation
     // that was not given, which a script branches on to re-run with `--yes`.
     assert_eq!(
-        snob_cli::exit::from_chain(&error),
-        Some(ExitCode::Interrupted)
+        snob_engine::foundations::exit::from_chain(&error),
+        Some(Outcome::Interrupted)
     );
     assert!(
         error.to_string().contains("terminal"),
@@ -298,7 +347,7 @@ fn a_typed_yes_needs_nobody_to_confirm_at() {
     let (_tmp, paths, store, _keyring) = setup("typed-yes");
     populate(&paths, &store);
 
-    purge::run_with(purge_now(), store, &paths, false).unwrap();
+    purge_everything(&paths, store, purge_now()).unwrap();
     assert!(!mine(&paths).session_file().exists());
 }
 
@@ -320,7 +369,6 @@ fn a_typed_yes_needs_nobody_to_confirm_at() {
 #[test]
 fn purge_removes_the_monitors_secrets_with_no_session_stored() {
     use snob_core::secret::Secret;
-    use snob_store::secrets::Kind;
 
     let (_tmp, paths, store, _keyring) = setup("monitor-secrets");
     let stored = [
@@ -334,7 +382,7 @@ fn purge_removes_the_monitors_secrets_with_no_session_stored() {
         return;
     }
 
-    let plan = purge::survey(&store, &paths);
+    let plan = snob_engine::accounts::purge::survey(&store, &paths);
     assert!(!plan.session, "this is the case with no session at all");
     assert!(
         !plan.is_empty(),
@@ -351,7 +399,7 @@ fn purge_removes_the_monitors_secrets_with_no_session_stored() {
         plan.lines()
     );
 
-    purge::run(purge_now(), store, &paths).unwrap();
+    purge_everything(&paths, store, purge_now()).unwrap();
 
     // Re-opened rather than reusing the moved store, and pointed at the same
     // service name, which is what makes this a question about the keyring
@@ -381,36 +429,17 @@ fn purge_removes_the_monitors_secrets_with_no_session_stored() {
 /// accounts read, and leaves theirs.
 #[test]
 fn purging_one_account_forgets_its_push_backs() {
-    use snob_store::store::shared::Shared;
-
     let (_tmp, paths, store, _keyring) = setup("one-account-push-backs");
     populate(&paths, &store);
     let other = snob_core::Pk::new(43);
-    snob_store::registry::Registry::update(&paths, |r| {
-        r.upsert(ME, "me", snob_core::Epoch::new(1_700_000_000));
-        r.upsert(other, "other", snob_core::Epoch::new(1_700_000_000));
-    })
-    .unwrap();
+    account::register_for_test(&paths, ME, "me", false).unwrap();
+    account::register_for_test(&paths, other, "other", false).unwrap();
     let now = snob_core::clock::now_ms();
-    {
-        let shared = Shared::open(&paths).unwrap();
-        shared.record(ME, now, now, "429").unwrap();
-        shared.record(other, now, now, "429").unwrap();
-    }
+    fixtures::shared_record_pushback(&paths, ME, now, now, "429").unwrap();
+    fixtures::shared_record_pushback(&paths, other, now, now, "429").unwrap();
 
-    tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-        .unwrap()
-        .block_on(purge::run_for_account(purge_now(), store, &paths, "other"))
-        .unwrap();
+    purge_as(&paths, store, purge_now(), Some("other"), false).unwrap();
 
-    let left: Vec<_> = Shared::open(&paths)
-        .unwrap()
-        .pushbacks(now)
-        .unwrap()
-        .into_iter()
-        .map(|p| p.pk)
-        .collect();
+    let left = fixtures::shared_pushback_pks(&paths, now).unwrap();
     assert_eq!(left, vec![ME]);
 }

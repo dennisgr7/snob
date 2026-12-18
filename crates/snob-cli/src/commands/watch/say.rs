@@ -1,31 +1,20 @@
 //! The sentences a person reads.
-//!
-//! The other half of a report from `super::wire`, and the split is by audience
-//! rather than by layer: that module decides what a receiver is sent, this one
-//! decides what is printed. Rewording anything here is free; rewording anything
-//! there is an integration change.
-//!
-//! What actually moved is `crate::engine::watch`'s answer and nothing in here
-//! recomputes any of it — the module rule that `engine` never decides how
-//! something looks has a matching half, which is that this never decides what
-//! is true.
 
 use snob_core::Epoch;
 use snob_core::model::{ListKind, User, printable};
 use snob_core::watch::{Basis, ListDiff};
+use snob_engine::actions::lists::Provenance;
+use snob_engine::actions::posts::PostKind;
+use snob_engine::automation::automations::read::{Changes, Found};
+use snob_engine::automation::monitor::check::Problem;
+use snob_engine::automation::monitor::posts::{PostsReport, PostsSkipped, SavedPost};
+use snob_engine::automation::monitor::{RunTiming, Skipped, TickReport, WatchReport};
+use snob_engine::foundations::sentences;
 
-use crate::engine::Provenance;
-use crate::engine::check::Problem;
-use crate::engine::watch::{Skipped, TickReport, WatchReport};
-use crate::engine::watch_posts::{PostsReport, PostsSkipped, SavedPost};
 use crate::report;
 use snob_core::watch::posts::Basis as PostsBasis;
 
 /// Why a list was not compared, said in a sentence.
-///
-/// `engine` handed over what happened and nothing else; which words that
-/// deserves is this module's question, which is why the tokens are matched
-/// here rather than carried as strings.
 pub(super) fn refusal_line(kind: ListKind, skipped: Skipped) -> String {
     match skipped {
         Skipped::NobodyLooked(provenance) => format!(
@@ -41,19 +30,25 @@ pub(super) fn refusal_line(kind: ListKind, skipped: Skipped) -> String {
             }
         ),
         // The same half-sentence the summary uses for the same situation.
-        // Writing a second one here is how two commands end up describing one
-        // event in two ways.
         Skipped::Incomplete(reason, _) => format!(
             "the {kind} list could not be read in full ({}), so it was not compared: the \
              accounts missing from it would have been reported as people who left",
             report::why_incomplete(reason).unwrap_or("it stopped early")
         ),
+        Skipped::Limited(limited) => format!(
+            "Instagram shows only part of the {kind} list ({} accounts{}), so it was not \
+             compared and never becomes the starting point: the accounts it does not show would \
+             have been reported as people who left",
+            limited.shown,
+            limited
+                .declared
+                .map_or_else(String::new, |declared| format!(" of {declared}"))
+        ),
     }
 }
 
 /// Why the posts of `account` were not looked at, said in a sentence; the
-/// sibling of [`refusal_line`]. `None` for posts read less than an hour ago,
-/// which is the rule working and not worth a warning.
+/// sibling of [`refusal_line`].
 pub(super) fn posts_refusal_line(account: Option<&str>, skipped: PostsSkipped) -> Option<String> {
     let whose = match account {
         Some(name) => format!("the posts of @{}", printable(name)),
@@ -80,25 +75,17 @@ pub(super) fn posts_refusal_line(account: Option<&str>, skipped: PostsSkipped) -
 
 /// What is wrong with something `snob watch check` looked at, said in a
 /// sentence.
-///
-/// The same split as [`refusal_line`] above, for the other half of the monitor:
-/// `engine::check` hands over what it found and this decides the words, for
-/// the terminal report and `--json` alike.
-///
-/// Two of them are consts in `report` rather than literals here.
-/// `NOTHING_CONFIGURED` because `watch::status` answers that same question
-/// about the same machine and the two probes must not disagree, and
-/// `NO_RECORDED_CONSENT` because two arms below are one condition with one
-/// clause between them.
 pub(super) fn problem_line(problem: &Problem) -> String {
     match problem {
         Problem::NothingConfigured => report::NOTHING_CONFIGURED.to_string(),
         Problem::NeverFires => "this schedule never fires: no moment it names exists".to_string(),
         Problem::Unbuildable(why) => format!("this schedule cannot be built: {why}"),
         Problem::NoSchedule => "the file names no schedule: \"snob watch\" runs only with one \
-             on its command line, as --every 6h, and \"watch once --when-due\" refuses"
+             on its command line, as --every 6h, and \"watch once --when-due\" has nothing due for it"
             .to_string(),
-        Problem::InCooldown { held } => format!("not checked: {}", report::held_until(held)),
+        Problem::InCooldown { held } => {
+            format!("not checked: {}", sentences::held_until(held))
+        }
         // One condition, one wording, and a clause for the account a cooldown
         // stopped anything else being checked about.
         Problem::NoRecordedConsent { in_cooldown: false } => {
@@ -110,7 +97,13 @@ pub(super) fn problem_line(problem: &Problem) -> String {
         ),
         Problem::SessionSilent => "not checked: the session is not responding".to_string(),
         Problem::NoSession => "no session is stored; run \"snob login\"".to_string(),
-        Problem::SignedOutHere => format!("{}; {}", report::SIGNED_OUT_HERE, report::SIGN_IN_AGAIN),
+        Problem::SignedOutHere => {
+            format!(
+                "{}; {}",
+                sentences::SIGNED_OUT_HERE,
+                sentences::SIGN_IN_AGAIN
+            )
+        }
         Problem::NoUsername => "not checked: the session carries no username, and Instagram \
              did not name the account either"
             .to_string(),
@@ -155,41 +148,6 @@ pub(super) fn problem_line(problem: &Problem) -> String {
     }
 }
 
-/// Says that reports were abandoned, because nothing else will.
-///
-/// The sweep marks a report `expired` once it is too old to be news, and that
-/// is the moment a set of arrivals and departures stops existing: `due` has
-/// already been refusing to hand it back, so the retry ladder never reaches the
-/// sentence in `send_one` that was written for exactly this. Without this line
-/// the event would be a row changing state in silence: `status` counts only
-/// `pending`, and the health verdict goes from `warning` to `ok` at the instant
-/// the news is lost.
-pub(super) fn say_what_was_given_up(given_up: usize) {
-    if given_up == 0 {
-        return;
-    }
-    crate::ui::warn(&given_up_sentence(given_up));
-}
-
-/// The abandoned-reports sentence, plural tuple and all, written once.
-///
-/// `status` prints the same event -- rows the sweep marked `expired` -- so both
-/// read this one string rather than two copies that drift.
-pub(super) fn given_up_sentence(given_up: usize) -> String {
-    let (subject, what) = if given_up == 1 {
-        ("report was", "what it said is")
-    } else {
-        ("reports were", "what they said is")
-    };
-    // Every way a report is settled without arriving (`deliveries::GaveUp`):
-    // too old, out of attempts, or no request to send.
-    format!(
-        "{given_up} {subject} given up on, for being too old to be news, for running out of \
-         attempts, or for having no request that could be sent; {what} not reported a second \
-         time."
-    )
-}
-
 /// What a tick found, as a person reads it: [`describe`], with what is owed
 /// to the posts when they were watched and not looked at.
 pub(super) fn describe_tick(tick: &TickReport) -> Vec<String> {
@@ -198,7 +156,7 @@ pub(super) fn describe_tick(tick: &TickReport) -> Vec<String> {
     // Posts read within the hour are no refusal.
     let posts_refused = posts_skipped.is_some_and(|skipped| skipped != PostsSkipped::ReadRecently);
     if tick.lists.is_empty() && posts_skipped == Some(PostsSkipped::ReadRecently) {
-        let who = crate::app::label(tick.report.account_pk, tick.report.username.as_deref());
+        let who = sentences::label(tick.report.account_pk, tick.report.username.as_deref());
         return vec![format!(
             "The posts of {who} were read less than an hour ago, so they were not read again \
              this time."
@@ -222,18 +180,93 @@ pub(super) fn describe_tick(tick: &TickReport) -> Vec<String> {
     lines
 }
 
-/// When a run the schedule asked for was due, began and ended, and how late
-/// it began when that is late (`RunTiming::late`). Nothing for a run started
-/// by hand, which was due for nothing.
-pub(super) fn timing_line(timing: &crate::engine::watch::RunTiming) -> Option<String> {
+/// How many accounts a person is named before the rest are counted.
+const FOUND_NAMED: usize = 20;
+
+/// What an automation's action other than lists and posts found, as a person
+/// reads it.
+pub(super) fn found_lines(found: &Found) -> Vec<String> {
+    use snob_core::automation::Read;
+
+    let whose = match found.username.as_deref() {
+        Some(name) => format!("@{}'s", printable(name)),
+        None => "Your".to_string(),
+    };
+    let what = match &found.what {
+        Read::Lists => "followers and following",
+        Read::Unfollowers => "unfollowers",
+        Read::Fans => "fans",
+        Read::Friends => "friends",
+        Read::Posts { .. } => "posts",
+        Read::Picture { .. } => "profile picture",
+        Read::KnownFollowers => "followers you follow",
+        Read::FriendsInCommon => "friends in common with you",
+    };
+    let mut lines = Vec::new();
+    if let Some(picture) = &found.picture {
+        lines.push(match (&picture.path, picture.new) {
+            (Some(path), true) => format!(
+                "{whose} {what} is new, saved as {}.",
+                printable(&path.to_string_lossy())
+            ),
+            (Some(_), false) => format!("{whose} {what} has not changed."),
+            (None, _) => format!("{whose} {what} was read."),
+        });
+        return lines;
+    }
+    let stored = found
+        .stored_since
+        .map(|at| format!(", from lists read on {}", sentences::stored_on(at)))
+        .unwrap_or_default();
+    let named = |sign: &str, users: &[User], lines: &mut Vec<String>| {
+        for user in users.iter().take(FOUND_NAMED) {
+            lines.push(format!("  {sign}{}", name_of(user)));
+        }
+        if users.len() > FOUND_NAMED {
+            lines.push(format!("  and {} more", users.len() - FOUND_NAMED));
+        }
+    };
+    match &found.changes {
+        Some(Changes::Baseline) => lines.push(format!(
+            "{whose} {what}: {}{stored}, the baseline the next run compares against.",
+            report::count(found.accounts.len(), "account")
+        )),
+        Some(Changes::Since {
+            since,
+            added,
+            removed,
+        }) => {
+            lines.push(format!(
+                "{whose} {what} since {}: {} new, {} gone{stored}.",
+                sentences::stored_on(*since),
+                added.len(),
+                removed.len()
+            ));
+            named("+ ", added, &mut lines);
+            named("- ", removed, &mut lines);
+        }
+        None => {
+            lines.push(format!(
+                "{whose} {what}: {}{stored}.",
+                report::count(found.accounts.len(), "account")
+            ));
+            named("", &found.accounts, &mut lines);
+        }
+    }
+    lines
+}
+
+/// When a run the schedule asked for was due, began and ended, and how late it
+/// began when that is late (`RunTiming::late`).
+pub(super) fn timing_line(timing: &RunTiming) -> Option<String> {
     let due = timing.due_at?;
     let mut line = format!(
         "Due on {}, began on {}",
-        report::stored_on(due),
-        report::stored_on(timing.began_at)
+        sentences::stored_on(due),
+        sentences::stored_on(timing.began_at)
     );
     if let Some(ended) = timing.ended_at {
-        line.push_str(&format!(", ended on {}", report::stored_on(ended)));
+        line.push_str(&format!(", ended on {}", sentences::stored_on(ended)));
     }
     line.push('.');
     if timing.late()
@@ -248,12 +281,6 @@ pub(super) fn timing_line(timing: &crate::engine::watch::RunTiming) -> Option<St
 }
 
 /// The answer as a person reads it.
-///
-/// Returned as lines rather than printed, so a test can read them without
-/// capturing standard output.
-///
-/// The lists first, then the posts. An account whose posts alone were
-/// reported says nothing about its lists, which it does not watch.
 pub(super) fn describe(report: &WatchReport, refused: bool) -> Vec<String> {
     let lists_reported = report.followers.is_some() || report.following.is_some();
     let mut lines = if lists_reported || report.posts.is_none() {
@@ -272,7 +299,7 @@ pub(super) fn describe(report: &WatchReport, refused: bool) -> Vec<String> {
 
 /// What the posts of `report`'s account came to.
 fn posts_lines(report: &WatchReport, posts: &PostsReport) -> Vec<String> {
-    let who = crate::app::label(report.account_pk, report.username.as_deref());
+    let who = sentences::label(report.account_pk, report.username.as_deref());
     if posts.basis == PostsBasis::Baseline {
         return vec![format!(
             "The posts of {who} have never been reported on, so there is nothing to compare \
@@ -285,13 +312,13 @@ fn posts_lines(report: &WatchReport, posts: &PostsReport) -> Vec<String> {
     } else {
         let since = posts
             .since
-            .map(|since| format!(" since {}", report::stored_on(since)))
+            .map(|since| format!(" since {}", sentences::stored_on(since)))
             .unwrap_or_default();
         lines.push(format!("New posts from {who}{since}: {}", posts.news.len()));
         for post in &posts.news {
             lines.push(format!(
                 "  {}  {}  {}",
-                report::stored_on(post.taken_at),
+                sentences::stored_on(post.taken_at),
                 kind_words(post.kind),
                 post.link()
             ));
@@ -321,9 +348,9 @@ fn posts_lines(report: &WatchReport, posts: &PostsReport) -> Vec<String> {
 }
 
 /// What a post is, in a few words.
-fn kind_words(kind: crate::posts::PostKind) -> String {
+fn kind_words(kind: PostKind) -> String {
     match kind {
-        crate::posts::PostKind::Carousel(n) => format!("carousel of {n}"),
+        PostKind::Carousel(n) => format!("carousel of {n}"),
         other => other.label(),
     }
 }
@@ -356,36 +383,26 @@ fn saved_lines(saved: &SavedPost) -> Vec<String> {
     if saved.failed > 0 {
         lines.push(format!(
             "    {} could not be saved; the next run tries again while the post is on the page",
-            plural_files(saved.failed)
+            report::count(saved.failed, "file")
         ));
     }
     if saved.left > 0 {
         lines.push(format!(
             "    {} left for the next run, past what one run saves",
-            plural_files(saved.left)
+            report::count(saved.left, "file")
         ));
     }
     lines
 }
 
-fn plural_files(n: usize) -> String {
-    if n == 1 {
-        "1 file".to_string()
-    } else {
-        format!("{n} files")
-    }
-}
-
 /// The lists' part of [`describe`].
 fn describe_lists(report: &WatchReport, refused: bool) -> Vec<String> {
-    let who = crate::app::label(report.account_pk, report.username.as_deref());
+    let who = sentences::label(report.account_pk, report.username.as_deref());
 
     if report.followers.is_none() && report.following.is_none() {
         // A run in which every list was refused concluded nothing, and that is
         // not the same as an account nothing has ever been walked for: two
-        // complete captures may be on disk. The reason comes from the refusal
-        // lines the caller prints next, so this only has to not claim the
-        // opposite.
+        // complete captures may be on disk.
         if refused {
             return vec![format!("Nothing could be looked at for {who} this time.")];
         }
@@ -433,27 +450,7 @@ fn describe_lists(report: &WatchReport, refused: bool) -> Vec<String> {
     let changes = report.changes();
     if changes.is_empty() {
         if baselines.is_empty() {
-            // **Say what was done, rather than asserting the negative.** Three
-            // different runs reach this point and only one has earned "nothing
-            // has changed".
-            //
-            // A list whose counter had not moved is served from storage without
-            // being read, which is where nearly all of this tool's savings come
-            // from and is worth keeping — walking three hundred accounts costs
-            // twenty-five requests and asking whether they changed costs one. But
-            // a counter cannot see a swap: one departure and one arrival leave
-            // it identical, and a rename does not move it at all. Nothing is
-            // lost — the walk happens once the capture ages out and the
-            // comparison is against the last *reported* capture — but until
-            // then the tool must not state a fact it has not checked.
-            //
-            // And a run where one list was refused and the other had no news
-            // gets here too, because the refusal branch above is gated on there
-            // being nothing stored at all and one surviving list gets past it.
-            //
-            // The distinction is already in the domain type:
-            // `Basis::Unchanged` is documented as "this one did not have to
-            // look", against a `Compare` that read both and found nothing.
+            // **Say what was done, rather than asserting the negative.**
             let nobody_looked = [report.followers.as_ref(), report.following.as_ref()]
                 .into_iter()
                 .flatten()
@@ -498,8 +495,7 @@ fn describe_lists(report: &WatchReport, refused: bool) -> Vec<String> {
 
     if !changes.renamed.is_empty() {
         // The verb agrees, because one rename is the common case: it is what
-        // `once`, `diff` and the loop print most often. The baseline sentence
-        // a screen up branches this way for the same reason.
+        // `once`, `diff` and the loop print most often.
         let renamed = changes.renamed.len();
         lines.push(format!(
             "  {renamed} now {} by another name",
@@ -516,8 +512,7 @@ fn describe_lists(report: &WatchReport, refused: bool) -> Vec<String> {
 
     // **Said in the summary itself**, the last line of it: the chat formats
     // send the summary alone, and the refusal's own warning goes to standard
-    // error, which a Slack channel never sees. Without it a report of changes
-    // in one list reads as the whole story of both.
+    // error, which a Slack channel never sees.
     if refused {
         lines.push(String::new());
         lines.push(
@@ -555,24 +550,19 @@ pub(super) fn name_of(user: &User) -> String {
 /// " since Aug 14 at 09:12", when there is a moment to name.
 pub(super) fn period(report: &WatchReport) -> String {
     match earliest_since(report) {
-        Some(since) => format!(" since {}", report::stored_on(since)),
+        Some(since) => format!(" since {}", sentences::stored_on(since)),
         None => String::new(),
     }
 }
 
 pub(super) fn since_line(report: &WatchReport) -> String {
     match earliest_since(report) {
-        Some(since) => format!("The last report was on {}.", report::stored_on(since)),
+        Some(since) => format!("The last report was on {}.", sentences::stored_on(since)),
         None => "Nothing has been reported yet.".to_string(),
     }
 }
 
 /// The older of the two receipts.
-///
-/// The two lists are marked apart and can be reported at different moments, so
-/// the interval the user is being shown starts at whichever was reported first
-/// — saying the later one would claim a window shorter than the one the numbers
-/// actually cover.
 pub(super) fn earliest_since(report: &WatchReport) -> Option<Epoch> {
     [report.followers.as_ref(), report.following.as_ref()]
         .into_iter()
@@ -585,10 +575,11 @@ pub(super) fn earliest_since(report: &WatchReport) -> Option<Epoch> {
 mod tests {
     use super::*;
     use crate::commands::watch::fixtures::{list, post, posts_report, report_with, user};
-    use crate::engine::watch::ListReport;
     use snob_core::model::ListKind;
     use snob_core::watch::{Basis, ListDiff, Rename};
     use snob_core::{EpochMs, Pk};
+    use snob_engine::automation::monitor::{ListReport, TickPosts};
+    use snob_engine::session::app::Held;
 
     /// Every reason a check can give says something.
     ///
@@ -605,7 +596,7 @@ mod tests {
             Problem::Unbuildable("5m is too often".to_string()),
             Problem::NoSchedule,
             Problem::InCooldown {
-                held: crate::app::Held {
+                held: Held {
                     until_ms: EpochMs::new(1_722_700_000_000),
                     braked: Vec::new(),
                 },
@@ -917,7 +908,7 @@ mod tests {
     }
 
     /// An account somebody else owns, whose posts alone are reported.
-    fn school(posts: crate::engine::watch_posts::PostsReport) -> WatchReport {
+    fn school(posts: PostsReport) -> WatchReport {
         WatchReport {
             account_pk: Pk::new(9001),
             username: Some("school".into()),
@@ -1045,7 +1036,6 @@ mod tests {
     /// it began late when it did; one by hand says nothing of it.
     #[test]
     fn a_late_run_says_so_in_its_summary() {
-        use crate::engine::watch::RunTiming;
         let due = snob_core::Epoch::new(1_700_000_000);
         let late = RunTiming::due(
             Some(due),
@@ -1068,8 +1058,7 @@ mod tests {
     /// account nothing was ever walked for.
     #[test]
     fn posts_read_within_the_hour_are_said_to_be() {
-        use crate::engine::watch::TickPosts;
-        let mut tick = crate::engine::watch::TickReport::for_test(
+        let mut tick = TickReport::for_test(
             WatchReport {
                 account_pk: Pk::new(9001),
                 username: Some("school".into()),

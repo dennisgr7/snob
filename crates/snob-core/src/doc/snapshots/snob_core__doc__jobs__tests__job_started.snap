@@ -1,0 +1,9 @@
+---
+source: crates/snob-core/src/doc/jobs.rs
+expression: "serde_json::to_string_pretty(&started().to_json()).unwrap()"
+---
+{
+  "detached": "left_job",
+  "job_id": "j01M8J0AZBDAVSGDT3M3VEFJXA3",
+  "reused": false
+}

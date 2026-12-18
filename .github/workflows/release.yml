@@ -11,10 +11,22 @@ name: Release
 # (`gh workflow run Release --ref v0.5.0`), for when a tag's push event never
 # reaches Actions. Started on a branch, `check` refuses it: the ref is not a
 # version.
+#
+# **A rehearsal publishes nothing** (`gh workflow run Release --ref <branch>
+# -f rehearsal=true`): every job that builds or packages runs, on any branch
+# and with the app at 0.0.0 too, and none that publishes: no release, no tag,
+# no commit, no image, no attestation. What it made stays as this run's
+# artifacts, `release` holding all of it with its SHA256SUMS
+# (docs/release.md, "A rehearsal").
 on:
   push:
     tags: ["v*"]
   workflow_dispatch:
+    inputs:
+      rehearsal:
+        description: Build and package everything, publish nothing
+        type: boolean
+        default: false
 
 env:
   CARGO_TERM_COLOR: always
@@ -28,8 +40,9 @@ env:
   # job deliberately has no cache, for the reason written at that step.
   CARGO_HOME: ${{ github.workspace }}/.cargo-home
 
-# Read-only unless a job asks for more, and two of them do: `publish` creates
-# the release and `packaging` pushes the manifests. Without this the rest
+# Read-only unless a job asks for more, and three of them do: `publish`
+# creates the release, `packaging` pushes the manifests and `image` the
+# container image. Without this the rest
 # inherit whatever the repository defaults to, which on a repository that has
 # not been switched over is read-write -- and `build` is the job that runs
 # every dependency's build script, so it is the last one that should hold a
@@ -46,6 +59,8 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.version.outputs.version }}
+      desktop: ${{ steps.desktop.outputs.ships }}
+      rehearsal: ${{ steps.rehearsal.outputs.is }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -55,11 +70,28 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
+      # `true` only when started by hand and asked for: a tag's push is
+      # always a release. The checks below are skipped only on `true`, and
+      # the jobs that publish run only on `false`, so an answer that is
+      # neither checks everything and publishes nothing.
+      - name: Whether this run is a rehearsal
+        id: rehearsal
+        env:
+          ASKED: ${{ github.event_name == 'workflow_dispatch' && inputs.rehearsal }}
+        run: |
+          if [ "$ASKED" = true ]; then
+            echo "::notice::a rehearsal of the release from $GITHUB_REF_NAME: nothing is published"
+            echo "is=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "is=false" >> "$GITHUB_OUTPUT"
+          fi
+
       # A tag can be pushed at any commit, and nothing else in this workflow
       # runs a single test -- the suite is CI's job, and CI runs on branches.
       # So without this, `git tag v9.9.9 && git push` on a commit that was
       # never merged, never tested and never reviewed publishes a release.
       - name: The tag must be on a commit that reached main
+        if: steps.rehearsal.outputs.is != 'true'
         run: |
           git fetch --no-tags origin main
           if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
@@ -67,18 +99,50 @@ jobs:
             exit 1
           fi
 
+      # A rehearsal has no tag: it packages the version the manifest says,
+      # under the names that release would give its files.
       - name: The tag and the manifest must agree
         id: version
+        env:
+          REHEARSAL: ${{ steps.rehearsal.outputs.is }}
         run: |
-          version="${GITHUB_REF_NAME#v}"
           # The first `version` in the root manifest is the workspace one, which
           # every crate inherits.
           manifest=$(grep -m1 '^version = ' Cargo.toml | cut -d'"' -f2)
-          if [ "$version" != "$manifest" ]; then
-            echo "::error::tag $GITHUB_REF_NAME says $version, Cargo.toml says $manifest"
-            exit 1
+          if [ "$REHEARSAL" = true ]; then
+            version="$manifest"
+          else
+            version="${GITHUB_REF_NAME#v}"
+            if [ "$version" != "$manifest" ]; then
+              echo "::error::tag $GITHUB_REF_NAME says $version, Cargo.toml says $manifest"
+              exit 1
+            fi
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      # The app ships when its manifest says the release's version, and not
+      # while it says 0.0.0: until then a release is the command line's alone,
+      # as every release before the app was. Any other version is a mistake
+      # this refuses before anything is built. A rehearsal builds the app at
+      # 0.0.0 all the same, which is what it is for until the app ships.
+      - name: Whether the app ships with this release
+        id: desktop
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          REHEARSAL: ${{ steps.rehearsal.outputs.is }}
+        run: |
+          app=$(grep -m1 '^version = ' apps/desktop/Cargo.toml | cut -d'"' -f2)
+          if [ "$app" = "$VERSION" ]; then
+            echo "ships=true" >> "$GITHUB_OUTPUT"
+          elif [ "$app" = 0.0.0 ] && [ "$REHEARSAL" = true ]; then
+            echo "::notice::apps/desktop/Cargo.toml says 0.0.0: a release would leave the app out, and this rehearsal builds it anyway"
+            echo "ships=true" >> "$GITHUB_OUTPUT"
+          elif [ "$app" = 0.0.0 ]; then
+            echo "ships=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "::error::apps/desktop/Cargo.toml says $app; it is 0.0.0 (not shipped) or $VERSION"
+            exit 1
+          fi
 
   build:
     name: Build ${{ matrix.target }}
@@ -106,11 +170,18 @@ jobs:
           # documented in ci.yml.
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: dtolnay/rust-toolchain@4360b52568e2003a75bf9bc1d59f33a8e3fc893c # stable
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
+        with:
+          toolchain: stable
       # `rustup`, not the action's `targets:` input: ci.yml's build job says
       # why at the same step.
       - name: The target, on the toolchain this repository pins
-        run: rustup target add ${{ matrix.target }}
+        shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
+        run: rustup target add "$TARGET"
       # **No build cache here, deliberately**, though CI has one. An Actions
       # cache has no authenticated separation between refs and every run holds
       # a token that can write to it, so a cache is an input to the shipped
@@ -140,30 +211,80 @@ jobs:
           rustflags = ['--remap-path-prefix=${{ github.workspace }}=/snob']
           EOF
 
+      # **Each release's debug symbols, kept apart from what ships** and
+      # attached to the release (docs/release.md, "Debug symbols"): line
+      # tables only, which is what turns a native crash's address into a file
+      # and a line. Added to the same second config file, which overrides the
+      # manifest's profile. macOS writes them into a `.dSYM` before the binary
+      # is stripped, Windows into a `.pdb` beside an executable that carries
+      # none; Linux links them into the binary, which is not stripped at link
+      # time here, so they can be copied out and the binary stripped after.
+      - name: Keep the debug symbols apart
+        shell: bash
+        run: |
+          {
+            echo '[profile.release]'
+            echo 'debug = "line-tables-only"'
+            case "$RUNNER_OS" in
+              Linux) echo 'strip = false' ;;
+              macOS) echo 'split-debuginfo = "packed"' ;;
+            esac
+          } >> "$CARGO_HOME/config.toml"
+
       # rusqlite compiles SQLite from C, which a musl target cannot do without
       # a musl C compiler.
       - name: musl toolchain
         if: contains(matrix.target, 'musl')
         run: sudo apt-get update && sudo apt-get install -y musl-tools
 
-      - run: cargo build --release --locked --target ${{ matrix.target }} -p snob-cli
+      - name: Build
+        shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
+        run: cargo build --release --locked --target "$TARGET" -p snob-cli
+
+      # Their own archive, `snob-v<version>-<target>.symbols`, which no
+      # install and no update reads. On Linux the binary is stripped here as
+      # the manifest's `strip = true` would have at link time.
+      - name: Take the debug symbols out
+        shell: bash
+        env:
+          VERSION: ${{ needs.check.outputs.version }}
+          TARGET: ${{ matrix.target }}
+        run: |
+          set -euo pipefail
+          dir="target/$TARGET/release"
+          case "$RUNNER_OS" in
+            Linux)
+              objcopy --only-keep-debug "$dir/snob" "$dir/snob.debug"
+              objcopy --strip-all "$dir/snob"
+              symbols="$dir/snob.debug"
+              ;;
+            macOS) symbols="$dir/snob.dSYM" ;;
+            Windows) symbols="$dir/snob.pdb" ;;
+          esac
+          if [ ! -e "$symbols" ]; then
+            echo "::error::no debug symbols at $symbols"
+            ls -la "$dir"
+            exit 1
+          fi
+          bash packaging/package.sh cli-symbols "$VERSION" "$TARGET" "$symbols"
 
       # Every runner here is native, so this really runs the binary being
-      # shipped rather than checking that a file exists.
+      # shipped rather than checking that a file exists. The file itself, not
+      # `cargo run`, since on Linux it was stripped after the build.
       - name: Check the binary runs
-        run: cargo run --release --locked --target ${{ matrix.target }} -p snob-cli -- --version
+        shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          exe=; [ "$RUNNER_OS" = Windows ] && exe=.exe
+          "target/$TARGET/release/snob$exe" --version
 
-      # Two archive formats because the platforms disagree about what is
-      # ordinary: a .tar.gz keeps the executable bit that a .zip would lose on
-      # Unix, and Windows opens a .zip with nothing installed.
-      #
-      # Both hold a directory rather than loose files, so unpacking in the
-      # wrong place leaves one folder to delete instead of four files to find.
-      # The binaries are reproducible; the archives were not, and an archive
-      # nobody can rebuild byte for byte makes the binary inside it unverifiable
-      # too. Both formats embed a modification time, so both are given one: the
-      # committer date of the tagged commit, which is derived from the tag like
-      # everything else in this workflow rather than being a wall clock.
+      # The command line's archive, as `packaging/package.sh` defines it (the
+      # one definition of what each edition's archive holds, and how it is
+      # made reproducible). The binaries are reproducible; an archive nobody
+      # can rebuild byte for byte would make the binary inside unverifiable.
       #
       # The `.deb` needs nothing -- `cargo-deb` is already reproducible.
       - name: Package
@@ -177,46 +298,8 @@ jobs:
           VERSION: ${{ needs.check.outputs.version }}
           TARGET: ${{ matrix.target }}
         run: |
-          name="snob-v$VERSION-$TARGET"
-          # The tag's own commit date. `%ct` is seconds since the epoch, which
-          # is what every tool below wants.
-          epoch=$(git log -1 --format=%ct)
-          mkdir -p "staging/$name"
-          cp README.md LICENSE "staging/$name/"
-          if [ "${{ runner.os }}" = "Windows" ]; then
-            cp "target/${{ matrix.target }}/release/snob.exe" "staging/$name/"
-            # Compress-Archive rather than 7z: it ships with PowerShell, and
-            # the Windows on ARM image cannot be assumed to carry 7-Zip.
-            #
-            # It stores each entry's LastWriteTime, and there is no flag for
-            # that, so the times are set on the files first. A zip's DOS
-            # timestamp has two-second resolution, so the value is rounded down
-            # to an even second here rather than left for the format to round
-            # unpredictably.
-            even=$(( epoch - epoch % 2 ))
-            (cd staging && powershell -NoProfile -Command \
-              "\$stamp = [DateTimeOffset]::FromUnixTimeSeconds($even).UtcDateTime; \
-               Get-ChildItem -Recurse '$name' | ForEach-Object { \$_.LastWriteTimeUtc = \$stamp }; \
-               Compress-Archive -Path '$name' -DestinationPath '../$name.zip'")
-          else
-            cp "target/${{ matrix.target }}/release/snob" "staging/$name/"
-            # --sort=name so the order does not depend on the filesystem,
-            # --mtime so it does not depend on when this ran, and --owner/--group
-            # so it does not depend on who the runner is. gzip -n because gzip
-            # writes its own timestamp into the header as well, which is the one
-            # everybody forgets.
-            #
-            # Those flags are GNU tar's, and macOS ships BSD tar as `tar` --
-            # which refuses --sort=name outright. The runner image carries GNU
-            # tar as `gtar`, so that name is preferred wherever it exists. The
-            # fallback to plain `tar` is for Linux, where it is GNU; a macOS
-            # host without gtar still fails loudly on the first flag rather
-            # than quietly building an archive whose bytes depend on the
-            # filesystem, which is the reproducibility this step exists for.
-            tar="$(command -v gtar || command -v tar)"
-            "$tar" --sort=name --mtime="@$epoch" --owner=0 --group=0 --numeric-owner \
-              -C staging -cf - "$name" | gzip -n > "$name.tar.gz"
-          fi
+          exe=; [ "$RUNNER_OS" = Windows ] && exe=.exe
+          bash packaging/package.sh cli "$VERSION" "$TARGET" "target/$TARGET/release/snob$exe"
 
       # A .deb as well on Linux, so Debian and Ubuntu get an install that their
       # own package manager can undo. --no-build reuses the binary just built
@@ -242,10 +325,381 @@ jobs:
             snob-v*.deb
           if-no-files-found: error
 
+  # The desktop edition: the app, with the very `snob` the command line's
+  # archive for that machine holds, taken out of it rather than built again.
+  # Only when `check` says the app ships; otherwise skipped, and the release
+  # is the command line's alone. On macOS it is Snob.app (docs/release.md,
+  # "The macOS bundle").
+  desktop:
+    name: Build the app for ${{ matrix.target }}
+    needs: [check, build]
+    if: needs.check.outputs.desktop == 'true'
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: x86_64-pc-windows-msvc
+            cli: x86_64-pc-windows-msvc
+            runner: windows-latest
+          - target: aarch64-pc-windows-msvc
+            cli: aarch64-pc-windows-msvc
+            runner: windows-11-arm
+          # glibc, which GPUI needs (it does not build for musl); the `snob`
+          # inside is the static one all the same. Built on 22.04, whose
+          # glibc (2.35) is the oldest the app and ffmpeg then ask for.
+          - target: x86_64-unknown-linux-gnu
+            cli: x86_64-unknown-linux-musl
+            runner: ubuntu-22.04
+          - target: aarch64-unknown-linux-gnu
+            cli: aarch64-unknown-linux-musl
+            runner: ubuntu-22.04-arm
+          - target: aarch64-apple-darwin
+            cli: aarch64-apple-darwin
+            runner: macos-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
+        with:
+          toolchain: stable
+      - name: The target, on the toolchain this repository pins
+        shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
+        run: rustup target add "$TARGET"
+      # The same as in `build`, which says why: no cache, and the paths
+      # remapped through a second config file, never `RUSTFLAGS`.
+      - name: Make the build independent of where it ran
+        shell: bash
+        run: |
+          mkdir -p "$CARGO_HOME"
+          cat >> "$CARGO_HOME/config.toml" <<'EOF'
+          [target.'cfg(all())']
+          rustflags = ['--remap-path-prefix=${{ github.workspace }}=/snob']
+          EOF
+      # What GPUI and cpal link on Linux (`desktop.yml` has the same list,
+      # with what its tests add), plus what `packaging/ffmpeg/build.sh`
+      # builds with.
+      - name: What GPUI, cpal and ffmpeg need on Linux
+        if: runner.os == 'Linux'
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          sudo apt-get update
+          packages=(
+            libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev
+            libxcb1-dev libx11-xcb-dev libfontconfig1-dev libfreetype6-dev
+            libasound2-dev gcc libc6-dev make xz-utils
+            meson ninja-build pkg-config
+          )
+          if [ "$TARGET" = x86_64-unknown-linux-gnu ]; then
+            packages+=(nasm)
+          fi
+          sudo apt-get install -y --no-install-recommends "${packages[@]}"
+      - name: What ffmpeg builds with on macOS
+        if: runner.os == 'macOS'
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: 1
+          HOMEBREW_NO_INSTALL_CLEANUP: 1
+        run: brew install meson ninja pkgconf
+      # As in `build`: the app's debug symbols apart, in their own archive.
+      - name: Keep the debug symbols apart
+        shell: bash
+        run: |
+          {
+            echo '[profile.release]'
+            echo 'debug = "line-tables-only"'
+            case "$RUNNER_OS" in
+              Linux) echo 'strip = false' ;;
+              macOS) echo 'split-debuginfo = "packed"' ;;
+            esac
+          } >> "$CARGO_HOME/config.toml"
+      - name: Build the app
+        shell: bash
+        working-directory: apps/desktop
+        env:
+          TARGET: ${{ matrix.target }}
+        run: cargo build --release --locked --target "$TARGET"
+      # On Linux the app keeps its symbol table and loses its debug sections,
+      # as cargo's default for its manifest's profile (`strip = "debuginfo"`
+      # without debug information) would have left it. On macOS `dsymutil`
+      # has written them apart already, and the app keeps its symbol table.
+      - name: Take the app's debug symbols out
+        shell: bash
+        env:
+          VERSION: ${{ needs.check.outputs.version }}
+          TARGET: ${{ matrix.target }}
+        run: |
+          set -euo pipefail
+          dir="apps/desktop/target/$TARGET/release"
+          if [ "$RUNNER_OS" = Windows ]; then
+            symbols="$dir/snob_desktop.pdb"
+          elif [ "$RUNNER_OS" = macOS ]; then
+            symbols="$dir/snob-desktop.dSYM"
+          else
+            objcopy --only-keep-debug "$dir/snob-desktop" "$dir/snob-desktop.debug"
+            objcopy --strip-debug "$dir/snob-desktop"
+            symbols="$dir/snob-desktop.debug"
+          fi
+          if [ ! -e "$symbols" ]; then
+            echo "::error::no debug symbols at $symbols"
+            ls -la "$dir"
+            exit 1
+          fi
+          bash packaging/package.sh desktop-symbols "$VERSION" "$TARGET" "$symbols"
+      # Minimal LGPL ffmpeg from the source archives pinned in
+      # `packaging/ffmpeg/source.env`, verified by SHA-256 and left in
+      # `ffmpeg-sources` for the release to publish beside what was built
+      # from them.
+      - name: Build ffmpeg (Linux, macOS)
+        if: runner.os != 'Windows'
+        env:
+          TARGET: ${{ matrix.target }}
+          SOURCES: ffmpeg-sources
+        run: bash packaging/ffmpeg/build.sh "$TARGET" ffmpeg-out/ffmpeg
+      # Minimal LGPL ffmpeg built with MSVC (`--toolchain=msvc`) inside
+      # GitHub's preinstalled MSYS2 shell (`C:\msys64`), so it links the static
+      # CRT (`-MT`) and DXVA2 without adding a new action. dav1d builds with
+      # Meson and Ninja as Windows programs, at pinned versions in an
+      # environment of their own: MSYS2's hand MSVC paths it cannot read.
+      - name: Build ffmpeg (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $vsArch = if ($env:TARGET -eq 'aarch64-pc-windows-msvc') { 'arm64' } else { 'amd64' }
+          # Found by the file it needs, in each install vswhere lists: on the
+          # Visual Studio 2026 images neither `-requires` of the VC tools nor
+          # `-find` answered, though the install has them.
+          $installs = @(& $vswhere -all -products * -property installationPath)
+          $vcvars = $installs |
+            ForEach-Object { Join-Path $_ 'VC\Auxiliary\Build\vcvarsall.bat' } |
+            Where-Object { Test-Path $_ } |
+            Select-Object -First 1
+          if (-not $vcvars) {
+            $installs | ForEach-Object { Get-ChildItem (Join-Path $_ 'VC') -Depth 2 -ErrorAction SilentlyContinue | Out-Host }
+            throw "no vcvarsall.bat in: $($installs -join ', ')"
+          }
+          $envLines = cmd /c "`"$vcvars`" $vsArch >nul && set"
+          if ($LASTEXITCODE -ne 0) { throw "vcvarsall.bat failed ($LASTEXITCODE)" }
+          $envLines | ForEach-Object {
+            if ($_ -match '^([^=]+)=(.*)$') {
+              [System.Environment]::SetEnvironmentVariable($matches[1], $matches[2], 'Process')
+            }
+          }
+          $packages = @('make', 'diffutils', 'tar', 'xz', 'curl', 'pkgconf')
+          $packages += if ($env:TARGET -eq 'x86_64-pc-windows-msvc') { 'nasm' } else { 'perl' }
+          & 'C:\msys64\usr\bin\pacman.exe' -Sy --noconfirm --needed @packages
+          if ($LASTEXITCODE -ne 0) { throw "pacman failed ($LASTEXITCODE)" }
+          $tools = Join-Path $env:RUNNER_TEMP 'ffmpeg-tools'
+          python -m venv $tools
+          if ($LASTEXITCODE -ne 0) { throw "python -m venv failed ($LASTEXITCODE)" }
+          & "$tools\Scripts\python.exe" -m pip install --disable-pip-version-check meson==1.12.1 ninja==1.13.2
+          if ($LASTEXITCODE -ne 0) { throw "pip failed ($LASTEXITCODE)" }
+          $env:PATH = "$tools\Scripts;$env:PATH"
+          $env:MSYS2_PATH_TYPE = 'inherit'
+          $env:MSYSTEM = 'MSYS'
+          $workspace = (& 'C:\msys64\usr\bin\cygpath.exe' -u $PWD.Path).Trim()
+          if ($LASTEXITCODE -ne 0 -or -not $workspace) { throw "cygpath failed ($LASTEXITCODE)" }
+          & 'C:\msys64\usr\bin\bash.exe' -lc "cd '$workspace' && bash packaging/ffmpeg/build.sh '$env:TARGET' ffmpeg-out/ffmpeg.exe"
+          if ($LASTEXITCODE -ne 0) { throw "ffmpeg build failed ($LASTEXITCODE)" }
+      # What a machine needs to run them: a symbol of a newer glibc than
+      # the runner's would make the app refuse to start where 2.35 is.
+      - name: The glibc the app and ffmpeg ask for
+        if: runner.os == 'Linux'
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          set -euo pipefail
+          for binary in "apps/desktop/target/$TARGET/release/snob-desktop" ffmpeg-out/ffmpeg; do
+            need=$(objdump -T "$binary" | grep -o 'GLIBC_[0-9.]*' | sort -uV | tail -1)
+            echo "$binary asks for ${need:-no glibc}"
+            if [ -n "$need" ] && [ "$(printf '%s\n' "$need" GLIBC_2.35 | sort -V | tail -1)" != GLIBC_2.35 ]; then
+              echo "::error::$binary asks for $need, newer than GLIBC_2.35"
+              exit 1
+            fi
+          done
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ matrix.cli }}
+          path: cli
+      - name: Package
+        shell: bash
+        env:
+          VERSION: ${{ needs.check.outputs.version }}
+          TARGET: ${{ matrix.target }}
+          CLI: ${{ matrix.cli }}
+        run: |
+          top="snob-v$VERSION-$CLI"
+          if [ "$RUNNER_OS" = Windows ]; then
+            exe=.exe
+            powershell -NoProfile -Command "Expand-Archive 'cli/$top.zip' -DestinationPath cli"
+          else
+            exe=
+            tar -xzf "cli/$top.tar.gz" -C cli
+          fi
+          kind=desktop
+          if [ "$RUNNER_OS" = macOS ]; then kind=desktop-bundle; fi
+          bash packaging/package.sh "$kind" "$VERSION" "$TARGET" \
+            "cli/$top/snob$exe" "apps/desktop/target/$TARGET/release/snob-desktop$exe" \
+            "ffmpeg-out/ffmpeg$exe"
+      # Inno Setup, pinned with its SHA-256 in `packaging/windows/inno.env`,
+      # unpacked in its portable mode. The x64 build, which Windows on ARM
+      # runs emulated: Inno Setup has no ARM64 one.
+      - name: Inno Setup
+        if: runner.os == 'Windows'
+        id: inno
+        shell: pwsh
+        run: |
+          $iscc = & packaging/windows/inno.ps1 -Into (Join-Path $env:RUNNER_TEMP 'inno')
+          "iscc=$iscc" >> $env:GITHUB_OUTPUT
+      # The archive's files as a per-user installer (docs/release.md, "The
+      # Windows installer"), then installed, upgraded over a running copy and
+      # uninstalled on this runner before it is kept.
+      - name: Installer
+        if: runner.os == 'Windows'
+        shell: bash
+        env:
+          VERSION: ${{ needs.check.outputs.version }}
+          TARGET: ${{ matrix.target }}
+          CLI: ${{ matrix.cli }}
+          ISCC: ${{ steps.inno.outputs.iscc }}
+        run: |
+          bash packaging/package.sh desktop-installer "$VERSION" "$TARGET" \
+            "cli/snob-v$VERSION-$CLI/snob.exe" \
+            "apps/desktop/target/$TARGET/release/snob-desktop.exe" "ffmpeg-out/ffmpeg.exe"
+      - name: Check the installer
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          VERSION: ${{ needs.check.outputs.version }}
+          TARGET: ${{ matrix.target }}
+        run: |
+          packaging/windows/check-installer.ps1 -Version $env:VERSION `
+            -Setup "snob-desktop-v$env:VERSION-$env:TARGET-setup.exe"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: desktop-${{ matrix.target }}
+          path: |
+            snob-desktop-v*.zip
+            snob-desktop-v*.tar.gz
+            snob-desktop-v*-setup.exe
+            snob-desktop-v*.dmg
+          if-no-files-found: error
+      # The source of the ffmpeg in every archive above, once: the LGPL's
+      # offer (`FFMPEG-SOURCE.txt`) points at the release for it.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: matrix.target == 'x86_64-unknown-linux-gnu'
+        with:
+          name: ffmpeg-sources
+          path: ffmpeg-sources/*.tar.xz
+          if-no-files-found: error
+
+  # Everything a release publishes, put together with read-only permissions:
+  # both editions' files, their SHA256SUMS and the notes, left as the
+  # artifact `release` for `publish` to attest and publish as it is. A
+  # rehearsal stops here, and renders the manifests `packaging` would commit.
+  assemble:
+    name: Put the release together
+    needs: [check, build, desktop]
+    # `desktop` is skipped while the app does not ship, and a skipped need
+    # would skip this job too without saying so.
+    if: ${{ !cancelled() && needs.build.result == 'success' && contains(fromJSON('["success","skipped"]'), needs.desktop.result) }} # spelling-allow: GitHub's function
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: artifacts
+          merge-multiple: true
+
+      # One file rather than one per archive: `sha256sum -c SHA256SUMS
+      # --ignore-missing` then verifies whatever the user downloaded without
+      # them having to know which line belongs to it.
+      - name: Checksums
+        working-directory: artifacts
+        # Both editions; the desktop edition's files exist only when the app
+        # ships.
+        run: |
+          shopt -s nullglob
+          sha256sum snob-v* snob-desktop-v* | tee SHA256SUMS
+
+      - name: Release notes
+        run: |
+          cat > notes.md <<'EOF'
+          Download the archive for your system, unpack it, and put `snob`
+          anywhere on your `PATH`. It sends its requests from a Chrome, Edge,
+          Brave or Chromium installed on the machine; there is nothing else to
+          install.
+
+          Where a `snob-desktop-v...` archive is listed for your system, it
+          is the desktop app with the same `snob` and `ffmpeg` beside it: keep
+          them in one directory. `snob-v...` is the command line and the MCP
+          server alone, for a server or a container. On Windows,
+          `snob-desktop-v...-setup.exe` installs the same three for your
+          account alone, without administrator rights, with a Start menu
+          entry and an uninstaller. On macOS, `snob-desktop-v...` is
+          Snob.app, the same three inside, as a `.dmg` and a `.zip`: move
+          it to Applications. It is signed ad hoc, by no developer Apple
+          knows, so the first time it opens from System Settings, Privacy
+          & Security, Open Anyway.
+
+          The `.symbols` archives hold each build's debug symbols, which
+          turn the address of a crash into a line of the source; nothing
+          needs them to run snob.
+
+          Verify a download with `sha256sum -c SHA256SUMS --ignore-missing` on
+          Linux or macOS, or `Get-FileHash` on Windows, and where it was built
+          with `gh attestation verify <archive> --repo dennisgr7/snob`.
+          EOF
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release
+          path: |
+            artifacts/
+            notes.md
+          if-no-files-found: error
+
+      # What `packaging` would commit, rendered from this run's SHA256SUMS and
+      # kept as the artifact `manifests`; nothing is committed. A release
+      # renders them from the published SHA256SUMS instead, after `publish`.
+      - name: The manifests a release would point at
+        if: needs.check.outputs.rehearsal == 'true'
+        env:
+          VERSION: ${{ needs.check.outputs.version }}
+        run: |
+          bash packaging/render.sh "$VERSION" artifacts/SHA256SUMS
+          git diff --stat -- Formula bucket packaging/winget
+          mkdir -p manifests/packaging
+          cp -R Formula bucket manifests/
+          cp -R packaging/winget manifests/packaging/
+
+      - if: needs.check.outputs.rehearsal == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: manifests
+          path: manifests/
+          if-no-files-found: error
+
   publish:
     name: Publish the release
-    needs: [check, build]
+    needs: [check, assemble]
+    # Never in a rehearsal, and only on an answer that says so: an empty
+    # one publishes nothing. Past a skipped `desktop`, as `assemble` runs.
+    if: ${{ !cancelled() && needs.assemble.result == 'success' && needs.check.outputs.rehearsal == 'false' }} # spelling-allow: GitHub's function
     runs-on: ubuntu-latest
+    # A person approves each release here, before anything is published
+    # (docs/release.md, "Release and packaging").
+    environment: release
     permissions:
       # The only writes this workflow needs anywhere.
       contents: write
@@ -263,15 +717,8 @@ jobs:
 
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          path: artifacts
-          merge-multiple: true
-
-      # One file rather than one per archive: `sha256sum -c SHA256SUMS
-      # --ignore-missing` then verifies whatever the user downloaded without
-      # them having to know which line belongs to it.
-      - name: Checksums
-        working-directory: artifacts
-        run: sha256sum snob-v* | tee SHA256SUMS
+          name: release
+          path: .
 
       # What a checksum file cannot say is who produced it. This binds every
       # archive's digest to this repository, this workflow and this commit,
@@ -279,25 +726,12 @@ jobs:
       # question `sha256sum -c` cannot: not "is this the file the release page
       # lists" but "did this file come out of this pipeline".
       #
-      # `subject-checksums` reads the file the step above already wrote, so
-      # there is no second list of artifacts to keep in step with the first.
+      # `subject-checksums` reads the file `assemble` wrote, so there is no
+      # second list of artifacts to keep in step with the first.
       - name: Attest what was built
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4
         with:
           subject-checksums: artifacts/SHA256SUMS
-
-      - name: Release notes
-        run: |
-          cat > notes.md <<'EOF'
-          Download the archive for your system, unpack it, and put `snob`
-          anywhere on your `PATH`. It sends its requests from a Chrome, Edge,
-          Brave or Chromium installed on the machine; there is nothing else to
-          install.
-
-          Verify a download with `sha256sum -c SHA256SUMS --ignore-missing` on
-          Linux or macOS, or `Get-FileHash` on Windows, and where it was built
-          with `gh attestation verify <archive> --repo dennisgr7/snob-cli`.
-          EOF
 
       - name: Publish
         env:
@@ -317,12 +751,15 @@ jobs:
   packaging:
     name: Point the packages at the new version
     needs: [check, publish]
+    # `publish` runs past a skipped `desktop`; so does this.
+    if: ${{ !cancelled() && needs.publish.result == 'success' && needs.check.outputs.rehearsal == 'false' }} # spelling-allow: GitHub's function
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
       # main, not the tag: a tag is a detached head and there would be no
-      # branch to push the result to.
+      # branch to push the result to. The only checkout here that keeps its
+      # credentials, because the `Commit` step pushes with them.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: main
@@ -330,9 +767,10 @@ jobs:
       - name: Render
         env:
           VERSION: ${{ needs.check.outputs.version }}
+          REPOSITORY: ${{ github.repository }}
         run: |
           curl -fsSL -o /tmp/SHA256SUMS \
-            "https://github.com/${{ github.repository }}/releases/download/$GITHUB_REF_NAME/SHA256SUMS"
+            "https://github.com/$REPOSITORY/releases/download/$GITHUB_REF_NAME/SHA256SUMS"
           # Invoked through bash rather than run directly. The executable bit
           # is set in the index, but git on Windows does not track file modes
           # by default, so an edit from there can quietly drop it again -- and
@@ -374,4 +812,129 @@ jobs:
           else
             git cherry-pick --abort || true
             echo "::warning::the manifests landed on main only; carry them to dev by hand"
+          fi
+
+  # The cli edition as a container image, on GitHub's registry beside the
+  # release it is built from (`packaging/docker/Dockerfile`, which downloads
+  # the static binary just published, and the desktop edition's ffmpeg when
+  # there is one, and checks both against SHA256SUMS). Two
+  # platforms, the arm one under QEMU: the image only installs packages and
+  # unpacks a file, nothing is compiled there.
+  image:
+    name: Publish the container image
+    needs: [check, publish]
+    if: ${{ !cancelled() && needs.publish.result == 'success' && needs.check.outputs.rehearsal == 'false' }} # spelling-allow: GitHub's function
+    runs-on: ubuntu-latest
+    permissions:
+      # Pushing to ghcr.io with this run's own token, and the attestation's
+      # signature and stores, as in `publish`.
+      packages: write
+      id-token: write
+      attestations: write
+      artifact-metadata: write
+    env:
+      IMAGE: ghcr.io/${{ github.repository }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # Every tag, to tell whether this one is the newest.
+          fetch-depth: 0
+
+      # `:latest` moves only to the newest version: an older tag released
+      # again by hand (`workflow_dispatch`) gets its own tag alone.
+      - name: Choose the tags
+        id: tags
+        env:
+          VERSION: ${{ needs.check.outputs.version }}
+        run: |
+          set -euo pipefail
+          newest=$(git tag -l 'v*' --sort=-v:refname | grep -v -- - | head -n 1)
+          {
+            echo 'list<<EOF'
+            echo "$IMAGE:$VERSION"
+            if [ "$newest" = "v$VERSION" ]; then echo "$IMAGE:latest"; fi
+            echo 'EOF'
+          } >> "$GITHUB_OUTPUT"
+
+      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push
+        id: push
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: packaging/docker
+          platforms: linux/amd64,linux/arm64
+          build-args: VERSION=${{ needs.check.outputs.version }}
+          tags: ${{ steps.tags.outputs.list }}
+          push: true
+
+      - name: Attest
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4
+        with:
+          subject-name: ${{ env.IMAGE }}
+          subject-digest: ${{ steps.push.outputs.digest }}
+          push-to-registry: true
+
+  # The WinGet packages' new version, sent to microsoft/winget-pkgs as one
+  # pull request each by Komac (`packaging/windows/komac.env`), from the
+  # account whose token is the environment `winget-pkgs`'s secret
+  # `WINGET_TOKEN` (docs/release.md, "WinGet"). A package not in winget-pkgs
+  # yet is skipped: its first version goes by hand. Without the secret,
+  # nothing is sent and the run says so.
+  winget:
+    name: Send the WinGet packages
+    needs: [check, publish]
+    if: ${{ !cancelled() && needs.publish.result == 'success' && needs.check.outputs.rehearsal == 'false' }} # spelling-allow: GitHub's function
+    runs-on: ubuntu-latest
+    environment: winget-pkgs
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Send
+        env:
+          GITHUB_TOKEN: ${{ secrets.WINGET_TOKEN }}
+          VERSION: ${{ needs.check.outputs.version }}
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          if [ -z "$GITHUB_TOKEN" ]; then
+            echo "::notice::no WINGET_TOKEN in the environment winget-pkgs: nothing sent to winget-pkgs"
+            exit 0
+          fi
+          # shellcheck disable=SC1091
+          . packaging/windows/komac.env
+          curl -fsSL -o "$RUNNER_TEMP/komac.tar.gz" "$KOMAC_URL"
+          echo "$KOMAC_SHA256  $RUNNER_TEMP/komac.tar.gz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/komac.tar.gz" -C "$RUNNER_TEMP" komac
+          komac="$RUNNER_TEMP/komac"
+
+          base="https://github.com/$REPOSITORY/releases/download/v$VERSION"
+          send() {
+            id="$1"
+            shift
+            if ! "$komac" list --count "$id" >/dev/null 2>&1; then
+              echo "::notice::$id is not in winget-pkgs yet: its first version goes by hand"
+              return 0
+            fi
+            "$komac" update "$id" --version "$VERSION" --urls "$@" \
+              --release-notes-url "https://github.com/$REPOSITORY/releases/tag/v$VERSION" --submit
+          }
+          send dennisgr7.snob \
+            "$base/snob-v$VERSION-x86_64-pc-windows-msvc.zip" \
+            "$base/snob-v$VERSION-aarch64-pc-windows-msvc.zip"
+          setup="snob-desktop-v$VERSION-x86_64-pc-windows-msvc-setup.exe"
+          if curl -fsSL "$base/SHA256SUMS" | grep -q " $setup\$"; then
+            send dennisgr7.snob.Desktop \
+              "$base/$setup" \
+              "$base/snob-desktop-v$VERSION-aarch64-pc-windows-msvc-setup.exe"
           fi

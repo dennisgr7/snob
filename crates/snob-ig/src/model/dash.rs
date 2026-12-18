@@ -105,6 +105,121 @@ pub fn tracks(manifest: &str) -> Option<Tracks> {
     })
 }
 
+/// A reel's manifest whole, for the player: how long it plays, every video
+/// track, and the one sound track (2 to 9 video `Representation`s and one
+/// audio, `mp4a.40.5`, on every reel of the recording of 2026-11-22).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Manifest {
+    /// `mediaPresentationDuration`, in milliseconds: 7.6 to 148.9 s recorded.
+    pub duration_ms: Option<u64>,
+    /// In the manifest's order.
+    pub videos: Vec<Representation>,
+    pub audio: Option<Track>,
+}
+
+/// One video track and the frames a second it says it holds.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Representation {
+    pub track: Track,
+    /// `frameRate`, written as a number or a fraction (`30000/1001`).
+    pub frame_rate: Option<f64>,
+}
+
+/// Every track of `text`, under the bounds [`tracks`] reads within. `None`
+/// when it holds no video track this can read.
+pub fn manifest(text: &str) -> Option<Manifest> {
+    if text.len() > MAX_MANIFEST_BYTES {
+        return None;
+    }
+    let duration_ms = text
+        .find("<MPD ")
+        .and_then(|at| text.get(at + "<MPD".len()..))
+        .and_then(|from| from.get(..from.find('>')?))
+        .and_then(|open| attribute(open, "mediaPresentationDuration"))
+        .and_then(duration);
+    let mut videos = Vec::new();
+    let mut audio = None;
+    let mut rest = text;
+    let mut seen = 0;
+    while let Some(start) = rest.find("<Representation ") {
+        seen += 1;
+        if seen > MOST_REPRESENTATIONS {
+            return None;
+        }
+        let from = rest.get(start..)?;
+        let open = from.get(..from.find('>')?)?;
+        let end = from.find("</Representation>")?;
+        let body = from.get(..end)?;
+        rest = from.get(end + "</Representation>".len()..)?;
+        let Some(url) = between(body, "<BaseURL>", "</BaseURL>").map(decoded) else {
+            continue;
+        };
+        if url.is_empty() {
+            continue;
+        }
+        let track = Track {
+            url,
+            width: attribute(open, "width").and_then(|w| w.parse().ok()),
+            height: attribute(open, "height").and_then(|h| h.parse().ok()),
+            bandwidth: attribute(open, "bandwidth").and_then(|b| b.parse().ok()),
+            codecs: attribute(open, "codecs").map(decoded),
+            bytes: attribute(open, "FBContentLength").and_then(|b| b.parse().ok()),
+        };
+        let video = match attribute(open, "mimeType") {
+            Some(mime) if mime.starts_with("audio/") => {
+                audio = audio.or(Some(track));
+                continue;
+            }
+            Some(mime) => mime.starts_with("video/"),
+            None => track.width.is_some(),
+        };
+        if video {
+            videos.push(Representation {
+                frame_rate: attribute(open, "frameRate").and_then(frame_rate),
+                track,
+            });
+        }
+    }
+    if videos.is_empty() {
+        return None;
+    }
+    Some(Manifest {
+        duration_ms,
+        videos,
+        audio,
+    })
+}
+
+/// An ISO 8601 duration as a manifest writes one, `PT1M2.5S` or `PT7.6S`,
+/// in milliseconds. Days and longer are no reel's.
+fn duration(text: &str) -> Option<u64> {
+    let mut rest = text.strip_prefix("PT")?;
+    if rest.is_empty() {
+        return None;
+    }
+    let mut ms: f64 = 0.0;
+    for (unit, scale) in [('H', 3_600_000.0), ('M', 60_000.0), ('S', 1_000.0)] {
+        if let Some(at) = rest.find(unit) {
+            let number: f64 = rest.get(..at)?.parse().ok()?;
+            if !number.is_finite() || number < 0.0 {
+                return None;
+            }
+            ms += number * scale;
+            rest = rest.get(at + 1..)?;
+        }
+    }
+    (rest.is_empty() && ms.is_finite() && ms < 1e12).then(|| ms.round() as u64)
+}
+
+/// `30`, `29.97` or `30000/1001`, when it is a rate a video plays at.
+fn frame_rate(text: &str) -> Option<f64> {
+    let rate = match text.split_once('/') {
+        Some((top, bottom)) => top.parse::<f64>().ok()? / bottom.parse::<f64>().ok()?,
+        None => text.parse().ok()?,
+    };
+    (rate.is_finite() && rate > 0.0 && rate <= 1_000.0).then_some(rate)
+}
+
 /// The value of attribute `name` in the opening tag `open`, as written.
 fn attribute<'a>(open: &'a str, name: &str) -> Option<&'a str> {
     let key = format!(" {name}=\"");
@@ -225,6 +340,92 @@ mod tests {
             .map(|i| representation("video/mp4", 720, i as u64, &format!("v{i}")))
             .collect();
         assert_eq!(tracks(&manifest(&many)), None);
+    }
+
+    #[test]
+    fn a_reels_manifest_says_its_length_its_rates_and_every_track() {
+        let text = manifest(&[
+            representation("video/mp4", 720, 900, "v720")
+                .replace("FBQualityLabel", r#"frameRate="30000/1001" FBQualityLabel"#),
+            representation("video/mp4", 1080, 3_000, "v1080")
+                .replace("FBQualityLabel", r#"frameRate="30" FBQualityLabel"#),
+            representation("audio/mp4", 0, 64, "a"),
+        ])
+        .replace(
+            r#"<MPD type="static">"#,
+            r#"<MPD type="static" mediaPresentationDuration="PT1M2.512S">"#,
+        );
+        let read = super::manifest(&text).unwrap();
+        assert_eq!(read.duration_ms, Some(62_512));
+        assert_eq!(read.videos.len(), 2);
+        assert_eq!(read.videos[0].track.width, Some(720));
+        let rate = read.videos[0].frame_rate.unwrap();
+        assert!((rate - 29.97).abs() < 0.01, "{rate}");
+        assert_eq!(read.videos[1].frame_rate, Some(30.0));
+        assert_eq!(
+            read.audio.map(|a| a.url),
+            Some("https://x.fbcdn.net/a.mp4?a=1&b=2".to_string())
+        );
+        assert!(super::manifest(&manifest(&[representation("audio/mp4", 0, 64, "a")])).is_none());
+    }
+
+    #[test]
+    fn a_duration_or_a_rate_that_does_not_read_is_not_known() {
+        assert_eq!(duration("PT7.6S"), Some(7_600));
+        assert_eq!(duration("PT2M"), Some(120_000));
+        assert_eq!(duration("PT"), None);
+        assert_eq!(duration("P1D"), None);
+        assert_eq!(duration("PT-1S"), None);
+        assert_eq!(duration("PT1S2"), None);
+        assert_eq!(frame_rate("0"), None);
+        assert_eq!(frame_rate("1/0"), None);
+        assert_eq!(frame_rate("NaN"), None);
+        assert_eq!(frame_rate("25"), Some(25.0));
+    }
+
+    mod properties {
+        use super::*;
+        use proptest::prelude::*;
+
+        proptest! {
+            #![proptest_config(ProptestConfig { failure_persistence: None, ..ProptestConfig::with_cases(256) })]
+
+            /// Any text, a manifest cut anywhere or with any value in its
+            /// duration and its rate included, reads without a panic, and
+            /// every track it hands over has an address the text holds.
+            #[test]
+            fn a_manifest_never_panics_and_names_only_its_own_tracks(
+                text in ".{0,120}",
+                cut in 0usize..1_200,
+            ) {
+                let value = text.replace('"', "");
+                let whole = manifest(&[
+                    representation("video/mp4", 1080, 3_000, "v")
+                        .replace("FBQualityLabel", &format!(r#"frameRate="{value}" FBQualityLabel"#)),
+                    representation("audio/mp4", 0, 64, "a"),
+                ])
+                .replace(
+                    r#"<MPD type="static">"#,
+                    &format!(r#"<MPD mediaPresentationDuration="{value}">"#),
+                );
+                let cut = whole
+                    .char_indices()
+                    .map(|(i, _)| i)
+                    .find(|i| *i >= cut)
+                    .unwrap_or(whole.len());
+                for body in [&whole[..cut], whole.as_str(), text.as_str()] {
+                    if let Some(read) = super::super::manifest(body) {
+                        for video in &read.videos {
+                            let address = video.track.url.split('?').next().unwrap_or_default();
+                            prop_assert!(body.contains(address));
+                        }
+                    }
+                    let _ = tracks(body);
+                }
+                let _ = duration(&text);
+                let _ = frame_rate(&text);
+            }
+        }
     }
 
     #[test]

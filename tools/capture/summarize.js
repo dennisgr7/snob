@@ -10,6 +10,8 @@
 //                                                        visited, one line each, for comparing
 //     node tools/capture/summarize.js timeline           every call in order, with the seconds
 //                                                        since the one before, between the marks
+//     node tools/capture/summarize.js plays              each <video>'s own events beside the play
+//                                                        reports (/video/unified_cvc/) and the likes
 //     node tools/capture/summarize.js vars <needle>      the variables of every matching call:
 //                                                        how the app pages through a list
 //     node tools/capture/summarize.js signals            every call that tells rather than asks:
@@ -29,7 +31,8 @@
 //
 // The default listing is the marks, the navigations and a count per
 // endpoint, which is enough to see which calls a page makes. `ops` names the
-// Relay operations on /api/graphql and /graphql/query by their
+// Relay operations on /api/graphql, /graphql/query and the ads pool's
+// /ads/igwww_ads_graphql/ by their
 // X-FB-Friendly-Name, which is how a query is told apart when every one is a
 // POST to the same address. `shape` prints the key tree of one body with
 // long strings cut, which is what a model in snob-ig is written against.
@@ -50,7 +53,7 @@
 const fs = require('fs');
 const path = require('path');
 const { lines } = require('./sanitize');
-const { signalOf, friendlyName } = require('./signals');
+const { signalOf, friendlyName, GRAPHQL } = require('./signals');
 
 const OUT = path.join(__dirname, 'out');
 
@@ -68,8 +71,22 @@ function recording(from) {
 
 let LOG = '';
 
+// A line that is not a whole record (one record split over several lines, as
+// in a recording made before record.js kept each to one) is skipped, and
+// counted once however many times the recording is read.
+const BROKEN = new Set();
+process.on('exit', () => {
+  if (BROKEN.size) console.error(`skipped ${BROKEN.size} broken line${BROKEN.size === 1 ? '' : 's'} (not a whole record)`);
+});
+
 function* events() {
-  for (const line of lines(LOG)) yield JSON.parse(line);
+  let n = 0;
+  for (const line of lines(LOG)) {
+    n++;
+    let event;
+    try { event = JSON.parse(line); } catch { BROKEN.add(n); continue; }
+    yield event;
+  }
 }
 
 function variables(event) {
@@ -187,18 +204,24 @@ function marks() {
   }
 }
 
+// Every label any call of the operation earned, not the first call's alone:
+// a feed query carries what was seen on some pages and not on others.
 function ops(needle) {
   const seen = new Map();
   for (const e of events()) {
     if (e.kind !== 'api') continue;
     const p = new URL(e.url).pathname;
-    if (p !== '/api/graphql' && p !== '/graphql/query') continue;
+    if (!GRAPHQL.test(p)) continue;
     const name = friendlyName(e) || '<no friendly name>';
     if (needle && !name.includes(needle)) continue;
     const key = `${p} ${name}`;
-    const entry = seen.get(key) || { count: 0, ids: new Set(), roots: new Set(), label: label(e) };
+    const entry = seen.get(key) || { count: 0, ids: new Set(), roots: new Set(), signals: new Set(), carries: new Set() };
     entry.count++;
     entry.ids.add(docId(e));
+    const { signal, carries } = signalOf(e);
+    if (signal) entry.signals.add(signal);
+    for (const c of carries || []) entry.carries.add(c);
+    entry.label = [...entry.signals, entry.carries.size && `carries:${[...entry.carries].join(',')}`].filter(Boolean).join(' ');
     // What the answer is rooted at is how snob-ig finds its data, and what
     // tells two operations with look-alike names apart.
     for (const doc of documents(e.body)) {
@@ -240,7 +263,33 @@ function timeline() {
   let last = null;
   for (const e of events()) {
     if (e.kind === 'mark') {
-      console.log(`\n${String(e.seq).padStart(6)} ======== #${e.n} ${e.note}`);
+      console.log(`\n${String(e.seq).padStart(6)} ======== #${e.n}${e.by ? ` (${e.by})` : ''} ${e.note}`);
+      continue;
+    }
+    // Drive mode: whose acts are whose, and what the net stopped.
+    if (e.kind === 'takeover') {
+      console.log(`\n${String(e.seq).padStart(6)} ======== the agent has the window from here`);
+      continue;
+    }
+    if (e.kind === 'drive' && e.reload) {
+      for (const line of e.reload) console.log(`${String(e.seq).padStart(6)} -------- ${line}${e.rules ? ` (rules ${e.rules})` : ''}`);
+    }
+    if (e.kind === 'drive' && e.op !== 'look' && e.op !== 'probe') {
+      const target = e.target ? ` ${e.target.role} "${e.target.name}"` : '';
+      console.log(`${String(e.seq).padStart(6)} -------- agent ${e.op} ${(e.args || []).join(' ')}${target}${e.refused ? `  refused: ${e.refused}` : ''}`);
+      continue;
+    }
+    if (e.kind === 'held') {
+      const named = e.friendly || (/(?:^|&)fb_api_req_friendly_name=([^&]*)/.exec(e.postData || '') || [])[1];
+      console.log(`${String(e.seq).padStart(6)}          held   ${named || `${e.method} ${new URL(e.url).pathname}`}  [${e.class}]${e.from && e.from !== 'page' ? ` from a ${e.from}` : ''}`);
+      continue;
+    }
+    if (e.kind === 'like') {
+      console.log(`${String(e.seq).padStart(6)}          ${e.dir.padEnd(6)} ${e.name}  [${e.verdict === 'let' ? 'let through' : 'held'}, ${e.liked} of ${e.of}]`);
+      continue;
+    }
+    if (e.kind === 'lost') {
+      console.log(`${String(e.seq).padStart(6)}          lost   ${e.friendly || `${e.method} ${new URL(e.url).pathname}`}  [${e.stage}]`);
       continue;
     }
     if (e.kind !== 'api' && e.kind !== 'failed' && e.kind !== 'nav' && e.kind !== 'doc') continue;
@@ -255,6 +304,27 @@ function timeline() {
     const status = e.kind === 'failed' ? `failed:${e.reason}` : e.status;
     const told = label(e);
     console.log(`${String(e.seq).padStart(6)} ${gap.padStart(7)}  ${String(status).padEnd(6)} ${what}${told ? `  [${told}]` : ''}`);
+  }
+}
+
+// What a video did beside what the app reported of it: the element's own
+// events, each play report (its form's keys as it left, its status as it
+// was answered or held), and each like, with the marks between them.
+function plays() {
+  const report = e => /^\/video\/unified_cvc\/?$/.test((() => { try { return new URL(e.url).pathname; } catch { return ''; } })());
+  for (const e of events()) {
+    const at = `${String(e.seq).padStart(6)} ${String(e.t || '').slice(11, 23)}`;
+    if (e.kind === 'mark') console.log(`\n${at} ======== #${e.n}${e.by ? ` (${e.by})` : ''} ${e.note}`);
+    else if (e.kind === 'video') {
+      console.log(`${at}  video  el ${e.el}${e.frame && e.frame !== 'top' ? ` in ${e.frame}` : ''} ${String(e.ev).padEnd(12)} ${e.at} of ${e.duration} s` +
+        `  ${e.paused ? 'paused' : 'playing'}${e.muted ? ' muted' : ''}${e.loop ? ' loop' : ''}${e.rate && e.rate !== 1 ? ` x${e.rate}` : ''}${e.from !== undefined ? ` from ${e.from}` : ''}`);
+    } else if (e.kind === 'req' && report(e)) {
+      let keys = [];
+      try { keys = [...new Set(new URLSearchParams(e.postData || '').keys())]; } catch { /* not a form */ }
+      console.log(`${at}  report left  rid ${e.rid}  keys ${keys.join(',')}`);
+    } else if (e.kind === 'api' && report(e)) console.log(`${at}  report ${e.status}  rid ${e.rid}`);
+    else if (e.kind === 'held' && report(e)) console.log(`${at}  report held  [${e.class}]`);
+    else if (e.kind === 'like') console.log(`${at}  ${e.dir.padEnd(6)} media ${e.media}  ${e.verdict === 'let' ? 'let through' : 'held'}  ${e.name}`);
   }
 }
 
@@ -507,6 +577,7 @@ switch (mode) {
   case 'shape': show(needle || '', Number(which || 1)); break;
   case 'profiles': profiles(); break;
   case 'timeline': timeline(); break;
+  case 'plays': plays(); break;
   case 'vars': vars(needle || ''); break;
   case 'signals': signals(); break;
   case 'embedded': embeddedIn(needle, Number(which || 1)); break;
@@ -517,7 +588,7 @@ switch (mode) {
     break;
   case 'media': media(); break;
   default:
-    console.error('usage: summarize.js [marks | ops [needle] | shape <needle> [n] | profiles | timeline | vars <needle> |\n' +
+    console.error('usage: summarize.js [marks | ops [needle] | shape <needle> [n] | profiles | timeline | plays | vars <needle> |\n' +
       '                     signals | embedded [needle] [n] | posts [code] | post <code> | media] [--from <directory or file>]');
     process.exit(2);
 }

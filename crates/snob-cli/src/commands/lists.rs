@@ -1,20 +1,21 @@
-//! `snob followers` and `snob following`.
-//!
-//! Both are the same command with the list named differently. What they do is
-//! ask [`crate::engine`] for a list and print it; the deciding — cache, walk,
-//! cooldown — happens there.
+//! `snob followers` and `snob following`, and for `sets`, the three
+//! crossings: a list read by the engine's use case (`api::lists::List`, or
+//! `api::lists::StoredList` with `--offline`), printed here, or the list a
+//! terminal browses.
 
 use anyhow::Result;
+use snob_core::doc::lists::ListAsk;
 use snob_core::filters::Filter;
-use snob_core::model::{ListKind, User};
-use snob_store::paths::AccountPaths;
-use snob_store::secrets::SecretStore;
+use snob_core::model::ListKind;
+use snob_core::outcome::Outcome;
+use snob_engine::actions::lists::{self as engine, ListOutcome, Read};
+use snob_engine::api::{self, Document as _};
+use snob_engine::local::paths::AccountPaths;
+use snob_engine::local::secrets::SecretStore;
+use snob_engine::session::app::{Acting, Viewer};
 
-use crate::app::{App, Viewer};
 use crate::cli::ListArgs;
 use crate::commands::{common, dry_run};
-use crate::engine::{self, ListOutcome};
-use crate::exit::ExitCode;
 use crate::report;
 use crate::ui;
 use crate::ui::accounts::Browsed;
@@ -24,172 +25,210 @@ pub async fn run(
     store: SecretStore,
     paths: &AccountPaths,
     kind: ListKind,
-) -> Result<ExitCode> {
+) -> Result<Outcome> {
+    listed(args, store, paths, ListAsk::from(kind), print_summary).await
+}
+
+/// What a list command shows of what it read: the accounts cut to
+/// `--limit`, and how many the filter had left.
+pub(crate) struct Shown {
+    /// As the engine read it, its accounts cut to the cap.
+    pub read: Read,
+    /// After the filter, before the cap.
+    pub kept: usize,
+}
+
+impl Shown {
+    fn cut(mut read: Read, limit: Option<usize>) -> Self {
+        let kept = read.accounts.len();
+        if let Some(cap) = limit {
+            read.accounts.truncate(cap);
+        }
+        Self { read, kept }
+    }
+}
+
+/// What a list command says of itself once it is done, naming the account
+/// it was read as when the view showed it as more than one.
+pub(crate) type Summary = fn(&Shown, Option<&Viewer>);
+
+/// One of the five list commands: its dry run, its use case and its
+/// listing, or with a person watching, the list to browse.
+pub(crate) async fn listed(
+    args: ListArgs,
+    store: SecretStore,
+    paths: &AccountPaths,
+    ask: ListAsk,
+    summary: Summary,
+) -> Result<Outcome> {
     if args.walk.dry_run {
-        let secrets = store.session_of(paths);
         return dry_run::run(
             &args.walk,
             &args.target,
             &args.output,
-            &secrets,
-            paths,
-            &[kind],
-        );
+            api::lists::dry_run::Walks::List(ask),
+        )
+        .await;
     }
     let (filter, destination, browses) = common::prepare(&args.filter, &args.output, &args.browse)?;
 
-    let mut app = common::open(&args.walk, &store.session_of(paths), paths)?;
-    common::record_agent_act(
-        &mut app,
-        &args.agent,
-        kind.as_str(),
-        args.target.as_deref(),
-        None,
-    )?;
-    let walked = walk(
-        &mut app,
-        engine::ListQuery::from(&args),
-        kind,
-        &filter,
-        args.limit,
-    )
-    .await?;
-
-    // The browser instead of the listing — the default at a terminal, the
-    // decision made above. An empty result is not browsed: there is nothing
-    // to move over, and the summary line already says the count.
-    if browses && !walked.shown.is_empty() {
-        return browse(app, walked, &args, kind, &filter, &store, paths).await;
+    // The browser instead of the listing: the default at a terminal, the
+    // decision made above. A run an agent's yes started is never browsed.
+    if browses && args.agent.confirmed_via.is_none() {
+        return view(args, store, paths, ask, filter, destination, summary).await;
     }
-    destination.write(&walked.shown)?;
-    print_summary(&walked, kind, None);
-    // A plain list is the one place a partial answer is still worth having:
-    // every account in it really is in the list, only some are missing. So it
-    // prints, says so, and exits with what stopped it.
-    Ok(walked.outcome.exit_code_for_a_printed_result())
+
+    let who = crate::front::who();
+    let progress = common::shows_progress(&args.walk);
+    let yes = common::yes(&args.walk, &args.agent, paths.pk());
+    let read = if args.walk.offline {
+        let request = api::lists::stored_list::Request {
+            ask,
+            target: args.target.clone(),
+            filter,
+            is: None,
+        };
+        crate::case::try_run_with::<api::lists::StoredList>(who, progress, yes, request).await
+    } else {
+        let request = api::lists::list::Request {
+            ask,
+            walk: common::walk_of(&args.target, &args.walk),
+            filter,
+            is: None,
+        };
+        crate::case::try_run_with::<api::lists::List>(who, progress, yes, request).await
+    }
+    .map_err(|failure| common::in_a_walks_words(failure, args.target.as_deref()))?;
+
+    let shown = Shown::cut(read, args.limit);
+    destination.write(&shown.read.accounts)?;
+    summary(&shown, None);
+    // Decided by what stopped the base list alone: a plain list is the one
+    // place a partial answer is still worth having, since every account in
+    // it really is in the list, only some are missing.
+    Ok(shown.read.outcome())
 }
 
-/// One list as one account: what the view shows and the summary says.
-struct Walked {
-    shown: Vec<User>,
-    /// After the filter, before the cap.
-    kept: usize,
-    /// Before the filter.
-    total: usize,
-    outcome: ListOutcome,
-    /// How the list's account is named on screen.
-    subject: String,
-    /// Its name, for another account to walk the same list with.
-    name: Option<String>,
+/// The list as a view reads it: with its account kept open for what its
+/// keys start, walking again as another account included.
+async fn view(
+    args: ListArgs,
+    store: SecretStore,
+    paths: &AccountPaths,
+    ask: ListAsk,
+    filter: Filter,
+    destination: common::Destination,
+    summary: Summary,
+) -> Result<Outcome> {
+    let mut app = common::open(&args.walk, &store.session_of(paths), paths)?;
+    let query = engine::ListQuery::from(&args);
+    let shown = read(&mut app, &query, ask, &filter, args.limit).await?;
+    if shown.read.accounts.is_empty() {
+        destination.write(&shown.read.accounts)?;
+        summary(&shown, None);
+        return Ok(shown.read.outcome());
+    }
+    browse(app, shown, &args, ask, &filter, &store, paths, summary).await
 }
 
-/// Walks the list `query` asks for as `app`, and narrows it.
-async fn walk(
-    app: &mut App,
-    query: engine::ListQuery,
-    kind: ListKind,
+/// Reads what `query` asks for as `app`, and narrows it.
+async fn read(
+    app: &mut Acting,
+    query: &engine::ListQuery,
+    ask: ListAsk,
     filter: &Filter,
     limit: Option<usize>,
-) -> Result<Walked> {
-    // Named before the engine runs, so the bar says what it is about during
-    // consent, resolution and the counter poll rather than only once pages
-    // start arriving.
-    let subject = engine::target::label(app, query.target.as_deref());
-    let typed = query.target.clone();
-    let result = common::walk_named(app, &query, kind, &subject, |_| Ok(())).await;
-    app.progress().finish();
-    let (found, outcome) = result?;
-    let name = common::walked_name(app, typed.as_deref(), outcome.account_pk)?;
-    let common::Narrowed { shown, kept, total } = common::narrow(found, filter, limit);
-    Ok(Walked {
-        shown,
-        kept,
-        total,
-        outcome,
-        subject,
-        name,
-    })
+) -> Result<Shown> {
+    let read = engine::read(app, ask, query, filter)
+        .await
+        .map_err(common::incomplete_in_words)?;
+    Ok(Shown::cut(read, limit))
 }
 
-/// The same list walked again as `to`, from what `from` walked.
-async fn walk_as(
-    app: &mut App,
-    args: &ListArgs,
-    name: String,
-    kind: ListKind,
-    filter: &Filter,
-) -> Result<Walked> {
-    let query = engine::ListQuery {
-        target: Some(name),
-        ..engine::ListQuery::from(args)
-    };
-    walk(app, query, kind, filter, args.limit).await
+/// The lists `shown` read, each with how many accounts it held, in the
+/// order they are walked: what walking them again costs is counted from.
+fn walked(shown: &Shown) -> Vec<(ListKind, usize)> {
+    let read = &shown.read;
+    read.against
+        .iter()
+        .chain([&read.base])
+        .map(|list| (list.kind, list.len))
+        .collect()
 }
 
-/// The list in the browser, as the account the command runs as and then as
-/// each account it is walked again as. Each account's summary is said as its
-/// view is left.
+/// The list in the browser, as the account the command runs as and then as each
+/// account it is walked again as.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "what one view needs of its command, each named"
+)]
 async fn browse(
-    app: Box<App>,
-    walked: Walked,
+    app: Box<Acting>,
+    shown: Shown,
     args: &ListArgs,
-    kind: ListKind,
+    ask: ListAsk,
     filter: &Filter,
     store: &SecretStore,
     paths: &AccountPaths,
-) -> Result<ExitCode> {
+    summary: Summary,
+) -> Result<Outcome> {
     common::switching(
-        (app, walked),
-        async |(app, walked): &mut (Box<App>, Walked), note: String| {
-            let shelf = ui::people::Shelf::flat(
-                format!("{kind} of {}", walked.subject),
-                &walked.shown,
-                app.viewer().clone(),
-            );
+        (app, shown),
+        async |(app, shown): &mut (Box<Acting>, Shown), note: String| {
+            let what = format!("{} of {}", ask.as_str(), shown.read.subject);
+            let shelf =
+                ui::people::Shelf::flat(what.clone(), &shown.read.accounts, app.viewer().clone());
             let rewalk = ui::people::Rewalk {
                 secrets: store,
                 paths,
-                what: format!("{kind} of {}", walked.subject),
+                what,
                 requests: common::rewalk_cost(
                     app,
-                    walked.outcome.account_pk,
-                    &[(kind, walked.total)],
+                    shown.read.base.outcome.account_pk,
+                    &walked(shown),
                 )?,
             };
             // Leaving with Ctrl+C outranks what stopped the walk: it is the
             // freshest thing the user said.
             Ok(
                 match ui::people::browse(app, &shelf, &rewalk, note).await? {
-                    Browsed::Done(ExitCode::Interrupted) => Browsed::Done(ExitCode::Interrupted),
-                    Browsed::Done(_) => {
-                        Browsed::Done(walked.outcome.exit_code_for_a_printed_result())
-                    }
+                    Browsed::Done(Outcome::Interrupted) => Browsed::Done(Outcome::Interrupted),
+                    Browsed::Done(_) => Browsed::Done(shown.read.outcome()),
                     switch => switch,
                 },
             )
         },
-        async |(app, walked): &(Box<App>, Walked), to: Viewer| {
+        async |(app, shown): &(Box<Acting>, Shown), to: Viewer| {
             common::rewalk(
                 store,
                 paths,
                 app.viewer(),
-                walked.name.as_deref(),
+                shown.read.name.as_deref(),
                 &to,
                 common::shows_progress(&args.walk),
-                async |app: &mut App, name: String| walk_as(app, args, name, kind, filter).await,
+                async |app: &mut Acting, name: String| {
+                    read(app, &again_as(args, name), ask, filter, args.limit).await
+                },
             )
             .await
         },
-        |(app, walked): &(Box<App>, Walked), several: bool| {
-            print_summary(walked, kind, several.then(|| app.viewer()));
+        |(app, shown): &(Box<Acting>, Shown), several: bool| {
+            summary(shown, several.then(|| app.viewer()));
         },
     )
     .await
 }
 
-/// The singular of a list's name. `Display` gives the plural, and for
-/// `Following` the two differ by more than a letter. It lives here rather than
-/// on `ListKind` because wording belongs in the commands, not in the domain.
+/// The same lists asked again by another account: of the account read,
+/// named, since to the other one it is somebody else's.
+fn again_as(args: &ListArgs, name: String) -> engine::ListQuery {
+    engine::ListQuery {
+        target: Some(name),
+        ..engine::ListQuery::from(args)
+    }
+}
+
+/// The singular of a list's name.
 fn one_of(kind: ListKind) -> &'static str {
     match kind {
         ListKind::Followers => "follower",
@@ -199,15 +238,37 @@ fn one_of(kind: ListKind) -> &'static str {
 
 /// The closing line, naming the account it was walked as when the view
 /// showed it as more than one.
-fn print_summary(walked: &Walked, kind: ListKind, whom: Option<&Viewer>) {
-    let outcome = &walked.outcome;
-    let mut line = report::counted(
-        walked.shown.len(),
-        walked.kept,
-        walked.total,
-        one_of(kind),
-        &kind.to_string(),
-    );
+fn print_summary(shown: &Shown, whom: Option<&Viewer>) {
+    let read = &shown.read;
+    let kind = read.base.kind;
+    let outcome = &read.base.outcome;
+    ui::info(&summary_line(
+        kind,
+        read.accounts.len(),
+        shown.kept,
+        read.total,
+        outcome,
+        whom,
+    ));
+
+    if !outcome.is_complete() && !outcome.is_stored() {
+        ui::warn(&format!(
+            "the list is incomplete, so it cannot be compared against another one. {}",
+            report::advice_of(outcome)
+        ));
+    }
+}
+
+/// The one line a list prints about itself.
+fn summary_line(
+    kind: ListKind,
+    found: usize,
+    kept: usize,
+    total: usize,
+    outcome: &ListOutcome,
+    whom: Option<&Viewer>,
+) -> String {
+    let mut line = report::counted(found, kept, total, one_of(kind), &kind.to_string());
     if let Some(whom) = whom {
         line.push_str(&format!(" as {}", whom.label()));
     }
@@ -215,24 +276,19 @@ fn print_summary(walked: &Walked, kind: ListKind, whom: Option<&Viewer>) {
     if outcome.is_stored() {
         line.push_str(&format!(
             " - list stored on {}",
-            report::stored_on(outcome.taken_at)
+            snob_engine::foundations::sentences::stored_on(outcome.taken_at)
         ));
         line.push_str(&report::spent(outcome.requests));
     } else {
-        line.push_str(&format!(" - {}", report::requests(outcome.requests)));
-        if let Some(why) = report::why_incomplete(outcome.reason) {
+        line.push_str(&format!(
+            " - {}",
+            report::count(outcome.requests, "request")
+        ));
+        if let Some(why) = report::why_short(outcome) {
             line.push_str(&format!(" - INCOMPLETE: {why}"));
         }
     }
-
-    ui::info(&line);
-
-    if !outcome.is_complete() && !outcome.is_stored() {
-        ui::warn(&format!(
-            "the list is incomplete, so it cannot be compared against another one. {}",
-            report::try_again_advice(outcome.reason, outcome.resumable)
-        ));
-    }
+    line
 }
 
 #[cfg(test)]
@@ -246,7 +302,7 @@ mod tests {
 
     /// An app acting as `pk`, `name`, with a database of its own, asking the
     /// fake Instagram at `server`.
-    fn app_as(server: &MockServer, pk: u64, name: &str) -> Box<App> {
+    fn app_as(server: &MockServer, pk: u64, name: &str) -> Box<Acting> {
         let session = snob_core::session::Session::from_sessionid(
             &format!("{pk}%3AAbCdEfGh%3A20"),
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) \
@@ -254,17 +310,22 @@ mod tests {
             snob_core::session::SessionOrigin::Paste,
         )
         .unwrap();
-        let client = snob_ig::client::IgClient::new(session, snob_ig::pace::Pacer::unlimited())
-            .unwrap()
-            .with_base_url(url::Url::parse(&server.uri()).unwrap());
-        Box::new(App::for_test(
-            client,
-            snob_store::store::Store::in_memory().unwrap(),
-            Viewer {
-                pk: Pk::new(pk),
-                username: Some(name.to_string()),
-            },
-        ))
+        let client = snob_engine::foundations::ig::IgClient::new(
+            session,
+            snob_engine::foundations::pace::Pacer::unlimited(),
+        )
+        .unwrap()
+        .with_base_url(url::Url::parse(&server.uri()).unwrap());
+        Box::new(
+            Acting::for_test_in_memory(
+                client,
+                Viewer {
+                    pk: Pk::new(pk),
+                    username: Some(name.to_string()),
+                },
+            )
+            .unwrap(),
+        )
     }
 
     /// Picking another account in the view and answering yes walks the same
@@ -306,16 +367,17 @@ mod tests {
         };
         let filter = Filter::default();
         let mut me = app_as(&server, 42, "me");
-        let walked = walk(
+        let shown = read(
             &mut me,
-            engine::ListQuery::from(&args),
-            ListKind::Followers,
+            &engine::ListQuery::from(&args),
+            ListAsk::Followers,
             &filter,
             None,
         )
         .await
         .unwrap();
-        assert_eq!(walked.name.as_deref(), Some("me"));
+        assert_eq!(shown.read.name.as_deref(), Some("me"));
+        assert_eq!(walked(&shown), [(ListKind::Followers, 2)]);
         let profile_asks = async || {
             server
                 .received_requests()
@@ -332,33 +394,34 @@ mod tests {
             username: Some("work".to_string()),
         };
         let mut script =
-            vec![Browsed::SwitchTo(work.clone()), Browsed::Done(ExitCode::Ok)].into_iter();
+            vec![Browsed::SwitchTo(work.clone()), Browsed::Done(Outcome::Ok)].into_iter();
         let mut drawn = Vec::new();
         let mut as_work = Some(app_as(&server, 43, "work"));
         let code = common::switching(
-            (me, walked),
-            async |(app, walked): &mut (Box<App>, Walked), _note: String| {
+            (me, shown),
+            async |(app, shown): &mut (Box<Acting>, Shown), _note: String| {
                 drawn.push((
                     app.viewer().label(),
-                    walked.subject.clone(),
-                    walked.shown.len(),
-                    walked.outcome.account_pk,
+                    shown.read.subject.clone(),
+                    shown.read.accounts.len(),
+                    shown.read.base.outcome.account_pk,
                 ));
                 Ok(script.next().expect("drawn once too often"))
             },
-            async |(_, walked): &(Box<App>, Walked), to: Viewer| {
+            async |(_, shown): &(Box<Acting>, Shown), to: Viewer| {
                 assert_eq!(to, work);
                 let mut app = as_work.take().expect("switched once too often");
-                let name = walked.name.clone().unwrap();
-                let walked = walk_as(&mut app, &args, name, ListKind::Followers, &filter).await?;
-                Ok(Switched::To((app, walked)))
+                let name = shown.read.name.clone().unwrap();
+                let again = again_as(&args, name);
+                let shown = read(&mut app, &again, ListAsk::Followers, &filter, None).await?;
+                Ok(Switched::To((app, shown)))
             },
-            |_: &(Box<App>, Walked), _| {},
+            |_: &(Box<Acting>, Shown), _| {},
         )
         .await
         .unwrap();
 
-        assert_eq!(code, ExitCode::Ok);
+        assert_eq!(code, Outcome::Ok);
         assert_eq!(
             drawn,
             [

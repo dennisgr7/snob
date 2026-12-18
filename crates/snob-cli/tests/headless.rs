@@ -25,9 +25,13 @@ use std::process::{Command, Output};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use snob_cli::{browser, cdp};
-use snob_ig::pace::CancelToken;
-use snob_store::paths::AppPaths;
+use snob_engine::api::CancelToken;
+use snob_engine::browser::{self, cdp};
+use snob_engine::fixtures;
+use snob_engine::foundations::ig::allowlist::Operation;
+use snob_engine::local::fs_security::{remove_tree_patiently, rename_patiently};
+use snob_engine::local::paths::AppPaths;
+use snob_engine::session::budget;
 use wiremock::matchers::{method, path as url_path, path_regex};
 use wiremock::{Mock, MockServer, Request, ResponseTemplate};
 
@@ -44,8 +48,9 @@ const SERVED_CSRF: &str = ig::CSRF;
 
 /// Whether a browser will start headless on this machine at all.
 ///
-/// Asked once for the whole file, on a runtime of its own: every test starting
-/// a probe browser beside its own doubled the browsers starting at once.
+/// Asked once per process, on a runtime of its own. Under `cargo test` that is
+/// once for the whole file; under nextest, where each test is its own process,
+/// it is once per test.
 fn a_browser_starts() -> bool {
     static STARTS: std::sync::OnceLock<Result<(), String>> = std::sync::OnceLock::new();
     let answer = STARTS.get_or_init(|| {
@@ -62,7 +67,7 @@ fn a_browser_starts() -> bool {
     match answer {
         Ok(()) => true,
         Err(why) => {
-            let required = snob_cli::headless::env_flag("SNOB_TEST_REQUIRE_BROWSER");
+            let required = snob_engine::platform::system::env::flag("SNOB_TEST_REQUIRE_BROWSER");
             assert!(!required, "{why}, and SNOB_TEST_REQUIRE_BROWSER needs one");
             eprintln!("{why}; skipping");
             false
@@ -73,9 +78,11 @@ fn a_browser_starts() -> bool {
 /// The browser to this test alone, while the guard lives, or `None` where no
 /// browser starts.
 ///
-/// The tests run one at a time: several browsers starting and closing at once
-/// on a loaded machine hold their profiles past the patience the tests give
-/// them.
+/// Under `cargo test` the tests in this file run one at a time: several
+/// browsers starting and closing at once on a loaded machine held their
+/// profiles past the patience the tests give them. Under nextest each test is
+/// a process of its own and this lock holds nothing back; the `ci` profile
+/// retries these instead (`.config/nextest.toml`).
 async fn a_browser_alone() -> Option<tokio::sync::MutexGuard<'static, ()>> {
     static ONE_AT_A_TIME: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
     let alone = ONE_AT_A_TIME.lock().await;
@@ -256,13 +263,33 @@ async fn every_request_leaves_from_the_browser() {
         );
     }
 
-    // The claim the server handed out comes back on the calls after it.
+    // The app's claim call went through the tab's guard, and the claim its
+    // answer handed out comes back on snob's calls after it.
+    let everything = instagram.received_requests().await.unwrap_or_default();
+    let apps_claim_call = everything
+        .iter()
+        .find(|r| is_the_apps(r) && r.url.path() == ig::CLAIM_CALL)
+        .expect("the app's claim call reached the server");
+    assert_eq!(header(apps_claim_call, "x-ig-www-claim"), Some("0"));
     let claimed = received
         .iter()
         .filter(|r| r.url.path().starts_with("/api/v1/"))
         .skip_while(|r| header(r, "x-ig-www-claim") != Some(ig::CLAIM))
         .count();
     assert!(claimed > 0, "the claim the server set was never sent back");
+
+    // snob's calls carry what the page's own calls say of its touch points.
+    // A headless browser says 0, as a constant would: that the value is the
+    // page's is held by `web::tests::the_touch_points_are_the_apps_else_the_pages_and_never_made_up`.
+    let touch = header(apps_claim_call, "x-ig-max-touch-points").expect("the app's value");
+    for request in received.iter().filter(|r| is_an_api_call(r)) {
+        assert_eq!(
+            header(request, "x-ig-max-touch-points"),
+            Some(touch),
+            "{}",
+            request.url
+        );
+    }
 }
 
 /// Whether `request` asked Instagram's API: REST, Relay or a route call.
@@ -534,8 +561,9 @@ async fn a_profile_holding_another_account_is_emptied_first() {
     );
 
     let paths = AppPaths::rooted_at(tmp.path());
+    snob_engine::browser::owner::quit(&paths).await;
     owner_gone(&paths).await;
-    snob_store::paths::rename_patiently(
+    rename_patiently(
         &paths.browser_profile_for(snob_core::Pk::new(42)),
         &paths.browser_profile_for(snob_core::Pk::new(43)),
     )
@@ -561,6 +589,9 @@ async fn a_profile_holding_another_account_is_emptied_first() {
         !carried.contains("42%3A") && !carried.contains("device-of-the-first-account"),
         "the first account's cookies went with the second: {carried}"
     );
+    // Let the second owner flush its log and close cleanly before reading it.
+    snob_engine::browser::owner::quit(&paths).await;
+    owner_gone(&paths).await;
     let log =
         std::fs::read_to_string(paths.data_dir().join("browser-owner.log")).unwrap_or_default();
     assert!(
@@ -650,10 +681,32 @@ async fn the_page_and_its_worker_look_like_a_desktop_browser() {
     }
 
     logged_in(tmp.path(), &instagram, SESSIONID, "the login failed: ");
-    // A second run, so the worker registered by the first has certainly been
-    // installed and has asked for what it asks for.
-    let out = snob(tmp.path(), &instagram, &["whoami"], None);
-    assert!(out.status.success(), "{}", told(tmp.path(), &out));
+    // The worker installs in the browser's own time, and a sandbox's browser
+    // closes with the last command using it, which on a slow runner came
+    // before the worker had asked: a walk held on its lists keeps the
+    // browser open until it has, and is then stopped.
+    Mock::given(method("GET"))
+        .and(path_regex(
+            r"^/api/v1/friendships/42/(followers|following)/$",
+        ))
+        .respond_with(Held(world.lists()))
+        .with_priority(1)
+        .mount(&instagram)
+        .await;
+    let mut walk = snob_started(tmp.path(), &instagram, CROSSING_42, None, &[]);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    while std::time::Instant::now() < deadline
+        && !instagram
+            .received_requests()
+            .await
+            .unwrap_or_default()
+            .iter()
+            .any(|r| r.url.path() == "/sw-probe")
+    {
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    let _ = walk.kill();
+    let _ = walk.wait();
 
     let received = instagram.received_requests().await.unwrap_or_default();
     let paths: Vec<String> = received.iter().map(|r| r.url.path().to_string()).collect();
@@ -757,9 +810,15 @@ async fn no_video_the_site_loads_reaches_the_page() {
 ///
 /// A target the browser pauses as it attaches waits for somebody to read the
 /// protocol, and a worker that waits for snob's next command starts late,
-/// which is itself a timing tell. The page here starts one during the pause
-/// after the site loads, when snob has nothing in flight, and reports how long
-/// it took to begin.
+/// which is itself a timing tell. The page here starts one while it is still
+/// loading, when snob only asks every quarter of a second whether it has
+/// finished, and reports how long it took to begin.
+///
+/// **The page holds its own load open** with a picture the server is slow to
+/// answer: a test's own server is given no settling time after a load
+/// (`headless::tab::navigate`), so a login that ended as the page loaded
+/// closed the browser before the worker had reported: 3 runs of 26 on a quiet
+/// PC, and every try of a run on a macOS runner (2026-12-10).
 #[tokio::test]
 async fn a_worker_created_while_snob_is_idle_starts_at_once() {
     let Some(_alone) = a_browser_alone().await else {
@@ -770,7 +829,9 @@ async fn a_worker_created_while_snob_is_idle_starts_at_once() {
     Mock::given(method("GET"))
         .and(url_path("/"))
         .respond_with(world.page(
-            "setTimeout(() => {
+            "window.heldOpen = new Image();
+            window.heldOpen.src = '/held-open.png';
+            setTimeout(() => {
               const made = Date.now();
               const code = new Blob(['postMessage(Date.now())'],
                 { type: 'text/javascript' });
@@ -779,6 +840,12 @@ async fn a_worker_created_while_snob_is_idle_starts_at_once() {
             }, 50);",
         ))
         .with_priority(1)
+        .mount(&instagram)
+        .await;
+    // Three times the second the worker is given below to start within.
+    Mock::given(method("GET"))
+        .and(url_path("/held-open.png"))
+        .respond_with(ResponseTemplate::new(200).set_delay(std::time::Duration::from_secs(3)))
         .mount(&instagram)
         .await;
     Mock::given(method("GET"))
@@ -802,11 +869,12 @@ async fn a_worker_created_while_snob_is_idle_starts_at_once() {
         .and_then(|(_, v)| v.parse().ok())
         .expect("the delay is a number of milliseconds");
     eprintln!("the worker started {late} ms after it was created");
-    // Held until the next command, the worker would wait out the rest of the
-    // page's one-and-a-half-second settling pause, well over a second. The
-    // dispatcher lets it go in about ten milliseconds; a macOS runner with
-    // every test's browser starting at once took 581, so the line sits
-    // between the two.
+    // The dispatcher lets it go in about ten milliseconds; a macOS runner
+    // with every test's browser starting at once took 581. Held until snob
+    // next asked the page something it would start up to a quarter of a
+    // second late here, which this line cannot tell from a loaded runner:
+    // that an attach is answered with nobody waiting is what
+    // `a_target_is_released_while_nobody_is_waiting` holds (`cdp::connection`).
     assert!(
         late < 1_000,
         "the worker started {late} ms after it was created"
@@ -927,9 +995,9 @@ async fn a_profile_from_before_moves_under_its_account() {
     let aside = tmp.path().join("old-layout");
     // Patiently, as snob itself moves a profile: on Windows a browser that
     // has just closed takes a moment to let go of its files.
-    snob_store::paths::rename_patiently(&account, &aside).unwrap();
-    snob_store::paths::remove_tree_patiently(&root).unwrap();
-    snob_store::paths::rename_patiently(&aside, &root).unwrap();
+    rename_patiently(&account, &aside).unwrap();
+    remove_tree_patiently(&root).unwrap();
+    rename_patiently(&aside, &root).unwrap();
     assert!(root.join("snob-profile.json").is_file());
 
     let seen = requests_so_far(&instagram).await;
@@ -987,7 +1055,7 @@ async fn a_session_the_browser_rotated_survives_losing_the_profile() {
     );
 
     let profile = AppPaths::rooted_at(tmp.path()).browser_profile_for(snob_core::Pk::new(42));
-    snob_store::paths::remove_tree_patiently(&profile).unwrap();
+    remove_tree_patiently(&profile).unwrap();
 
     let seen = requests_so_far(&instagram).await;
     let out = snob(tmp.path(), &instagram, &["whoami"], None);
@@ -997,6 +1065,69 @@ async fn a_session_the_browser_rotated_survives_losing_the_profile() {
         carried.contains("sessionid=42%3Arotated%3A17"),
         "a fresh profile was handed the session as it was at the login: {carried}"
     );
+}
+
+/// The fake site's page, handing the browser a session rotated anew at each
+/// load: `42%3Arotated%3A<n>`, `n` counting the loads.
+#[cfg(feature = "mcp")]
+struct RotatesAtEachLoad(World, Arc<std::sync::atomic::AtomicUsize>);
+
+#[cfg(feature = "mcp")]
+impl wiremock::Respond for RotatesAtEachLoad {
+    fn respond(&self, request: &Request) -> ResponseTemplate {
+        let n = self.1.fetch_add(1, Ordering::SeqCst) + 1;
+        self.0.document_answer(request, "", true).append_header(
+            "Set-Cookie",
+            format!("sessionid=42%3Arotated%3A{n}; Path=/; Max-Age=31536000; HttpOnly"),
+        )
+    }
+}
+
+/// A server that runs for days stores what its browser kept current after
+/// each call that sent anything, not only when it leaves: the session the
+/// browser was handed during an agent's call is the stored one while the
+/// server still runs, and would be lost were it killed.
+#[cfg(feature = "mcp")]
+#[tokio::test]
+async fn a_server_stores_what_the_browser_rotated_while_it_runs() {
+    let Some(_alone) = a_browser_alone().await else {
+        return;
+    };
+    let tmp = tempfile::tempdir().unwrap();
+    let (world, instagram) = fake_instagram().await;
+    let loads = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    Mock::given(method("GET"))
+        .and(url_path("/"))
+        .respond_with(RotatesAtEachLoad(world.clone(), Arc::clone(&loads)))
+        .with_priority(1)
+        .mount(&instagram)
+        .await;
+    logged_in(tmp.path(), &instagram, SESSIONID, "");
+    let paths = AppPaths::rooted_at(tmp.path());
+    let stored = || {
+        snob_engine::local::secrets::SecretStore::new(paths.clone(), true)
+            .with_service("snob-ig-test-headless-rotated-while-it-runs")
+            .session_of(&paths.account(snob_core::Pk::new(42)))
+            .load()
+            .unwrap()
+            .expect("a session stored")
+            .sessionid
+            .expose()
+            .to_string()
+    };
+    let at_the_login = stored();
+    let loaded_before = loads.load(Ordering::SeqCst);
+
+    let mut agent = Agent::start(tmp.path(), &instagram, &[]).await;
+    let checked = agent.call("snob_whoami", serde_json::json!({})).await;
+    assert_eq!(checked["structuredContent"]["alive"], true, "{checked}");
+    let loaded = loads.load(Ordering::SeqCst);
+    assert!(loaded > loaded_before, "the call's browser loaded the site");
+
+    let now = stored();
+    assert_eq!(now, format!("42%3Arotated%3A{loaded}"), "while it runs");
+    assert_ne!(now, at_the_login);
+    drop(agent);
 }
 
 /// The site's page, running a script of the app's.
@@ -1014,10 +1145,8 @@ fn refused() -> ResponseTemplate {
 
 /// How long the cooldown the sandbox's store holds has left to run.
 fn cooldown_left(root: &Path) -> Option<std::time::Duration> {
-    use snob_core::budget::RateBudget;
     let paths = AppPaths::rooted_at(root).account(snob_core::Pk::new(42));
-    let budget = snob_store::store::rate_budget::SqliteRateBudget::open(&paths).ok()?;
-    let until = budget.cooldown().ok()??;
+    let until = budget::cooldown_for_test(&paths).ok()??;
     let now = snob_core::clock::now_ms();
     Some(std::time::Duration::from_millis(
         u64::try_from(until.get() - now.get()).unwrap_or(0),
@@ -1042,6 +1171,14 @@ fn assert_one_rate_limit_was_recorded(root: &Path) {
 /// The app runs on the tab snob sends from, and Instagram talks to the session
 /// through every one of its calls. A 429 there that nobody read would let the
 /// run go on asking until the next answer to snob stopped it.
+///
+/// The app's call is answered while the document loads, so the push-back
+/// reaches the browser before snob can have asked anything: what the server
+/// receives after it is then what snob sent after it. A request of snob's
+/// already on its way when the push-back arrives is
+/// `a_push_back_heard_while_snob_is_asking_is_recorded_once`'s; one the
+/// browser pauses after it, `listen`'s
+/// `a_request_paused_after_the_apps_429_was_told_is_failed`.
 #[tokio::test]
 async fn a_push_back_on_the_apps_own_call_stops_the_run() {
     let Some(_alone) = a_browser_alone().await else {
@@ -1053,7 +1190,12 @@ async fn a_push_back_on_the_apps_own_call_stops_the_run() {
 
     Mock::given(method("GET"))
         .and(url_path("/"))
-        .respond_with(page_running(&world, "fetch('/api/v1/app-call/');"))
+        .respond_with(page_running(
+            &world,
+            "const call = new XMLHttpRequest();
+             call.open('GET', '/api/v1/app-call/', false);
+             call.send();",
+        ))
         .with_priority(1)
         .mount(&instagram)
         .await;
@@ -1179,7 +1321,9 @@ async fn a_route_to_the_challenge_stops_the_run() {
         .and(url_path("/"))
         .respond_with(page_running(
             &world,
-            "setTimeout(() => history.pushState({}, '', '/challenge/abc/'), 200);",
+            // As the app boots: a test's own server gives it no time to
+            // settle after the load.
+            "history.pushState({}, '', '/challenge/abc/');",
         ))
         .with_priority(1)
         .mount(&instagram)
@@ -1295,8 +1439,9 @@ async fn a_follow_is_sent_once_from_the_page() {
     assert!(found.is_empty(), "{found:?}");
 }
 
-/// Whether `request` is one of the two writes: a POST naming a mutation,
-/// where the reads snob posts name queries.
+/// Whether `request` is one of the writes (a follow, an unfollow, a reel's
+/// like or its undo): a POST naming a mutation, where the reads snob posts
+/// name queries.
 fn is_a_write(request: &Request) -> bool {
     request.method == wiremock::http::Method::POST
         && header(request, "x-fb-friendly-name").is_some_and(|name| name.ends_with("Mutation"))
@@ -1391,12 +1536,18 @@ async fn profile_and_followers_of_someone_through_the_browser() {
         .filter(|r| r.url.path() == "/api/v1/friendships/9001/followers/")
         .collect();
     assert_eq!(pages.len(), 3, "{asked:?}");
+    let later = |offset| {
+        format!(
+            "count=12&max_id={}&search_surface=follow_list_page",
+            ig::list_cursor(offset)
+        )
+    };
     for (page, query) in pages.iter().zip([
-        "count=12&search_surface=follow_list_page",
-        "count=12&max_id=12&search_surface=follow_list_page",
-        "count=12&max_id=24&search_surface=follow_list_page",
+        "count=12&search_surface=follow_list_page".to_string(),
+        later(12),
+        later(24),
     ]) {
-        assert_eq!(page.url.query(), Some(query));
+        assert_eq!(page.url.query(), Some(query.as_str()));
         assert_eq!(
             header(page, "referer"),
             Some(format!("{}/someone/", instagram.uri()).as_str())
@@ -1459,8 +1610,7 @@ async fn a_grid_is_listed_through_the_browser() {
         .iter()
         .filter(|r| {
             url::form_urlencoded::parse(&r.body).any(|(n, v)| {
-                n == "fb_api_req_friendly_name"
-                    && v == snob_ig::allowlist::Operation::ProfilePosts.friendly_name()
+                n == "fb_api_req_friendly_name" && v == Operation::ProfilePosts.friendly_name()
             })
         })
         .collect();
@@ -1478,6 +1628,308 @@ async fn a_grid_is_listed_through_the_browser() {
         )
         .await;
     assert!(found.is_empty(), "{found:?}");
+}
+
+/// Another account's tabs through the browser: `--tab` reads the reels,
+/// the tagged posts or the reposts page by page, as the grid is read, the
+/// JSON naming the tab; a post of a tab looked into is read again by its
+/// info first, which carries the video the tab did not; and every call that
+/// went out is one the allowlist lets out.
+#[tokio::test]
+async fn posts_tab_reels_tagged_and_reposts_through_the_browser() {
+    let Some(_alone) = a_browser_alone().await else {
+        return;
+    };
+    let tmp = tempfile::tempdir().unwrap();
+    let (world, instagram) = fake_instagram().await;
+    world.person(ig::SOMEONE, |p| p.tab_posts = 18);
+    logged_in(tmp.path(), &instagram, SESSIONID, "the login failed: ");
+
+    let out = snob(
+        tmp.path(),
+        &instagram,
+        &[
+            "posts", "someone", "--tab", "reels", "--pages", "2", "--format", "json",
+        ],
+        None,
+    );
+    assert!(out.status.success(), "{}", told(tmp.path(), &out));
+    let reels: serde_json::Value = serde_json::from_slice(&out.stdout)
+        .unwrap_or_else(|e| panic!("{e}: {}", told(tmp.path(), &out)));
+    assert_eq!(reels["tab"], "reels", "{reels}");
+    assert_eq!(reels["pages_read"], 2, "{reels}");
+    assert_eq!(reels["declared_posts"], serde_json::Value::Null);
+    assert_eq!(reels["posts"].as_array().map(Vec::len), Some(17), "{reels}");
+    assert_eq!(reels["posts"][0]["taken_at"], 0, "a tab says no date");
+    assert_eq!(reels["posts"][0]["likes"], serde_json::Value::Null);
+
+    for (tab, name) in [
+        ("tagged", "PolarisProfileTaggedTabContentQuery"),
+        ("reposts", "PolarisProfileRepostsTabContentWWWQuery"),
+    ] {
+        let out = snob(
+            tmp.path(),
+            &instagram,
+            &["posts", "someone", "--tab", tab, "--format", "json"],
+            None,
+        );
+        assert!(out.status.success(), "{tab}: {}", told(tmp.path(), &out));
+        let listed: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(listed["tab"], tab);
+        assert_eq!(
+            listed["posts"].as_array().map(Vec::len),
+            Some(12),
+            "{listed}"
+        );
+        assert_eq!(listed["posts"][0]["owner"], "user0", "its author's");
+        assert_eq!(listed["more"], true);
+        let asked = snobs_requests(&instagram)
+            .await
+            .iter()
+            .filter(|r| {
+                url::form_urlencoded::parse(&r.body)
+                    .any(|(n, v)| n == "fb_api_req_friendly_name" && v == name)
+            })
+            .count();
+        assert_eq!(asked, 1, "{name}");
+    }
+
+    let out = snob(
+        tmp.path(),
+        &instagram,
+        &[
+            "posts", "someone", "--tab", "reels", "2", "--format", "json",
+        ],
+        None,
+    );
+    assert!(out.status.success(), "{}", told(tmp.path(), &out));
+    let inside: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert!(
+        inside["post"]["items"][0]["url"]
+            .as_str()
+            .is_some_and(|url| url.ends_with(".mp4")),
+        "{inside}"
+    );
+    assert_ne!(inside["post"]["taken_at"], 0, "{inside}");
+
+    let found = world
+        .audit(
+            &instagram,
+            &["/api/v1/users/web_profile_info/", "/api/v1/feed/user/*/"],
+        )
+        .await;
+    assert!(found.is_empty(), "{found:?}");
+}
+
+/// How each row of `me`'s followers stands, by its pk, as a list command
+/// printed it in JSON.
+fn standing_of(out: &Output) -> Vec<(u64, Option<bool>, Option<bool>)> {
+    let rows: Vec<serde_json::Value> =
+        serde_json::from_slice(&out.stdout).unwrap_or_else(|e| panic!("{e}: {}", said(out)));
+    rows.iter()
+        .map(|row| {
+            (
+                row["pk"].as_u64().unwrap(),
+                row.get("you_follow").and_then(serde_json::Value::as_bool),
+                row.get("you_requested")
+                    .and_then(serde_json::Value::as_bool),
+            )
+        })
+        .collect()
+}
+
+/// The fake's `me` follows `user0` to `user9` and has asked to follow
+/// `user11`, one of its followers; signed in, with its followers walked.
+async fn me_with_my_followers_walked(root: &Path) -> (World, MockServer, Output) {
+    let (world, instagram) = fake_instagram().await;
+    world.person(ig::ME, |me| me.requested.push(ig::FIRST_USER + 11));
+    logged_in(root, &instagram, SESSIONID, "the login failed: ");
+    let out = snob(root, &instagram, &["followers", "--format", "json"], None);
+    assert!(out.status.success(), "{}", told(root, &out));
+    (world, instagram, out)
+}
+
+/// A list's paths among what the server was sent since `since`.
+async fn list_pages_since(instagram: &MockServer, since: usize) -> Vec<String> {
+    api_paths_since(instagram, since)
+        .await
+        .into_iter()
+        .filter(|path| path.ends_with("/followers/") || path.ends_with("/following/"))
+        .collect()
+}
+
+/// A walk through the browser says of each row whether `me` follows it or
+/// asked to, as the app's `show_many` after each page answered.
+#[tokio::test]
+async fn a_list_row_says_how_you_stand_as_show_many_answered() {
+    let Some(_alone) = a_browser_alone().await else {
+        return;
+    };
+    let tmp = tempfile::tempdir().unwrap();
+    let (world, instagram, out) = me_with_my_followers_walked(tmp.path()).await;
+    let followed = world.account(ig::ME).following;
+    let rows = standing_of(&out);
+    assert!(!rows.is_empty(), "{}", said(&out));
+    for (pk, follows, requested) in &rows {
+        assert_eq!(*follows, Some(followed.contains(pk)), "{pk}");
+        assert_eq!(*requested, Some(*pk == ig::FIRST_USER + 11), "{pk}");
+    }
+    assert!(rows.iter().any(|(_, follows, _)| *follows == Some(true)));
+    assert!(rows.iter().any(|(_, follows, _)| *follows == Some(false)));
+    let found = world.audit(&instagram, &[]).await;
+    assert!(found.is_empty(), "{found:?}");
+}
+
+/// A list whose counter did not move is served from what is stored, no page
+/// of it asked again, and each row stands as it did when it was walked.
+#[tokio::test]
+async fn a_list_served_from_storage_keeps_how_each_row_stood_when_it_was_walked() {
+    let Some(_alone) = a_browser_alone().await else {
+        return;
+    };
+    let tmp = tempfile::tempdir().unwrap();
+    let (_world, instagram, walked) = me_with_my_followers_walked(tmp.path()).await;
+    let since = requests_so_far(&instagram).await;
+    let again = snob(
+        tmp.path(),
+        &instagram,
+        &["followers", "--format", "json"],
+        None,
+    );
+    assert!(again.status.success(), "{}", told(tmp.path(), &again));
+    assert_eq!(
+        list_pages_since(&instagram, since).await,
+        Vec::<String>::new()
+    );
+    assert_eq!(standing_of(&again), standing_of(&walked));
+
+    let offline = snob(
+        tmp.path(),
+        &instagram,
+        &["followers", "--offline", "--format", "json"],
+        None,
+    );
+    assert!(offline.status.success(), "{}", told(tmp.path(), &offline));
+    assert_eq!(standing_of(&offline), standing_of(&walked));
+}
+
+/// A follow made through snob after the walk reaches the stored list's row,
+/// which says it is followed, with nothing walked again.
+#[tokio::test]
+async fn a_follow_made_since_the_walk_shows_on_the_stored_rows_standing() {
+    let Some(_alone) = a_browser_alone().await else {
+        return;
+    };
+    let tmp = tempfile::tempdir().unwrap();
+    let (_world, instagram, walked) = me_with_my_followers_walked(tmp.path()).await;
+    let user10 = ig::FIRST_USER + 10;
+    assert!(
+        standing_of(&walked).contains(&(user10, Some(false), Some(false))),
+        "{}",
+        said(&walked)
+    );
+    let out = snob(tmp.path(), &instagram, &["follow", "user10", "-y"], None);
+    assert!(out.status.success(), "{}", told(tmp.path(), &out));
+
+    let since = requests_so_far(&instagram).await;
+    let stored = snob(
+        tmp.path(),
+        &instagram,
+        &["followers", "--offline", "--format", "json"],
+        None,
+    );
+    assert!(stored.status.success(), "{}", told(tmp.path(), &stored));
+    assert_eq!(requests_so_far(&instagram).await, since, "nothing sent");
+    let rows = standing_of(&stored);
+    assert!(
+        rows.contains(&(user10, Some(true), Some(false))),
+        "{rows:?}"
+    );
+    let others = |rows: &[(u64, Option<bool>, Option<bool>)]| -> Vec<_> {
+        rows.iter()
+            .filter(|(pk, ..)| *pk != user10)
+            .copied()
+            .collect()
+    };
+    assert_eq!(others(&rows), others(&standing_of(&walked)));
+}
+
+/// The csv of a list keeps its six columns where they were and puts the
+/// picture's flag and how each row stands after them, empty where nothing
+/// said.
+#[tokio::test]
+async fn the_csv_of_a_list_carries_three_new_columns_after_the_six() {
+    let Some(_alone) = a_browser_alone().await else {
+        return;
+    };
+    let tmp = tempfile::tempdir().unwrap();
+    let (_world, instagram, _) = me_with_my_followers_walked(tmp.path()).await;
+    let out = snob(
+        tmp.path(),
+        &instagram,
+        &["followers", "--offline", "--format", "csv"],
+        None,
+    );
+    assert!(out.status.success(), "{}", told(tmp.path(), &out));
+    let text = String::from_utf8_lossy(&out.stdout);
+    let mut lines = text.lines();
+    assert_eq!(
+        lines.next(),
+        Some(
+            "pk,username,full_name,is_private,is_verified,pfp_url,\
+             pfp_anonymous,you_follow,you_requested"
+        ),
+        "{text}"
+    );
+    let row = |name: &str| -> Vec<String> {
+        text.lines()
+            .map(|line| line.split(',').map(str::to_string).collect::<Vec<_>>())
+            .find(|cells| cells.get(1).is_some_and(|cell| cell == name))
+            .unwrap_or_else(|| panic!("no row for {name}: {text}"))
+    };
+    let user0 = row("user0");
+    assert_eq!(user0.len(), 9, "{user0:?}");
+    assert_eq!(user0[0], (ig::FIRST_USER).to_string());
+    assert_eq!(user0[7..], ["true", "false"], "{user0:?}");
+    assert_eq!(row("user11")[7..], ["false", "true"]);
+    assert_eq!(row("user10")[7..], ["false", "false"]);
+}
+
+/// A feed video in a profile's reels tab is counted by views: the JSON says
+/// them as `views` and its `plays` stays null, while a reel keeps its plays.
+#[tokio::test]
+async fn a_feed_video_of_the_reels_tab_says_its_views_and_no_plays() {
+    let Some(_alone) = a_browser_alone().await else {
+        return;
+    };
+    let tmp = tempfile::tempdir().unwrap();
+    let (world, instagram) = fake_instagram().await;
+    world.person(ig::SOMEONE, |p| p.tab_posts = 16);
+    logged_in(tmp.path(), &instagram, SESSIONID, "the login failed: ");
+    let out = snob(
+        tmp.path(),
+        &instagram,
+        &[
+            "posts", "someone", "--tab", "reels", "--pages", "2", "--format", "json",
+        ],
+        None,
+    );
+    assert!(out.status.success(), "{}", told(tmp.path(), &out));
+    let reels: serde_json::Value = serde_json::from_slice(&out.stdout)
+        .unwrap_or_else(|e| panic!("{e}: {}", told(tmp.path(), &out)));
+    let posts = reels["posts"].as_array().unwrap();
+    let counted_by_views: Vec<&serde_json::Value> =
+        posts.iter().filter(|post| post["views"].is_u64()).collect();
+    assert_eq!(counted_by_views.len(), 1, "{reels}");
+    assert_eq!(counted_by_views[0]["plays"], serde_json::Value::Null);
+    assert_eq!(counted_by_views[0]["kind"], "video", "{reels}");
+    assert!(
+        posts
+            .iter()
+            .filter(|post| !post["views"].is_u64())
+            .all(|post| post["views"].is_null()),
+        "views is always there, null when not known: {reels}"
+    );
 }
 
 /// Another account's highlights through the browser: the tray is the web
@@ -1529,19 +1981,9 @@ async fn highlights_of_someone_through_the_browser() {
     );
     assert!(out.status.success(), "{}", told(tmp.path(), &out));
     assert_eq!(std::fs::read(&saved).unwrap(), b"\xff\xd8\xff\xe0 invented");
-    let asked: Vec<String> = snobs_requests(&instagram)
-        .await
-        .iter()
-        .filter(|r| r.url.path() == "/graphql/query")
-        .filter_map(|r| {
-            url::form_urlencoded::parse(&r.body)
-                .find(|(n, _)| n == "fb_api_req_friendly_name")
-                .map(|(_, v)| v.into_owned())
-        })
-        .collect();
     assert_eq!(
-        asked,
-        [snob_ig::allowlist::Operation::HighlightsPage.friendly_name()]
+        viewers_asked(&instagram).await,
+        [Operation::HighlightsPage.friendly_name()]
     );
 
     let found = world
@@ -1557,9 +1999,38 @@ async fn highlights_of_someone_through_the_browser() {
     assert!(found.is_empty(), "{found:?}");
 }
 
-/// Another account's stories through the browser: the gallery query, over
-/// the tray the home page shows, and a story downloaded from its address;
-/// the tab never loads a story's own page, and `reels_media` is not sent.
+/// The story and highlight viewers' queries snob sent, by name, all on
+/// `/api/graphql`: none goes to `/graphql/query` since the capture of
+/// 2026-11-21.
+async fn viewers_asked(instagram: &MockServer) -> Vec<String> {
+    let viewers = [
+        Operation::HighlightsPage,
+        Operation::ReelGallery,
+        Operation::ReelGalleryPage,
+        Operation::ReelStandalone,
+    ]
+    .map(Operation::friendly_name);
+    let requests = snobs_requests(instagram).await;
+    assert!(
+        requests.iter().all(|r| r.url.path() != "/graphql/query"),
+        "a call on /graphql/query"
+    );
+    requests
+        .iter()
+        .filter(|r| r.url.path() == "/api/graphql")
+        .filter_map(|r| {
+            url::form_urlencoded::parse(&r.body)
+                .find(|(n, _)| n == "fb_api_req_friendly_name")
+                .map(|(_, v)| v.into_owned())
+        })
+        .filter(|name| viewers.contains(&name.as_str()))
+        .collect()
+}
+
+/// Another account's stories through the browser: the standalone viewer, as
+/// the app opens a ring of an account its tray does not hold, and a story
+/// downloaded from its address; the tab never loads a story's own page, and
+/// `reels_media` is not sent.
 #[tokio::test]
 async fn stories_of_someone_through_the_browser() {
     let Some(_alone) = a_browser_alone().await else {
@@ -1597,18 +2068,25 @@ async fn stories_of_someone_through_the_browser() {
     );
     assert!(out.status.success(), "{}", told(tmp.path(), &out));
     assert_eq!(std::fs::read(&saved).unwrap(), b"\xff\xd8\xff\xe0 invented");
-    let asked: Vec<String> = snobs_requests(&instagram)
-        .await
-        .iter()
-        .filter(|r| r.url.path() == "/graphql/query")
-        .filter_map(|r| {
-            url::form_urlencoded::parse(&r.body)
-                .find(|(n, _)| n == "fb_api_req_friendly_name")
-                .map(|(_, v)| v.into_owned())
-        })
-        .collect();
-    let gallery = snob_ig::allowlist::Operation::ReelGallery.friendly_name();
-    assert_eq!(asked, [gallery, gallery]);
+    let standalone = Operation::ReelStandalone.friendly_name();
+    assert_eq!(viewers_asked(&instagram).await, [standalone, standalone]);
+
+    // The first reel of the home page's tray is read through the gallery.
+    let out = snob(
+        tmp.path(),
+        &instagram,
+        &["stories", "user0", "--format", "json"],
+        None,
+    );
+    assert!(out.status.success(), "{}", told(tmp.path(), &out));
+    let reel: serde_json::Value = serde_json::from_slice(&out.stdout)
+        .unwrap_or_else(|e| panic!("{e}: {}", told(tmp.path(), &out)));
+    assert_eq!(reel["stories"].as_array().map(Vec::len), Some(1), "{reel}");
+    let gallery = Operation::ReelGallery.friendly_name();
+    assert_eq!(
+        viewers_asked(&instagram).await,
+        [standalone, standalone, gallery]
+    );
     let documents: Vec<String> = snobs_requests(&instagram)
         .await
         .iter()
@@ -1704,7 +2182,7 @@ async fn the_own_counters_come_from_the_hover_card_through_the_browser() {
     );
     assert!(out.status.success(), "{}", told(tmp.path(), &out));
     assert!(said(&out).contains("user14"), "{}", said(&out));
-    let hover = snob_ig::allowlist::Operation::HoverCard.friendly_name();
+    let hover = Operation::HoverCard.friendly_name();
     assert_eq!(relay_since(&instagram, 0).await, [hover]);
 
     let config = tmp.path().join("config");
@@ -1768,12 +2246,12 @@ async fn watch_once_reports_a_new_post_to_the_webhook() {
 
     world.person(ig::SOMEONE, |p| p.newer = 1);
     // An hour goes by for the posts, so the next run may read them again.
-    snob_store::store::Store::open(
-        &AppPaths::rooted_at(tmp.path()).account(snob_core::Pk::new(42)),
+    fixtures::shift_watch_post_marks_at(
+        &AppPaths::rooted_at(tmp.path())
+            .account(snob_core::Pk::new(42))
+            .db_file(),
+        3_660,
     )
-    .unwrap()
-    .conn()
-    .execute("UPDATE watch_post_marks SET read_at = read_at - 3660", [])
     .unwrap();
     let out = snob(tmp.path(), &instagram, &["watch", "once", "--json"], None);
     assert!(out.status.success(), "{}", told(tmp.path(), &out));
@@ -1891,8 +2369,8 @@ async fn two_commands_at_once_share_one_browser() {
 /// Waits for the owner to leave, which it does once no command is connected
 /// and its browsers are closed.
 async fn owner_gone(paths: &AppPaths) {
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
-    while snob_cli::owner::is_running(paths).await {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    while snob_engine::browser::owner::is_running(paths).await {
         assert!(
             std::time::Instant::now() < deadline,
             "the owner stayed with nothing to do"
@@ -2107,6 +2585,84 @@ async fn a_walk_running_when_its_account_is_logged_out_of_sends_nothing_more() {
             !profile.exists(),
             "{envs:?}: a browser was started again on the profile removed"
         );
+    }
+}
+
+/// A walk running its own browser (`SNOB_NO_OWNER`) that is killed rather
+/// than left leaves a browser still closing on its profile, and a profile
+/// removed once it is let go of stays removed: it is let go of with the last
+/// of that browser, not with the walk (`pipe::BrowserProcess::hand_down`).
+/// Removed the moment Chromium lets go of its own lock, as a logout's last
+/// step would (`owner::let_go_of`), then by a purge and a logout themselves,
+/// which take longer than the browser to get there.
+#[tokio::test]
+async fn a_walk_killed_under_its_browser_leaves_its_profile_gone_after_a_logout_or_purge() {
+    let Some(_alone) = a_browser_alone().await else {
+        return;
+    };
+    let tmp = tempfile::tempdir().unwrap();
+    let (world, instagram) = fake_instagram().await;
+    Mock::given(method("GET"))
+        .and(path_regex(
+            r"^/api/v1/friendships/42/(followers|following)/$",
+        ))
+        .respond_with(Held(world.lists()))
+        .with_priority(1)
+        .mount(&instagram)
+        .await;
+    let profile = AppPaths::rooted_at(tmp.path()).browser_profile_for(snob_core::Pk::new(42));
+
+    let purge: &[&str] = &["purge", "--account", "42", "--yes"];
+    let afterwards: [&[&str]; 3] = [&[], purge, &["logout"]];
+    for args in afterwards {
+        logged_in(tmp.path(), &instagram, SESSIONID, &format!("{args:?}: "));
+        owner_gone(&AppPaths::rooted_at(tmp.path())).await;
+        let since = requests_so_far(&instagram).await;
+        let mut walk = snob_started(
+            tmp.path(),
+            &instagram,
+            CROSSING_42,
+            None,
+            &[("SNOB_NO_OWNER", "1")],
+        );
+        a_list_of_42_asked_for(&instagram, since).await;
+        walk.kill().unwrap();
+        walk.wait().unwrap();
+        if args.is_empty() {
+            // The worst moment: Chromium has let go of its own lock, and
+            // still writes into the profile on Linux and macOS.
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+            while ["SingletonLock", "lockfile"]
+                .iter()
+                .any(|lock| std::fs::symlink_metadata(profile.join(lock)).is_ok())
+            {
+                assert!(
+                    std::time::Instant::now() < deadline,
+                    "Chromium kept its lock"
+                );
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
+            assert!(
+                browser::owner::let_go_of(std::slice::from_ref(&profile)).await,
+                "the profile was let go of"
+            );
+            remove_tree_patiently(&profile).unwrap();
+        } else {
+            let out = snob(tmp.path(), &instagram, args, None);
+            assert!(out.status.success(), "{args:?}: {}", told(tmp.path(), &out));
+        }
+        assert!(!profile.exists(), "{args:?}: the profile was removed");
+        // Twenty times what a browser takes to leave once its pipe is closed.
+        tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+        assert!(
+            !profile.exists(),
+            "{args:?}: the walk's browser made the profile again as it closed"
+        );
+        // A walk killed keeps the account's walk of its lists taken.
+        if args != purge {
+            let out = snob(tmp.path(), &instagram, purge, None);
+            assert!(out.status.success(), "{}", told(tmp.path(), &out));
+        }
     }
 }
 
@@ -2408,8 +2964,8 @@ fn without_iso_times(text: &str, from: u64, to: u64) -> String {
         let moment = (at >= 10)
             .then(|| rest.get(start..start + LONG))
             .flatten()
-            .and_then(|candidate| chrono::DateTime::parse_from_rfc3339(candidate).ok())
-            .map(|moment| moment.timestamp())
+            .and_then(|candidate| candidate.parse::<jiff::Timestamp>().ok())
+            .map(|moment| moment.as_second())
             .filter(|&moment| u64::try_from(moment).is_ok_and(|m| (from..=to).contains(&m)));
         match moment {
             Some(_) => {
@@ -2601,12 +3157,19 @@ const EXPECTED_DIFFERENCES: &[(&str, &str)] = &[
     ("pfp", "stderr -Full size: "),
 ];
 
+/// The keys of a list row only the browser's path fills, in any command:
+/// how the row stands, which the app's `show_many` after each page answers.
+const ONLY_FROM_THE_BROWSER: [&str; 2] = ["/you_follow: null | ", "/you_requested: null | "];
+
 /// Whether `difference`, in what `command` showed, is one
 /// [`EXPECTED_DIFFERENCES`] lists between the REST path and the browser's.
 fn between_the_paths(command: &str, difference: &str) -> bool {
     EXPECTED_DIFFERENCES.iter().any(|(listed, start)| {
         (*listed == "*" || *listed == command) && difference.starts_with(start)
-    })
+    }) || (difference.starts_with("stdout ")
+        && ONLY_FROM_THE_BROWSER
+            .iter()
+            .any(|key| difference.contains(key)))
 }
 
 /// Every difference between two runs of [`MATRIX`], command by command: the
@@ -2662,6 +3225,15 @@ async fn the_two_paths_show_the_same() {
 
     every_command_worked(&rest);
     every_command_worked(&web);
+    // Without a browser nothing answers how a row stands, so no row says.
+    let followers = |run: &[(&'static str, Shown)]| -> String {
+        run.iter()
+            .find(|(name, _)| *name == "followers")
+            .map(|(_, shown)| shown.stdout.clone())
+            .unwrap()
+    };
+    assert!(!followers(&rest).contains("you_follow"), "{rest:#?}");
+    assert!(followers(&web).contains("\"you_follow\""), "{web:#?}");
     let unexpected: Vec<String> = matrix_differences(&uncounted(&rest), &uncounted(&web))
         .into_iter()
         .filter(|(name, d)| !between_the_paths(name, d))
@@ -2732,10 +3304,7 @@ async fn serve_the_website_world() {
 /// should be loaded at the normal pace and only the rest efficiently.
 ///
 /// **Every load in a sandbox of its own**, signed in afresh and outside the
-/// clock. In one sandbox the pace bucket (`rate_budget.rs`) has spent its
-/// burst by the third command, and from then on spaces each request four
-/// seconds from the last: every run takes over half a minute, and the numbers
-/// are the pacer's, not the page's. The two modes take turns, so whatever the
+/// clock, so each starts cold. The two modes take turns, so whatever the
 /// machine does meanwhile falls on both.
 #[tokio::test]
 #[ignore = "a measurement of this machine, run by hand"]
@@ -2780,12 +3349,13 @@ async fn a_page_load_efficient_against_normal() {
 
 /// The fake's login page for `login --remote`: a field and a button that
 /// signs in as whatever was typed into the field, placed where the test
-/// clicks.
+/// clicks, with a `sessionid` kept for a year as Instagram's is, so the
+/// profile still holds it once the login's browser is closed.
 const RELAYED_LOGIN_PAGE: &str = r#"<!doctype html>
 <html><body style="margin:0">
 <input id="field" style="position:absolute;left:0;top:0;width:400px;height:100px">
 <button id="go" style="position:absolute;left:0;top:200px;width:400px;height:100px"
-  onclick="document.cookie='sessionid='+document.getElementById('field').value+'; path=/';
+  onclick="document.cookie='sessionid='+document.getElementById('field').value+'; path=/; max-age=31536000';
            document.cookie='ds_user_id=42; path=/'">Log in</button>
 </body></html>"#;
 
@@ -2825,32 +3395,30 @@ async fn through_the_relay(far_end: &str, request: &str) -> String {
     String::from_utf8_lossy(&answer).into_owned()
 }
 
-/// `login --remote`, end to end: the binary prints a tunnel and a link, the
-/// test is the browser at the other end of the tunnel — it opens the link,
-/// reads frames off the event stream, and clicks and types into the fake's
-/// login page through the relay — and the session that page sets is the one
-/// stored. What reaches the relay's page is pictures; what comes back is the
-/// person's input, and the cookie is read off snob's own browser. The
-/// relay hands the page a key in the fragment of its address, never a
-/// cookie, and takes nothing but that key.
-#[tokio::test]
-async fn a_login_through_the_relay_is_stored() {
+/// `snob login` with `args` (`--remote` among them) and `envs`, done end to
+/// end as the person at the far end of the tunnel does it: the link opened,
+/// frames read off the event stream, and `42%3Aremote%3A17` typed into the
+/// fake's login page through the relay (`RELAYED_LOGIN_PAGE`, mounted here),
+/// once `before_typing` is done. What the command printed and said, how it
+/// ended, and the relay's far end.
+async fn logged_in_through_the_relay(
+    root: &Path,
+    instagram: &MockServer,
+    args: &[&str],
+    envs: &[(&str, &str)],
+    before_typing: impl AsyncFnOnce(),
+) -> (Output, String, String) {
     use std::io::BufRead;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
-    let Some(_alone) = a_browser_alone().await else {
-        return;
-    };
-    let tmp = tempfile::tempdir().unwrap();
-    let (_world, instagram) = fake_instagram().await;
     Mock::given(method("GET"))
         .and(url_path("/accounts/login/"))
         .respond_with(ResponseTemplate::new(200).set_body_raw(RELAYED_LOGIN_PAGE, "text/html"))
         .with_priority(1)
-        .mount(&instagram)
+        .mount(instagram)
         .await;
 
-    let mut child = snob_started(tmp.path(), &instagram, &["login", "--remote"], None, &[]);
+    let mut child = snob_started(root, instagram, args, None, envs);
     let stderr = child.stderr.take().expect("stderr was piped");
     let (lines, said) = std::sync::mpsc::channel::<String>();
     let reader = std::thread::spawn(move || {
@@ -2902,7 +3470,7 @@ async fn a_login_through_the_relay_is_stored() {
     assert!(!opened.contains("Set-Cookie"), "{opened}");
     let key = opened
         .lines()
-        .find_map(|l| l.strip_prefix("Location: /#"))
+        .find_map(|l| l.strip_prefix("Location: ./#"))
         .expect("a key for the spent token")
         .to_string();
     let again = through_the_relay(
@@ -2966,6 +3534,7 @@ async fn a_login_through_the_relay_is_stored() {
     // The page has painted; give its script a moment past that.
     tokio::time::sleep(std::time::Duration::from_millis(500)).await;
 
+    before_typing().await;
     let click = |x: u32, y: u32| {
         format!(
             r#"{{"t":"mouse","kind":"move","x":{x},"y":{y}}},
@@ -2998,6 +3567,33 @@ async fn a_login_through_the_relay_is_stored() {
     reader.join().unwrap();
     let rest: Vec<String> = said.try_iter().collect();
     let logged = format!("{}\n{}", printed.join("\n"), rest.join("\n"));
+    (out, logged, far_end.to_string())
+}
+
+/// `login --remote`, end to end: the binary prints a tunnel and a link, the
+/// test is the browser at the other end of the tunnel — it opens the link,
+/// reads frames off the event stream, and clicks and types into the fake's
+/// login page through the relay — and the session that page sets is the one
+/// stored. What reaches the relay's page is pictures; what comes back is the
+/// person's input, and the cookie is read off snob's own browser. The
+/// relay hands the page a key in the fragment of its address, never a
+/// cookie, and takes nothing but that key.
+#[tokio::test]
+async fn a_login_through_the_relay_is_stored() {
+    let Some(_alone) = a_browser_alone().await else {
+        return;
+    };
+    let tmp = tempfile::tempdir().unwrap();
+    let (_world, instagram) = fake_instagram().await;
+
+    let (out, logged, far_end) = logged_in_through_the_relay(
+        tmp.path(),
+        &instagram,
+        &["login", "--remote"],
+        &[],
+        async || {},
+    )
+    .await;
     assert!(
         out.status.success(),
         "{logged}\n{}",
@@ -3010,9 +3606,11 @@ async fn a_login_through_the_relay_is_stored() {
     );
     #[cfg(unix)]
     assert!(
-        !std::path::Path::new(far_end).exists(),
+        !std::path::Path::new(&far_end).exists(),
         "the relay's socket goes with it"
     );
+    #[cfg(not(unix))]
+    let _ = far_end;
 
     let whoami = snob(tmp.path(), &instagram, &["whoami", "--json"], None);
     assert!(whoami.status.success(), "{}", told(tmp.path(), &whoami));
@@ -3050,6 +3648,84 @@ async fn a_login_through_the_relay_is_stored() {
             "{name} at the login and after it"
         );
     }
+}
+
+/// A login of an account whose profile a walk's own browser
+/// (`SNOB_NO_OWNER`) has open has that walk close it, waits for it, and only
+/// then puts the profile the login happened in in its place: no second
+/// profile is left beside the account's, and the walk goes on from the
+/// login's, as the session the login made.
+#[tokio::test]
+async fn a_login_waits_for_a_walks_own_browser_before_replacing_the_profile() {
+    let Some(_alone) = a_browser_alone().await else {
+        return;
+    };
+    let tmp = tempfile::tempdir().unwrap();
+    let (world, instagram) = fake_instagram().await;
+    Mock::given(method("GET"))
+        .and(path_regex(
+            r"^/api/v1/friendships/42/(followers|following)/$",
+        ))
+        .respond_with(Held(world.lists()))
+        .with_priority(1)
+        // The first, for the login to end during; the rest answered at once.
+        .up_to_n_times(1)
+        .mount(&instagram)
+        .await;
+    logged_in(tmp.path(), &instagram, SESSIONID, "");
+    let paths = AppPaths::rooted_at(tmp.path());
+    owner_gone(&paths).await;
+
+    let mut walk = None;
+    let (out, logged, _) = logged_in_through_the_relay(
+        tmp.path(),
+        &instagram,
+        &["login", "--remote", "--add"],
+        &[],
+        async || {
+            let since = requests_so_far(&instagram).await;
+            walk = Some(snob_started(
+                tmp.path(),
+                &instagram,
+                CROSSING_42,
+                None,
+                &[("SNOB_NO_OWNER", "1")],
+            ));
+            a_list_of_42_asked_for(&instagram, since).await;
+        },
+    )
+    .await;
+    let walk = walk.expect("the walk was started");
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(out.status.success(), "{logged}\n{stdout}");
+    assert!(stdout.contains("Session stored"), "{logged}\n{stdout}");
+    assert!(
+        !logged.contains("The profile the login happened in stays at"),
+        "{logged}"
+    );
+
+    let walked = walk.wait_with_output().unwrap();
+    assert!(walked.status.success(), "{}", told(tmp.path(), &walked));
+    let profiles: Vec<String> = std::fs::read_dir(paths.browser_profile())
+        .unwrap()
+        .flatten()
+        .filter(|entry| entry.path().is_dir())
+        .map(|entry| entry.file_name().to_string_lossy().into_owned())
+        .collect();
+    assert_eq!(profiles, ["42"], "a profile was left beside the account's");
+    assert!(
+        !paths.browser_profile().join("42.claimed").exists(),
+        "the login's claim was left"
+    );
+    let last_list = snobs_requests(&instagram)
+        .await
+        .into_iter()
+        .rfind(|r| r.url.path().starts_with("/api/v1/friendships/42/"))
+        .expect("the walk asked for its lists");
+    assert!(
+        header(&last_list, "cookie").is_some_and(|c| c.contains("sessionid=42%3Aremote%3A17")),
+        "the walk went on from a profile the login did not make"
+    );
 }
 
 /// One `snob mcp` over its standard input and output, through the browser,
@@ -3165,6 +3841,97 @@ async fn grid_pages_asked(instagram: &MockServer) -> usize {
                 .any(|(n, v)| n == "fb_api_req_friendly_name" && v.contains("ProfilePosts"))
         })
         .count()
+}
+
+/// A reel's like an agent was told yes to goes once, from the browser's
+/// reels tab, is recorded where the person sees it by its reel's code, and
+/// counts toward the agents' writes of the day as a follow does: with a cap
+/// of one, the undo after it and a follow are refused **before anybody is
+/// asked**, with nothing sent.
+#[cfg(feature = "mcp")]
+#[tokio::test]
+async fn an_agents_likes_count_toward_max_writes_per_day() {
+    let Some(_alone) = a_browser_alone().await else {
+        return;
+    };
+    let tmp = tempfile::tempdir().unwrap();
+    let (world, instagram) = fake_instagram().await;
+    logged_in(tmp.path(), &instagram, SESSIONID, "the login failed: ");
+    let code = snob_fake_ig::clips::reel_code(3);
+    let pk = snob_fake_ig::clips::reel_pk(3);
+    let reel = serde_json::json!({ "reel": format!("https://www.instagram.com/reel/{code}/") });
+    let mut agent = Agent::start(
+        tmp.path(),
+        &instagram,
+        &["--allow-writes", "--max-writes-per-day", "1"],
+    )
+    .await;
+    let called = async |agent: &mut Agent, tool: &str, arguments: serde_json::Value| {
+        agent
+            .ask(
+                "tools/call",
+                serde_json::json!({ "name": tool, "arguments": arguments }),
+            )
+            .await["result"]
+            .clone()
+    };
+
+    let asking = called(&mut agent, "snob_like", reel.clone()).await;
+    let asked = &asking["structuredContent"];
+    assert_eq!(asked["status"], "confirmation_required", "{asking}");
+    assert_eq!(
+        asked["question"],
+        format!(
+            "Like the reel {code} on Instagram? Its author will be notified. Agents' writes \
+             left on this account today, this one included: 1 of 1."
+        ),
+        "{asking}"
+    );
+    assert!(world.likes().is_empty(), "nothing before the yes");
+    let mut yes = reel.clone();
+    yes["confirmation"] = asked["confirmation"].clone();
+    let done = called(&mut agent, "snob_like", yes).await;
+    assert_eq!(done["isError"], false, "{done}");
+    assert_eq!(done["structuredContent"]["outcome"], "liked", "{done}");
+    assert_eq!(done["structuredContent"]["reel"]["code"], code.as_str());
+    assert!(world.is_liked(pk));
+    let likes = world.likes();
+    assert_eq!(likes.len(), 1, "{likes:?}");
+    assert!(!likes[0].apps, "snob's own");
+    assert!(likes[0].referrer.ends_with(&format!("/reels/{code}/")));
+
+    // The day's one write is spent, by a like.
+    let sent = requests_so_far(&instagram).await;
+    for (tool, arguments) in [
+        ("snob_unlike", reel.clone()),
+        ("snob_follow", serde_json::json!({ "account": "someone" })),
+    ] {
+        let refused = called(&mut agent, tool, arguments).await;
+        assert_eq!(refused["isError"], true, "{tool}: {refused}");
+        assert_eq!(
+            refused["structuredContent"]["error"]["code"], "mcp_write_cap",
+            "{tool}: {refused}"
+        );
+    }
+    assert_eq!(requests_so_far(&instagram).await, sent, "nothing sent");
+    assert!(world.is_liked(pk));
+    assert_eq!(world.likes().len(), 1);
+
+    // Recorded by its reel, as a write.
+    let status = snob(
+        tmp.path(),
+        &instagram,
+        &["status", "--agents", "--json"],
+        None,
+    );
+    assert!(status.status.success(), "{}", told(tmp.path(), &status));
+    let said: serde_json::Value = serde_json::from_slice(&status.stdout).unwrap();
+    let acts = said["agents"]["acts"].as_array().expect("the acts");
+    assert_eq!(acts.len(), 1, "{said}");
+    assert_eq!(acts[0]["action"], "like");
+    assert_eq!(acts[0]["write"], true);
+    assert_eq!(acts[0]["reel"]["code"], code.as_str());
+    assert_eq!(said["agents"]["writes"], 1);
 }
 
 /// The task an agent is given, end to end, through the MCP server and the

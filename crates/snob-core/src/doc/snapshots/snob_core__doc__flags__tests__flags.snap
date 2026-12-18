@@ -1,0 +1,16 @@
+---
+source: crates/snob-core/src/doc/flags.rs
+expression: "serde_json::to_string_pretty(&told).unwrap()"
+---
+{
+  "done": "turned_on",
+  "fixed": false,
+  "flags": [
+    {
+      "from": "file",
+      "id": "search",
+      "on": true,
+      "shows": "The app's Search section: its place on the rail and in the palette."
+    }
+  ]
+}

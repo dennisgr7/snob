@@ -1,28 +1,20 @@
 //! `snob update`: the latest release, now, the way snob was installed.
-//!
-//! One of the listed exceptions to "commands take an App": it reads no
-//! account and sends nothing to Instagram. It asks GitHub (`update::github`),
-//! asks the person before changing anything (`-y` answers in advance), and
-//! then lets the package manager upgrade snob, replaces the binary itself
-//! where the install script put it, or, for the `.deb`, runs or prints the
-//! `apt` command only root can run. Unlike the automatic update, it does not
-//! wait for a cold start: a person asked for it now, and a snob already
-//! running keeps the file it started from (on Windows, the renamed `.old`).
-//!
-//! The rest of the updater's choices are `update`'s; this is the wording.
 
 use anyhow::Result;
-use snob_store::paths::AppPaths;
+use snob_core::outcome::Outcome;
+use snob_engine::foundations::exit::ExitError;
+use snob_engine::foundations::sentences;
+use snob_engine::local::paths::AppPaths;
+use snob_engine::platform::update::how::{self, Applies, Method};
+use snob_engine::platform::update::state::{self, Auto, Files};
+use snob_engine::platform::update::version::Version;
+use snob_engine::platform::update::{
+    self, apply, check, note_applied, note_failure, origin, put_in_place, stage, this_exe,
+};
 
 use crate::cli::{AutoUpdate, UpdateArgs};
-use crate::exit::{ExitCode, ExitError};
-use crate::update::how::{self, Applies, Method};
-use crate::update::state::{self, Auto, Files};
-use crate::update::version::Version;
-use crate::update::{self};
-use crate::update::{check, note_applied, note_failure, origin, put_in_place, stage, this_exe};
 
-pub async fn run(args: UpdateArgs, paths: &AppPaths, sandboxed: bool) -> Result<ExitCode> {
+pub async fn run(args: UpdateArgs, paths: &AppPaths, sandboxed: bool) -> Result<Outcome> {
     let files = Files::of(paths);
     if let Some(mode) = args.auto {
         let auto = match mode {
@@ -67,7 +59,7 @@ pub async fn run(args: UpdateArgs, paths: &AppPaths, sandboxed: bool) -> Result<
         Err(e) => {
             note_failure(&files, &format!("{e:#}"));
             return Err(ExitError::new(
-                ExitCode::Error,
+                Outcome::Error,
                 format!("GitHub could not be asked about the latest release: {e:#}"),
             )
             .into());
@@ -79,6 +71,16 @@ pub async fn run(args: UpdateArgs, paths: &AppPaths, sandboxed: bool) -> Result<
         }
         return finish(&args, paths, sandboxed, None);
     };
+    if method == Method::Bundle {
+        if !args.json {
+            crate::ui::info(&format!(
+                "snob {newer} is out; this is {current}, inside Snob.app, which snob never \
+                 writes into. Download the new app and put it in Applications: {}",
+                method.by_hand(None).unwrap_or_default()
+            ));
+        }
+        return finish(&args, paths, sandboxed, None);
+    }
     if args.check {
         if !args.json {
             crate::ui::info(&format!(
@@ -91,7 +93,7 @@ pub async fn run(args: UpdateArgs, paths: &AppPaths, sandboxed: bool) -> Result<
     let how = match method.applies() {
         Applies::Never => {
             return Err(ExitError::new(
-                ExitCode::Error,
+                Outcome::Error,
                 "snob cannot tell how it was installed here, so it leaves itself alone",
             )
             .with_hint(
@@ -109,14 +111,14 @@ pub async fn run(args: UpdateArgs, paths: &AppPaths, sandboxed: bool) -> Result<
     let shown = format!("updating snob from {current} to {newer}{how}");
     if !args.consent.yes {
         if !crate::ui::can_be_asked() {
-            return Err(crate::report::refuse_unattended(
+            return Err(sentences::refuse_unattended(
                 format!("{shown} needs confirmation"),
                 "Pass -y to confirm in advance.".to_string(),
             ));
         }
         let question = format!("Update snob from {current} to {newer}{how}?");
         if !crate::ui::confirm(&question, true)? {
-            return Err(crate::report::refuse_declined(&shown));
+            return Err(sentences::refuse_declined(&shown));
         }
     }
 
@@ -146,7 +148,7 @@ pub async fn run(args: UpdateArgs, paths: &AppPaths, sandboxed: bool) -> Result<
         Err(e) => {
             note_failure(&files, &format!("{e:#}"));
             return Err(
-                ExitError::new(ExitCode::Error, format!("snob was not updated: {e:#}")).into(),
+                ExitError::new(Outcome::Error, format!("snob was not updated: {e:#}")).into(),
             );
         }
     }
@@ -172,12 +174,18 @@ async fn apply_now(files: &Files, method: &Method, newer: Version) -> Result<Don
             Ok(Done::Applied)
         }
         Applies::Manager => {
+            // Read before the upgrade, which may remove the version running.
+            let real = how::real_exe();
             let mut steps = method.prefetch();
             steps.extend(method.apply(&newer.to_string()));
-            tokio::task::spawn_blocking(move || {
-                crate::update::apply::run_steps(&steps, &crate::update::apply::Output::Shown)
-            })
-            .await??;
+            tokio::task::spawn_blocking(move || apply::run_steps(&steps, &apply::Output::Shown))
+                .await??;
+            if let Some(missing) = real
+                .ok()
+                .and_then(|real| method.missing(&real, &newer.to_string()))
+            {
+                anyhow::bail!("{missing}; try again later");
+            }
             Ok(Done::Applied)
         }
         Applies::ByHand => {
@@ -198,10 +206,8 @@ async fn apply_now(files: &Files, method: &Method, newer: Version) -> Result<Don
                 args: vec!["apt".into(), "install".into(), deb.into_os_string()],
                 env: Vec::new(),
             };
-            tokio::task::spawn_blocking(move || {
-                crate::update::apply::run_steps(&[step], &crate::update::apply::Output::Shown)
-            })
-            .await??;
+            tokio::task::spawn_blocking(move || apply::run_steps(&[step], &apply::Output::Shown))
+                .await??;
             Ok(Done::Applied)
         }
         Applies::Never => anyhow::bail!("this install is not one snob updates"),
@@ -215,7 +221,7 @@ fn finish(
     paths: &AppPaths,
     sandboxed: bool,
     installed: Option<Version>,
-) -> Result<ExitCode> {
+) -> Result<Outcome> {
     if args.json {
         let report = match installed {
             Some(installed) => update::report_as(paths, sandboxed, Some(installed)),
@@ -223,15 +229,19 @@ fn finish(
         };
         crate::ui::say!("{}", serde_json::to_string_pretty(&report)?);
     }
-    Ok(ExitCode::Ok)
+    Ok(Outcome::Ok)
 }
 
 /// `--status` in sentences.
 fn prose(report: &serde_json::Value) -> String {
     let text = |key: &str| report[key].as_str().unwrap_or_default().to_string();
     let mut lines = vec![format!(
-        "snob {}, installed with {}.",
+        "snob {}{}, installed with {}.",
         text("current"),
+        match text("edition").as_str() {
+            "desktop" => " with the app",
+            _ => "",
+        },
         match text("method").as_str() {
             "homebrew" => "Homebrew",
             "scoop" => "Scoop",
@@ -239,6 +249,8 @@ fn prose(report: &serde_json::Value) -> String {
             "cargo" => "Cargo",
             "deb" => "the .deb",
             "script" => "the install script",
+            "installer" => "the Windows installer",
+            "bundle" => "Snob.app",
             "dev" => "Cargo from source (a build, never updated)",
             _ => "something snob does not recognize",
         }

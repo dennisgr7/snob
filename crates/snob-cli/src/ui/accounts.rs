@@ -1,18 +1,4 @@
 //! The account picker: which of the accounts signed in here a view acts as.
-//!
-//! A modal over whatever view opened it, drawn like the profile's actions
-//! panel. One row per account in the registry, the active one and any with no
-//! session stored marked, and "Add an account" last. Enter picks an account
-//! for this view only; `u` makes the highlighted one the active account, the
-//! one commands act as when none is named, and leaves the view as it is.
-//!
-//! It reads the registry and whether each account has a session stored, and
-//! never another account's database.
-//!
-//! Adding an account is the browser login `snob login --add` runs, on the
-//! real screen with the view suspended. The Ctrl+C that cancels it is the
-//! process's (`interrupt::install`), so it cancels every request the view
-//! would send after it too, and the view ends with it: the hint says so.
 
 use anyhow::Result;
 use console::measure_text_width;
@@ -22,12 +8,12 @@ use ratatui::layout::Constraint;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, BorderType, Cell, Row, TableState};
 use snob_core::Pk;
-use snob_store::paths::AppPaths;
-use snob_store::registry::{Registry, RegistryError};
-use snob_store::secrets::SecretStore;
+use snob_core::outcome::Outcome;
+use snob_engine::local::paths::AppPaths;
+use snob_engine::local::secrets::SecretStore;
+use snob_engine::session::account::{Registry, RegistryError};
+use snob_engine::session::app::Viewer;
 
-use crate::app::Viewer;
-use crate::exit::ExitCode;
 use crate::ui::browser::input::{self, Action, Raw, action_of};
 use crate::ui::tui::{self, Tui};
 
@@ -40,8 +26,7 @@ pub struct Account {
     pub session: bool,
 }
 
-/// The registry's accounts, in its order. `stored` says whether one has a
-/// session stored.
+/// The registry's accounts, in its order.
 pub fn accounts(registry: &Registry, stored: impl Fn(Pk) -> bool) -> Vec<Account> {
     registry
         .accounts
@@ -67,7 +52,7 @@ pub enum Step {
     /// A browser login for another account.
     Add,
     Redraw,
-    Leave(ExitCode),
+    Leave(Outcome),
 }
 
 /// The picker's state: the rows, the selection and the note under them.
@@ -109,8 +94,7 @@ impl Picker {
         self.selected == self.accounts.len()
     }
 
-    /// One key. Esc, Left and `a` close the picker; `q` and Ctrl+C leave the
-    /// view, as they do from the profile's actions panel.
+    /// One key.
     pub fn key(&mut self, key: KeyEvent) -> Step {
         self.note.clear();
         let plain = !key
@@ -139,8 +123,8 @@ impl Picker {
             Action::Open => return self.open(),
             Action::Back | Action::Accounts => return Step::Close,
             Action::Redraw => return Step::Redraw,
-            Action::Quit => return Step::Leave(ExitCode::Ok),
-            Action::Interrupt => return Step::Leave(ExitCode::Interrupted),
+            Action::Quit => return Step::Leave(Outcome::Ok),
+            Action::Interrupt => return Step::Leave(Outcome::Interrupted),
             // The picker is itself a box over a view, with its own keys on
             // its bottom edge: it takes neither a second box nor the page
             // of an account, which is the view's to open.
@@ -174,13 +158,13 @@ pub enum Picked {
     /// The view as this account, for this session only.
     Switch(Viewer),
     /// The view is over.
-    Leave(ExitCode),
+    Leave(Outcome),
 }
 
 /// How a view that can change accounts ended.
 #[derive(Debug)]
 pub enum Browsed {
-    Done(ExitCode),
+    Done(Outcome),
     /// The user picked this account: the command shows the same thing again,
     /// read as it.
     SwitchTo(Viewer),
@@ -188,7 +172,7 @@ pub enum Browsed {
 
 impl Browsed {
     /// The code the view's loop ended with, unless it ended to switch.
-    pub fn of(code: ExitCode, switch_to: Option<Viewer>) -> Self {
+    pub fn of(code: Outcome, switch_to: Option<Viewer>) -> Self {
         match switch_to {
             Some(viewer) => Self::SwitchTo(viewer),
             None => Self::Done(code),
@@ -252,11 +236,11 @@ pub async fn pick(
                 tui.suspend()?;
                 let added = crate::commands::login::add_by_browser(secrets.clone(), paths).await;
                 tui.resume()?;
-                if crate::interrupt::interrupted() {
-                    return Ok(Picked::Leave(ExitCode::Interrupted));
+                if snob_engine::platform::system::interrupt::interrupted() {
+                    return Ok(Picked::Leave(Outcome::Interrupted));
                 }
                 picker.note = match added {
-                    Ok(ExitCode::Ok) => match Registry::load(paths) {
+                    Ok(Outcome::Ok) => match Registry::load(paths) {
                         // A login leaves the account it signed in as active.
                         Ok(registry) => {
                             let added = registry.active;
@@ -269,7 +253,10 @@ pub async fn pick(
                         Err(e) => format!("Could not read the accounts: {e}"),
                     },
                     Ok(_) => "No account was added".to_string(),
-                    Err(e) if crate::exit::from_chain(&e) == Some(ExitCode::Interrupted) => {
+                    Err(e)
+                        if snob_engine::foundations::exit::from_chain(&e)
+                            == Some(Outcome::Interrupted) =>
+                    {
                         "No account was added".to_string()
                     }
                     Err(e) => format!("Could not add an account: {e}"),
@@ -281,17 +268,9 @@ pub async fn pick(
     }
 }
 
-/// Makes `pk` the active account, under the registry's lock. `None` when the
-/// registry no longer lists it.
+/// Makes `pk` the active account, under the registry's lock.
 fn make_active(paths: &AppPaths, pk: Pk) -> Result<Option<Registry>, RegistryError> {
-    let mut listed = false;
-    let registry = Registry::update(paths, |registry| {
-        listed = registry.get(pk).is_some();
-        if listed {
-            registry.active = Some(pk);
-        }
-    })?;
-    Ok(listed.then_some(registry))
+    snob_engine::session::account::set_active(paths, pk)
 }
 
 /// What a row says beside the account's name.
@@ -367,7 +346,7 @@ mod tests {
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
     use snob_core::Epoch;
-    use snob_store::registry::Registered;
+    use snob_engine::session::account::Registered;
 
     use super::*;
 
@@ -490,11 +469,11 @@ mod tests {
         assert_eq!(press(&mut picker, KeyCode::Char('a')), Step::Close);
         assert_eq!(
             press(&mut picker, KeyCode::Char('q')),
-            Step::Leave(ExitCode::Ok)
+            Step::Leave(Outcome::Ok)
         );
         assert_eq!(
             picker.key(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL)),
-            Step::Leave(ExitCode::Interrupted)
+            Step::Leave(Outcome::Interrupted)
         );
     }
 
@@ -502,12 +481,9 @@ mod tests {
     fn making_an_account_active_writes_the_registry_and_nothing_else() {
         let tmp = tempfile::tempdir().unwrap();
         let paths = AppPaths::rooted_at(tmp.path());
-        Registry::update(&paths, |registry| {
-            registry.upsert(Pk::new(7), "me", Epoch::new(0));
-            registry.upsert(Pk::new(8), "work", Epoch::new(0));
-            registry.active = Some(Pk::new(7));
-        })
-        .unwrap();
+        snob_engine::session::account::register_for_test(&paths, Pk::new(7), "me", true).unwrap();
+        snob_engine::session::account::register_for_test(&paths, Pk::new(8), "work", false)
+            .unwrap();
 
         let written = make_active(&paths, Pk::new(8)).unwrap().unwrap();
         assert_eq!(written.active, Some(Pk::new(8)));
@@ -556,12 +532,12 @@ mod tests {
             username: Some("work".to_string()),
         };
         assert!(matches!(
-            Browsed::of(ExitCode::Ok, Some(work)),
+            Browsed::of(Outcome::Ok, Some(work)),
             Browsed::SwitchTo(to) if to.pk == Pk::new(8)
         ));
         assert!(matches!(
-            Browsed::of(ExitCode::Interrupted, None),
-            Browsed::Done(ExitCode::Interrupted)
+            Browsed::of(Outcome::Interrupted, None),
+            Browsed::Done(Outcome::Interrupted)
         ));
     }
 }

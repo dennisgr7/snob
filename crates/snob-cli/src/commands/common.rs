@@ -5,9 +5,7 @@
 //! The order between the first two and the session matters: for the list
 //! commands, the destination is checked **before** the session is opened and
 //! long before a request is spent, so `-o` pointing somewhere impossible costs
-//! nothing to find out. The media listings, `stories` and `highlights`, check
-//! their format and destination through [`checked_format`] once the tray has
-//! been fetched.
+//! nothing to find out.
 
 use std::path::PathBuf;
 
@@ -15,23 +13,27 @@ use anyhow::{Context, Result};
 use snob_core::Pk;
 use snob_core::filters::{Attribute, Filter, parse_username_list};
 use snob_core::model::{ListKind, User};
-use snob_store::paths::{AccountPaths, AppPaths};
-use snob_store::secrets::{SecretStore, SessionStore};
+use snob_core::outcome::Outcome;
+use snob_engine::actions::lists::{self as engine, ListOutcome};
+use snob_engine::api::{self, AgentYes, Failure, Yes};
+use snob_engine::foundations::exit::{self, ExitError};
+use snob_engine::foundations::pager::OverBudget;
+use snob_engine::foundations::sentences::{self, no_session};
+use snob_engine::local::paths::{AccountPaths, AppPaths};
+use snob_engine::local::secrets::{SecretStore, SessionStore};
+use snob_engine::platform::files;
+use snob_engine::session::app::{Acting, Held, Viewer};
 
-use crate::app::{App, Viewer};
 use crate::cli::{
     AgentArgs, Attr, BrowseArgs, FilterArgs, Format, ListArgs, OutputArgs, ScanArgs, WalkArgs,
 };
-use crate::engine::{self, ListOutcome};
-use crate::exit::{ExitCode, ExitError};
 use crate::output::{self, Presentation, Rendered};
 use crate::report;
 use crate::ui::accounts::Browsed;
 
 /// The three forms either media listing has, and the refusal for the others —
-/// so `-o out.xlsx` cannot fall through to a table with a spreadsheet's name
-/// on it. One copy for `stories` and both levels of `highlights`, so the
-/// refusal is spelled once.
+/// so `-o out.xlsx` cannot fall through to a table with a spreadsheet's name on
+/// it.
 pub fn checked_format(
     format: Option<crate::cli::StoryFormat>,
     destination: Option<&std::path::Path>,
@@ -49,43 +51,34 @@ pub fn checked_format(
 }
 
 /// Opens the app for a list command, or refuses because there is no session.
-pub fn open(walk: &WalkArgs, secrets: &SessionStore, paths: &AccountPaths) -> Result<Box<App>> {
+pub fn open(walk: &WalkArgs, secrets: &SessionStore, paths: &AccountPaths) -> Result<Box<Acting>> {
     app(secrets, paths, shows_progress(walk))
 }
 
-/// Whether a list command draws a bar. None when the answer comes out of
-/// storage: there is nothing to watch.
+/// Whether a list command draws a bar.
 pub fn shows_progress(walk: &WalkArgs) -> bool {
     !walk.progress.no_progress && !walk.offline
 }
 
-/// The account whose lists a list view shows, by the name another account
-/// walks them again with: the one typed, or else the one stored for `pk`,
-/// the account the walk was of. `None` when neither is known.
-pub fn walked_name(app: &App, typed: Option<&str>, pk: Pk) -> Result<Option<String>> {
-    Ok(match typed {
-        Some(typed) => Some(engine::target::clean(typed).to_string()),
-        None => snob_store::store::users::name(app.db().conn(), pk)?,
-    })
-}
-
 /// About how many requests walking these lists of `pk` again takes as
 /// another account, counted as `--dry-run` counts them
-/// (`engine::estimate::rewalk_requests`): finding the account by its name,
+/// (`actions::lists::estimate::rewalk_requests`): finding the account by its name,
 /// and each list's walk by the counter this account last polled, or by how
 /// many its walk found.
-pub fn rewalk_cost(app: &App, pk: Pk, lists: &[(ListKind, usize)]) -> Result<u32> {
-    let counted = snob_store::store::accounts::find(app.db().conn(), pk)?;
+pub fn rewalk_cost(app: &Acting, pk: Pk, lists: &[(ListKind, usize)]) -> Result<u32> {
+    let counters = app.account_counters(pk)?;
     let sizes: Vec<u64> = lists
         .iter()
         .map(|&(kind, found)| {
-            counted
-                .as_ref()
-                .and_then(|a| a.counter(kind))
+            counters
+                .and_then(|(followers, following)| match kind {
+                    ListKind::Followers => followers,
+                    ListKind::Following => following,
+                })
                 .unwrap_or(found as u64)
         })
         .collect();
-    let requests = engine::estimate::rewalk_requests(app.client().has_page(), true, &sizes);
+    let requests = engine::estimate::rewalk_requests(app.has_page(), true, &sizes);
     Ok(u32::try_from(requests).unwrap_or(u32::MAX))
 }
 
@@ -99,8 +92,8 @@ pub async fn rewalk<T>(
     name: Option<&str>,
     to: &Viewer,
     with_progress: bool,
-    walk: impl AsyncFnOnce(&mut App, String) -> Result<T>,
-) -> Result<Switched<(Box<App>, T)>> {
+    walk: impl AsyncFnOnce(&mut Acting, String) -> Result<T>,
+) -> Result<Switched<(Box<Acting>, T)>> {
     let Some(name) = name else {
         return Ok(Switched::Refused(format!(
             "Could not switch to {}: the name of the account walked is not known",
@@ -114,237 +107,29 @@ pub async fn rewalk<T>(
         from,
         to,
         with_progress,
-        async |app: &mut App| walk(app, name).await,
+        async |app: &mut Acting| walk(app, name).await,
     )
     .await
 }
 
 /// Opens the app, or refuses because there is no session.
-///
-/// An error with the code and the hint every other refusal carries, not a
-/// line printed before an `Ok`: it goes through `report::print_error`, so a
-/// caller that asked for JSON gets JSON for the one failure it is likeliest
-/// to meet.
-pub fn app(secrets: &SessionStore, paths: &AccountPaths, with_progress: bool) -> Result<Box<App>> {
-    App::open(secrets, paths, with_progress)?
-        .map(Box::new)
-        .ok_or_else(no_session)
-}
-
-/// How a client is named in the record of what it was told yes to: its name
-/// and version as it declared them, **through `printable`, then cut to
-/// letters, digits, spaces and `._/-`, and to 64 characters**. It is the
-/// client's own text, it becomes an argument of a command line, and the
-/// person reads it in `snob status` and `snob jobs`. `None` when nothing is
-/// left.
-pub fn client_label(name: &str, version: &str) -> Option<String> {
-    let said = snob_core::model::printable(&format!("{name} {version}"));
-    let kept: String = said
-        .chars()
-        .filter(|&c| c.is_ascii_alphanumeric() || matches!(c, ' ' | '.' | '_' | '/' | '-'))
-        .collect();
-    let kept: String = kept
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ")
-        .chars()
-        .take(64)
-        .collect();
-    let kept = kept.trim_end();
-    (!kept.is_empty()).then(|| kept.to_string())
-}
-
-/// Records what an agent was told yes to through `snob mcp`, for a run given
-/// `--confirmed-via` (`cli::AgentArgs`), **before the run sends anything**,
-/// and refuses a write past the day's cap with nothing sent. The id of the
-/// row, or `None` for a run that was not an agent's, and for a walk in a
-/// cooldown, which reads nothing.
-///
-/// `action` is the command (`follow`, `followers`, ...), `target` the account
-/// as the call named it. `write_cap` is `--mcp-write-cap`, which counts only
-/// for a write, and is [`mcp_acts::WRITES_A_DAY`] when not given.
-///
-/// [`mcp_acts::WRITES_A_DAY`]: snob_store::store::mcp_acts::WRITES_A_DAY
-pub fn record_agent_act(
-    app: &mut App,
-    agent: &AgentArgs,
-    action: &str,
-    target: Option<&str>,
-    write_cap: Option<u32>,
-) -> Result<Option<i64>> {
-    use snob_store::store::mcp_acts::{self, NewAct, Recorded};
-    let Some(via) = agent.confirmed_via else {
-        return Ok(None);
-    };
-    // A walk in a cooldown reads nothing of the account: `engine::list`
-    // serves what is stored, or refuses, so there is no act to record, and
-    // recording one would show the person a walk that never ran. (A write
-    // in a cooldown is refused before it is recorded, by
-    // `refuse_during_cooldown`.)
-    if !mcp_acts::is_write(action) && app.held()?.is_some() {
-        return Ok(None);
-    }
-    let cap = mcp_acts::is_write(action).then(|| write_cap.unwrap_or(mcp_acts::WRITES_A_DAY));
-    let act = NewAct {
-        action,
-        target: target.map(engine::target::clean),
-        via: via.as_str(),
-        client: agent
-            .confirmed_for
-            .as_deref()
-            .filter(|client| !client.is_empty()),
-    };
-    match mcp_acts::record(app.db_mut(), &act, cap, snob_core::clock::now_ms())? {
-        Recorded::Done(id) => Ok(Some(id)),
-        Recorded::Capped { writes, free_at } => Err(write_cap_reached(writes, free_at)),
-    }
-}
-
-/// The refusal of a write an agent asked for once `writes` of them in the
-/// last day reach the cap; the next is free at `free_at`. One home, for the
-/// run that would record it ([`record_agent_act`]) and for the check `snob
-/// mcp` makes before it asks the person (`follow --check-ahead`).
-pub fn write_cap_reached(writes: u32, free_at: snob_core::EpochMs) -> anyhow::Error {
-    ExitError::new(
-        ExitCode::Error,
-        format!(
-            "agents made {writes} follows and unfollows through snob mcp in the last 24 \
-             hours, as many as it allows in a day; nothing was sent"
-        ),
-    )
-    // A token a program tells this refusal apart by: the MCP server hands
-    // it to the agent as the error's code.
-    .with_reason("mcp_write_cap")
-    // The moment as data, `retry_at`: the hint says it in this machine's
-    // local time with no zone, and an agent over a tunnel may be in another.
-    .with_retry_at(free_at)
-    .with_hint(format!(
-        "the next is allowed {}; the person can still follow and unfollow in their own \
-         terminal, or start the server with a higher --max-writes-per-day",
-        report::stored_on(free_at.to_epoch_not_before())
-    ))
-    .into()
-}
-
-/// The half of a check made before `snob mcp` asks the person for a yes
-/// (`--check-ahead`: `follow`, `likers`) that every such call shares,
-/// **sending nothing and writing nothing**: the session stored, this
-/// account's own and not one this computer signed out of
-/// (`owner::signed_out`), and nothing else of the account's using it on
-/// Instagram, neither a job walking a list nor a run holding `spend.lock`.
-/// The session, for what the caller checks next.
-pub fn alone_ahead(
+pub fn app(
     secrets: &SessionStore,
     paths: &AccountPaths,
-    now: snob_core::EpochMs,
-) -> Result<snob_core::session::Session> {
-    let Some(session) = secrets.load()? else {
-        return Err(no_session());
-    };
-    if session.ds_user_id != paths.pk() {
-        anyhow::bail!(
-            "the session stored for account {} is account {}'s; log in again with \
-             \"snob login\"",
-            paths.pk(),
-            session.ds_user_id
-        );
-    }
-    // As the run refuses it at its start (`App::open`).
-    if crate::owner::signed_out(paths, &session) {
-        return Err(signed_out_here());
-    }
-    // A job's walk holds the account for as long as it walks, from before
-    // its walk takes `spend.lock` (queued) to its end.
-    if let Some(going) = crate::jobs::all(paths, now.get())?
-        .into_iter()
-        .find(|seen| !seen.status.is_over())
-    {
-        return Err(ExitError::new(
-            ExitCode::Error,
-            format!(
-                "{} of this account is walking a list, and only one run started by an agent \
-                 may use the account on Instagram at a time; nothing was sent",
-                going.id
-            ),
-        )
-        .with_reason("busy")
-        .with_hint(format!(
-            "ask again once it has ended, which \"snob jobs show {id}\" tells, or stop it \
-             with \"snob jobs cancel {id}\"",
-            id = going.id
-        ))
-        .into());
-    }
-    if snob_store::paths::lock_is_held(&paths.spend_lock())?.unwrap_or(false) {
-        return Err(crate::app::held_elsewhere());
-    }
-    Ok(session)
-}
-
-/// The account's database and its request budget as they stand at `now`,
-/// read **writing nothing**: an account that has never sent anything is read
-/// over an empty database rather than having its file made, and a
-/// `shared.db` that cannot be read counts no brake. What `--dry-run` reads,
-/// and the checks `snob mcp` makes before it asks the person for a yes
-/// (`follow --check-ahead`, `__job start --check`).
-pub fn standing(
-    paths: &AccountPaths,
-    now: snob_core::EpochMs,
-) -> Result<(
-    snob_store::store::Store,
-    snob_store::store::rate_budget::BudgetState,
-)> {
-    use snob_store::store::Store;
-    use snob_store::store::shared::Shared;
-    let store = match Store::read_existing(paths)? {
-        Some(store) => store,
-        None => Store::in_memory()?,
-    };
-    let shared = Shared::read_existing(paths).unwrap_or_else(|e| {
-        tracing::debug!(error = %e, "shared.db could not be read; no brake is counted");
-        None
-    });
-    let budget = snob_store::store::rate_budget::state(store.conn(), shared.as_ref(), now)?;
-    Ok((store, budget))
-}
-
-/// The cooldown the account is in at `now`, if it is in one, out of its
-/// budget's state ([`standing`]), named as a run would name it
-/// (`App::held`).
-pub fn held_in(
-    budget: &snob_store::store::rate_budget::BudgetState,
-    paths: &AccountPaths,
-    now: snob_core::EpochMs,
-) -> Option<crate::app::Held> {
-    let until = budget.held_until(now)?;
-    Some(crate::app::held_by(
-        until,
-        budget.brake.as_ref(),
-        Some(&**paths),
-    ))
-}
-
-/// The refusal every command gives when there is no session.
-pub fn no_session() -> anyhow::Error {
-    ExitError::new(ExitCode::NoSession, "no session is stored")
-        .with_hint("run \"snob login\"")
-        .into()
-}
-
-/// Refuses a session stored here that this computer no longer sends as
-/// (`owner::signed_out`), with the code and hint of having none, and the
-/// sentence that says why ([`report::SIGNED_OUT_HERE`]).
-pub fn signed_out_here() -> anyhow::Error {
-    ExitError::new(ExitCode::NoSession, report::SIGNED_OUT_HERE)
-        .with_hint(report::SIGN_IN_AGAIN)
-        .into()
+    with_progress: bool,
+) -> Result<Box<Acting>> {
+    let opened = Acting::open_with(
+        secrets,
+        paths,
+        || crate::front::front(with_progress),
+        crate::front::open_config(),
+    )?
+    .ok_or_else(no_session)?;
+    crate::front::act_as(opened.viewer().clone());
+    Ok(Box::new(opened))
 }
 
 /// The part of the command line the engine is asked with.
-///
-/// Here and not in `engine`, so the engine knows nothing about clap: this is
-/// the one place the parser's structs are read for what the engine needs.
-/// Two commands carry a walk, and both become the same query.
 pub(crate) fn query(target: &Option<String>, walk: &WalkArgs) -> engine::ListQuery {
     engine::ListQuery {
         target: target.clone(),
@@ -354,10 +139,69 @@ pub(crate) fn query(target: &Option<String>, walk: &WalkArgs) -> engine::ListQue
         max_age: walk.max_age,
         no_resume: walk.no_resume,
         max_pages: walk.max_pages,
-        over_budget: walk
-            .same_day
-            .then_some(snob_ig::pager::OverBudget::Continue),
+        over_budget: walk.same_day.then_some(OverBudget::Continue),
         walk_at_most_every: None,
+    }
+}
+
+/// How the command line asks a use case to walk: the account and the
+/// walk's flags, the yes apart ([`yes`]).
+pub(crate) fn walk_of(target: &Option<String>, walk: &WalkArgs) -> api::lists::Walk {
+    api::lists::Walk {
+        target: target.clone(),
+        refresh: walk.refresh,
+        max_age: walk.max_age,
+        no_resume: walk.no_resume,
+        max_pages: walk.max_pages,
+        same_day: walk.same_day,
+    }
+}
+
+/// The yes a walk's call carries: the one `snob mcp` obtained when it
+/// started this run on it (`--confirmed-via`), recorded as the agent's act
+/// on the account `pk`, or `-y`'s.
+pub(crate) fn yes(walk: &WalkArgs, agent: &AgentArgs, pk: Pk) -> Option<Yes> {
+    match agent.confirmed_via {
+        Some(via) => Some(Yes::Agent(AgentYes {
+            via,
+            client: agent.confirmed_for.clone(),
+            agent: agent.confirmed_agent,
+            bound_to: pk,
+        })),
+        None => walk.consent.yes.then_some(Yes::Person),
+    }
+}
+
+/// A walk's failure in the words the list commands say it: the engine's
+/// refusal of a walk nobody could confirm names the account and `-y`, and
+/// a crossing whose first list was not read whole says what its missing
+/// accounts would be taken for; every other failure as the engine gave it.
+pub(crate) fn in_a_walks_words(failure: Failure, target: Option<&str>) -> anyhow::Error {
+    use snob_core::doc::error::Reason;
+    use snob_engine::session::app::ConsentInAdvance;
+    match (failure.reason(), target) {
+        (Some(Reason::ConsentRequired), Some(typed)) => sentences::refuse_unconsented(
+            &format!(
+                "@{}",
+                snob_core::model::printable(engine::target::clean(typed))
+            ),
+            ConsentInAdvance::Flag,
+        ),
+        _ => incomplete_in_words(failure.into_error()),
+    }
+}
+
+/// `error`, or when it is a list a crossing or a scan needed whole and did
+/// not get ([`engine::cross::Incomplete`]), the refusal that says what its
+/// missing accounts would be taken for.
+pub(crate) fn incomplete_in_words(error: anyhow::Error) -> anyhow::Error {
+    match error.downcast::<engine::cross::Incomplete>() {
+        Ok(incomplete) => report::refuse_incomplete(
+            incomplete.kind,
+            &incomplete.outcome,
+            crate::commands::sets::misreading(incomplete.crossing),
+        ),
+        Err(other) => other,
     }
 }
 
@@ -373,43 +217,14 @@ impl From<&ScanArgs> for engine::ListQuery {
     }
 }
 
-/// What is left of a list after the filter and the cap, and how many there
-/// were at each step -- the three numbers the summary line is built from.
-///
-/// The numbers have to be taken in this order -- total before the filter,
-/// kept after it, shown after the cap -- and both commands that print a list
-/// take them here.
-pub struct Narrowed {
-    pub shown: Vec<User>,
-    /// After the filter, before the cap.
-    pub kept: usize,
-    /// Before the filter.
-    pub total: usize,
-}
-
-pub fn narrow(users: Vec<User>, filter: &Filter, limit: Option<usize>) -> Narrowed {
-    let total = users.len();
-    let mut shown = filter.apply(users);
-    let kept = shown.len();
-    if let Some(cap) = limit {
-        shown.truncate(cap);
-    }
-    Narrowed { shown, kept, total }
-}
-
 /// Opens the session of a command that reads one account's page: `profile`,
 /// `pfp`, `stories` and `highlights`.
-///
-/// `-i` is refused before the session opens and before anything is spent,
-/// like a bad `-o` -- the expensive order to find out in is the other one.
-/// Then nothing is spent during a cooldown: there is nothing stored to serve
-/// instead.
 pub fn reader(
     secrets: &SecretStore,
     paths: &AccountPaths,
     interactive: bool,
     with_progress: bool,
-) -> Result<Box<App>> {
+) -> Result<Box<Acting>> {
     if interactive {
         crate::ui::people::check_drawable()?;
     }
@@ -418,53 +233,39 @@ pub fn reader(
     Ok(app)
 }
 
+/// Refuses, before anything is opened, `--json` with `-o -`: the document is
+/// what standard output carries, so the files cannot go there too.
+pub fn refuse_json_to_stdout(output: Option<&std::path::Path>) -> Result<()> {
+    if output.is_some_and(files::is_stdout) {
+        return Err(ExitError::new(
+            Outcome::Error,
+            "--json prints what was saved on standard output, so the files cannot go there \
+             too: give -o a directory",
+        )
+        .into());
+    }
+    Ok(())
+}
+
 /// The account a read names, or with no name the viewer's own, like the list
-/// commands. The viewer's username is known from the session, or, when the
-/// session never learned it, from the browser's document, so this costs
-/// nothing extra.
-///
-/// A name read from the document is not stored: `whoami` is the one command
-/// that writes the session back, and the document says it again for nothing.
-/// Without a browser, a session with no name is refused.
-pub async fn target_or_own(app: &App, target: Option<&str>) -> Result<String> {
-    if let Some(target) = target {
-        return Ok(target.to_string());
-    }
-    if let Some(name) = &app.viewer().username {
-        return Ok(name.clone());
-    }
-    let refused =
-        || anyhow::anyhow!("this session does not know its own username; name an account");
-    if !app.client().has_page() {
-        return Err(refused());
-    }
-    app.client().whoami().await?.username.ok_or_else(refused)
+/// commands: the engine's rule (`actions::whose::Whose::of`).
+pub async fn target_or_own(app: &Acting, target: Option<&str>) -> Result<String> {
+    Ok(snob_engine::actions::whose::Whose::of(app, target)
+        .await?
+        .typed)
 }
 
 /// Refuses a command outright while the account is in cooldown.
-///
-/// For the commands that have nothing stored to serve instead -- a picture,
-/// a story, a write. The list commands do not come here: `engine::cooldown`
-/// answers them out of storage, which a refusal cannot. The gate is still
-/// explicit in each command (the readers' is in [`reader`]), before anything
-/// is asked of a person and before anything is spent; what is shared is the
-/// sentence.
-pub fn refuse_during_cooldown(app: &App, doing: &str) -> Result<()> {
+pub fn refuse_during_cooldown(app: &Acting, doing: &str) -> Result<()> {
     match app.held()? {
         Some(held) => Err(in_cooldown(&held, doing)),
         None => Ok(()),
     }
 }
 
-/// The refusal [`refuse_during_cooldown`] gives, for `held`: also what
-/// `follow --check-ahead` answers, which has the budget's state and no `App`.
-pub fn in_cooldown(held: &crate::app::Held, doing: &str) -> anyhow::Error {
-    ExitError::new(
-        ExitCode::RateLimited,
-        format!("{}, so {doing}", report::held_until(held)),
-    )
-    .with_cooldown_until(held.until_ms)
-    .into()
+/// The refusal [`refuse_during_cooldown`] gives, for `held`.
+pub fn in_cooldown(held: &Held, doing: &str) -> anyhow::Error {
+    sentences::refuse_held(held, doing)
 }
 
 /// What switching a view to another account came to.
@@ -477,25 +278,17 @@ pub enum Switched<S> {
 
 /// Opens the session of the account `to` that a view switched to, and reads
 /// with `read` what the view shows as that account.
-///
-/// Nothing of the account the view was, `from`, is closed first, so a refusal
-/// goes back to it as it was, for no request: no session stored, a cooldown
-/// or the pause on every account, and a read that is declined, fails or has
-/// nothing to show. Only what would have ended the run as either account ends
-/// it: an interruption, a push-back or a challenge on the read. A declined
-/// question carries the interruption's code without being one, so an
-/// interruption is told by the process's token.
 pub async fn switch<T>(
     secrets: &SecretStore,
     paths: &AppPaths,
     from: &Viewer,
     to: &Viewer,
     with_progress: bool,
-    read: impl AsyncFnOnce(&mut App) -> Result<T>,
-) -> Result<Switched<(Box<App>, T)>> {
+    read: impl AsyncFnOnce(&mut Acting) -> Result<T>,
+) -> Result<Switched<(Box<Acting>, T)>> {
     let refused = |e: anyhow::Error| {
-        // `App::open` made `to` the account a failure is told as.
-        report::act_as(from.clone());
+        // `Acting::open` made `to` the account a failure is told as.
+        crate::front::act_as(from.clone());
         Switched::Refused(format!("Could not switch to {}: {e}", to.label()))
     };
     let account = paths.account(to.pk);
@@ -512,8 +305,8 @@ pub async fn switch<T>(
         Err(e)
             if app.cancel().is_canceled()
                 || matches!(
-                    crate::exit::exit_code_for(&e),
-                    ExitCode::RateLimited | ExitCode::Challenge
+                    exit::exit_code_for(&e),
+                    Outcome::RateLimited | Outcome::Challenge
                 ) =>
         {
             Err(e)
@@ -524,18 +317,12 @@ pub async fn switch<T>(
 
 /// Runs an interactive view over `session`, and again over each session it
 /// switches to, until the view is left.
-///
-/// `browse` draws the view, opening with the note it is handed; `switch`
-/// opens the account picked, usually through [`switch`]; `leave` is called
-/// on each session as it is left, told whether the view acted as more than
-/// one account, and before a failed switch ends the run. A refused switch
-/// draws the view again over the same session with the reason as its note.
 pub async fn switching<S>(
     mut session: S,
     mut browse: impl AsyncFnMut(&mut S, String) -> Result<Browsed>,
     mut switch: impl AsyncFnMut(&S, Viewer) -> Result<Switched<S>>,
     mut leave: impl FnMut(&S, bool),
-) -> Result<ExitCode> {
+) -> Result<Outcome> {
     let mut note = String::new();
     let mut switched = false;
     loop {
@@ -561,9 +348,6 @@ pub async fn switching<S>(
 }
 
 /// Where the result goes and what shape it takes.
-///
-/// Worked out once, up front, and carried around: a destination that cannot
-/// hold the format must not cost a walk — or two — to find out about.
 pub struct Destination {
     format: Format,
     presentation: Presentation,
@@ -616,8 +400,7 @@ pub fn prepare(
         crate::ui::people::check_drawable()?;
     }
     // Decided before anything is spent, like the destination: what was said
-    // first, detection only for a run that asked for nothing. The matrix is
-    // `BrowseArgs::browses`.
+    // first, detection only for a run that asked for nothing.
     let browses = browse.browses(
         output.format.is_some() || output.path.is_some(),
         crate::ui::a_human_would_watch_the_listing_scroll_by(),
@@ -666,64 +449,21 @@ pub fn require_complete(kind: ListKind, outcome: &ListOutcome, misreading: &str)
     Err(report::refuse_incomplete(kind, outcome, misreading))
 }
 
-/// One walk, with the bar named while it runs and taken down before anything
-/// gives up.
-///
-/// The rule this holds is "finish the bar before the `?`". `indicatif` leaves
-/// its last line on screen when it is dropped, so a run ending in a cooldown
-/// refusal, a private account or an incomplete list would print the error
-/// underneath a spinner that had stopped spinning. Held here, in the one place
-/// every walk goes through, so no caller can forget it.
-///
-/// `check` runs inside the guarded region rather than after it. A crossing has
-/// to know its first list is complete before spending the second walk, and that
-/// refusal leaves through the same door as any other.
+/// One walk as a view makes it, its bar named for `subject` while it runs
+/// and taken down before anything gives up (`actions::lists::list_and_tell`).
 ///
 /// It does **not** finish on success: a crossing walks two lists through one
 /// bar, and clearing it in between would make the second half start from a
-/// blank line. The caller ends it when the run is over.
+/// blank line.
 pub async fn walk_named(
-    app: &mut App,
+    app: &mut Acting,
     args: &engine::ListQuery,
     kind: ListKind,
     subject: &str,
     check: impl FnOnce(&ListOutcome) -> Result<()>,
 ) -> Result<(Vec<User>, ListOutcome)> {
-    app.progress().begin(&report::walking(kind, subject));
-    app.progress().walking(kind);
-
-    // Both failures leave through one door, so the rule this function exists to
-    // hold is written once inside it too. Two copies of `finish()` here would
-    // make a third failure point added between them one more place to remember.
-    let result = engine::list(app, args, kind).await.and_then(|pair| {
-        check(&pair.1)?;
-        Ok(pair)
-    });
-    match &result {
-        Err(_) => app.progress().finish(),
-        // Where it came from, for a program that reads the walk's progress
-        // (a job's, `--progress-json`): a person is told the same in the
-        // warning a stored list is served with, which a program never reads.
-        Ok((_, outcome)) => {
-            let lifts = match outcome.provenance {
-                engine::Provenance::Cooldown => app
-                    .held()
-                    .ok()
-                    .flatten()
-                    .map(|held| held.until_ms.to_epoch_not_before()),
-                _ => None,
-            };
-            app.progress().served(
-                kind,
-                outcome.provenance.as_str(),
-                outcome.taken_at,
-                lifts,
-                outcome.reason,
-                outcome.own_changes,
-            );
-        }
-    }
-    result
+    app.progress().begin(subject);
+    engine::list_and_tell(app, args, kind, check).await
 }
 
 #[cfg(test)]
@@ -748,7 +488,7 @@ mod tests {
     async fn a_switch_draws_the_view_again_as_the_account_picked() {
         let mut script = vec![
             Browsed::SwitchTo(viewer(8, "work")),
-            Browsed::Done(ExitCode::Ok),
+            Browsed::Done(Outcome::Ok),
         ]
         .into_iter();
         let mut drawn = Vec::new();
@@ -764,7 +504,7 @@ mod tests {
         )
         .await
         .unwrap();
-        assert_eq!(code, ExitCode::Ok);
+        assert_eq!(code, Outcome::Ok);
         assert_eq!(drawn, [(7, String::new()), (8, String::new())]);
         assert_eq!(left, [(7, true), (8, true)]);
     }
@@ -775,7 +515,7 @@ mod tests {
     async fn a_refused_switch_goes_back_to_the_account_it_was() {
         let mut script = vec![
             Browsed::SwitchTo(viewer(8, "work")),
-            Browsed::Done(ExitCode::Interrupted),
+            Browsed::Done(Outcome::Interrupted),
         ]
         .into_iter();
         let mut drawn = Vec::new();
@@ -791,7 +531,7 @@ mod tests {
         )
         .await
         .unwrap();
-        assert_eq!(code, ExitCode::Interrupted);
+        assert_eq!(code, Outcome::Interrupted);
         assert_eq!(drawn, [(7, String::new()), (7, "no session".to_string())]);
         assert_eq!(left, [(7, false)]);
     }
@@ -805,7 +545,7 @@ mod tests {
             7u64,
             async |_: &mut u64, _: String| Ok(Browsed::SwitchTo(viewer(8, "work"))),
             async |_: &u64, _: Viewer| -> Result<Switched<u64>> {
-                Err(ExitError::new(ExitCode::RateLimited, "pushed back").into())
+                Err(ExitError::new(Outcome::RateLimited, "pushed back").into())
             },
             |session: &u64, several| left.push((*session, several)),
         )
@@ -838,7 +578,7 @@ mod tests {
             &viewer(7, "me"),
             &viewer(8, "work"),
             false,
-            async |_: &mut App| -> Result<()> { Err(report::refuse_declined("@me")) },
+            async |_: &mut Acting| -> Result<()> { Err(sentences::refuse_declined("@me")) },
         )
         .await;
         store.delete().unwrap();
@@ -866,7 +606,7 @@ mod tests {
             &viewer(7, "me"),
             &viewer(8, "work"),
             false,
-            async |_: &mut App| {
+            async |_: &mut Acting| {
                 read = true;
                 Ok(())
             },
@@ -889,6 +629,9 @@ mod tests {
     /// account.
     #[test]
     fn the_cost_of_walking_again_reads_the_known_counter_first() {
+        use snob_engine::foundations::ig::IgClient;
+        use snob_engine::foundations::pace::Pacer;
+
         let session = snob_core::session::Session::from_sessionid(
             "7%3AAbCdEfGh%3A20",
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) \
@@ -896,19 +639,14 @@ mod tests {
             snob_core::session::SessionOrigin::Paste,
         )
         .unwrap();
-        let client =
-            snob_ig::client::IgClient::new(session, snob_ig::pace::Pacer::unlimited()).unwrap();
-        let app = App::for_test(
-            client,
-            snob_store::store::Store::in_memory().unwrap(),
-            viewer(7, "me"),
-        );
+        let client = IgClient::new(session, Pacer::unlimited()).unwrap();
+        let app = Acting::for_test_in_memory(client, viewer(7, "me")).unwrap();
         let them = Pk::new(42);
         let lists = [(ListKind::Followers, 60), (ListKind::Following, 10)];
         // Nothing polled: 60 and 10 accounts are five pages of twelve and
         // one. This client sends directly, a request a page: the finding,
         // the two walks, and the second list's poll.
-        assert!(!app.client().has_page());
+        assert!(!app.has_page());
         assert_eq!(rewalk_cost(&app, them, &lists).unwrap(), 1 + 5 + 1 + 1);
 
         let user = User {
@@ -918,10 +656,13 @@ mod tests {
             is_private: None,
             is_verified: None,
             pfp_url: None,
+            pfp_anonymous: None,
+            you_follow: None,
+            you_requested: None,
         };
-        snob_store::store::users::upsert(app.db().conn(), &user).unwrap();
-        snob_store::store::accounts::upsert(app.db().conn(), them, false).unwrap();
-        snob_store::store::accounts::record_poll(app.db().conn(), them, Some(500), None).unwrap();
+        app.seed_user_for_test(&user).unwrap();
+        app.seed_account_for_test(them, false).unwrap();
+        app.seed_poll_for_test(them, Some(500), None).unwrap();
         assert_eq!(rewalk_cost(&app, them, &lists).unwrap(), 1 + 42 + 1 + 1);
     }
 
@@ -937,7 +678,7 @@ mod tests {
         };
         assert_eq!(
             query(&None, &same_day).over_budget,
-            Some(snob_ig::pager::OverBudget::Continue)
+            Some(OverBudget::Continue)
         );
     }
 

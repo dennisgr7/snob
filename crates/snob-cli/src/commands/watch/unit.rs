@@ -1,292 +1,209 @@
-//! `snob watch unit`: what to give a scheduler, printed and never installed.
+//! `snob watch unit`: what to give a scheduler, printed, or installed,
+//! removed and asked after with `--install`, `--remove` and `--status`
+//! (`snob_engine::platform::system::service`, where the units and their
+//! installing live).
 //!
 //! **Every unit runs `snob watch once --when-due` every quarter of an hour**,
 //! whatever the schedule is, and the run decides whether it is due
-//! (`once::is_due`, the evaluator the scheduled mode sleeps on). Translating
-//! the schedule into each scheduler's own language would copy the rules of
-//! `snob_core::watch::schedule` five times, and some of them cannot be said
-//! there at all: cron has no "every two weeks on Monday", systemd's calendar
-//! has no cron's OR between the day of the month and the day of the week,
-//! and none of them knows the jitter. A run asked for and not due reads no
-//! session and sends nothing, so asking often costs nothing; the schedule
-//! stays in `watch.toml`, where `watch setup` and `watch status` read it.
-//!
-//! Nothing here writes a file, enables a unit or calls a scheduler: the
-//! person reads what it prints and puts it where it says.
+//! (`once::is_due`, the evaluator the scheduled mode sleeps on).
 
 use anyhow::Result;
+use snob_core::outcome::Outcome;
+use snob_engine::automation::automations::scheduler_last_asked;
+use snob_engine::foundations::sentences;
+use snob_engine::local::paths::{AccountPaths, AppPaths};
+use snob_engine::local::secrets::{Backend, SecretStore};
+use snob_engine::local::watch_config;
+use snob_engine::platform::system::exe;
+use snob_engine::platform::system::service::{self, Kind, Logon, Place, System};
 
 use crate::cli::{UnitKind, WatchUnitArgs};
-use crate::exit::ExitCode;
 use crate::ui;
 
-/// How often every unit asks. A quarter of an hour is how late a run on a
-/// calendar may start, against 96 starts a day that send nothing.
-const ASK_EVERY_MINUTES: u32 = 15;
+impl From<UnitKind> for Kind {
+    fn from(kind: UnitKind) -> Self {
+        match kind {
+            UnitKind::Systemd => Self::Systemd,
+            UnitKind::Cron => Self::Cron,
+            UnitKind::Launchd => Self::Launchd,
+            UnitKind::Schtasks => Self::Schtasks,
+        }
+    }
+}
 
-/// What every unit runs, after the binary.
-const RUN: [&str; 3] = ["watch", "once", "--when-due"];
-
-pub(super) fn unit(args: WatchUnitArgs, paths: &snob_store::paths::AppPaths) -> Result<ExitCode> {
-    let exe = crate::exe::to_print(
-        "a scheduler started from it stops working once an upgrade removes that directory; \
-         print the unit again after an upgrade",
-    )?;
-    let exe = exe.to_string_lossy();
-    let kind = args.kind.unwrap_or_else(UnitKind::of_this_platform);
-    ui::say!("{}", render(kind, &exe).trim_end());
+pub(super) fn unit(
+    args: WatchUnitArgs,
+    secrets: &SecretStore,
+    paths: &AppPaths,
+    account: Option<&AccountPaths>,
+) -> Result<Outcome> {
+    let kind = args.kind.map_or_else(Kind::of_this_platform, Kind::from);
+    if args.install || args.remove || args.status {
+        if kind != Kind::of_this_platform() {
+            anyhow::bail!(
+                "this system's scheduler is the one installed into; print the others' units \
+                 without --install, --remove or --status"
+            );
+        }
+        let place = Place::of_this_user(paths.data_dir())?;
+        return if args.install {
+            install(kind, &place, args.signed_out, secrets, paths, account)
+        } else if args.remove {
+            remove(kind, &place)
+        } else {
+            status(kind, &place, paths)
+        };
+    }
+    let exe = exe_to_name("print the unit again after an upgrade")?;
+    ui::say!("{}", service::render::printed(kind, &exe).trim_end());
     ui::info(
         "The schedule stays in watch.toml: each run asks whether it is due, and one that is \
          not sends nothing. Add --account <name> before \"watch\" if this computer signs in \
          more than one account.",
     );
-    // A file that cannot be read is `watch check`'s to explain; this only
-    // warns when it can tell.
-    let configured = snob_store::config::load(paths).ok().flatten();
+    warn_of_no_webhook(paths);
+    Ok(Outcome::Ok)
+}
+
+/// The path to snob a unit names, refused when no unit can carry it.
+fn exe_to_name(again: &str) -> Result<String> {
+    let exe = exe::to_print(&format!(
+        "a scheduler started from it stops working once an upgrade removes that directory; \
+         {again}"
+    ))?;
+    let exe = exe.to_string_lossy().into_owned();
+    service::fits_a_unit(&exe)?;
+    Ok(exe)
+}
+
+/// Warns when `watch.toml` names no webhook. A file that cannot be read is
+/// `watch check`'s to explain.
+fn warn_of_no_webhook(paths: &AppPaths) {
+    let configured = watch_config::load(paths).ok().flatten();
     if configured.is_some_and(|config| config.webhook.is_none()) {
         ui::warn(NO_WEBHOOK);
     }
-    Ok(ExitCode::Ok)
 }
 
-/// Said when `watch.toml` names no webhook. A run on a timer prints its
-/// reports on standard output and moves the monitor on, so `watch diff`
-/// stops showing them; what the scheduler does with that output is a log
-/// at best (systemd's journal, cron's mail where a mail agent is set up),
-/// and nothing at all for a launch agent or a scheduled task.
+fn install(
+    kind: Kind,
+    place: &Place,
+    signed_out: bool,
+    secrets: &SecretStore,
+    paths: &AppPaths,
+    account: Option<&AccountPaths>,
+) -> Result<Outcome> {
+    let exe = exe_to_name("install it again after an upgrade")?;
+    let logon = if signed_out {
+        Logon::SignedOut
+    } else {
+        Logon::SignedIn
+    };
+    let installed = service::install(kind, place, &exe, logon, &mut System)?;
+    let what = match kind {
+        Kind::Launchd => "The launch agent",
+        Kind::Schtasks => "The scheduled task",
+        _ => "The timer",
+    };
+    ui::say!(
+        "{what} {} it runs \"snob watch once --when-due\" every {} minutes, as you.",
+        match (installed.unchanged, installed.started) {
+            (true, _) => "was installed already:",
+            (false, true) => "is installed and started:",
+            (false, false) => "is installed:",
+        },
+        service::ASK_EVERY_MINUTES,
+    );
+    for file in &installed.files {
+        ui::info(&format!("Wrote {}.", file.display()));
+    }
+    for note in &installed.notes {
+        ui::info(note);
+    }
+    // Logged out, Linux has no unlocked Secret Service: a session only the
+    // keyring holds is out of the runs' reach.
+    if kind == Kind::Systemd
+        && let Some(account) = account
+        && let Ok(Some((_, Backend::Keyring))) = secrets.session_of(account).load_located()
+    {
+        ui::warn(
+            "your session is in the keyring, which a run started with nobody logged in cannot \
+             open: sign in again with \"snob login --no-keyring\" if this computer runs it \
+             logged out",
+        );
+    }
+    if account.is_none() {
+        ui::warn(
+            "nobody is signed in yet: sign in with \"snob login\" as this same user, or every \
+             run will find no session",
+        );
+    }
+    warn_of_no_webhook(paths);
+    Ok(Outcome::Ok)
+}
+
+fn remove(kind: Kind, place: &Place) -> Result<Outcome> {
+    let removed = service::remove(kind, place, &mut System)?;
+    if removed.removed.is_empty() && removed.left.is_empty() {
+        ui::say!("Nothing to remove: no unit of snob's is installed.");
+    }
+    for gone in &removed.removed {
+        ui::say!("Removed {gone}.");
+    }
+    for left in &removed.left {
+        ui::warn(&format!(
+            "left {left} as it is: snob did not install it; remove it yourself if you no \
+             longer want it"
+        ));
+    }
+    Ok(Outcome::Ok)
+}
+
+fn status(kind: Kind, place: &Place, paths: &AppPaths) -> Result<Outcome> {
+    let state = service::status(kind, place, &mut System)?;
+    if state.installed {
+        let said = if state.said.is_empty() {
+            String::new()
+        } else {
+            format!(" ({})", state.said.join(", "))
+        };
+        ui::say!("Installed{said}.");
+    } else if state.foreign {
+        ui::say!(
+            "Not installed by snob: a unit of the same name is there that snob did not write."
+        );
+    } else {
+        ui::say!("Not installed. \"snob watch unit --install\" installs it.");
+    }
+    match scheduler_last_asked(paths) {
+        Some(at) => ui::say!(
+            "A scheduler last asked whether a run is due on {}.",
+            sentences::stored_on(at)
+        ),
+        None => ui::say!("No scheduler has asked whether a run is due yet."),
+    }
+    Ok(Outcome::Ok)
+}
+
+/// Said when `watch.toml` names no webhook.
 const NO_WEBHOOK: &str = "watch.toml names no [webhook], so the reports these runs make are \
      printed where the scheduler keeps a run's output, if it keeps any, and \"snob watch diff\" \
      no longer shows them once a run has made them. Set one with \"snob watch setup\".";
-
-/// The unit for `kind`, running `exe`.
-fn render(kind: UnitKind, exe: &str) -> String {
-    match kind {
-        UnitKind::Systemd => systemd(exe),
-        UnitKind::Cron => cron(exe),
-        UnitKind::Launchd => launchd(exe),
-        UnitKind::Schtasks => schtasks(exe),
-    }
-}
-
-/// A user service and its timer. `SuccessExitStatus` names 5 (cooling down)
-/// and 130 (held for a critical battery), which are a run declining to run,
-/// not a failing unit; `Persistent` runs a start the machine slept through.
-fn systemd(exe: &str) -> String {
-    // systemd reads `%` as a specifier, `$` as a variable, quoted or not,
-    // and splits on spaces outside quotes.
-    let quoted = format!(
-        "\"{}\"",
-        exe.replace('\\', "\\\\")
-            .replace('"', "\\\"")
-            .replace('%', "%%")
-            .replace('$', "$$")
-    );
-    format!(
-        "# ~/.config/systemd/user/snob-watch.service\n\
-         [Unit]\n\
-         Description=snob monitor, when watch.toml says a run is due\n\
-         Wants=network-online.target\n\
-         After=network-online.target\n\
-         \n\
-         [Service]\n\
-         Type=oneshot\n\
-         ExecStart={quoted} {run}\n\
-         SuccessExitStatus=5 130\n\
-         Nice=10\n\
-         \n\
-         # ~/.config/systemd/user/snob-watch.timer\n\
-         [Unit]\n\
-         Description=Ask snob every {ASK_EVERY_MINUTES} minutes whether a run is due\n\
-         \n\
-         [Timer]\n\
-         OnCalendar=*:0/{ASK_EVERY_MINUTES}\n\
-         Persistent=true\n\
-         \n\
-         [Install]\n\
-         WantedBy=timers.target\n\
-         \n\
-         # Then: systemctl --user daemon-reload\n\
-         #       systemctl --user enable --now snob-watch.timer\n\
-         # and, to run while you are logged out: loginctl enable-linger\n\
-         # Logged out, the keyring is usually locked: a session saved with\n\
-         # \"snob login --no-keyring\" works there; the webhook's token and\n\
-         # signing key live only in the keyring.\n",
-        run = RUN.join(" "),
-    )
-}
-
-/// One crontab line. cron reads `%` as a line break, and runs the line in
-/// `sh`, so the path is single-quoted.
-fn cron(exe: &str) -> String {
-    let quoted = format!("'{}'", exe.replace('\'', r"'\''").replace('%', r"\%"));
-    format!(
-        "# crontab -e, and add:\n\
-         */{ASK_EVERY_MINUTES} * * * * {quoted} {run}\n\
-         # cron starts it with no session bus, where the system keyring may be out of\n\
-         # reach: a session saved with \"snob login --no-keyring\" works there; the\n\
-         # webhook's token and signing key live only in the keyring.\n",
-        run = RUN.join(" "),
-    )
-}
-
-/// A launch agent: started in the user's session, so the Keychain is open.
-fn launchd(exe: &str) -> String {
-    let xml = |text: &str| {
-        text.replace('&', "&amp;")
-            .replace('<', "&lt;")
-            .replace('>', "&gt;")
-    };
-    let arguments: String = std::iter::once(exe)
-        .chain(RUN)
-        .map(|argument| format!("        <string>{}</string>\n", xml(argument)))
-        .collect();
-    format!(
-        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
-         <!-- ~/Library/LaunchAgents/dev.dennisgr7.snob.watch.plist\n     \
-         Then: launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/dev.dennisgr7.snob.watch.plist -->\n\
-         <!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \
-         \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n\
-         <plist version=\"1.0\">\n\
-         <dict>\n    \
-         <key>Label</key>\n    \
-         <string>dev.dennisgr7.snob.watch</string>\n    \
-         <key>ProgramArguments</key>\n    \
-         <array>\n\
-         {arguments}    \
-         </array>\n    \
-         <key>StartInterval</key>\n    \
-         <integer>{seconds}</integer>\n    \
-         <key>ProcessType</key>\n    \
-         <string>Background</string>\n    \
-         <key>LowPriorityIO</key>\n    \
-         <true/>\n\
-         </dict>\n\
-         </plist>\n",
-        seconds = ASK_EVERY_MINUTES * 60,
-    )
-}
-
-/// A scheduled task, registered by the user who pastes it, while signed in:
-/// the keyring snob uses there is this user's Credential Manager.
-///
-/// **Written for PowerShell**, the console Windows opens by default, with the
-/// Task Scheduler's own cmdlets, which are the same in Windows PowerShell 5.1
-/// and in PowerShell 7. A `schtasks /TR "\"...\" ..."` line only parses in
-/// `cmd.exe`: PowerShell does not read a backslash as an escape, so the path
-/// and its arguments reached `schtasks` split in pieces, and `rem` is no
-/// command there. In single quotes PowerShell expands nothing, `$` and a
-/// backtick included, and a single quote is written twice.
-///
-/// The settings are the ones a person on a laptop would expect: the task's
-/// defaults start it only on mains power and stop it on battery, and a run
-/// still going when the next look comes is left to finish rather than joined
-/// by a second one (`IgnoreNew`). A trigger that repeats with no end is one
-/// `-RepetitionInterval` and no `-RepetitionDuration`.
-fn schtasks(exe: &str) -> String {
-    let quoted = |text: &str| format!("'{}'", text.replace('\'', "''"));
-    format!(
-        "# Run once, in PowerShell, signed in as the user snob signs in as:\n\
-         $action = New-ScheduledTaskAction -Execute {exe} -Argument {run}\n\
-         $trigger = New-ScheduledTaskTrigger -Once -At (Get-Date) \
-         -RepetitionInterval (New-TimeSpan -Minutes {ASK_EVERY_MINUTES})\n\
-         $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries \
-         -DontStopIfGoingOnBatteries -MultipleInstances IgnoreNew\n\
-         Register-ScheduledTask -TaskName 'snob watch' -Action $action -Trigger $trigger \
-         -Settings $settings -Force\n",
-        exe = quoted(exe),
-        run = quoted(&RUN.join(" ")),
-    )
-}
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    const EXE: &str = "/opt/snob 100%/bin/snob";
-    const DOLLAR: &str = "/opt/$HOME/snob";
-
     #[test]
-    fn every_unit_runs_the_same_command_on_the_same_cadence() {
-        for kind in [
-            UnitKind::Systemd,
-            UnitKind::Cron,
-            UnitKind::Launchd,
-            UnitKind::Schtasks,
+    fn each_kind_the_command_line_names_is_the_engine_s() {
+        for (typed, kind) in [
+            (UnitKind::Systemd, Kind::Systemd),
+            (UnitKind::Cron, Kind::Cron),
+            (UnitKind::Launchd, Kind::Launchd),
+            (UnitKind::Schtasks, Kind::Schtasks),
         ] {
-            let unit = render(kind, "/usr/bin/snob");
-            assert!(unit.contains("/usr/bin/snob"), "{unit}");
-            assert!(
-                unit.contains("watch once --when-due")
-                    || unit.contains("<string>--when-due</string>"),
-                "{unit}"
-            );
-            assert!(unit.contains("15") || unit.contains("900"), "{unit}");
+            assert_eq!(Kind::from(typed), kind);
         }
-    }
-
-    /// A `%` in the path is a specifier to systemd and a line break to cron.
-    #[test]
-    fn the_path_is_quoted_as_each_scheduler_reads_it() {
-        assert!(systemd(EXE).contains("ExecStart=\"/opt/snob 100%%/bin/snob\" watch once"));
-        assert!(systemd(DOLLAR).contains("ExecStart=\"/opt/$$HOME/snob\" watch once"));
-        assert!(cron(EXE).contains("'/opt/snob 100\\%/bin/snob' watch once"));
-        assert!(launchd("/a&b/snob").contains("<string>/a&amp;b/snob</string>"));
-        assert!(
-            schtasks(r"C:\Users\o'brien\snob.exe")
-                .contains(r"-Execute 'C:\Users\o''brien\snob.exe'")
-        );
-    }
-
-    /// The task is one PowerShell reads as written: the path whole, spaces
-    /// and all, in single quotes, where a backslash is a backslash, and the
-    /// arguments as one string beside it.
-    #[test]
-    fn the_windows_task_is_one_powershell_takes_with_a_path_that_has_spaces() {
-        let task = schtasks(r"C:\Program Files\snob\snob.exe");
-        assert!(
-            task.contains(
-                r"New-ScheduledTaskAction -Execute 'C:\Program Files\snob\snob.exe' -Argument 'watch once --when-due'"
-            ),
-            "{task}"
-        );
-        assert!(task.contains("New-TimeSpan -Minutes 15"), "{task}");
-        assert!(
-            task.contains("Register-ScheduledTask -TaskName 'snob watch'"),
-            "{task}"
-        );
-        // Nothing only cmd.exe reads: no `rem`, no backslash before a quote,
-        // and every line that is not a command is a PowerShell comment.
-        assert!(!task.contains("rem "), "{task}");
-        assert!(!task.contains("\\\""), "{task}");
-        assert!(!task.contains("schtasks"), "{task}");
-        for line in task.lines() {
-            assert!(
-                line.starts_with('#')
-                    || line.starts_with('$')
-                    || line.starts_with("Register-ScheduledTask"),
-                "{line}"
-            );
-        }
-    }
-
-    /// Where the keyring cannot be reached, the notes say what still works
-    /// and what is left out.
-    #[test]
-    fn the_notes_say_where_the_keyring_is_out_of_reach() {
-        assert!(systemd("/usr/bin/snob").contains("--no-keyring"));
-        assert!(systemd("/usr/bin/snob").contains("signing key"));
-        assert!(cron("/usr/bin/snob").contains("signing key"));
         assert!(NO_WEBHOOK.contains("[webhook]"));
-    }
-
-    /// A laptop's task: the scheduler's defaults would keep it from starting
-    /// on battery and stop it when the charger is pulled.
-    #[test]
-    fn the_windows_task_may_start_and_go_on_running_on_battery() {
-        let task = schtasks(r"C:\snob\snob.exe");
-        assert!(task.contains("-AllowStartIfOnBatteries"), "{task}");
-        assert!(task.contains("-DontStopIfGoingOnBatteries"), "{task}");
-        assert!(task.contains("-MultipleInstances IgnoreNew"), "{task}");
-        assert!(task.contains("-Settings $settings"), "{task}");
     }
 }

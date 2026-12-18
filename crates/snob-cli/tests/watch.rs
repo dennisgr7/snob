@@ -6,52 +6,55 @@
 //! wrong moment reports the right change twice, or never.
 //!
 //! Nothing here touches the network. `snob watch diff` spends no request, and a
-//! client is built only because an `App` needs one; if any of this ever reached
+//! client is built only because an `Acting` needs one; if any of this ever reached
 //! for it, the mock server it points at has nothing mounted and would say so.
 
 use snob_core::model::{ListKind, StopReason, User};
-use snob_store::store::{Store, accounts, snapshots, users};
 use wiremock::MockServer;
 
-use snob_cli::app::App;
-use snob_cli::engine::watch;
+use snob_engine::automation::monitor;
+use snob_engine::fixtures::{self, SnapshotSeed};
+use snob_engine::session::app::Acting;
 
 mod common;
-use common::{ME, app, user};
+use common::{ME, app_in_memory, user};
 
 fn users(names: &[(u64, &str)]) -> Vec<User> {
     names.iter().map(|&(pk, n)| user(pk, n)).collect()
 }
 
 /// Stores a finished walk of `kind` holding `members`, the way a real one does.
-fn walked(db: &mut Store, kind: ListKind, members: &[User]) -> i64 {
-    users::ensure(db.conn(), ME).unwrap();
-    accounts::upsert(db.conn(), ME, true).unwrap();
-    let opened = snapshots::begin(db.conn(), ME, kind, Some(members.len() as u64)).unwrap();
-    snapshots::save_page(db, opened.id, members, None).unwrap();
-    snapshots::close(db.conn(), opened.id, StopReason::Completed).unwrap();
-    opened.id
-}
-
-/// The same, once the app owns the database. `parts()` is what hands out the
-/// mutable store; going through it keeps the tests from needing an accessor
-/// that only tests would ever call.
-fn walked_in(app: &mut App, kind: ListKind, members: &[User]) -> i64 {
-    walked(app.parts().1, kind, members)
-}
-
-fn cut_short_in(app: &mut App, kind: ListKind, members: &[User]) -> i64 {
-    cut_short(app.parts().1, kind, members)
+fn walked_in(app: &mut Acting, kind: ListKind, members: &[User]) -> i64 {
+    fixtures::seed_snapshot(
+        app,
+        &SnapshotSeed {
+            account: ME,
+            is_self: true,
+            kind,
+            declared: Some(members.len() as u64),
+            members,
+            cursor: None,
+            reason: StopReason::Completed,
+        },
+    )
+    .unwrap()
 }
 
 /// A walk that stopped short, which must never become a basis for comparison.
-fn cut_short(db: &mut Store, kind: ListKind, members: &[User]) -> i64 {
-    users::ensure(db.conn(), ME).unwrap();
-    accounts::upsert(db.conn(), ME, true).unwrap();
-    let opened = snapshots::begin(db.conn(), ME, kind, Some(9_000)).unwrap();
-    snapshots::save_page(db, opened.id, members, Some("cursor")).unwrap();
-    snapshots::close(db.conn(), opened.id, StopReason::Truncated).unwrap();
-    opened.id
+fn cut_short_in(app: &mut Acting, kind: ListKind, members: &[User]) -> i64 {
+    fixtures::seed_snapshot(
+        app,
+        &SnapshotSeed {
+            account: ME,
+            is_self: true,
+            kind,
+            declared: Some(9_000),
+            members,
+            cursor: Some("cursor"),
+            reason: StopReason::Truncated,
+        },
+    )
+    .unwrap()
 }
 
 /// The worst thing this feature could do. Somebody with fourteen hundred
@@ -60,11 +63,9 @@ fn cut_short(db: &mut Store, kind: ListKind, members: &[User]) -> i64 {
 #[tokio::test]
 async fn a_first_look_reports_nothing_at_all() {
     let server = MockServer::start().await;
-    let mut db = Store::in_memory().unwrap();
-    walked(&mut db, ListKind::Followers, &users(&[(1, "a"), (2, "b")]));
-
-    let mut app = app(&server, db);
-    let report = watch::record_from_store(&mut app, None).unwrap();
+    let mut app = app_in_memory(&server);
+    walked_in(&mut app, ListKind::Followers, &users(&[(1, "a"), (2, "b")]));
+    let report = monitor::record_from_store(&mut app, None).unwrap();
 
     assert!(
         report.changes().is_empty(),
@@ -81,16 +82,14 @@ async fn a_first_look_reports_nothing_at_all() {
 #[tokio::test]
 async fn a_first_look_leaves_a_mark_so_the_next_one_can_speak() {
     let server = MockServer::start().await;
-    let mut db = Store::in_memory().unwrap();
-    walked(&mut db, ListKind::Followers, &users(&[(1, "a"), (2, "b")]));
-
-    let mut app = app(&server, db);
-    watch::record_from_store(&mut app, None).unwrap();
+    let mut app = app_in_memory(&server);
+    walked_in(&mut app, ListKind::Followers, &users(&[(1, "a"), (2, "b")]));
+    monitor::record_from_store(&mut app, None).unwrap();
 
     // Somebody new turns up and somebody else leaves.
     walked_in(&mut app, ListKind::Followers, &users(&[(1, "a"), (3, "c")]));
 
-    let report = watch::record_from_store(&mut app, None).unwrap();
+    let report = monitor::record_from_store(&mut app, None).unwrap();
     let changes = report.changes();
 
     assert_eq!(changes.followers.gained.len(), 1, "one arrived");
@@ -103,15 +102,13 @@ async fn a_first_look_leaves_a_mark_so_the_next_one_can_speak() {
 #[tokio::test]
 async fn asking_without_advancing_gives_the_same_answer_twice() {
     let server = MockServer::start().await;
-    let mut db = Store::in_memory().unwrap();
-    walked(&mut db, ListKind::Followers, &users(&[(1, "a")]));
-
-    let mut app = app(&server, db);
-    watch::record_from_store(&mut app, None).unwrap();
+    let mut app = app_in_memory(&server);
+    walked_in(&mut app, ListKind::Followers, &users(&[(1, "a")]));
+    monitor::record_from_store(&mut app, None).unwrap();
     walked_in(&mut app, ListKind::Followers, &users(&[(1, "a"), (2, "b")]));
 
-    let first = watch::from_store(&app, None).unwrap();
-    let second = watch::from_store(&app, None).unwrap();
+    let first = monitor::from_store(&app, None).unwrap();
+    let second = monitor::from_store(&app, None).unwrap();
 
     assert_eq!(first.changes().len(), 1);
     assert_eq!(
@@ -127,22 +124,20 @@ async fn asking_without_advancing_gives_the_same_answer_twice() {
 #[tokio::test]
 async fn a_change_is_reported_once_and_not_again() {
     let server = MockServer::start().await;
-    let mut db = Store::in_memory().unwrap();
-    walked(&mut db, ListKind::Followers, &users(&[(1, "a")]));
-
-    let mut app = app(&server, db);
-    watch::record_from_store(&mut app, None).unwrap();
+    let mut app = app_in_memory(&server);
+    walked_in(&mut app, ListKind::Followers, &users(&[(1, "a")]));
+    monitor::record_from_store(&mut app, None).unwrap();
     walked_in(&mut app, ListKind::Followers, &users(&[(1, "a"), (2, "b")]));
 
     assert_eq!(
-        watch::record_from_store(&mut app, None)
+        monitor::record_from_store(&mut app, None)
             .unwrap()
             .changes()
             .len(),
         1
     );
     assert!(
-        watch::record_from_store(&mut app, None)
+        monitor::record_from_store(&mut app, None)
             .unwrap()
             .changes()
             .is_empty(),
@@ -155,13 +150,11 @@ async fn a_change_is_reported_once_and_not_again() {
 #[tokio::test]
 async fn a_list_nothing_has_touched_reads_as_unchanged() {
     let server = MockServer::start().await;
-    let mut db = Store::in_memory().unwrap();
-    walked(&mut db, ListKind::Followers, &users(&[(1, "a")]));
+    let mut app = app_in_memory(&server);
+    walked_in(&mut app, ListKind::Followers, &users(&[(1, "a")]));
+    monitor::record_from_store(&mut app, None).unwrap();
 
-    let mut app = app(&server, db);
-    watch::record_from_store(&mut app, None).unwrap();
-
-    let report = watch::record_from_store(&mut app, None).unwrap();
+    let report = monitor::record_from_store(&mut app, None).unwrap();
     assert!(matches!(
         report.followers.unwrap().basis,
         snob_core::watch::Basis::Unchanged { .. }
@@ -174,20 +167,18 @@ async fn a_list_nothing_has_touched_reads_as_unchanged() {
 #[tokio::test]
 async fn a_walk_that_stopped_short_is_never_compared_against() {
     let server = MockServer::start().await;
-    let mut db = Store::in_memory().unwrap();
-    walked(
-        &mut db,
+    let mut app = app_in_memory(&server);
+    walked_in(
+        &mut app,
         ListKind::Followers,
         &users(&[(1, "a"), (2, "b"), (3, "c")]),
     );
-
-    let mut app = app(&server, db);
-    watch::record_from_store(&mut app, None).unwrap();
+    monitor::record_from_store(&mut app, None).unwrap();
 
     // A later walk that only got one page before Instagram stopped serving.
     cut_short_in(&mut app, ListKind::Followers, &users(&[(1, "a")]));
 
-    let report = watch::record_from_store(&mut app, None).unwrap();
+    let report = monitor::record_from_store(&mut app, None).unwrap();
     assert!(
         report.changes().is_empty(),
         "two accounts would have been reported as departures because a walk was cut short"
@@ -198,16 +189,14 @@ async fn a_walk_that_stopped_short_is_never_compared_against() {
 #[tokio::test]
 async fn reporting_the_followers_does_not_silence_the_following() {
     let server = MockServer::start().await;
-    let mut db = Store::in_memory().unwrap();
-    walked(&mut db, ListKind::Followers, &users(&[(1, "a")]));
-    walked(&mut db, ListKind::Following, &users(&[(5, "e")]));
-
-    let mut app = app(&server, db);
-    watch::record_from_store(&mut app, None).unwrap();
+    let mut app = app_in_memory(&server);
+    walked_in(&mut app, ListKind::Followers, &users(&[(1, "a")]));
+    walked_in(&mut app, ListKind::Following, &users(&[(5, "e")]));
+    monitor::record_from_store(&mut app, None).unwrap();
 
     walked_in(&mut app, ListKind::Following, &users(&[(5, "e"), (6, "f")]));
 
-    let report = watch::record_from_store(&mut app, None).unwrap();
+    let report = monitor::record_from_store(&mut app, None).unwrap();
     assert_eq!(report.changes().following.gained.len(), 1);
     assert_eq!(report.changes().following.gained[0].username, "f");
 }
@@ -219,11 +208,9 @@ async fn reporting_the_followers_does_not_silence_the_following() {
 #[tokio::test]
 async fn a_manual_run_between_reports_does_not_swallow_the_changes() {
     let server = MockServer::start().await;
-    let mut db = Store::in_memory().unwrap();
-    walked(&mut db, ListKind::Followers, &users(&[(1, "a")]));
-
-    let mut app = app(&server, db);
-    watch::record_from_store(&mut app, None).unwrap();
+    let mut app = app_in_memory(&server);
+    walked_in(&mut app, ListKind::Followers, &users(&[(1, "a")]));
+    monitor::record_from_store(&mut app, None).unwrap();
 
     // Somebody arrives, and the user happens to run `snob followers` themselves.
     walked_in(&mut app, ListKind::Followers, &users(&[(1, "a"), (2, "b")]));
@@ -234,7 +221,7 @@ async fn a_manual_run_between_reports_does_not_swallow_the_changes() {
         &users(&[(1, "a"), (2, "b"), (3, "c")]),
     );
 
-    let report = watch::record_from_store(&mut app, None).unwrap();
+    let report = monitor::record_from_store(&mut app, None).unwrap();
     let changes = report.changes();
     let gained: Vec<&str> = changes
         .followers
@@ -255,15 +242,13 @@ async fn a_manual_run_between_reports_does_not_swallow_the_changes() {
 #[tokio::test]
 async fn a_rename_is_reported_as_a_rename_and_nothing_else() {
     let server = MockServer::start().await;
-    let mut db = Store::in_memory().unwrap();
-    walked(&mut db, ListKind::Followers, &users(&[(1, "before")]));
-
-    let mut app = app(&server, db);
-    watch::record_from_store(&mut app, None).unwrap();
+    let mut app = app_in_memory(&server);
+    walked_in(&mut app, ListKind::Followers, &users(&[(1, "before")]));
+    monitor::record_from_store(&mut app, None).unwrap();
 
     walked_in(&mut app, ListKind::Followers, &users(&[(1, "after")]));
 
-    let report = watch::record_from_store(&mut app, None).unwrap();
+    let report = monitor::record_from_store(&mut app, None).unwrap();
     let changes = report.changes();
 
     assert!(
@@ -285,17 +270,15 @@ async fn a_rename_is_reported_as_a_rename_and_nothing_else() {
 #[tokio::test]
 async fn a_rename_of_somebody_only_in_the_following_list_is_reported() {
     let server = MockServer::start().await;
-    let mut db = Store::in_memory().unwrap();
-    walked(&mut db, ListKind::Followers, &users(&[(1, "a_follower")]));
-    walked(&mut db, ListKind::Following, &users(&[(2, "before")]));
-
-    let mut app = app(&server, db);
-    watch::record_from_store(&mut app, None).unwrap();
+    let mut app = app_in_memory(&server);
+    walked_in(&mut app, ListKind::Followers, &users(&[(1, "a_follower")]));
+    walked_in(&mut app, ListKind::Following, &users(&[(2, "before")]));
+    monitor::record_from_store(&mut app, None).unwrap();
 
     walked_in(&mut app, ListKind::Followers, &users(&[(1, "a_follower")]));
     walked_in(&mut app, ListKind::Following, &users(&[(2, "after")]));
 
-    let report = watch::record_from_store(&mut app, None).unwrap();
+    let report = monitor::record_from_store(&mut app, None).unwrap();
     let changes = report.changes();
 
     assert_eq!(changes.renamed.len(), 1, "they are in a list this watches");
@@ -308,18 +291,16 @@ async fn a_rename_of_somebody_only_in_the_following_list_is_reported() {
 #[tokio::test]
 async fn a_rename_is_reported_when_only_the_following_list_moved() {
     let server = MockServer::start().await;
-    let mut db = Store::in_memory().unwrap();
-    walked(&mut db, ListKind::Followers, &users(&[(1, "a_follower")]));
-    walked(&mut db, ListKind::Following, &users(&[(2, "before")]));
-
-    let mut app = app(&server, db);
-    watch::record_from_store(&mut app, None).unwrap();
+    let mut app = app_in_memory(&server);
+    walked_in(&mut app, ListKind::Followers, &users(&[(1, "a_follower")]));
+    walked_in(&mut app, ListKind::Following, &users(&[(2, "before")]));
+    monitor::record_from_store(&mut app, None).unwrap();
 
     // Only the following list is walked again — what happens when the followers
     // counter has not moved.
     walked_in(&mut app, ListKind::Following, &users(&[(2, "after")]));
 
-    let report = watch::record_from_store(&mut app, None).unwrap();
+    let report = monitor::record_from_store(&mut app, None).unwrap();
     assert_eq!(
         report.changes().renamed.len(),
         1,
@@ -332,12 +313,10 @@ async fn a_rename_is_reported_when_only_the_following_list_moved() {
 #[tokio::test]
 async fn a_rename_is_not_repeated_when_one_list_was_refused() {
     let server = MockServer::start().await;
-    let mut db = Store::in_memory().unwrap();
-    walked(&mut db, ListKind::Followers, &users(&[(1, "before")]));
-    walked(&mut db, ListKind::Following, &users(&[(1, "before")]));
-
-    let mut app = app(&server, db);
-    watch::record_from_store(&mut app, None).unwrap();
+    let mut app = app_in_memory(&server);
+    walked_in(&mut app, ListKind::Followers, &users(&[(1, "before")]));
+    walked_in(&mut app, ListKind::Following, &users(&[(1, "before")]));
+    monitor::record_from_store(&mut app, None).unwrap();
 
     // A rename, seen by a followers walk that finished and a following walk
     // that did not — so only the followers mark moves.
@@ -345,7 +324,7 @@ async fn a_rename_is_not_repeated_when_one_list_was_refused() {
     cut_short_in(&mut app, ListKind::Following, &users(&[(1, "after")]));
 
     assert_eq!(
-        watch::record_from_store(&mut app, None)
+        monitor::record_from_store(&mut app, None)
             .unwrap()
             .changes()
             .renamed
@@ -356,7 +335,7 @@ async fn a_rename_is_not_repeated_when_one_list_was_refused() {
 
     walked_in(&mut app, ListKind::Following, &users(&[(1, "after")]));
     assert!(
-        watch::record_from_store(&mut app, None)
+        monitor::record_from_store(&mut app, None)
             .unwrap()
             .changes()
             .renamed
@@ -379,24 +358,24 @@ async fn a_rename_is_not_repeated_when_one_list_was_refused() {
 #[tokio::test]
 async fn a_rename_filed_while_the_lists_sat_still_is_still_reported() {
     let server = MockServer::start().await;
-    let mut db = Store::in_memory().unwrap();
-    walked(&mut db, ListKind::Followers, &users(&[(1, "before")]));
-    walked(&mut db, ListKind::Following, &users(&[(1, "before")]));
-
-    let mut app = app(&server, db);
-    watch::record_from_store(&mut app, None).unwrap();
+    let mut app = app_in_memory(&server);
+    walked_in(&mut app, ListKind::Followers, &users(&[(1, "before")]));
+    walked_in(&mut app, ListKind::Following, &users(&[(1, "before")]));
+    monitor::record_from_store(&mut app, None).unwrap();
 
     // Filed by something else -- another account's walk that happens to include
     // them, or a `snob pfp` -- so neither list has a newer capture and both read
     // as unchanged.
-    users::upsert(app.db().conn(), &user(1, "after")).unwrap();
+    fixtures::upsert_user(&app, &user(1, "after")).unwrap();
 
-    let changes = watch::record_from_store(&mut app, None).unwrap().changes();
+    let changes = monitor::record_from_store(&mut app, None)
+        .unwrap()
+        .changes();
     assert_eq!(changes.renamed.len(), 1, "the rename was stepped over");
     assert_eq!(changes.renamed[0].from, "before");
 
     assert!(
-        watch::record_from_store(&mut app, None)
+        monitor::record_from_store(&mut app, None)
             .unwrap()
             .changes()
             .renamed
@@ -416,15 +395,13 @@ async fn a_rename_filed_while_the_lists_sat_still_is_still_reported() {
 #[tokio::test]
 async fn a_list_reported_for_the_first_time_does_not_replay_old_renames() {
     let server = MockServer::start().await;
-    let mut db = Store::in_memory().unwrap();
-    walked(&mut db, ListKind::Followers, &users(&[(1, "before")]));
-
-    let mut app = app(&server, db);
-    watch::record_from_store(&mut app, None).unwrap();
+    let mut app = app_in_memory(&server);
+    walked_in(&mut app, ListKind::Followers, &users(&[(1, "before")]));
+    monitor::record_from_store(&mut app, None).unwrap();
 
     walked_in(&mut app, ListKind::Followers, &users(&[(1, "after")]));
     assert_eq!(
-        watch::record_from_store(&mut app, None)
+        monitor::record_from_store(&mut app, None)
             .unwrap()
             .changes()
             .renamed
@@ -438,7 +415,7 @@ async fn a_list_reported_for_the_first_time_does_not_replay_old_renames() {
     // reopen a window that has already been sent.
     walked_in(&mut app, ListKind::Following, &users(&[(1, "after")]));
     assert!(
-        watch::record_from_store(&mut app, None)
+        monitor::record_from_store(&mut app, None)
             .unwrap()
             .changes()
             .renamed
@@ -452,17 +429,15 @@ async fn a_list_reported_for_the_first_time_does_not_replay_old_renames() {
 #[tokio::test]
 async fn a_friend_who_renamed_themselves_is_reported_once() {
     let server = MockServer::start().await;
-    let mut db = Store::in_memory().unwrap();
-    walked(&mut db, ListKind::Followers, &users(&[(1, "before")]));
-    walked(&mut db, ListKind::Following, &users(&[(1, "before")]));
-
-    let mut app = app(&server, db);
-    watch::record_from_store(&mut app, None).unwrap();
+    let mut app = app_in_memory(&server);
+    walked_in(&mut app, ListKind::Followers, &users(&[(1, "before")]));
+    walked_in(&mut app, ListKind::Following, &users(&[(1, "before")]));
+    monitor::record_from_store(&mut app, None).unwrap();
 
     walked_in(&mut app, ListKind::Followers, &users(&[(1, "after")]));
     walked_in(&mut app, ListKind::Following, &users(&[(1, "after")]));
 
-    let report = watch::record_from_store(&mut app, None).unwrap();
+    let report = monitor::record_from_store(&mut app, None).unwrap();
     assert_eq!(
         report.changes().renamed.len(),
         1,
@@ -475,11 +450,12 @@ async fn a_friend_who_renamed_themselves_is_reported_once() {
 #[tokio::test]
 async fn an_account_with_nothing_walked_reports_nothing_stored() {
     let server = MockServer::start().await;
-    let db = Store::in_memory().unwrap();
-    let mut app = app(&server, db);
+    let mut app = app_in_memory(&server);
 
-    let report = watch::record_from_store(&mut app, None).unwrap();
-    assert!(!report.has_anything_stored());
+    let report = monitor::record_from_store(&mut app, None).unwrap();
+    assert!(report.followers.is_none());
+    assert!(report.following.is_none());
+    assert!(report.posts.is_none());
     assert!(report.changes().is_empty());
 }
 
@@ -489,11 +465,10 @@ async fn an_account_with_nothing_walked_reports_nothing_stored() {
 #[tokio::test]
 async fn an_unknown_account_is_refused_with_something_to_do_about_it() {
     let server = MockServer::start().await;
-    let db = Store::in_memory().unwrap();
-    let app = app(&server, db);
+    let app = app_in_memory(&server);
 
     let error =
-        watch::from_store(&app, Some("stranger")).expect_err("nothing is stored about them");
+        monitor::from_store(&app, Some("stranger")).expect_err("nothing is stored about them");
     let text = error.to_string();
 
     assert!(text.contains("stranger"), "{text}");
@@ -516,34 +491,28 @@ async fn an_unknown_account_is_refused_with_something_to_do_about_it() {
 /// closed, and every list it covered has a receipt from the same commit.
 #[tokio::test]
 async fn the_rename_cursor_moves_only_over_lists_a_mark_was_written_for() {
-    use snob_store::store::watch as watch_store;
-
     let server = MockServer::start().await;
-    let mut db = Store::in_memory().unwrap();
-    walked(&mut db, ListKind::Followers, &users(&[(1, "before")]));
-    walked(&mut db, ListKind::Following, &users(&[(2, "before_too")]));
-
-    let mut app = app(&server, db);
-    watch::record_from_store(&mut app, None).unwrap();
+    let mut app = app_in_memory(&server);
+    walked_in(&mut app, ListKind::Followers, &users(&[(1, "before")]));
+    walked_in(&mut app, ListKind::Following, &users(&[(2, "before_too")]));
+    monitor::record_from_store(&mut app, None).unwrap();
 
     // Filed by something else -- another walk, or a `snob pfp` -- so neither
     // list has a newer capture and both read as unchanged. That is the
     // documented common case, and the one where the cursor and the marks are
     // decided from exactly the same two reports.
-    users::upsert(app.db().conn(), &user(1, "after")).unwrap();
+    fixtures::upsert_user(&app, &user(1, "after")).unwrap();
 
-    let report = watch::record_from_store(&mut app, None).unwrap();
+    let report = monitor::record_from_store(&mut app, None).unwrap();
     assert_eq!(report.changes().renamed.len(), 1, "the rename was reported");
 
     assert!(
-        watch_store::rename_cursor(app.db().conn(), ME).unwrap() > 0,
+        fixtures::watch_rename_cursor(&app, ME).unwrap() > 0,
         "a window that was read is a window that is closed"
     );
     for kind in [ListKind::Followers, ListKind::Following] {
         assert!(
-            watch_store::mark(app.db().conn(), ME, kind)
-                .unwrap()
-                .is_some(),
+            fixtures::watch_mark(&app, ME, kind).unwrap().is_some(),
             "the cursor closed a window over {kind:?}, which no mark says was reported on"
         );
     }
@@ -559,14 +528,12 @@ async fn the_rename_cursor_moves_only_over_lists_a_mark_was_written_for() {
 /// the state the whole line exists for.
 #[tokio::test]
 async fn one_list_reported_on_is_not_a_baseline_to_either_reader() {
-    use snob_cli::engine::check::{CheckReport, Verdict, baseline_of};
+    use snob_engine::automation::monitor::check::{CheckReport, Verdict, baseline_of};
 
     let server = MockServer::start().await;
-    let mut db = Store::in_memory().unwrap();
-    walked(&mut db, ListKind::Followers, &users(&[(1, "a")]));
-
-    let mut app = app(&server, db);
-    watch::record_from_store(&mut app, None).unwrap();
+    let mut app = app_in_memory(&server);
+    walked_in(&mut app, ListKind::Followers, &users(&[(1, "a")]));
+    monitor::record_from_store(&mut app, None).unwrap();
 
     // The following list gets its first capture and nothing has reported on it.
     // A first run there cannot tell an arrival from a first sighting.
@@ -574,7 +541,7 @@ async fn one_list_reported_on_is_not_a_baseline_to_either_reader() {
 
     // Both readers, asked together: the verdict the check prints, and the offer
     // `setup` decides to make out of the same report.
-    let both = |app: &App| {
+    let both = |app: &Acting| {
         let checked = baseline_of(app, ME);
         let verdict = checked.verdict;
         let wants = CheckReport {
@@ -590,7 +557,7 @@ async fn one_list_reported_on_is_not_a_baseline_to_either_reader() {
         "one list reported on and one never is not something to compare against"
     );
 
-    watch::record_from_store(&mut app, None).unwrap();
+    monitor::record_from_store(&mut app, None).unwrap();
     assert_eq!(
         both(&app),
         (Verdict::Ok, false),

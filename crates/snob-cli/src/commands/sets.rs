@@ -1,26 +1,20 @@
-//! `snob unfollowers`, `snob fans` and `snob friends`.
-//!
-//! All three cross an account's two lists, so they cost two walks instead of
-//! one. The cache policy makes them just as cheap as `followers` and
-//! `following`: when both lists are stored and neither counter has moved, the
-//! cross comes out of storage and costs one request, the one that reads both
-//! counters.
+//! `snob unfollowers`, `snob fans` and `snob friends`: a crossing of an
+//! account's two lists, read as every list command reads (`lists::listed`),
+//! and what it says of itself.
 
 use anyhow::Result;
-use snob_core::filters::Filter;
-use snob_core::model::{ListKind, User};
-use snob_core::sets;
-use snob_store::paths::AccountPaths;
-use snob_store::secrets::SecretStore;
+use snob_core::doc::lists::ListAsk;
+use snob_core::outcome::Outcome;
+use snob_core::sets::Crossing;
+use snob_engine::actions::lists::ListOutcome;
+use snob_engine::local::paths::AccountPaths;
+use snob_engine::local::secrets::SecretStore;
+use snob_engine::session::app::Viewer;
 
-use crate::app::{App, Viewer};
 use crate::cli::ListArgs;
-use crate::commands::common;
-use crate::engine::{self, ListOutcome};
-use crate::exit::ExitCode;
+use crate::commands::lists::{self, Shown};
 use crate::report;
 use crate::ui;
-use crate::ui::accounts::Browsed;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SetOp {
@@ -33,8 +27,15 @@ pub enum SetOp {
 }
 
 impl SetOp {
-    /// What the result is, singular first. Both are written out because the
-    /// singular of these is not the plural with its `s` taken off.
+    fn of(crossing: Crossing) -> Self {
+        match crossing {
+            Crossing::Unfollowers => Self::Unfollowers,
+            Crossing::Fans => Self::Fans,
+            Crossing::Friends => Self::Friends,
+        }
+    }
+
+    /// What the result is, singular first.
     fn description(self) -> (&'static str, &'static str) {
         match self {
             Self::Unfollowers => (
@@ -52,34 +53,17 @@ impl SetOp {
         }
     }
 
-    /// The command's own name: what `-i`'s heading calls the result.
-    fn name(self) -> &'static str {
+    /// The crossing it reads (`snob_engine::engine::cross`).
+    fn crossing(self) -> Crossing {
         match self {
-            Self::Unfollowers => "unfollowers",
-            Self::Fans => "fans",
-            Self::Friends => "friends",
-        }
-    }
-
-    /// The list the results come out of.
-    fn base(self) -> ListKind {
-        match self {
-            Self::Unfollowers => ListKind::Following,
-            Self::Fans | Self::Friends => ListKind::Followers,
-        }
-    }
-
-    /// The list it is crossed against.
-    fn against(self) -> ListKind {
-        match self {
-            Self::Unfollowers => ListKind::Followers,
-            Self::Fans | Self::Friends => ListKind::Following,
+            Self::Unfollowers => Crossing::Unfollowers,
+            Self::Fans => Crossing::Fans,
+            Self::Friends => Crossing::Friends,
         }
     }
 
     /// What an account missing from the crossed-against list would be made to
-    /// look like. This is the sentence that explains why a partial one is
-    /// refused rather than reported.
+    /// look like.
     fn misreads_as(self) -> &'static str {
         match self {
             Self::Unfollowers => "they did not follow you",
@@ -87,11 +71,14 @@ impl SetOp {
             Self::Friends => "you were not friends",
         }
     }
+}
 
-    /// The refusal of an incomplete list to cross against, naming that list
-    /// and this crossing's misreading.
-    fn require_against_complete(self, outcome: &ListOutcome) -> Result<()> {
-        common::require_complete(self.against(), outcome, self.misreads_as())
+/// What an account missing from a list read for `crossing` would be taken
+/// for; for a scan, which crosses both ways, that it was not there at all.
+pub(crate) fn misreading(crossing: Option<Crossing>) -> &'static str {
+    match crossing {
+        Some(crossing) => SetOp::of(crossing).misreads_as(),
+        None => crate::commands::scan::NOT_THERE,
     }
 }
 
@@ -100,214 +87,42 @@ pub async fn run(
     store: SecretStore,
     paths: &AccountPaths,
     op: SetOp,
-) -> Result<ExitCode> {
-    if args.walk.dry_run {
-        let secrets = store.session_of(paths);
-        // In the order `cross` walks them: the list crossed against first.
-        let kinds = [op.against(), op.base()];
-        return crate::commands::dry_run::run(
-            &args.walk,
-            &args.target,
-            &args.output,
-            &secrets,
-            paths,
-            &kinds,
-        );
-    }
-    let (filter, destination, browses) = common::prepare(&args.filter, &args.output, &args.browse)?;
-
-    let mut app = common::open(&args.walk, &store.session_of(paths), paths)?;
-    common::record_agent_act(
-        &mut app,
-        &args.agent,
-        op.name(),
-        args.target.as_deref(),
-        None,
-    )?;
-    let crossed = cross(
-        &mut app,
-        engine::ListQuery::from(&args),
-        op,
-        &filter,
-        args.limit,
-    )
-    .await?;
-
-    // The browser instead of the listing — the default at a terminal, the
-    // decision made above. An empty result is not browsed: there is nothing
-    // to move over, and the summary line already says the count.
-    if browses && !crossed.result.is_empty() {
-        return browse(app, crossed, &args, op, &filter, &store, paths).await;
-    }
-    destination.write(&crossed.result)?;
-    print_summary(op, &crossed, None);
-
-    // Decided by what stopped the **base** list alone. The list crossed
-    // against is not consulted: it was refused outright in `cross`, well
-    // before there was a result to code.
-    Ok(crossed.base_outcome.exit_code_for_a_printed_result())
-}
-
-/// One crossing as one account: what the view shows and the summary says.
-struct Crossed {
-    result: Vec<User>,
-    /// After the filter, before the cap.
-    kept: usize,
-    /// Before the filter.
-    total: usize,
-    base_len: usize,
-    against_len: usize,
-    base_outcome: ListOutcome,
-    against_outcome: ListOutcome,
-    /// How the crossed account is named on screen.
-    subject: String,
-    /// Its name, for another account to cross the same lists with.
-    name: Option<String>,
-}
-
-/// Walks both lists `query` asks for as `app`, crosses and narrows them.
-async fn cross(
-    app: &mut App,
-    query: engine::ListQuery,
-    op: SetOp,
-    filter: &Filter,
-    limit: Option<usize>,
-) -> Result<Crossed> {
-    // The list being crossed against comes first. If it turns out incomplete
-    // there is no result to give, so it is worth finding out before spending
-    // the second walk.
-    let subject = engine::target::label(app, query.target.as_deref());
-    let typed = query.target.clone();
-    // This is where the two lists differ in a way that matters. If the list
-    // being crossed against is incomplete, every account missing from it
-    // **shows up in the result without deserving to**: in `unfollowers`,
-    // someone who does follow you but was never read out of your followers
-    // would be presented as not following you. That is not a partial result,
-    // it is a wrong one, so it stops. The base list being incomplete only
-    // leaves results out, and the ones shown are true: that gets a warning.
-    let (against, against_outcome) =
-        common::walk_named(app, &query, op.against(), &subject, |outcome| {
-            op.require_against_complete(outcome)
-        })
-        .await?;
-
-    // The second walk renames the bar: a crossing is two lists, and without
-    // this the slower half looked exactly like the first.
-    let second = common::walk_named(app, &query, op.base(), &subject, |_| Ok(())).await;
-    app.progress().finish();
-    let (base, base_outcome) = second?;
-
-    engine::cooldown::check_same_moment_dated(&against_outcome, &base_outcome, || {
-        app.held().ok().flatten().map(|held| held.until_ms)
-    })?;
-
-    let result = match op {
-        SetOp::Unfollowers | SetOp::Fans => sets::difference(&base, &against),
-        SetOp::Friends => sets::intersection(&base, &against),
-    };
-    let common::Narrowed {
-        shown: result,
-        kept,
-        total,
-    } = common::narrow(result, filter, limit);
-    let name = common::walked_name(app, typed.as_deref(), base_outcome.account_pk)?;
-    Ok(Crossed {
-        result,
-        kept,
-        total,
-        base_len: base.len(),
-        against_len: against.len(),
-        base_outcome,
-        against_outcome,
-        subject,
-        name,
-    })
-}
-
-/// The crossing in the browser, as the account the command runs as and then
-/// as each account it is crossed again as. Each account's summary is said as
-/// its view is left.
-async fn browse(
-    app: Box<App>,
-    crossed: Crossed,
-    args: &ListArgs,
-    op: SetOp,
-    filter: &Filter,
-    store: &SecretStore,
-    paths: &AccountPaths,
-) -> Result<ExitCode> {
-    common::switching(
-        (app, crossed),
-        async |(app, crossed): &mut (Box<App>, Crossed), note: String| {
-            let what = format!("{} of {}", op.name(), crossed.subject);
-            let shelf =
-                ui::people::Shelf::flat(what.clone(), &crossed.result, app.viewer().clone());
-            let rewalk = ui::people::Rewalk {
-                secrets: store,
-                paths,
-                what,
-                requests: common::rewalk_cost(
-                    app,
-                    crossed.base_outcome.account_pk,
-                    &[
-                        (op.against(), crossed.against_len),
-                        (op.base(), crossed.base_len),
-                    ],
-                )?,
-            };
-            // Leaving with Ctrl+C outranks what stopped the walk: it is the
-            // freshest thing the user said.
-            Ok(
-                match ui::people::browse(app, &shelf, &rewalk, note).await? {
-                    Browsed::Done(ExitCode::Interrupted) => Browsed::Done(ExitCode::Interrupted),
-                    Browsed::Done(_) => {
-                        Browsed::Done(crossed.base_outcome.exit_code_for_a_printed_result())
-                    }
-                    switch => switch,
-                },
-            )
-        },
-        async |(app, crossed): &(Box<App>, Crossed), to: Viewer| {
-            common::rewalk(
-                store,
-                paths,
-                app.viewer(),
-                crossed.name.as_deref(),
-                &to,
-                common::shows_progress(&args.walk),
-                async |app: &mut App, name: String| {
-                    let query = engine::ListQuery {
-                        target: Some(name),
-                        ..engine::ListQuery::from(args)
-                    };
-                    cross(app, query, op, filter, args.limit).await
-                },
-            )
-            .await
-        },
-        |(app, crossed): &(Box<App>, Crossed), several: bool| {
-            print_summary(op, crossed, several.then(|| app.viewer()));
-        },
+) -> Result<Outcome> {
+    lists::listed(
+        args,
+        store,
+        paths,
+        ListAsk::from(op.crossing()),
+        print_summary,
     )
     .await
 }
 
 /// The closing lines, naming the account the lists were walked as when the
 /// view showed them as more than one.
-fn print_summary(op: SetOp, crossed: &Crossed, whom: Option<&Viewer>) {
+fn print_summary(shown: &Shown, whom: Option<&Viewer>) {
+    let read = &shown.read;
+    let (Some(crossing), Some(against)) = (read.ask.crossing(), &read.against) else {
+        return;
+    };
     let line = summary_line(
-        op,
-        crossed.result.len(),
-        crossed.kept,
-        crossed.total,
-        crossed.base_len,
-        &crossed.base_outcome,
-        &crossed.against_outcome,
+        SetOp::of(crossing),
+        read.accounts.len(),
+        shown.kept,
+        read.total,
+        read.base.len,
+        &read.base.outcome,
+        &against.outcome,
         whom,
     );
     ui::info(&line);
 
-    if !crossed.base_outcome.is_complete() {
+    if read.base.outcome.limited.is_some() {
+        ui::warn(
+            "Instagram shows only part of the starting list, so results are missing. \
+             The ones shown are correct.",
+        );
+    } else if !read.base.outcome.is_complete() {
         ui::warn(
             "the starting list is incomplete, so results are missing. \
              The ones shown are correct.",
@@ -316,8 +131,6 @@ fn print_summary(op: SetOp, crossed: &Crossed, whom: Option<&Viewer>) {
 }
 
 /// The one line a crossing prints about itself.
-///
-/// Built rather than printed, so a test can read it.
 #[expect(
     clippy::too_many_arguments,
     reason = "the parts of one line, apart so a test can give them"
@@ -372,14 +185,16 @@ mod tests {
     use super::*;
     use snob_core::Epoch;
     use snob_core::model::StopReason;
+    use snob_engine::actions::lists::Provenance;
+    use snob_engine::foundations::sentences;
 
     fn outcome(reason: StopReason) -> ListOutcome {
-        ListOutcome::for_test(engine::Provenance::Walked, reason)
+        ListOutcome::for_test(Provenance::Walked, reason)
     }
 
     fn stored(taken_at: Epoch) -> ListOutcome {
         ListOutcome {
-            provenance: engine::Provenance::CacheFlag,
+            provenance: Provenance::CacheFlag,
             requests: 0,
             taken_at,
             ..outcome(StopReason::Completed)
@@ -407,7 +222,7 @@ mod tests {
         );
 
         assert!(
-            line.contains(&report::stored_on(older)),
+            line.contains(&sentences::stored_on(older)),
             "a crossing is only as recent as its staler half: {line}"
         );
         assert!(
@@ -432,32 +247,33 @@ mod tests {
 
         assert!(!line.contains("stored on"), "{line}");
         assert!(!line.contains("without touching the network"), "{line}");
-        assert!(line.contains(&report::requests(2)), "{line}");
+        assert!(line.contains(&report::count(2, "request")), "{line}");
     }
 
-    #[test]
-    fn each_operation_crosses_the_lists_the_right_way_round() {
-        assert_eq!(SetOp::Unfollowers.base(), ListKind::Following);
-        assert_eq!(SetOp::Unfollowers.against(), ListKind::Followers);
-        assert_eq!(SetOp::Fans.base(), ListKind::Followers);
-        assert_eq!(SetOp::Fans.against(), ListKind::Following);
-        assert_eq!(SetOp::Friends.base(), ListKind::Followers);
-        assert_eq!(SetOp::Friends.against(), ListKind::Following);
-    }
-
-    /// The refusal has to name the mistake the user would otherwise have made,
-    /// and each crossing produces a different one.
+    /// The refusal of a crossing whose first list was not read whole has to
+    /// name the list and the mistake the user would otherwise have made, and
+    /// each crossing produces a different one; a scan's, that the account
+    /// was not there at all.
     #[test]
     fn each_operation_explains_its_own_misreading() {
-        let text = |op: SetOp| {
-            op.require_against_complete(&outcome(StopReason::Truncated))
-                .unwrap_err()
-                .to_string()
+        use snob_engine::actions::lists::cross::Incomplete;
+        let text = |crossing: Crossing| {
+            crate::commands::common::incomplete_in_words(
+                Incomplete {
+                    crossing: Some(crossing),
+                    kind: crossing.against(),
+                    outcome: outcome(StopReason::Truncated),
+                }
+                .into(),
+            )
+            .to_string()
         };
-        assert!(text(SetOp::Unfollowers).contains("the followers list"));
-        assert!(text(SetOp::Unfollowers).contains("they did not follow you"));
-        assert!(text(SetOp::Fans).contains("you did not follow them"));
-        assert!(text(SetOp::Friends).contains("you were not friends"));
+        assert!(text(Crossing::Unfollowers).contains("the followers list"));
+        assert!(text(Crossing::Unfollowers).contains("they did not follow you"));
+        assert!(text(Crossing::Fans).contains("the following list"));
+        assert!(text(Crossing::Fans).contains("you did not follow them"));
+        assert!(text(Crossing::Friends).contains("you were not friends"));
+        assert_eq!(misreading(None), "they were not there at all");
     }
 
     #[test]

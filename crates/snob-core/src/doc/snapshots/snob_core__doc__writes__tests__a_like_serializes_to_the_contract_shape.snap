@@ -1,0 +1,18 @@
+---
+source: crates/snob-core/src/doc/writes.rs
+expression: "serde_json::to_string_pretty(&liked().to_json()).unwrap()"
+---
+{
+  "action": "like",
+  "changed": true,
+  "liked": true,
+  "outcome": "liked",
+  "reel": {
+    "code": "DAbCdEfGhIj",
+    "pk": "3466375131966345763"
+  },
+  "viewer": {
+    "pk": 7,
+    "username": "someone"
+  }
+}

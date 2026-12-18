@@ -44,6 +44,32 @@ updates:
       # somebody makes on purpose -- and then this entry goes.
       - dependency-name: base64
         versions: [">=0.23"]
+  # The desktop app is a workspace of its own, with its own lockfile (GPUI
+  # brings some 500 crates), so it needs its own entry. Grouped, because one
+  # pull request per crate would be a flood every Monday: its lockfile moves in
+  # one weekly pull request instead. The two exact pins in its manifest
+  # (`gpui-kit` and `cpal`) are outside any lockfile-only update for the
+  # reason `base64` is above, and are moved by an edit to `Cargo.toml` on
+  # purpose, with the harness run on it.
+  - package-ecosystem: cargo
+    directory: "/apps/desktop"
+    target-branch: dev
+    schedule:
+      interval: weekly
+    versioning-strategy: lockfile-only
+    groups:
+      desktop-app:
+        patterns: ["*"]
+    ignore:
+      - dependency-name: gpui-kit
+      - dependency-name: cpal
+  # The fuzzers' workspace: a lockfile of its own, outside the two above.
+  - package-ecosystem: cargo
+    directory: "/fuzz"
+    target-branch: dev
+    schedule:
+      interval: weekly
+    versioning-strategy: lockfile-only
   # The website's packages. pnpm's own 24-hour quarantine
   # (`web/pnpm-workspace.yaml`) holds on top of Dependabot's cooldown.
   - package-ecosystem: npm

@@ -1,0 +1,45 @@
+---
+source: crates/snob-mcp/src/answer.rs
+expression: "serde_json::to_string_pretty(&told.body).unwrap()"
+---
+{
+  "complete": false,
+  "cooldown_until": 1793347200,
+  "count": 2,
+  "items": [
+    {
+      "full_name": "User 0",
+      "is_private": true,
+      "is_verified": true,
+      "pfp_anonymous": false,
+      "pk": 1,
+      "username": "user0",
+      "you_follow": false,
+      "you_requested": false
+    },
+    {
+      "full_name": "User 1",
+      "is_private": false,
+      "is_verified": false,
+      "pfp_anonymous": false,
+      "pk": 2,
+      "username": "user1",
+      "you_follow": true,
+      "you_requested": false
+    }
+  ],
+  "next_offset": null,
+  "offset": 0,
+  "served": [
+    {
+      "from": "stored_in_cooldown",
+      "list": "followers",
+      "of": 20,
+      "own_changes": 2,
+      "read": 5,
+      "stopped": "page_limit",
+      "taken_at": 1793340000
+    }
+  ],
+  "total": 5
+}

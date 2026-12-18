@@ -3,10 +3,10 @@
 //! It belongs to the operating system rather than to this process, so a test
 //! that reaches it deletes the session of whoever is developing, and on a
 //! shared CI runner somebody else's. AGENTS.md carries the rule as a standing
-//! instruction and says "a test checks that they do".
+//! instruction, and this is the test that checks it.
 //!
 //! A test cannot check that about other tests:
-//! `tests_never_point_at_the_real_keyring` in `secrets.rs` sees only the store
+//! `tests_never_point_at_the_real_keyring` in `store/secrets.rs` sees only the store
 //! it builds itself. And the free function `secrets::remove` calls
 //! `delete_credential()` against the operating system's store whatever backend
 //! was chosen, so a forgotten `with_service` anywhere takes the developer's
@@ -14,11 +14,12 @@
 //!
 //! So this reads the source instead. A runtime assertion cannot do the job: an
 //! integration test compiles the library without `cfg(test)`, so `cfg!(test)`
-//! inside `secrets.rs` is false in exactly the files that matter most.
+//! inside `store/secrets.rs` is false in exactly the files that matter most.
 //!
 //! **What it checks**: every `SecretStore::new(` written in a test has
 //! `.with_service(` in the same statement. Test means a file under a `tests/`
-//! directory — all of which is test code by definition — or a line after the
+//! directory or a module's tests moved out of it (`tests.rs`) — all of which
+//! is test code by definition — or a line after the
 //! first `#[cfg(test)]` in a `src/` file. That second half is a heuristic and
 //! is meant to be: it is the cheap direction to be wrong in, since the worst it
 //! does is ask for `with_service` on a line that did not need it.
@@ -94,7 +95,7 @@ fn offenders_in(relative: &str, contents: &str) -> Vec<String> {
         // whose whole purpose is test code compiled into the binary, so a
         // helper behind `#[cfg(any(test, feature = "testing"))]` is exactly the
         // kind of place a store gets built.
-        let in_a_test_file = relative.contains("/tests/");
+        let in_a_test_file = relative.contains("/tests/") || relative.ends_with("/tests.rs");
         let mut reached_the_tests = in_a_test_file;
 
         // The offset is carried rather than searched for. `contents.find(line)`

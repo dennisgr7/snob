@@ -11,21 +11,22 @@ use snob_core::Pk;
 use snob_core::budget::{RateBudget, UnlimitedRateBudget};
 use snob_core::model::ListKind;
 use snob_core::session::{Session, SessionOrigin};
-use snob_ig::client::IgClient;
-use snob_ig::pace::Pacer;
-use snob_store::store::Store;
+use snob_engine::actions::lists::{Provenance, retention};
+use snob_engine::api::CancelToken;
+use snob_engine::automation::monitor::check::{self, CheckReport, Problem, Verdict, What};
+use snob_engine::automation::monitor::{self, Consent, Skipped, TickReport, Watched};
+use snob_engine::fixtures;
+use snob_engine::foundations::ig::IgClient;
+use snob_engine::foundations::pace::Pacer;
+use snob_engine::session::app::{Acting, Viewer};
 use url::Url;
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
-use snob_cli::app::{App, Viewer};
-use snob_cli::engine::Provenance;
-use snob_cli::engine::watch::{self, Skipped, TickReport, Watched};
-
 mod common;
 use common::{
-    HOUR, SID, UA, account_at, app, app_with, budget_at, open_db, requests, secrets,
-    start_cooldown, user,
+    HOUR, SID, UA, account_at, app, app_account_with, app_with_at, budget_at, db_path, requests,
+    secrets, start_cooldown, user,
 };
 
 /// A profile answering with these two counters.
@@ -59,17 +60,10 @@ async fn mount_list(server: &MockServer, kind: &str, pks: &[u64]) {
 /// Moves every stored capture a day and an hour into the past.
 ///
 /// The monitor walks a list at most once a day however its counter moves
-/// (`engine::watch::REUSE_WINDOW`), so a test about what a *walk* finds on the
+/// (`monitor::REUSE_WINDOW`), so a test about what a *walk* finds on the
 /// second run has to let a day go by between the two.
 fn a_day_passes(root: &std::path::Path) {
-    open_db(root)
-        .conn()
-        .execute(
-            "UPDATE snapshots SET started_at = started_at - 90000,
-                                  taken_at = taken_at - 90000",
-            [],
-        )
-        .unwrap();
+    fixtures::shift_snapshot_times_at(&db_path(root), None, None, 90_000).unwrap();
 }
 
 /// A whole run: look, then record having reported it.
@@ -78,17 +72,17 @@ fn a_day_passes(root: &std::path::Path) {
 /// what a report looks like on the wire is presentation, and `engine` does not
 /// decide how anything looks. A test that only called `tick` would leave the
 /// marks where they were and prove nothing about the second run.
-async fn run(app: &mut App, watched: &Watched) -> TickReport {
-    let tick = watch::tick(app, watched).await.unwrap();
-    watch::commit(app, &tick, None).unwrap();
+async fn run(app: &mut Acting, watched: &Watched) -> TickReport {
+    let tick = monitor::tick(app, watched).await.unwrap();
+    monitor::commit(app, &tick, None).unwrap();
     tick
 }
 
 /// The number the whole design rests on, and it is **one**.
 ///
 /// One request, not one per list: `web_profile_info` answers with both counters
-/// at once and `App::remember_counters` keeps them, so the second list asks
-/// nothing — the memo `engine::freshness` documents for the second half of a
+/// at once and `Acting::remember_counters` keeps them, so the second list asks
+/// nothing — the memo `actions::lists::freshness` documents for the second half of a
 /// crossing.
 ///
 /// Asserted rather than left as an observation: this is what makes running the
@@ -104,13 +98,13 @@ async fn a_run_with_nothing_to_report_costs_one_request() {
     let tmp = tempfile::tempdir().unwrap();
 
     // The first run walks both lists and lays down the baseline.
-    let mut first = app(&server, open_db(tmp.path()));
+    let mut first = app(&server, tmp.path());
     run(&mut first, &Watched::own()).await;
     drop(first);
     let after_first = requests(&server).await;
 
     // The second: both counters unchanged, so neither list is walked.
-    let mut second = app(&server, open_db(tmp.path()));
+    let mut second = app(&server, tmp.path());
     let tick = run(&mut second, &Watched::own()).await;
 
     assert_eq!(
@@ -138,7 +132,7 @@ async fn the_first_run_lays_a_baseline_and_reports_nothing() {
     mount_list(&server, "following", &[8, 9]).await;
 
     let tmp = tempfile::tempdir().unwrap();
-    let mut app = app(&server, open_db(tmp.path()));
+    let mut app = app(&server, tmp.path());
     let tick = run(&mut app, &Watched::own()).await;
 
     assert!(tick.report.changes().is_empty());
@@ -157,7 +151,7 @@ async fn the_first_run_lays_a_baseline_and_reports_nothing() {
 /// monitor is broken.
 #[tokio::test]
 async fn a_capture_nobody_reported_is_not_a_baseline() {
-    use snob_cli::engine::check::{Verdict, baseline_of};
+    use check::baseline_of;
 
     let server = MockServer::start().await;
     mount_profile(&server, 3, 2).await;
@@ -165,12 +159,12 @@ async fn a_capture_nobody_reported_is_not_a_baseline() {
     mount_list(&server, "following", &[8, 9]).await;
 
     let tmp = tempfile::tempdir().unwrap();
-    let mut app = app(&server, open_db(tmp.path()));
+    let mut app = app(&server, tmp.path());
 
     // Both lists walked and stored, and nothing reported on them. `tick` without
     // `commit` is that state exactly: the marks are `commit`'s to move, which is
     // what makes this what a hand-run of the list commands leaves behind.
-    let tick = watch::tick(&mut app, &Watched::own()).await.unwrap();
+    let tick = monitor::tick(&mut app, &Watched::own()).await.unwrap();
 
     let before = baseline_of(&app, Pk::new(42));
     assert_eq!(
@@ -184,7 +178,7 @@ async fn a_capture_nobody_reported_is_not_a_baseline() {
     );
 
     // One run of the monitor, and now there is one.
-    watch::commit(&mut app, &tick, None).unwrap();
+    monitor::commit(&mut app, &tick, None).unwrap();
 
     let after = baseline_of(&app, Pk::new(42));
     assert_eq!(after.verdict, Verdict::Ok, "{:?}", after.problem);
@@ -203,7 +197,7 @@ async fn a_counter_that_moved_is_walked_and_the_arrival_is_reported() {
         mount_list(&server, "followers", &[1, 2]).await;
         mount_list(&server, "following", &[8, 9]).await;
 
-        let mut app = app(&server, open_db(tmp.path()));
+        let mut app = app(&server, tmp.path());
         run(&mut app, &Watched::own()).await;
     }
 
@@ -215,7 +209,7 @@ async fn a_counter_that_moved_is_walked_and_the_arrival_is_reported() {
     mount_list(&server, "followers", &[1, 2, 3]).await;
     mount_list(&server, "following", &[8, 9]).await;
 
-    let mut app = app(&server, open_db(tmp.path()));
+    let mut app = app(&server, tmp.path());
     let tick = run(&mut app, &Watched::own()).await;
     let changes = tick.report.changes();
 
@@ -224,6 +218,74 @@ async fn a_counter_that_moved_is_walked_and_the_arrival_is_reported() {
     assert!(
         changes.following.is_empty(),
         "the following counter did not move, so that list was not walked"
+    );
+}
+
+/// A list whose members say whether they are verified.
+async fn mount_verified(server: &MockServer, kind: &str, users: &[(u64, bool)]) {
+    let users: Vec<String> = users
+        .iter()
+        .map(|(i, verified)| format!(r#"{{"pk":{i},"username":"u{i}","is_verified":{verified}}}"#))
+        .collect();
+    Mock::given(method("GET"))
+        .and(path(format!("/api/v1/friendships/42/{kind}/")))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_string(format!(r#"{{"users":[{}]}}"#, users.join(","))),
+        )
+        .mount(server)
+        .await;
+}
+
+/// An automation's filter behind "Followers and following" tells only who
+/// of those who came passes it, and the next run is not fooled by it.
+#[tokio::test]
+async fn a_filter_behind_the_lists_tells_only_the_arrivals_it_lets_through() {
+    use snob_core::automation::{Account, Filters, Only, Planned, Read};
+    let tmp = tempfile::tempdir().unwrap();
+    let planned = Planned {
+        node: 2,
+        account: Account::own(None),
+        what: Read::Lists,
+        only: Filters::new([Only::Verified]),
+        changes: false,
+        delivered: true,
+        routes: Vec::new(),
+    };
+    let watched = monitor::watched::watched_of_reads(&[planned], None)
+        .pop()
+        .unwrap();
+
+    {
+        let server = MockServer::start().await;
+        mount_profile(&server, 1, 2).await;
+        mount_verified(&server, "followers", &[(1, false)]).await;
+        mount_list(&server, "following", &[8, 9]).await;
+        let mut app = app(&server, tmp.path());
+        run(&mut app, &watched).await;
+    }
+
+    a_day_passes(tmp.path());
+
+    let server = MockServer::start().await;
+    mount_profile(&server, 3, 2).await;
+    mount_verified(&server, "followers", &[(1, false), (3, true), (4, false)]).await;
+    mount_list(&server, "following", &[8, 9]).await;
+    let mut app = app(&server, tmp.path());
+    let tick = run(&mut app, &watched).await;
+    let gained: Vec<String> = tick
+        .report
+        .changes()
+        .followers
+        .gained
+        .iter()
+        .map(|user| user.username.clone())
+        .collect();
+    assert_eq!(gained, ["u3"], "u4 is not verified");
+    assert_eq!(
+        tick.report.followers.as_ref().unwrap().total,
+        3,
+        "the list itself is whole"
     );
 }
 
@@ -240,7 +302,7 @@ async fn a_counter_that_moved_within_a_day_waits_for_a_later_walk() {
         mount_list(&server, "followers", &[1, 2]).await;
         mount_list(&server, "following", &[8, 9]).await;
 
-        let mut app = app(&server, open_db(tmp.path()));
+        let mut app = app(&server, tmp.path());
         run(&mut app, &Watched::own()).await;
     }
 
@@ -249,7 +311,7 @@ async fn a_counter_that_moved_within_a_day_waits_for_a_later_walk() {
     mount_list(&server, "followers", &[1, 2, 3]).await;
     mount_list(&server, "following", &[8, 9]).await;
 
-    let mut app = app(&server, open_db(tmp.path()));
+    let mut app = app(&server, tmp.path());
     let tick = run(&mut app, &Watched::own()).await;
 
     assert_eq!(
@@ -260,10 +322,7 @@ async fn a_counter_that_moved_within_a_day_waits_for_a_later_walk() {
     assert!(tick.report.changes().followers.gained.is_empty());
     assert!(
         tick.lists.iter().any(|l| l.kind == ListKind::Followers
-            && l.skipped
-                == Some(snob_cli::engine::watch::Skipped::NobodyLooked(
-                    snob_cli::engine::Provenance::WalkedRecently
-                ))),
+            && l.skipped == Some(Skipped::NobodyLooked(Provenance::WalkedRecently))),
         "the list is refused as not looked at, so the arrival is still news later: {:?}",
         tick.lists
     );
@@ -283,14 +342,14 @@ async fn a_cooldown_stops_the_run_concluding_anything_and_leaves_the_mark() {
     mount_list(&server, "following", &[8, 9]).await;
 
     // A first run, so there is something stored to serve.
-    let mut app = app_with(&server, Store::open(&paths).unwrap(), budget.clone());
+    let mut app = app_account_with(&server, &paths, budget.clone());
     run(&mut app, &Watched::own()).await;
     drop(app);
 
     start_cooldown(&budget, HOUR);
     let before = requests(&server).await;
 
-    let mut app = app_with(&server, Store::open(&paths).unwrap(), budget.clone());
+    let mut app = app_account_with(&server, &paths, budget.clone());
     let tick = run(&mut app, &Watched::own()).await;
 
     assert_eq!(
@@ -323,7 +382,7 @@ async fn a_refused_run_does_not_move_the_monitor_on() {
         mount_profile(&server, 2, 2).await;
         mount_list(&server, "followers", &[1, 2]).await;
         mount_list(&server, "following", &[8, 9]).await;
-        let mut app = app_with(&server, Store::open(&paths).unwrap(), budget.clone());
+        let mut app = app_account_with(&server, &paths, budget.clone());
         run(&mut app, &Watched::own()).await;
     }
 
@@ -334,19 +393,18 @@ async fn a_refused_run_does_not_move_the_monitor_on() {
         mount_list(&server, "followers", &[1, 2, 3]).await;
         mount_list(&server, "following", &[8, 9]).await;
 
-        let mut app = app_with(&server, Store::open(&paths).unwrap(), budget.clone());
+        let mut app = app_account_with(&server, &paths, budget.clone());
         run(&mut app, &Watched::own()).await;
 
         start_cooldown(&budget, HOUR);
-        let mut app = app_with(&server, Store::open(&paths).unwrap(), budget.clone());
+        let mut app = app_account_with(&server, &paths, budget.clone());
         let refused = run(&mut app, &Watched::own()).await;
         assert!(!refused.looked());
     }
 
     // The arrival was reported by the run that could see, and the refused run
     // in between neither repeated it nor swallowed it.
-    let db = Store::open(&paths).unwrap();
-    let mark = snob_store::store::watch::mark(db.conn(), Pk::new(42), ListKind::Followers)
+    let mark = fixtures::watch_mark_at(&paths.db_file(), Pk::new(42), ListKind::Followers)
         .unwrap()
         .expect("the run that could see left a receipt");
     assert!(mark.snapshot_id.is_some());
@@ -369,19 +427,18 @@ async fn a_run_that_could_not_look_is_still_recorded_as_having_run() {
     mount_list(&server, "following", &[8, 9]).await;
 
     {
-        let mut app = app_with(&server, Store::open(&paths).unwrap(), budget.clone());
+        let mut app = app_account_with(&server, &paths, budget.clone());
         run(&mut app, &Watched::own()).await;
     }
 
     start_cooldown(&budget, HOUR);
 
-    let mut app = app_with(&server, Store::open(&paths).unwrap(), budget.clone());
+    let mut app = app_account_with(&server, &paths, budget.clone());
     let blocked = run(&mut app, &Watched::own()).await;
     assert!(!blocked.looked());
     drop(app);
 
-    let db = Store::open(&paths).unwrap();
-    let runs = snob_store::store::watch::last_runs(db.conn()).unwrap();
+    let runs = fixtures::watch_last_runs_at(&paths.db_file()).unwrap();
     let last = runs
         .iter()
         .find(|run| run.account_pk == Pk::new(42))
@@ -389,7 +446,7 @@ async fn a_run_that_could_not_look_is_still_recorded_as_having_run() {
 
     assert_eq!(
         last.outcome,
-        Some(snob_core::watch::RunOutcome::RateLimited.into()),
+        Some(snob_core::outcome::Outcome::RateLimited.into()),
         "it has to say why it could not look, not merely that it was quiet"
     );
     assert_eq!(last.changes, 0);
@@ -397,7 +454,7 @@ async fn a_run_that_could_not_look_is_still_recorded_as_having_run() {
 
 /// Two watched accounts are two accounts.
 ///
-/// `run_accounts` shares one `App` across every `[[account]]` one viewer reads,
+/// `run_accounts` shares one `Acting` across every `[[account]]` one viewer reads,
 /// so the resolution memo on it has to be keyed on the account. Otherwise the
 /// second account reuses the first one's target: never resolved, never walked,
 /// and its report committed under the first account's marks. Every change on
@@ -435,12 +492,12 @@ async fn a_second_watched_account_is_walked_as_itself() {
     }
 
     let tmp = tempfile::tempdir().unwrap();
-    let mut app = app(&server, open_db(tmp.path()));
+    let mut app = app(&server, tmp.path());
 
     let mut seen = Vec::new();
     for watched in [
         Watched::own(),
-        Watched::consented("other".into(), watch::Consent),
+        Watched::consented("other".into(), monitor::Consent),
     ] {
         seen.push(run(&mut app, &watched).await.report.account_pk);
     }
@@ -477,11 +534,11 @@ async fn a_tick_that_could_not_look_at_a_stranger_is_not_reported_as_the_viewer(
     let server = MockServer::start().await;
 
     start_cooldown(&budget, HOUR);
-    let mut app = app_with(&server, Store::open(&paths).unwrap(), budget.clone());
+    let mut app = app_account_with(&server, &paths, budget.clone());
 
-    let outcome = watch::tick(
+    let outcome = monitor::tick(
         &mut app,
-        &Watched::consented("stranger".into(), watch::Consent),
+        &Watched::consented("stranger".into(), monitor::Consent),
     )
     .await;
 
@@ -505,7 +562,7 @@ async fn a_tick_that_could_not_look_at_a_stranger_is_not_reported_as_the_viewer(
 async fn only_a_recorded_answer_lets_an_unattended_run_read_a_stranger() {
     assert!(Watched::own().may_run_unattended());
     assert!(!Watched::asking("someone".into()).may_run_unattended());
-    assert!(Watched::consented("someone".into(), watch::Consent).may_run_unattended());
+    assert!(Watched::consented("someone".into(), monitor::Consent).may_run_unattended());
 }
 
 /// A report too old to be news settles even when no tick got as far as
@@ -521,15 +578,15 @@ async fn only_a_recorded_answer_lets_an_unattended_run_read_a_stranger() {
 async fn a_report_too_old_to_be_news_settles_without_a_comparison() {
     let server = MockServer::start().await;
     let tmp = tempfile::tempdir().unwrap();
-    let app = app(&server, open_db(tmp.path()));
+    let paths = account_at(tmp.path());
+    let app = app_account_with(&server, &paths, Arc::new(UnlimitedRateBudget));
 
     let now = snob_core::clock::now();
-    let long_ago = now
-        - std::time::Duration::from_secs(snob_store::store::deliveries::MAX_AGE_SECS as u64 + 1);
-    snob_store::store::users::upsert(app.db().conn(), &user(42, "me")).unwrap();
-    snob_store::store::accounts::upsert(app.db().conn(), Pk::new(42), true).unwrap();
-    let id = snob_store::store::deliveries::enqueue(
-        app.db().conn(),
+    let long_ago = now - std::time::Duration::from_secs(fixtures::DELIVERY_MAX_AGE_SECS as u64 + 1);
+    fixtures::upsert_user(&app, &user(42, "me")).unwrap();
+    fixtures::upsert_account(&app, Pk::new(42), true).unwrap();
+    let id = fixtures::enqueue_delivery(
+        &app,
         "run-1",
         Pk::new(42),
         "{}",
@@ -539,20 +596,20 @@ async fn a_report_too_old_to_be_news_settles_without_a_comparison() {
     .unwrap();
 
     assert!(
-        snob_store::store::deliveries::due(app.db().conn(), now, 10, "https://receiver.example")
+        fixtures::due_deliveries(&app, now, 10, "https://receiver.example")
             .unwrap()
             .is_empty(),
         "an over-age report is not due, so nothing can expire it by failing"
     );
 
-    watch::settle(app.db(), now);
+    retention::settle_account(&paths, now);
 
     assert_eq!(
-        snob_store::store::deliveries::state(app.db().conn(), id).unwrap(),
+        fixtures::delivery_state(&app, id).unwrap(),
         Some("expired".to_string())
     );
     assert_eq!(
-        snob_store::store::deliveries::pending(app.db().conn()).unwrap(),
+        fixtures::pending_deliveries(&app).unwrap(),
         0,
         "status must not go on saying a report is owed"
     );
@@ -561,7 +618,7 @@ async fn a_report_too_old_to_be_news_settles_without_a_comparison() {
 /// A run that is interrupted does not go on to the next list.
 ///
 /// A canceled walk comes back `Ok`, so the loop over the two lists has to look
-/// for the cancellation itself: `App::resolved_target` drops the remembered
+/// for the cancellation itself: `Acting::resolved_target` drops the remembered
 /// counters once the first walk has begun, so the second list would poll
 /// Instagram again after the user was told "Stopping and saving what has been
 /// fetched…".
@@ -571,7 +628,7 @@ async fn a_report_too_old_to_be_news_settles_without_a_comparison() {
 #[tokio::test]
 async fn a_canceled_run_does_not_walk_the_second_list() {
     struct CancelWhenAsked {
-        token: snob_ig::pace::CancelToken,
+        token: CancelToken,
         body: String,
     }
 
@@ -584,7 +641,7 @@ async fn a_canceled_run_does_not_walk_the_second_list() {
 
     let server = MockServer::start().await;
     let tmp = tempfile::tempdir().unwrap();
-    let mut app = app(&server, open_db(tmp.path()));
+    let mut app = app(&server, tmp.path());
     let token = app.cancel().clone();
 
     mount_profile(&server, 3, 2).await;
@@ -601,7 +658,7 @@ async fn a_canceled_run_does_not_walk_the_second_list() {
     // mock was missing.
     mount_list(&server, "following", &[8, 9]).await;
 
-    let tick = watch::tick(&mut app, &Watched::own()).await.unwrap();
+    let tick = monitor::tick(&mut app, &Watched::own()).await.unwrap();
 
     let following = tick
         .lists
@@ -652,10 +709,10 @@ async fn a_critical_battery_stops_the_monitor_s_walks_between_pages() {
     mount_list(&server, "followers", &[1, 2, 3]).await;
     mount_list(&server, "following", &[8, 9]).await;
     let tmp = tempfile::tempdir().unwrap();
-    let mut app = app(&server, open_db(tmp.path()));
+    let mut app = app(&server, tmp.path());
     app.stops_on_a_critical_battery(|| true);
 
-    let tick = watch::tick(&mut app, &Watched::own()).await.unwrap();
+    let tick = monitor::tick(&mut app, &Watched::own()).await.unwrap();
 
     for list in &tick.lists {
         assert!(
@@ -712,10 +769,10 @@ async fn a_battery_that_turns_critical_between_the_lists_stops_the_second() {
     // a missing mock.
     mount_list(&server, "following", &[8, 9]).await;
     let tmp = tempfile::tempdir().unwrap();
-    let mut app = app(&server, open_db(tmp.path()));
+    let mut app = app(&server, tmp.path());
     app.stops_on_a_critical_battery(|| CRITICAL.load(Ordering::SeqCst));
 
-    let tick = watch::tick(&mut app, &Watched::own()).await.unwrap();
+    let tick = monitor::tick(&mut app, &Watched::own()).await.unwrap();
 
     let following = tick
         .lists
@@ -781,7 +838,7 @@ async fn mount_named(server: &MockServer, kind: &str, users: &[(u64, &str)]) {
 /// in `tests/watch.rs` cannot reach this.
 ///
 /// A server per run, like the counter test above: a run that walks both lists
-/// polls the profile twice, because `App::resolved_target` drops the remembered
+/// polls the profile twice, because `Acting::resolved_target` drops the remembered
 /// counters once the first walk has begun, so one server answering in sequence
 /// cannot be lined up with the runs.
 #[tokio::test]
@@ -796,13 +853,13 @@ async fn a_refused_list_holds_the_rename_cursor_where_it_is() {
         mount_named(&server, "followers", &[(1, "one")]).await;
         mount_named(&server, "following", &[(2, "two")]).await;
 
-        let mut app = app(&server, open_db(tmp.path()));
+        let mut app = app(&server, tmp.path());
         run(&mut app, &Watched::own()).await;
 
         // A rename filed between runs, of somebody who is only in `following`.
         // Filing it through the store is what an ordinary `snob followers` by
         // hand does.
-        snob_store::store::users::upsert(app.db().conn(), &user(2, "two_renamed")).unwrap();
+        fixtures::upsert_user(&app, &user(2, "two_renamed")).unwrap();
     }
 
     // Run two: both counters have moved so both lists are walked, followers
@@ -819,7 +876,7 @@ async fn a_refused_list_holds_the_rename_cursor_where_it_is() {
             .mount(&server)
             .await;
 
-        let mut app = app(&server, open_db(tmp.path()));
+        let mut app = app(&server, tmp.path());
         let tick = run(&mut app, &Watched::own()).await;
 
         assert!(
@@ -842,7 +899,7 @@ async fn a_refused_list_holds_the_rename_cursor_where_it_is() {
         let server = MockServer::start().await;
         mount_profile(&server, 2, 1).await;
 
-        let mut app = app(&server, open_db(tmp.path()));
+        let mut app = app(&server, tmp.path());
         let tick = run(&mut app, &Watched::own()).await;
 
         let renamed = tick.report.changes().renamed;
@@ -913,16 +970,12 @@ async fn a_cooldown_on_the_second_list_keeps_the_first_ones_news() {
         // answer `Err` — `cooldown::serve` has nothing stored to hand back —
         // rather than quietly serving a stale list.
 
-        let mut app = app(&server, open_db(tmp.path()));
+        let mut app = app(&server, tmp.path());
         run(&mut app, &Watched::own()).await;
         assert!(
-            snob_store::store::snapshots::latest_complete(
-                app.db().conn(),
-                Pk::new(42),
-                ListKind::Following
-            )
-            .unwrap()
-            .is_none(),
+            fixtures::latest_complete_snapshot(&app, Pk::new(42), ListKind::Following)
+                .unwrap()
+                .is_none(),
             "the fixture depends on following having nothing stored"
         );
     }
@@ -937,8 +990,8 @@ async fn a_cooldown_on_the_second_list_keeps_the_first_ones_news() {
     mount_list(&server, "following", &[9]).await;
 
     let budget = Arc::new(CooldownAfterTheFirstList(Default::default()));
-    let mut app = app_with(&server, open_db(tmp.path()), budget);
-    let tick = watch::tick(&mut app, &Watched::own())
+    let mut app = app_with_at(&server, &db_path(tmp.path()), budget);
+    let tick = monitor::tick(&mut app, &Watched::own())
         .await
         .expect("the first list's news must survive the second list's cooldown");
 
@@ -977,11 +1030,11 @@ async fn a_rename_in_the_list_that_was_read_is_not_announced_again_next_run() {
         mount_named(&server, "followers", &[(1, "one")]).await;
         mount_named(&server, "following", &[(2, "two")]).await;
 
-        let mut app = app(&server, open_db(tmp.path()));
+        let mut app = app(&server, tmp.path());
         run(&mut app, &Watched::own()).await;
 
         // A rename of somebody in the list that will be readable.
-        snob_store::store::users::upsert(app.db().conn(), &user(1, "one_renamed")).unwrap();
+        fixtures::upsert_user(&app, &user(1, "one_renamed")).unwrap();
     }
 
     a_day_passes(tmp.path());
@@ -1000,7 +1053,7 @@ async fn a_rename_in_the_list_that_was_read_is_not_announced_again_next_run() {
             .mount(&server)
             .await;
 
-        let mut app = app(&server, open_db(tmp.path()));
+        let mut app = app(&server, tmp.path());
         let tick = run(&mut app, &Watched::own()).await;
         let renamed = tick.report.changes().renamed;
         assert_eq!(renamed.len(), 1, "announced once: {renamed:?}");
@@ -1013,7 +1066,7 @@ async fn a_rename_in_the_list_that_was_read_is_not_announced_again_next_run() {
         let server = MockServer::start().await;
         mount_profile(&server, 2, 1).await;
 
-        let mut app = app(&server, open_db(tmp.path()));
+        let mut app = app(&server, tmp.path());
         let tick = run(&mut app, &Watched::own()).await;
 
         assert!(
@@ -1046,7 +1099,7 @@ async fn a_rename_seen_by_a_walk_that_stopped_short_is_not_stepped_over() {
         mount_named(&server, "followers", &[(1, "one")]).await;
         mount_named(&server, "following", &[(2, "two")]).await;
 
-        let mut app = app(&server, open_db(tmp.path()));
+        let mut app = app(&server, tmp.path());
         let tick = run(&mut app, &Watched::own()).await;
         assert!(
             tick.lists
@@ -1057,7 +1110,7 @@ async fn a_rename_seen_by_a_walk_that_stopped_short_is_not_stepped_over() {
         );
 
         // Somebody the walled walk saw renames.
-        snob_store::store::users::upsert(app.db().conn(), &user(2, "two_renamed")).unwrap();
+        fixtures::upsert_user(&app, &user(2, "two_renamed")).unwrap();
     }
 
     // Run two: followers compares again, following is still walled. The rename
@@ -1069,7 +1122,7 @@ async fn a_rename_seen_by_a_walk_that_stopped_short_is_not_stepped_over() {
         mount_named(&server, "followers", &[(1, "one"), (3, "three")]).await;
         mount_named(&server, "following", &[(2, "two_renamed")]).await;
 
-        let mut app = app(&server, open_db(tmp.path()));
+        let mut app = app(&server, tmp.path());
         let tick = run(&mut app, &Watched::own()).await;
         assert!(tick.report.changes().renamed.is_empty());
     }
@@ -1083,7 +1136,7 @@ async fn a_rename_seen_by_a_walk_that_stopped_short_is_not_stepped_over() {
         mount_named(&server, "followers", &[(1, "one"), (3, "three")]).await;
         mount_named(&server, "following", &[(2, "two_renamed")]).await;
 
-        let mut app = app(&server, open_db(tmp.path()));
+        let mut app = app(&server, tmp.path());
         let tick = run(&mut app, &Watched::own()).await;
         announced += tick.report.changes().renamed.len();
     }
@@ -1110,14 +1163,14 @@ async fn a_baseline_run_seeds_the_rename_cursor() {
     // History from before the monitor: this account was walked by hand and
     // somebody in it changed their name.
     {
-        let db = open_db(tmp.path());
-        snob_store::store::users::ensure(db.conn(), Pk::new(42)).unwrap();
-        snob_store::store::accounts::upsert(db.conn(), Pk::new(42), true).unwrap();
+        let db = db_path(tmp.path());
+        fixtures::ensure_user_at(&db, Pk::new(42)).unwrap();
+        fixtures::upsert_account_at(&db, Pk::new(42), true).unwrap();
         for name in ["before", "after"] {
-            snob_store::store::users::upsert(db.conn(), &user(1, name)).unwrap();
+            fixtures::upsert_user_at(&db, &user(1, name)).unwrap();
         }
         assert_eq!(
-            snob_store::store::watch::history_head(db.conn()).unwrap(),
+            fixtures::watch_history_head_at(&db).unwrap(),
             1,
             "there is a rename on record before the monitor ever runs"
         );
@@ -1129,7 +1182,7 @@ async fn a_baseline_run_seeds_the_rename_cursor() {
     mount_named(&server, "following", &[(1, "after")]).await;
 
     // The first run: baselines, and it must say nothing.
-    let mut app = app(&server, open_db(tmp.path()));
+    let mut app = app(&server, tmp.path());
     let first = run(&mut app, &Watched::own()).await;
     assert!(
         first.report.changes().renamed.is_empty(),
@@ -1152,10 +1205,9 @@ async fn a_baseline_run_seeds_the_rename_cursor() {
 /// about this at all, or an account that also has no recorded consent, whose
 /// line is the consent sentence with the cooldown as a clause after it.
 /// Matched on the reason rather than searched for a word, because the reason is
-/// what `engine::check` answers with -- the sentence is
+/// what `monitor::check` answers with -- the sentence is
 /// `commands::watch::say`'s and is not reachable from here.
-fn blames_the_cooldown(checked: &snob_cli::engine::check::Checked) -> bool {
-    use snob_cli::engine::check::Problem;
+fn blames_the_cooldown(checked: &check::Checked) -> bool {
     matches!(
         checked.problem,
         Some(Problem::InCooldown { .. }) | Some(Problem::NoRecordedConsent { in_cooldown: true })
@@ -1175,7 +1227,7 @@ fn blames_the_cooldown(checked: &snob_cli::engine::check::Checked) -> bool {
 /// warning and not a failure.
 #[tokio::test]
 async fn watch_check_spends_nothing_during_a_cooldown() {
-    use snob_cli::engine::check::{CheckReport, Verdict, with_a_session};
+    use check::with_a_session;
 
     let tmp = tempfile::tempdir().unwrap();
     let (paths, budget) = budget_at(tmp.path());
@@ -1185,7 +1237,7 @@ async fn watch_check_spends_nothing_during_a_cooldown() {
 
     start_cooldown(&budget, 2 * HOUR);
 
-    let app = app_with(&server, Store::open(&paths).unwrap(), budget.clone());
+    let app = app_account_with(&server, &paths, budget.clone());
     let secrets = secrets(&paths, "check");
 
     let mut report = CheckReport::default();
@@ -1218,7 +1270,7 @@ async fn watch_check_spends_nothing_during_a_cooldown() {
 /// accounts would turn a two-hour throttle into eight.
 #[tokio::test]
 async fn check_stops_asking_once_an_account_earns_a_cooldown() {
-    use snob_cli::engine::check::{CheckReport, Verdict, with_a_session};
+    use check::with_a_session;
 
     let tmp = tempfile::tempdir().unwrap();
     let (paths, budget) = budget_at(tmp.path());
@@ -1237,13 +1289,13 @@ async fn check_stops_asking_once_an_account_earns_a_cooldown() {
         .mount(&server)
         .await;
 
-    let app = app_with(&server, Store::open(&paths).unwrap(), budget.clone());
+    let app = app_account_with(&server, &paths, budget.clone());
     let secrets = secrets(&paths, "throttle");
 
     let watched = [
-        Watched::consented("one".into(), snob_cli::engine::watch::Consent),
-        Watched::consented("two".into(), snob_cli::engine::watch::Consent),
-        Watched::consented("three".into(), snob_cli::engine::watch::Consent),
+        Watched::consented("one".into(), Consent),
+        Watched::consented("two".into(), Consent),
+        Watched::consented("three".into(), Consent),
     ];
 
     let mut report = CheckReport::default();
@@ -1281,14 +1333,14 @@ async fn check_stops_asking_once_an_account_earns_a_cooldown() {
 /// 0 about a monitor that cannot run at all.
 #[tokio::test]
 async fn a_cooldown_does_not_downgrade_a_missing_consent() {
-    use snob_cli::engine::check::{CheckReport, Verdict, with_a_session};
+    use check::with_a_session;
 
     let tmp = tempfile::tempdir().unwrap();
     let (paths, budget) = budget_at(tmp.path());
     start_cooldown(&budget, 2 * HOUR);
 
     let server = MockServer::start().await;
-    let app = app_with(&server, Store::open(&paths).unwrap(), budget.clone());
+    let app = app_account_with(&server, &paths, budget.clone());
     let secrets = secrets(&paths, "consent");
 
     let mut report = CheckReport::default();
@@ -1322,11 +1374,10 @@ async fn a_cooldown_does_not_downgrade_a_missing_consent() {
 /// it in -- which nothing on a headless machine runs.
 #[tokio::test]
 async fn a_session_with_no_stored_username_is_resolved_rather_than_waved_through() {
-    use snob_cli::engine::check::{CheckReport, What, with_a_session};
+    use check::with_a_session;
 
     let tmp = tempfile::tempdir().unwrap();
     let paths = account_at(tmp.path());
-    let _schema = Store::open(&paths).unwrap();
 
     let server = MockServer::start().await;
     // `validate()`: the session works.
@@ -1347,14 +1398,15 @@ async fn a_session_with_no_stored_username_is_resolved_rather_than_waved_through
     let client = IgClient::new(session, Pacer::new(Arc::new(UnlimitedRateBudget)))
         .unwrap()
         .with_base_url(Url::parse(&server.uri()).unwrap());
-    let app = App::for_test(
+    let app = Acting::for_test_account(
         client,
-        Store::open(&paths).unwrap(),
+        &paths,
         Viewer {
             pk: Pk::new(42),
             username: None,
         },
-    );
+    )
+    .unwrap();
     let secrets = secrets(&paths, "noname");
 
     let mut report = CheckReport::default();
@@ -1401,11 +1453,10 @@ async fn a_session_with_no_stored_username_is_resolved_rather_than_waved_through
 /// them cost.
 #[tokio::test]
 async fn checking_twice_spends_twice() {
-    use snob_cli::engine::check::{CheckReport, with_a_session};
+    use check::with_a_session;
 
     let tmp = tempfile::tempdir().unwrap();
     let paths = account_at(tmp.path());
-    let _schema = Store::open(&paths).unwrap();
 
     let server = MockServer::start().await;
     Mock::given(method("GET"))
@@ -1415,18 +1466,18 @@ async fn checking_twice_spends_twice() {
         .await;
     mount_profile(&server, 2, 2).await;
 
-    let app = app(&server, Store::open(&paths).unwrap());
+    let app = app_account_with(&server, &paths, Arc::new(UnlimitedRateBudget));
     let secrets = secrets(&paths, "cost");
     let watched = [Watched::own()];
 
-    let before = app.client().pacer().spent();
+    let before = app.spent();
     let mut first = CheckReport::default();
     with_a_session(&app, &secrets, &watched, &mut first).await;
-    let after_one = app.client().pacer().spent();
+    let after_one = app.spent();
 
     let mut second = CheckReport::default();
     with_a_session(&app, &secrets, &watched, &mut second).await;
-    let after_two = app.client().pacer().spent();
+    let after_two = app.spent();
 
     assert_eq!(
         after_one - before,

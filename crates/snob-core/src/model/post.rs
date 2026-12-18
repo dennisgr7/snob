@@ -1,16 +1,9 @@
 //! A post, its items and its comments as snob hands them out: the JSON of
-//! `snob posts` and `snob post`.
+//! `snob posts`, `snob post` and `snob likers`. Every string in these is
+//! already through [`super::printable`] when they are filled in.
 //!
-//! Separate from `snob_ig::model::post`, which is what Instagram sends and
-//! changes when Instagram does, for the reason the module above gives. Every
-//! string in these came off somebody else's account and is already filtered
-//! for a terminal ([`super::printable`]) by whoever fills them in.
-//!
-//! **The order of the keys a reader sees is not the order of the fields.**
-//! Each document goes out through a `serde_json::Value`, whose map keeps its
-//! keys sorted (`serde_json` is built without `preserve_order`), so the keys
-//! come out in alphabetical order, as they did when the JSON was written by
-//! hand. A new field changes nothing of the old keys; it only adds its own.
+//! **A reader sees the keys in alphabetical order, not the fields'**: each
+//! document goes out through a `serde_json::Value`, whose map is sorted.
 //!
 //! **No key for saves**: no answer of the web app carries a count of them
 //! (none of 529 posts in the capture of 2026-11-13), and an empty one would
@@ -25,7 +18,6 @@ pub struct Post {
     pub pk: String,
     /// As its address carries it.
     pub code: String,
-    /// Its address.
     pub url: String,
     pub owner: String,
     /// `photo`, `video`, `reel` or `carousel`.
@@ -40,6 +32,9 @@ pub struct Post {
     pub liked_by: Option<LikedBy>,
     pub comments: Option<u64>,
     pub plays: Option<u64>,
+    /// A video's views where Instagram counts views rather than plays: a
+    /// feed or IGTV video of the reels tab. `plays` is then null.
+    pub views: Option<u64>,
     pub tagged: Vec<String>,
     pub mentions: Vec<String>,
     /// The accounts it was posted with.
@@ -48,23 +43,17 @@ pub struct Post {
     /// Its number in the listing it is in, when it is in one.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub number: Option<usize>,
-    /// The owner's pk; the name is `owner`.
     pub owner_pk: Option<String>,
-    /// The tagged accounts by pk and name; the names alone are `tagged`.
     pub tagged_accounts: Vec<AccountRef>,
-    /// The accounts it is posted with by pk and name; the names alone are
-    /// `with`.
     pub with_accounts: Vec<AccountRef>,
     /// The likers the viewer knows that the app names under it, at most
     /// three; `liked_by` is the first of the app's older field.
     pub likers_known: Vec<AccountRef>,
-    /// The owner hid the counts: `likes` is then `null`, whatever the
-    /// answer said, since it says a placeholder.
+    /// The owner hid the counts: `likes` is then `null` whatever the answer
+    /// said, since it says a placeholder.
     pub likes_hidden: bool,
-    /// How many accounts reposted it.
     pub reposts: Option<u64>,
-    /// How many times it was shared: `null` for a photo, and when the owner
-    /// turned the count off.
+    /// `null` for a photo, and when the owner turned the count off.
     pub shares: Option<u64>,
     /// A reel's plays on Instagram and on Facebook; `plays` is the sum.
     pub plays_instagram: Option<u64>,
@@ -72,19 +61,29 @@ pub struct Post {
     /// A video's length in seconds.
     pub duration: Option<f64>,
     pub music: Option<Music>,
-    /// The place it was posted from, with where it is; `location` is its
-    /// name alone.
+    /// `location` is this place's name alone.
     pub place: Option<Place>,
-    /// Pinned to the top of its owner's grid, or of a co-author's.
+    /// On a post read from the posts grid or the reels tab: pinned by the
+    /// account read to the top of its posts grid (the reels tab's own pin is
+    /// not read). Never on the tagged and reposts tabs. On a post read
+    /// alone: pinned to the top of its owner's grid or a co-author's.
     pub pinned: bool,
-    /// Labeled as a paid partnership.
     pub paid_partnership: bool,
-    /// Its caption was edited after it was posted.
     pub caption_edited: bool,
+    /// The notes other accounts wrote on it where it was reposted, as a
+    /// reposts tab shows them.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub notes: Vec<String>,
+    /// How Instagram labels it as made or changed with AI, as its answer
+    /// names the way it found out: `AI_CREATED`, `AI_EDITED`,
+    /// `CLASSIFIER_SCORE_HIGH`, `SELF_DISCLOSURE_FLOW` as seen. `null` when
+    /// it shows no label, and where the answer it was read from carries none:
+    /// a post read alone by its link may be labeled on its owner's grid.
+    pub ai_label: Option<String>,
 }
 
-/// An account a post names, by pk and name. The pk is `null` where the
-/// answer gave a name alone.
+/// An account a post names. The pk is `null` where the answer gave a name
+/// alone.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct AccountRef {
     pub pk: Option<String>,
@@ -128,11 +127,10 @@ pub struct PostItem {
     pub kind: String,
     pub width: Option<u32>,
     pub height: Option<u32>,
-    /// Where the file is; `None` when Instagram offered no copy of it.
+    /// `None` when Instagram offered no copy of the file.
     pub url: Option<String>,
     /// The item's own media id, a carousel's child's included.
     pub pk: Option<String>,
-    /// The picture's description.
     pub alt: Option<String>,
     /// A video's length in seconds.
     pub duration: Option<f64>,
@@ -163,38 +161,64 @@ pub struct PostComment {
     /// Seconds since the epoch.
     pub created_at: i64,
     pub likes: u64,
-    /// How many replies it has; only `shown_replies` are in the answer.
+    /// How many replies it has, **more than any thread hands out** as a
+    /// rule: what is left is not this less `shown_replies`.
     pub replies: u64,
+    /// The replies the page of comments showed under it, or, once its
+    /// thread was read (`more_replies` not `null`), every reply the thread
+    /// handed out.
     pub shown_replies: Vec<PostComment>,
-    /// The comment's id.
+    /// What `--replies-of` names the comment by.
     pub pk: Option<String>,
-    /// The author's pk; the name is `author`.
     pub author_pk: Option<String>,
+    /// `null` when its thread was not read; otherwise whether Instagram said
+    /// the thread holds replies it did not hand out, which are not read.
+    pub more_replies: Option<bool>,
+    /// Whether its author edited it since it was written; `null` where the
+    /// answer did not say.
+    pub edited: Option<bool>,
 }
 
-/// One account that liked a post, as `snob likers` hands it out: a list's
-/// account, and how the viewer stands with it when the answer said.
+/// The replies under a comment named by its id (`snob post --replies-of`),
+/// which need not be among the comments read.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct RepliesOf {
+    pub comment_pk: String,
+    /// `false` when Instagram answered with nothing, or with a comment on
+    /// another post: `replies` is then empty.
+    pub found: bool,
+    /// How many replies the comment has, as Instagram counts them.
+    pub count: Option<u64>,
+    /// Whether Instagram said the thread holds replies it did not hand out.
+    pub more: bool,
+    pub replies: Vec<PostComment>,
+}
+
+/// One account that liked a post, and how the viewer stands with it when the
+/// answer said. **The account it flattens carries no standing of its own**
+/// (`you_follow` is this one's), or the object would name a key twice.
+/// **`is_private` depends on the route**: the likers dialog's query, read
+/// through the browser, names it on no account (none of 100 on 2026-11-21),
+/// so it is left out; the REST read, without a browser or where the dialog's
+/// query is not served, names it on every one.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Liker {
     #[serde(flatten)]
     pub account: super::User,
-    /// Whether the viewer follows it.
     pub you_follow: Option<bool>,
-    /// Whether it follows the viewer.
     pub follows_you: Option<bool>,
 }
 
-/// The JSON document of `snob likers`: the post, how many liked it, and the
-/// accounts Instagram showed of them, **a sample**: the web app is shown
-/// about a hundred, the viewer's contacts first, and is never handed more.
+/// The JSON document of `snob likers`. `accounts` is **a sample**: the web
+/// app is shown about a hundred, the viewer's contacts first, and is never
+/// handed more.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Likers {
     /// As its address carries it.
     pub code: String,
-    /// The post's address.
     pub url: String,
-    /// How many accounts liked it. `None` when the owner hid the counts,
-    /// which the answer is not taken to override.
+    /// `None` when the owner hid the counts, which the answer is not taken
+    /// to override.
     pub likes: Option<u64>,
     /// How many of them `accounts` holds.
     pub shown: usize,
@@ -202,4 +226,190 @@ pub struct Likers {
     /// count is known and they all came.
     pub complete: bool,
     pub accounts: Vec<Liker>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Pk;
+    use crate::model::User;
+
+    /// One account with every optional field set, for the contract snapshots.
+    fn sample_user(pk: u64, username: &str) -> User {
+        User {
+            pk: Pk::new(pk),
+            username: username.into(),
+            full_name: Some("Some One".into()),
+            is_private: Some(true),
+            is_verified: Some(false),
+            pfp_url: Some("https://cdn.example/pfp.jpg".into()),
+            pfp_anonymous: Some(false),
+            // A liker says how the viewer stands on its own and flattens
+            // this account, so the account carries none.
+            you_follow: None,
+            you_requested: None,
+        }
+    }
+
+    /// One post holding a photo item, a video item with best tracks, and every
+    /// metadata sub-object populated.
+    fn sample_post() -> Post {
+        Post {
+            pk: "3995556159532654737".into(),
+            code: "DdzEShhEWCR".into(),
+            url: "https://www.instagram.com/reel/DdzEShhEWCR/".into(),
+            owner: "someone".into(),
+            kind: "reel".into(),
+            taken_at: 1_773_576_000,
+            caption: "sun\nwith someone".into(),
+            location: Some("A beach".into()),
+            likes: Some(80),
+            liked_by: Some(LikedBy {
+                name: "close".into(),
+                others: Some(79),
+            }),
+            comments: Some(8),
+            plays: Some(100),
+            views: None,
+            tagged: vec!["tagged".into()],
+            mentions: vec!["friend".into()],
+            with: vec!["partner".into()],
+            items: vec![
+                PostItem {
+                    number: 1,
+                    kind: "photo".into(),
+                    width: Some(1080),
+                    height: Some(1350),
+                    url: Some("https://cdn.example/1.jpg".into()),
+                    pk: Some("1001".into()),
+                    alt: Some("A sunlit beach".into()),
+                    duration: None,
+                    best: None,
+                },
+                PostItem {
+                    number: 2,
+                    kind: "video".into(),
+                    width: Some(1080),
+                    height: Some(1920),
+                    url: Some("https://cdn.example/2.mp4".into()),
+                    pk: Some("1002".into()),
+                    alt: Some("Waves at sunset".into()),
+                    duration: Some(42.5),
+                    best: Some(BestTracks {
+                        width: Some(1080),
+                        height: Some(1920),
+                        codec: Some("vp09.00.41.08".into()),
+                        bytes: Some(1_234_567),
+                        video_url: "https://cdn.example/best-video.mp4".into(),
+                        audio_url: Some("https://cdn.example/best-audio.mp4".into()),
+                    }),
+                },
+            ],
+            number: Some(1),
+            owner_pk: Some("42".into()),
+            tagged_accounts: vec![AccountRef {
+                pk: Some("7".into()),
+                username: "tagged".into(),
+            }],
+            with_accounts: vec![AccountRef {
+                pk: Some("8".into()),
+                username: "partner".into(),
+            }],
+            likers_known: vec![AccountRef {
+                pk: Some("9".into()),
+                username: "close".into(),
+            }],
+            likes_hidden: false,
+            reposts: Some(4),
+            shares: Some(6),
+            plays_instagram: Some(90),
+            plays_facebook: Some(10),
+            duration: Some(42.5),
+            music: Some(Music {
+                kind: "song".into(),
+                title: Some("Original song".into()),
+                artist: Some("Artist".into()),
+                artist_username: Some("artist".into()),
+            }),
+            place: Some(Place {
+                pk: Some("100".into()),
+                name: Some("A beach".into()),
+                lat: Some(40.4168),
+                lng: Some(-3.7038),
+            }),
+            pinned: true,
+            paid_partnership: true,
+            caption_edited: true,
+            notes: vec!["worth saving".into()],
+            ai_label: Some("AI_EDITED".into()),
+        }
+    }
+
+    /// One comment with optional fields set, optionally carrying nested replies.
+    fn sample_comment(
+        pk: &str,
+        author: &str,
+        text: &str,
+        replies: u64,
+        more_replies: Option<bool>,
+        shown_replies: Vec<PostComment>,
+    ) -> PostComment {
+        PostComment {
+            author: author.into(),
+            text: text.into(),
+            created_at: 1_773_576_100,
+            likes: 12,
+            replies,
+            shown_replies,
+            pk: Some(pk.into()),
+            author_pk: Some("55".into()),
+            more_replies,
+            edited: Some(true),
+        }
+    }
+
+    #[test]
+    fn a_populated_post_serializes_to_the_contract_shape() {
+        insta::assert_snapshot!(serde_json::to_string_pretty(&sample_post()).unwrap());
+    }
+
+    #[test]
+    fn a_populated_post_comment_serializes_to_the_contract_shape() {
+        let reply = sample_comment("202", "friend", "agreed", 0, Some(false), Vec::new());
+        let comment = sample_comment("201", "someone", "first", 3, Some(true), vec![reply]);
+        insta::assert_snapshot!(serde_json::to_string_pretty(&comment).unwrap());
+    }
+
+    #[test]
+    fn a_populated_replies_of_serializes_to_the_contract_shape() {
+        let thread = RepliesOf {
+            comment_pk: "201".into(),
+            found: true,
+            count: Some(5),
+            more: true,
+            replies: vec![sample_comment(
+                "202",
+                "friend",
+                "reply text",
+                0,
+                Some(false),
+                Vec::new(),
+            )],
+        };
+        insta::assert_snapshot!(serde_json::to_string_pretty(&thread).unwrap());
+    }
+
+    #[test]
+    fn a_liker_from_the_dialog_leaves_is_private_out_rather_than_saying_false() {
+        let mut account = sample_user(9, "close");
+        account.is_private = None;
+        let liker = Liker {
+            account,
+            you_follow: Some(true),
+            follows_you: Some(false),
+        };
+        let json = serde_json::to_value(&liker).unwrap();
+        assert!(json.get("is_private").is_none(), "{json}");
+        assert_eq!(json["username"], "close");
+    }
 }

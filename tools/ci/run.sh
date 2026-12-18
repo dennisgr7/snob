@@ -2,10 +2,12 @@
 # Run the Linux CI job locally. From the repository root:
 #
 #     bash tools/ci/run.sh
+#     bash tools/ci/run.sh -E 'binary(headless)'   # one part, no lint
 #
-# The first run builds the image and compiles everything from cold, which
-# takes a few minutes; the two named volumes keep the registry and the
-# target directory between runs, so a second run is under a minute.
+# Arguments reach nextest (ci.sh). The first run builds the image and
+# compiles everything from cold, which was never timed; a run with the
+# caches partly warm took about 18 minutes (2026-11-28). The two named
+# volumes keep the registry and the target directory between runs.
 #
 # CARGO_BUILD_JOBS is bounded by the memory of the VM, because linking a
 # dozen test binaries at once is what exhausts the 8 GB Docker Desktop gives
@@ -17,6 +19,7 @@
 # environment still wins.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
+source tools/ci/volumes.sh
 
 # Git Bash on Windows hands `pwd` out as /c/Users/..., which Docker Desktop
 # does not read as a Windows path; `pwd -W` is the spelling it does. The
@@ -31,9 +34,12 @@ jobs=$(( mem_bytes / (2 * 1024 * 1024 * 1024) ))
 (( jobs > cpus )) && jobs=$cpus
 
 docker build -q -t snob-ci tools/ci >/dev/null
+own_volumes snob-ci snob-ci-cargo:/cargo snob-ci-target:/target
+mapfile -t browser < <(browser_options "$root")
 exec docker run --rm \
     -e CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-$jobs}" \
+    "${browser[@]}" \
     -v "$root:/src" \
     -v snob-ci-cargo:/cargo \
     -v snob-ci-target:/target \
-    snob-ci
+    snob-ci "$@"

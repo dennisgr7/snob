@@ -1,30 +1,26 @@
 //! A list command's `--background`: the walk as a job, started by a person.
 //!
-//! What an agent's `snob_list` does through `snob __job start`, for somebody
-//! at a terminal: the walk runs in a supervisor that outlives this command
-//! (`jobs`), and this answers at once with the job's id. **The rules are the
-//! job's**: one job at a time per account (`too_many_jobs`, or the same walk
-//! already running handed back), the command line checked against what a
-//! job may run (`jobs::argv`), and the walk's own budget, cooldown and
-//! pacing, which it meets as any walk does.
+//! **The rules are the job's**: one job at a time per account (`too_many_jobs`,
+//! or the same walk already running handed back), the command line checked
+//! against what a job may run (`jobs::argv`), and the walk's own budget,
+//! cooldown and pacing, which it meets as any walk does.
 //!
-//! **Consent is asked here, before the job is made**, in the words and
-//! order every list command asks it (`engine::ask_consent_with`, before
-//! the account is resolved, so a no spends nothing), since nobody is at the
-//! job's terminal to ask; the job's command then carries the `-y` that yes
-//! is. With no terminal and no `-y` it is refused as any walk would be, and
-//! no job is made.
+//! **Consent is asked here, before the job is made**, in the words and order
+//! every list command asks it (`actions::lists::ask_consent_with`, before the account
+//! is resolved, so a no spends nothing), since nobody is at the job's terminal
+//! to ask; the job's command then carries the `-y` that yes is.
 
 use std::io::IsTerminal;
 use std::time::Duration;
 
 use anyhow::Result;
-use snob_store::paths::AccountPaths;
-use snob_store::secrets::SecretStore;
+use snob_core::outcome::Outcome;
+use snob_engine::actions::lists as engine;
+use snob_engine::local::paths::AccountPaths;
+use snob_engine::local::secrets::SecretStore;
 
 use crate::cli::{Cli, JobStartArgs, ListArgs};
-use crate::exit::ExitCode;
-use crate::{engine, ui};
+use crate::ui;
 
 /// Starts `command` (one of the five list commands) with `args` as a job.
 pub async fn run(
@@ -33,9 +29,9 @@ pub async fn run(
     args: &ListArgs,
     store: &SecretStore,
     account: &AccountPaths,
-) -> Result<ExitCode> {
+) -> Result<Outcome> {
     {
-        // The App reads the session and the store and sends nothing; it is
+        // The Acting reads the session and the store and sends nothing; it is
         // dropped before the job is made, so nothing of this process's is
         // held while the walk runs.
         let mut app = super::common::open(&args.walk, &store.session_of(account), account)?;
@@ -52,12 +48,12 @@ pub async fn run(
         command: job_command(command, args),
     };
     let Some(record) = crate::jobs::start::start(cli, &start, store, account).await? else {
-        return Ok(ExitCode::Interrupted);
+        return Ok(Outcome::Interrupted);
     };
 
     if !std::io::stdout().is_terminal() {
         ui::say!("{}", serde_json::to_string(&record)?);
-        return Ok(ExitCode::Ok);
+        return Ok(Outcome::Ok);
     }
     let id = record["job_id"].as_str().unwrap_or_default();
     ui::say!(
@@ -72,13 +68,12 @@ pub async fn run(
         "\"snob jobs show {id}\" says how far it is and, once it ends, what it found; \
          \"snob jobs cancel {id}\" stops it, keeping what it read."
     );
-    Ok(ExitCode::Ok)
+    Ok(Outcome::Ok)
 }
 
-/// The job's command line: the list command, the account, and the flags a
-/// job takes that were given (`--background` refuses every other one at the
-/// parser), with `-y` for a yes asked above or typed. No `--format`: a
-/// job's walk prints JSON, which is what `snob jobs show` hands back.
+/// The job's command line: the list command, the account, and the flags a job
+/// takes that were given (`--background` refuses every other one at the
+/// parser), with `-y` for a yes asked above or typed.
 fn job_command(command: &str, args: &ListArgs) -> Vec<String> {
     let mut line = vec![command.to_string()];
     if let Some(target) = &args.target {
@@ -94,11 +89,31 @@ fn job_command(command: &str, args: &ListArgs) -> Vec<String> {
     if args.walk.offline {
         line.push("--offline".into());
     }
+    if args.walk.max_age != engine::DEFAULT_MAX_AGE {
+        line.push(format!(
+            "--max-age={}",
+            snob_core::duration::format(args.walk.max_age)
+        ));
+    }
     if let Some(limit) = args.limit {
         line.push(format!("--limit={limit}"));
     }
     if let Some(pages) = args.walk.max_pages {
         line.push(format!("--max-pages={pages}"));
+    }
+    let attr_name = |attr: &crate::cli::Attr| match attr {
+        crate::cli::Attr::Verified => "verified",
+        crate::cli::Attr::Private => "private",
+        crate::cli::Attr::NoPfp => "no-pfp",
+    };
+    for attr in &args.filter.hide {
+        line.push(format!("--hide={}", attr_name(attr)));
+    }
+    for attr in &args.filter.only {
+        line.push(format!("--only={}", attr_name(attr)));
+    }
+    if args.walk.same_day {
+        line.push("--same-day".into());
     }
     line
 }
@@ -124,20 +139,37 @@ mod tests {
             "someone",
             "--background",
             "--refresh",
+            "--max-age",
+            "1h",
+            "--hide",
+            "verified",
+            "--only",
+            "no-pfp",
             "--limit",
             "5",
+            "--same-day",
         ]);
         let line = job_command("followers", &args);
         assert_eq!(
             line,
-            ["followers", "someone", "-y", "--refresh", "--limit=5"]
+            [
+                "followers",
+                "someone",
+                "-y",
+                "--refresh",
+                "--max-age=1h",
+                "--limit=5",
+                "--hide=verified",
+                "--only=no-pfp",
+                "--same-day"
+            ]
         );
         assert!(crate::jobs::argv::check(&line).is_ok());
     }
 
     #[test]
     fn a_flag_a_job_would_drop_is_refused_beside_background() {
-        for flag in [&["-o", "out.csv"][..], &["--max-age", "1h"], &["--dry-run"]] {
+        for flag in [&["-o", "out.csv"][..], &["--no-resume"], &["--dry-run"]] {
             let mut line = vec!["snob", "followers", "--background"];
             line.extend_from_slice(flag);
             assert!(Cli::try_parse_from(&line).is_err(), "{flag:?}");

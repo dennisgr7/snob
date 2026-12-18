@@ -1,0 +1,23 @@
+---
+source: crates/snob-core/src/doc/import.rs
+expression: "serde_json::to_string_pretty(&imported().to_json()).unwrap()"
+---
+{
+  "counts": {
+    "fans": 1,
+    "followers": 2,
+    "following": 2,
+    "friends": 1,
+    "unfollowers": 1
+  },
+  "fans": [
+    "ann"
+  ],
+  "friends": [
+    "bob"
+  ],
+  "source": "dyi",
+  "unfollowers": [
+    "dan"
+  ]
+}

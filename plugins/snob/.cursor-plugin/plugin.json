@@ -1,0 +1,23 @@
+{
+  "name": "snob",
+  "version": "1.0.0",
+  "description": "Use Instagram as yourself from an agent through snob, an unofficial desktop client with an MCP server: profiles, lists, posts, stories and downloads at a human pace, and nothing written without your yes. Not affiliated with Instagram.",
+  "author": { "name": "dennisgr7", "url": "https://github.com/dennisgr7" },
+  "homepage": "https://snob.dennisgr7.dev",
+  "repository": "https://github.com/dennisgr7/snob",
+  "license": "MIT",
+  "logo": "assets/icon.png",
+  "keywords": ["instagram", "mcp", "skills"],
+  "mcpServers": "./mcp-remote.json",
+  "variables": {
+    "type": "object",
+    "properties": {
+      "SNOB_PUBLIC_URL": {
+        "type": "string",
+        "title": "snob's public address",
+        "description": "The https address of the tunnel to the computer snob runs on, without /mcp, as given to snob mcp --public-url"
+      }
+    },
+    "required": ["SNOB_PUBLIC_URL"]
+  }
+}

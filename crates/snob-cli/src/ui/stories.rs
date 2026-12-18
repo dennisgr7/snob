@@ -1,15 +1,11 @@
 //! The interactive story list: arrow keys, Enter to look, D to keep.
 //!
-//! Keys come through `ui::browser::input`, whose header gives the two defects
-//! it closes. The guard, the chrome, standard error as the only stream drawn
-//! on, and the receipts said after the alternate screen are `ui::tui`'s.
-//!
-//! What it does **not** do is render the picture in the terminal; AGENTS.md
+//! What it does **not** do is render the picture in the terminal; docs/cli.md
 //! ("Stories are handed to the system viewer") gives the numbers and the
 //! argument.
 
 use std::io::Write as _;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use anyhow::{Context, Result};
 use crossterm::event::KeyCode;
@@ -18,39 +14,36 @@ use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::text::Line;
 use ratatui::widgets::{Cell, Row, TableState};
 use snob_core::model::printable;
-use snob_ig::client::IgClient;
-use snob_store::paths::AppPaths;
-use snob_store::secrets::SecretStore;
+use snob_core::outcome::Outcome;
+use snob_engine::actions::media::{
+    self, Kind, Stories, Story, Videos, bytes_of, default_name, extension_of, left_of, posted_of,
+};
+use snob_engine::foundations::sentences;
+use snob_engine::local::paths::AppPaths;
+use snob_engine::local::secrets::SecretStore;
+use snob_engine::platform::files;
+use snob_engine::session::app::{Acting, Viewer};
 
-use crate::app::Viewer;
-use crate::exit::ExitCode;
-use crate::media::{Stories, Story, bytes_of, default_name, extension_of, left_of, posted_of};
-use crate::output;
 use crate::ui::accounts::{self, Browsed, Picked};
 use crate::ui::browser::busy::Busy;
 use crate::ui::browser::input::{self, Action, page};
-use crate::ui::browser::scratch::{ABANDONED_AFTER, Scratch};
+use crate::ui::browser::scratch::Scratch;
 use crate::ui::help;
 use crate::ui::preview;
 use crate::ui::theme::Role;
 use crate::ui::tui;
 
-/// Drives the list until the user leaves it, or picks another account to see
-/// it as. `note` is said on the first frame.
-///
-/// Downloads are made once and kept: moving up and down a list of ten stories
-/// and opening three of them twice is three requests to the CDN, not six.
+/// Drives the list until the user leaves it, or picks another account to see it
+/// as.
 pub async fn browse(
-    client: &IgClient,
+    app: &Acting,
     stories: &Stories,
-    viewer: &Viewer,
     paths: &AppPaths,
     secrets: &SecretStore,
     mut note: String,
 ) -> Result<Browsed> {
-    snob_store::paths::sweep_old_scratch(&paths.stories_root(), ABANDONED_AFTER);
-
-    let scratch = Scratch::new(paths.story_scratch())?;
+    let viewer = app.viewer();
+    let scratch = Scratch::open(paths)?;
 
     let mut tui =
         tui::claim_fullscreen("--no-interactive prints the listing; --download saves without one")?;
@@ -68,13 +61,11 @@ pub async fn browse(
     let mut gallery = preview::Gallery::new();
 
     // Every way out passes the receipts: see `tui::print_receipts`.
-    let outcome: Result<ExitCode> = async {
+    let outcome: Result<Outcome> = async {
         loop {
             // The selection is this loop's; the state keeps only the scroll
             // offset, which is what makes the list follow the selection with two
-            // rows of margin. Layout is against the terminal's *current* size on
-            // every draw, so a resize event that was coalesced, delivered late or
-            // missed entirely cannot leave the list wrong.
+            // rows of margin.
             list.select(Some(selected));
             tui.terminal.draw(|frame| {
                 draw(
@@ -97,7 +88,7 @@ pub async fn browse(
                     .filter(|_| pictures && room_for_a_picture(&tui, STORY)),
             );
             let read = gallery
-                .read(|address| Box::pin(async move { client.download(&address).await.ok() }))
+                .read(|address| Box::pin(app.download_preview(&address)))
                 .await
                 .map_err(input::unreadable)?;
             let Some(action) = input::bound(read) else {
@@ -136,9 +127,9 @@ pub async fn browse(
                     let (result, stopped) = busy
                         .run(
                             &mut tui,
-                            client.pacer().cancel_token(),
+                            app.cancel(),
                             open(
-                                client,
+                                app,
                                 &stories.username,
                                 &stories.items,
                                 selected,
@@ -172,17 +163,18 @@ pub async fn browse(
                     let (result, stopped) = busy
                         .run(
                             &mut tui,
-                            client.pacer().cancel_token(),
+                            app.cancel(),
                             keep(
-                                client,
+                                app,
                                 &stories.username,
                                 &stories.items,
                                 selected,
-                                &mut opened,
+                                &opened,
+                                &Videos::for_the_view(),
                             ),
                         )
                         .await;
-                    note = tui::saved_note(result, &mut receipts);
+                    note = tui::kept_note(result, &mut receipts);
                     if let Some(code) = stopped.leave() {
                         break Ok(code);
                     }
@@ -194,11 +186,9 @@ pub async fn browse(
                 // belief about what is on screen, and on Windows ConPTY coalesces
                 // positioned writes into fragments no renderer can predict.
                 Action::Redraw => tui.terminal.clear()?,
-                Action::Quit => break Ok(ExitCode::Ok),
-                // Raw mode is what makes this reachable. Outside it, Ctrl+C either
-                // raises `SIGINT` or fires the console control handler, and the
-                // browser never hears about it.
-                Action::Interrupt => break Ok(ExitCode::Interrupted),
+                Action::Quit => break Ok(Outcome::Ok),
+                // Raw mode is what makes this reachable.
+                Action::Interrupt => break Ok(Outcome::Interrupted),
                 Action::Accounts => {
                     let picked = accounts::pick(&mut tui, secrets, paths, viewer, |frame| {
                         draw(
@@ -217,7 +207,7 @@ pub async fn browse(
                         Picked::Stay => {}
                         Picked::Switch(to) => {
                             switch_to = Some(to);
-                            break Ok(ExitCode::Ok);
+                            break Ok(Outcome::Ok);
                         }
                         Picked::Leave(code) => break Ok(code),
                     }
@@ -263,9 +253,9 @@ pub async fn browse(
                     let (file, stopped) = busy
                         .run(
                             &mut tui,
-                            client.pacer().cancel_token(),
+                            app.cancel(),
                             fetched(
-                                client,
+                                app,
                                 &stories.username,
                                 &stories.items,
                                 selected,
@@ -338,10 +328,6 @@ pub(crate) const FOLDER_KEYS: &[help::Key] = &[
 
 /// Draws one frame: the shared chrome, the table, and the scrollbar when the
 /// table does not fit.
-///
-/// `page_rows` is written with how many rows the list got, which is what Page
-/// Up and Page Down move by -- the keyboard arms cannot see the layout, so the
-/// draw leaves the one number they need behind.
 #[expect(clippy::too_many_arguments, reason = "one frame's worth of state")]
 fn draw(
     frame: &mut Frame<'_>,
@@ -378,12 +364,7 @@ fn draw(
 pub(crate) const FOLDER_HINT: &str =
     "↑↓ move · enter open · d save · ← back · a account · ? keys · q quit";
 
-/// The one items view, drawn under whatever title and hints its owner gives
-/// it. The story browser, the inside of a highlight folder, and the profile
-/// card's sub-views are all this function, so they cannot drift apart.
-///
-/// `with_left` is what varies: a live story says what is left of it, a kept
-/// one only when it was taken.
+/// The one items view, drawn under whatever title and hints its owner gives it.
 #[expect(clippy::too_many_arguments, reason = "one frame's worth of state")]
 pub(crate) fn draw_items_view(
     frame: &mut Frame<'_>,
@@ -413,8 +394,7 @@ pub(crate) fn draw_items_view(
     // One row of the interior belongs to the header.
     let viewport = (inner.height as usize).saturating_sub(1).max(1);
     *page_rows = viewport;
-    // Only when some of the list is off screen. On a list that fits, a counter
-    // is one more thing to read that says nothing.
+    // Only when some of the list is off screen.
     let fits = total <= viewport;
     block = tui::top_right(
         block,
@@ -434,7 +414,7 @@ pub(crate) fn draw_items_view(
         let (when, left) = if with_left {
             (posted_of(story), Some(left_of(story)))
         } else {
-            (crate::report::dated(story.taken_at), None)
+            (sentences::dated(story.taken_at), None)
         };
         item_row(
             index,
@@ -469,11 +449,8 @@ const PICTURE_MIN_W: u16 = 16;
 /// A story is nine wide to sixteen tall.
 pub(crate) const STORY: (u16, u16) = (9, 16);
 
-/// The interior of a list view split for a picture at its right, when it
-/// has the room: the list, and the picture's place. `shape` is the
-/// picture's, wide to tall: at a column a pixel and two pixels a row, the
-/// place of a story is nine columns wide for every eight rows. Never so
-/// wide that the list has under [`ITEMS_MIN_W`] left.
+/// The interior of a list view split for a picture at its right, when it has
+/// the room: the list, and the picture's place.
 pub(crate) fn picture_beside(inner: Rect, (wide, tall): (u16, u16)) -> Option<(Rect, Rect)> {
     let wide = (inner.height * 2 * wide / tall).min(inner.width.saturating_sub(ITEMS_MIN_W + 2));
     if wide < PICTURE_MIN_W {
@@ -518,15 +495,13 @@ pub(crate) fn beside<'a>(
         picture: item
             .and_then(|item| item.thumb.as_deref())
             .and_then(|address| gallery.get(address)),
-        cover: item.is_some_and(|item| item.kind == crate::media::Kind::Video),
+        cover: item.is_some_and(|item| item.kind == Kind::Video),
     }
 }
 
-/// The columns a list of story items needs, measured from the items rather
-/// than guessed: a `photo` and an `unknown` are different widths, and a date
-/// column sized for August is wrong in September. Only `Length` -- the spare
-/// width stays unused on the right, keeping a rail on the left instead of
-/// scattering three facts across a two-hundred-column terminal.
+/// The columns a list of story items needs, measured from the items rather than
+/// guessed: a `photo` and an `unknown` are different widths, and a date column
+/// sized for August is wrong in September.
 fn story_widths(items: &[Story], with_left: bool) -> Vec<Constraint> {
     let kind = items
         .iter()
@@ -536,11 +511,11 @@ fn story_widths(items: &[Story], with_left: bool) -> Vec<Constraint> {
     let when = if with_left {
         (items.iter().map(|s| posted_of(s).len()).max().unwrap_or(6) as u16).max(6)
     } else {
-        // A kept story's date is `report::dated`, not the story browser's
+        // A kept story's date is `sentences::dated`, not the story browser's
         // wording, so its column is measured from that.
         items
             .iter()
-            .map(|s| crate::report::dated(s.taken_at).len())
+            .map(|s| sentences::dated(s.taken_at).len())
             .max()
             .unwrap_or(6)
             .max(5) as u16
@@ -566,11 +541,7 @@ pub(crate) fn number_width(total: usize) -> u16 {
     (digits + 1).max(3)
 }
 
-/// The row of every items view. What varies between the views is only the
-/// time columns: a story says
-/// when it was posted and what is left of it, a highlight item only when it
-/// was taken (`left` is `None` and the column does not exist). The number is
-/// dim and right-aligned, what is left dim, the mentions cyan.
+/// The row of every items view.
 fn item_row(
     index: usize,
     kind: &str,
@@ -602,33 +573,23 @@ fn item_row(
 
 /// Writes the story into the scratch directory and hands it to the system
 /// viewer.
-///
-/// The file, not the URL. Handing the CDN address to a browser puts a signed
-/// link to somebody else's story in a browser history — and it opens a
-/// browser to look at a picture, which is not what the user asked for.
-/// `stem_base` is what comes before the number in the file's name — the
-/// username for a story, the username and the highlight's number for a
-/// highlight item — so the two browsers write the very names their commands
-/// write.
 pub(crate) async fn open(
-    client: &IgClient,
+    app: &Acting,
     stem_base: &str,
     items: &[Story],
     index: usize,
     scratch: &Scratch,
     cache: &mut [Option<PathBuf>],
 ) -> Result<PathBuf> {
-    let path = fetched(client, stem_base, items, index, scratch, cache).await?;
+    let path = fetched(app, stem_base, items, index, scratch, cache).await?;
     opener::open(&path).context("the system viewer would not start")?;
     Ok(path)
 }
 
 /// The story as a file in the scratch directory: the one already there when
-/// this session fetched it before, or fetched now and kept for the next
-/// time. What Enter opens and what `p` draws are this same file, so looking
-/// at a story both ways is one download.
+/// this session fetched it before, or fetched now and kept for the next time.
 pub(crate) async fn fetched(
-    client: &IgClient,
+    app: &Acting,
     stem_base: &str,
     items: &[Story],
     index: usize,
@@ -643,16 +604,12 @@ pub(crate) async fn fetched(
         }
     }
 
-    let bytes = bytes_of(client, &items[index]).await?;
+    let bytes = bytes_of(app, &items[index]).await?;
     // Through the same gate as `keep` and `snob stories --download`, and for
-    // the same reason: the name came off the server. `printable` strips what
-    // a terminal must not draw and leaves everything a path reads -- a `..`,
-    // a drive letter, a UNC share -- and `Path::join` hands an absolute name
-    // the whole path. `create_new` then refuses a name that already exists,
-    // a link included.
+    // the same reason: the name came off the server.
     let name = default_name(scratch.dir(), stem_base, index + 1, extension_of(&bytes))?;
     let path = scratch.dir().join(name);
-    output::create_new(&path)?
+    files::create_new(&path)?
         .write_all(&bytes)
         .with_context(|| format!("could not write {}", path.display()))?;
     cache[index] = Some(path.clone());
@@ -660,29 +617,28 @@ pub(crate) async fn fetched(
 }
 
 /// Saves the story where the user is working, rather than in the scratch
-/// directory that gets deleted.
+/// directory that gets deleted: as `-d` would under `videos`, the copy
+/// already fetched to look at reused when it is what would be saved
+/// (`media::keep_story`).
 pub(crate) async fn keep(
-    client: &IgClient,
+    app: &Acting,
     stem_base: &str,
     items: &[Story],
     index: usize,
-    cache: &mut [Option<PathBuf>],
-) -> Result<PathBuf> {
-    // Reuse what was already fetched to look at it. Pressing Enter and then D
-    // on the same story is one request, not two.
-    let bytes = match cache[index].as_ref().filter(|p| p.is_file()) {
-        Some(path) => std::fs::read(path)?,
-        None => bytes_of(client, &items[index]).await?,
-    };
-
-    let path = default_name(Path::new("."), stem_base, index + 1, extension_of(&bytes))?;
-    // Created, not written over: the name is one this program invented, and
-    // `snob stories --download` refuses to replace a file under such a name,
-    // so this key refuses too.
-    output::create_new(&path)?
-        .write_all(&bytes)
-        .with_context(|| format!("could not write {}", path.display()))?;
-    Ok(path)
+    cache: &[Option<PathBuf>],
+    videos: &Videos,
+) -> Result<(PathBuf, Option<String>)> {
+    let seen = cache.get(index).cloned().flatten();
+    media::keep_story(
+        app,
+        stem_base,
+        items,
+        index,
+        seen.as_deref(),
+        videos,
+        std::path::Path::new("."),
+    )
+    .await
 }
 
 #[cfg(test)]
@@ -692,16 +648,18 @@ mod tests {
     use snob_core::Epoch;
 
     use super::*;
-    use crate::media::Kind;
 
     fn story(mentions: &[&str]) -> Story {
         Story {
+            pk: "1".into(),
             kind: Kind::Photo,
             taken_at: Epoch::new(1_700_000_000),
             expiring_at: None,
             url: None,
             mentions: mentions.iter().map(|m| (*m).to_string()).collect(),
             thumb: None,
+            best: None,
+            viewed: Default::default(),
         }
     }
 
@@ -832,8 +790,8 @@ mod tests {
         let taken = listing(2).items[0].taken_at;
         assert_eq!(
             without[2],
-            Constraint::Length(crate::report::dated(taken).len().max(5) as u16),
-            "a kept story's date is measured as `report::dated` writes it"
+            Constraint::Length(sentences::dated(taken).len().max(5) as u16),
+            "a kept story's date is measured as `snob_engine::foundations::sentences::dated` writes it"
         );
     }
 

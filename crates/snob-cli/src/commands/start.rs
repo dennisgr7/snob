@@ -1,45 +1,27 @@
 //! `snob` with no command, on a terminal: where to start.
 //!
-//! Clap's answer to a missing command is an error that lists every command,
-//! the hidden plumbing (`__browser-owner`, `__job`) included, and says nothing
-//! about which one to type first. A person who types the name of the tool
-//! is asking what it does, so on a terminal the answer is a short screen
-//! built from what is stored here: who is signed in, which lists are kept and
-//! from when, and the handful of commands worth knowing first.
-//!
-//! **Sends nothing and writes nothing**, for the same reasons as `snob
-//! status`, whose rules it keeps: no request, no browser, no keyring read, no
-//! database brought into being (`Store::read_existing`). Off a terminal it is
-//! not shown at all: a script that forgot its command gets the error and
-//! exit 2 that every other mistake on the command line gets (`main`).
-//!
-//! One of the listed exceptions to "commands take an App", for the reason
-//! `status` gives: an `App` would write.
+//! **Sends nothing and writes nothing**, for the same reasons as `snob status`,
+//! whose rules it keeps: no request, no browser, no keyring read, no database
+//! brought into being.
 
 use anyhow::Result;
-use snob_core::model::ListKind;
-use snob_store::paths::AppPaths;
-use snob_store::registry::Registry;
-use snob_store::store::{Store, snapshots};
+use snob_core::outcome::Outcome;
+use snob_engine::actions::history;
+use snob_engine::foundations::sentences;
+use snob_engine::local::paths::AppPaths;
+use snob_engine::session::account::{self, Registry};
 
-use crate::exit::ExitCode;
-use crate::report;
-
-/// What is said when the command is missing on a terminal. `flag` and `env`
-/// are `--account` and `SNOB_ACCOUNT`, so the screen speaks of the account
-/// the next command would act as.
-pub fn run(paths: &AppPaths, flag: Option<&str>, env: Option<&str>) -> Result<ExitCode> {
+/// What is said when the command is missing on a terminal.
+pub fn run(paths: &AppPaths, flag: Option<&str>, env: Option<&str>) -> Result<Outcome> {
     crate::ui::say!("{}", screen(paths, flag, env));
-    Ok(ExitCode::Ok)
+    Ok(Outcome::Ok)
 }
 
-/// The screen, as text. Whatever cannot be read is left out rather than
-/// failing: this is a greeting, and every command it suggests says for
-/// itself what is wrong.
+/// The screen, as text.
 fn screen(paths: &AppPaths, flag: Option<&str>, env: Option<&str>) -> String {
-    let mut out = String::from("snob: Instagram from the terminal.\n\n");
+    let mut out = String::from("snob's command line: Instagram from the terminal.\n\n");
     let registry = Registry::load(paths).unwrap_or_default();
-    let account = crate::account::resolve(flag, env, &registry).ok();
+    let account = account::resolve(flag, env, &registry).ok();
     match &account {
         Some(viewer) => {
             out.push_str(&format!("Signed in here as {}.\n", viewer.label()));
@@ -96,21 +78,17 @@ fn screen(paths: &AppPaths, flag: Option<&str>, env: Option<&str>) -> String {
 /// for following, or a line saying none is, for the account `pk`.
 fn stored_lists(paths: &AppPaths, pk: snob_core::Pk) -> String {
     let account = paths.account(pk);
-    let Ok(Some(store)) = Store::read_existing(&account) else {
+    let Ok(lists) = history::latest_complete_lists(&account, pk) else {
         return "No list is stored yet.\n".to_string();
     };
     let mut lines = String::new();
-    for kind in [ListKind::Followers, ListKind::Following] {
-        if let Ok(Some(snapshot)) = snapshots::latest_complete(store.conn(), pk, kind)
-            && let Some(taken_at) = snapshot.taken_at
-        {
-            lines.push_str(&format!(
-                "Stored: your {}, {} accounts, read {}.\n",
-                kind.as_str(),
-                snapshot.member_count,
-                report::stored_on(taken_at),
-            ));
-        }
+    for (kind, count, taken_at) in lists {
+        lines.push_str(&format!(
+            "Stored: your {}, {} accounts, read {}.\n",
+            kind.as_str(),
+            count,
+            sentences::stored_on(taken_at),
+        ));
     }
     if lines.is_empty() {
         "No list is stored yet.\n".to_string()

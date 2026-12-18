@@ -1,16 +1,4 @@
 //! The profile-picture viewer: one row, two verbs.
-//!
-//! At a terminal a person usually wants to *look* at the full-size picture,
-//! and only sometimes to keep it, so the row takes the story browser's verbs
-//! exactly: Enter writes the bytes into the session's scratch directory and
-//! hands the file to the system viewer, D saves them here under the name the
-//! static command writes. The bytes are already in hand when this opens — the fetch
-//! happened before, where the cancel check and the cooldown gate live — so
-//! nothing in this loop touches the network.
-//!
-//! A list of one is still drawn as a list, deliberately: the row is where
-//! the picture's size and kind are said, and the frame is the same shape a
-//! reader already knows from `stories` and `highlights`.
 
 use std::io::Write as _;
 use std::path::PathBuf;
@@ -20,16 +8,16 @@ use ratatui::Frame;
 use ratatui::layout::Constraint;
 use ratatui::widgets::{Cell, Row, TableState};
 use snob_core::model::printable;
-use snob_store::paths::AppPaths;
-use snob_store::secrets::SecretStore;
+use snob_core::outcome::Outcome;
+use snob_engine::actions::profile::Picture;
+use snob_engine::local::paths::AppPaths;
+use snob_engine::local::secrets::SecretStore;
+use snob_engine::platform::files;
+use snob_engine::session::app::Viewer;
 
-use crate::app::Viewer;
-use crate::commands::pfp::Picture;
-use crate::exit::ExitCode;
-use crate::output;
 use crate::ui::accounts::{self, Browsed, Picked};
 use crate::ui::browser::input::{self, Action, next};
-use crate::ui::browser::scratch::{ABANDONED_AFTER, Scratch};
+use crate::ui::browser::scratch::Scratch;
 use crate::ui::help;
 use crate::ui::preview;
 use crate::ui::tui;
@@ -43,8 +31,7 @@ pub(crate) async fn browse(
     secrets: &SecretStore,
     mut note: String,
 ) -> Result<Browsed> {
-    snob_store::paths::sweep_old_scratch(&paths.stories_root(), ABANDONED_AFTER);
-    let scratch = Scratch::new(paths.story_scratch())?;
+    let scratch = Scratch::open(paths)?;
 
     let mut tui = tui::claim_fullscreen("--no-interactive downloads the picture; -o says where")?;
 
@@ -55,7 +42,7 @@ pub(crate) async fn browse(
     let mut switch_to: Option<Viewer> = None;
 
     // Every way out passes the receipts: see `tui::print_receipts`.
-    let outcome: Result<ExitCode> = async {
+    let outcome: Result<Outcome> = async {
         loop {
             tui.terminal
                 .draw(|frame| draw(frame, picture, viewer, &note, colors))?;
@@ -73,8 +60,8 @@ pub(crate) async fn browse(
                     note = tui::saved_note(keep(picture), &mut receipts);
                 }
                 Action::Redraw => tui.terminal.clear()?,
-                Action::Quit => break Ok(ExitCode::Ok),
-                Action::Interrupt => break Ok(ExitCode::Interrupted),
+                Action::Quit => break Ok(Outcome::Ok),
+                Action::Interrupt => break Ok(Outcome::Interrupted),
                 Action::Accounts => {
                     let picked = accounts::pick(&mut tui, secrets, paths, viewer, |frame| {
                         draw(frame, picture, viewer, &note, colors);
@@ -84,7 +71,7 @@ pub(crate) async fn browse(
                         Picked::Stay => {}
                         Picked::Switch(to) => {
                             switch_to = Some(to);
-                            break Ok(ExitCode::Ok);
+                            break Ok(Outcome::Ok);
                         }
                         Picked::Leave(code) => break Ok(code),
                     }
@@ -137,8 +124,7 @@ const KEYS: &[help::Key] = &[
     help::STOP,
 ];
 
-/// Draws the one row inside the shared chrome. The row is always the
-/// selection — there is nothing else to select.
+/// Draws the one row inside the shared chrome.
 fn draw(frame: &mut Frame<'_>, picture: &Picture, viewer: &Viewer, note: &str, colors: bool) {
     let area = frame.area();
     let block = tui::top_right(
@@ -165,7 +151,8 @@ fn draw(frame: &mut Frame<'_>, picture: &Picture, viewer: &Viewer, note: &str, c
             [
                 Constraint::Length(4),
                 Constraint::Length(
-                    console::measure_text_width(&picture.source.label()).max(9) as u16
+                    console::measure_text_width(&crate::commands::pfp::label(&picture.source))
+                        .max(9) as u16,
                 ),
                 Constraint::Length(10),
             ],
@@ -181,7 +168,7 @@ fn picture_row(picture: &Picture, colors: bool) -> Row<'static> {
     let size = format!("({})", human_size(picture.bytes.len()));
     let mut cells = vec![
         Cell::from(picture.extension().to_string()),
-        Cell::from(picture.source.label()),
+        Cell::from(crate::commands::pfp::label(&picture.source)),
     ];
     cells.push(Cell::from(size).style(tui::paint(colors, tui::DIM)));
     Row::new(cells)
@@ -200,9 +187,9 @@ pub(crate) fn open(
         opener::open(&existing).context("the system viewer would not start")?;
         return Ok(existing);
     }
-    let name = output::default_path(scratch.dir(), &picture.username, picture.extension())?;
+    let name = files::default_path(scratch.dir(), &picture.username, picture.extension())?;
     let path = scratch.dir().join(name);
-    output::create_new(&path)?
+    files::create_new(&path)?
         .write_all(&picture.bytes)
         .with_context(|| format!("could not write {}", path.display()))?;
     opener::open(&path).context("the system viewer would not start")?;
@@ -213,12 +200,12 @@ pub(crate) fn open(
 /// Saves the picture where the user is working — the very name and refusal
 /// `snob pfp someone` gives: created, never written over.
 pub(crate) fn keep(picture: &Picture) -> Result<PathBuf> {
-    let path = output::default_path(
+    let path = files::default_path(
         std::path::Path::new("."),
         &picture.username,
         picture.extension(),
     )?;
-    output::create_new(&path)?
+    files::create_new(&path)?
         .write_all(&picture.bytes)
         .with_context(|| format!("could not write {}", path.display()))?;
     Ok(path)
@@ -250,7 +237,7 @@ mod tests {
 
     #[test]
     fn the_frame_says_what_the_picture_is_and_how_to_take_it() {
-        let picture = Picture::for_tests("someone", vec![0u8; 243 * 1024]);
+        let picture = crate::commands::pfp::for_tests("someone", vec![0u8; 243 * 1024]);
         let mut terminal = Terminal::new(TestBackend::new(60, 6)).unwrap();
         terminal
             .draw(|frame| draw(frame, &picture, &tui::me(), "", false))

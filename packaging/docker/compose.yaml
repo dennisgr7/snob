@@ -1,0 +1,40 @@
+# snob kept running in a container: the monitor, on the schedule and webhook
+# of `watch.toml`. Beside it, seccomp.json (the Dockerfile says why).
+#
+#     docker compose run --rm snob login --paste
+#     docker compose run --rm snob watch setup
+#     docker compose up -d
+#
+# A newer image is a `docker compose pull && docker compose up -d`, or
+# Watchtower's: everything snob keeps is in the volume.
+
+services:
+  snob:
+    image: ghcr.io/dennisgr7/snob:latest
+    command: watch
+    restart: unless-stopped
+    security_opt:
+      - seccomp=./seccomp.json
+    shm_size: 1g
+    # A webhook's signing key goes in as SNOB_SIGNING_KEY under
+    # `environment`: `snob watch setup` would keep it in a keyring, and a
+    # container has none. Left empty, the reports go out unsigned.
+    environment:
+      SNOB_SIGNING_KEY: ${SNOB_SIGNING_KEY:-}
+    # Or a folder of the host, `./snob:/data`: snob runs as whoever owns it,
+    # or as PUID and PGID under `environment` when they are set.
+    volumes:
+      - snob-data:/data
+    # `snob watch status` exits 1, and the container turns unhealthy, when
+    # runs stop coming, the last one failed (a session Instagram no longer
+    # takes, for one) or `watch.toml` cannot work. A report still queued for
+    # the webhook is a warning only. Docker restarts no unhealthy container
+    # by itself.
+    healthcheck:
+      test: ["CMD", "snob", "--no-keyring", "watch", "status"]
+      interval: 5m
+      timeout: 1m
+      start_period: 2m
+
+volumes:
+  snob-data:

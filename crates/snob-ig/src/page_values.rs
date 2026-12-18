@@ -19,13 +19,14 @@ use snob_core::secret::Secret;
 
 /// The modules read. The browser engine hands back the text from the first
 /// definition of each, for [`PageValues::from_definitions`].
-pub const DEFINED: [&str; 6] = [
+pub const DEFINED: [&str; 7] = [
     "PolarisViewer",
     "SiteData",
     "LSD",
     "DTSGInitialData",
     "DTSGInitData",
     "WebBloksVersioningID",
+    "PolarisSiteData",
 ];
 
 /// Where a module's definition starts. The bracket, the quotes and the empty
@@ -43,6 +44,19 @@ pub struct Viewer {
     pub username: String,
     /// The Facebook-side id Relay sends as `av`. Not the pk.
     pub fbid: String,
+    /// What the document says of the account beside its name.
+    #[serde(default)]
+    pub face: Face,
+}
+
+/// What an account shows of itself where it is named: all of it cosmetic,
+/// another person's words, and absent whenever an answer leaves it out.
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Face {
+    pub full_name: Option<String>,
+    pub biography: Option<String>,
+    /// The address of its small picture, which expires.
+    pub picture: Option<String>,
 }
 
 /// The build and page context the document was served in: the **first**
@@ -80,8 +94,17 @@ pub struct PageValues {
     pub session_dtsg: Option<Secret>,
     /// `WebBloksVersioningID`, sent as `X-Bloks-Version-Id` and `__bkv`.
     pub bloks_version: Option<String>,
+    /// `PolarisSiteData`'s `device_id`, the `ig_did` cookie's value, which
+    /// the home feed's queries carry in their `data` (both home documents
+    /// and every next page of 2026-12-17). A device's identifier, kept as a
+    /// secret is.
+    pub device_id: Option<Secret>,
     /// `X-Web-Session-ID` / `__s`, from the app's calls on this document.
     pub web_session: Option<String>,
+    /// `navigator.maxTouchPoints`, where the engine reads it from the tab
+    /// ([`touch_points`]): what the app sends as `X-IG-Max-Touch-Points`. No
+    /// document carries it.
+    pub touch_points: Option<String>,
     /// The document says nobody is logged in: `PolarisViewer` is defined
     /// with `id: null`, the marker a logged-out document was recorded with.
     /// A document that does not define it at all says nothing either way.
@@ -121,9 +144,31 @@ impl PageValues {
             session_dtsg: token("DTSGInitData"),
             bloks_version: defined("WebBloksVersioningID")
                 .and_then(|v| string(v.get("versioningID"))),
+            device_id: defined("PolarisSiteData")
+                .and_then(|v| string(v.get("device_id")))
+                .filter(|id| device_id(id).is_some())
+                .map(Secret::new),
             web_session: None,
+            touch_points: None,
         }
     }
+}
+
+/// A count of touch points as the page reports it and the app sends it: one
+/// to three digits. Anything else is not taken.
+pub fn touch_points(value: &str) -> Option<&str> {
+    ((1..=3).contains(&value.len()) && value.bytes().all(|b| b.is_ascii_digit())).then_some(value)
+}
+
+/// A device id as the document carries it: the `ig_did` cookie's value, 36
+/// letters, digits and dashes (a UUID) in every capture; up to 64 of them
+/// taken. Anything else is not.
+pub fn device_id(value: &str) -> Option<&str> {
+    ((1..=64).contains(&value.len())
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-'))
+    .then_some(value)
 }
 
 /// A web session id as the app sends it: three segments of letters and
@@ -157,6 +202,11 @@ fn viewer(value: &Value) -> Option<Viewer> {
         pk: string(value.get("id"))?.parse().ok()?,
         username: string(data.get("username"))?,
         fbid: string(data.get("fbid"))?,
+        face: Face {
+            full_name: string(data.get("full_name")),
+            biography: string(data.get("biography")),
+            picture: string(data.get("profile_pic_url")),
+        },
     })
 }
 
@@ -190,7 +240,7 @@ mod tests {
     /// the definitions inside the bootstrap JSON of `application/json`
     /// scripts, beside a module whose name starts like one of them.
     const LOGGED_IN: &str = r#"<!DOCTYPE html><html><head>
-<script type="application/json" data-sjs>{"require":[["ScheduledServerJS","handle",null,[{"__bbox":{"define":[["LSDatabaseSingletonLazyWrapper",[],{"token":"WRONG"},1],["SiteData",[],{"server_revision":1000000001,"client_revision":1000000001,"tier":"","haste_session":"20000.HYP:instagram_web_pkg.2.1...0","hsi":"7000000000000000001","__spin_r":1000000001,"__spin_b":"trunk","__spin_t":1790000001},317],["LSD",[],{"token":"lsdTokenAAAAAAAAAAAAAA"},323],["DTSGInitialData",[],{"token":"relay:token:one"},258],["DTSGInitData",[],{"token":"session:token:one","async_get_token":"async:token:one"},3515],["WebBloksVersioningID",[],{"versioningID":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"},6013]]}}]]]}</script>
+<script type="application/json" data-sjs>{"require":[["ScheduledServerJS","handle",null,[{"__bbox":{"define":[["LSDatabaseSingletonLazyWrapper",[],{"token":"WRONG"},1],["SiteData",[],{"server_revision":1000000001,"client_revision":1000000001,"tier":"","haste_session":"20000.HYP:instagram_web_pkg.2.1...0","hsi":"7000000000000000001","__spin_r":1000000001,"__spin_b":"trunk","__spin_t":1790000001},317],["LSD",[],{"token":"lsdTokenAAAAAAAAAAAAAA"},323],["DTSGInitialData",[],{"token":"relay:token:one"},258],["DTSGInitData",[],{"token":"session:token:one","async_get_token":"async:token:one"},3515],["WebBloksVersioningID",[],{"versioningID":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"},6013],["PolarisSiteData",[],{"country_code":"ES","device_id":"0A1B2C3D-0000-4000-8000-00000000000F"},7372]]}}]]]}</script>
 </head><body>
 <script type="application/json" data-sjs>{"require":[["ScheduledServerJS","handle",null,[{"__bbox":{"define":[["PolarisViewer",[],{"data":{"id":"1234567890","username":"some.viewer","full_name":"Some Viewer","fbid":"17841400000000001","is_private":true,"profile_pic_url":"https://example.invalid/a.jpg"},"id":"1234567890"},1508],["SiteData",[],{"client_revision":1000000001,"haste_session":"20000.HYP:instagram_web_pkg.2.1...0","hsi":"7000000000000000001","__spin_r":1000000001,"__spin_b":"trunk","__spin_t":1790000002},317],["DTSGInitialData",[],{"token":"relay:token:two"},258],["DTSGInitData",[],{"token":"session:token:two","async_get_token":"async:token:two"},3515]]}}]]]}</script>
 </body></html>"#;
@@ -205,6 +255,11 @@ mod tests {
                 pk: Pk::new(1_234_567_890),
                 username: "some.viewer".into(),
                 fbid: "17841400000000001".into(),
+                face: Face {
+                    full_name: Some("Some Viewer".into()),
+                    biography: None,
+                    picture: Some("https://example.invalid/a.jpg".into()),
+                },
             })
         );
         assert_eq!(
@@ -234,7 +289,19 @@ mod tests {
             values.bloks_version.as_deref(),
             Some("0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef")
         );
+        assert_eq!(
+            values.device_id.as_ref().map(Secret::expose),
+            Some("0A1B2C3D-0000-4000-8000-00000000000F")
+        );
         assert_eq!(values.web_session, None);
+    }
+
+    #[test]
+    fn a_device_id_is_letters_digits_and_dashes() {
+        assert!(device_id("0A1B2C3D-0000-4000-8000-00000000000F").is_some());
+        for wrong in ["", "a b", "a\"b", &"a".repeat(65)] {
+            assert_eq!(device_id(wrong), None, "{wrong:?}");
+        }
     }
 
     /// The app sends the first `SiteData`; the second differs in `__spin_t`.
@@ -319,7 +386,13 @@ mod tests {
     #[test]
     fn the_tokens_are_not_printed() {
         let printed = format!("{:?}", PageValues::parse(LOGGED_IN));
-        for token in ["lsdToken", "relay:token", "session:token", "async:token"] {
+        for token in [
+            "lsdToken",
+            "relay:token",
+            "session:token",
+            "async:token",
+            "0A1B2C3D",
+        ] {
             assert!(!printed.contains(token), "{printed}");
         }
     }
@@ -339,6 +412,43 @@ mod tests {
             "abc123:def456:ghi789\n",
         ] {
             assert_eq!(web_session_id(wrong), None, "{wrong:?}");
+        }
+    }
+
+    #[test]
+    fn a_count_of_touch_points_is_one_to_three_digits() {
+        for right in ["0", "20", "256"] {
+            assert_eq!(touch_points(right), Some(right));
+        }
+        for wrong in ["", "1000", "-1", "2.5", " 20", "twenty", "NaN"] {
+            assert_eq!(touch_points(wrong), None, "{wrong:?}");
+        }
+    }
+
+    use proptest::prelude::*;
+
+    proptest! {
+        #![proptest_config(ProptestConfig { failure_persistence: None, ..ProptestConfig::with_cases(256) })]
+
+        /// An HTML or JSON document captured from a tab never panics the
+        /// bootstrap extractor, with or without module markers present.
+        #[test]
+        fn parsing_page_values_never_panics_on_any_document(
+            document in prop_oneof![
+                any::<String>(),
+                (prop::sample::select(&DEFINED[..]), any::<String>())
+                    .prop_map(|(name, tail)| format!("{}{tail}", marker(name))),
+            ],
+        ) {
+            let _ = PageValues::parse(&document);
+        }
+
+        /// Whatever a page reports as its touch points, a count is taken
+        /// only as one to three digits.
+        #[test]
+        fn a_count_of_touch_points_is_taken_only_as_digits(value in any::<String>()) {
+            let taken = touch_points(&value);
+            prop_assert!(taken.is_none_or(|t| (1..=3).contains(&t.len()) && t.bytes().all(|b| b.is_ascii_digit())));
         }
     }
 }

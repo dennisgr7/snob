@@ -12,9 +12,10 @@ use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 use super::IgClient;
-use super::page::{AskFuture, Page, PageError, PageFuture, PageRequest, PageResponse};
+use super::page::{AskFuture, Page, PageError, PageRequest, PageResponse};
 use crate::graphql;
 use crate::model::web::route_answer;
+use crate::observe::{Asked, Fetched, Observer};
 use crate::pace::Pacer;
 use crate::web::{self, AppCalls, Ask, Call, Told};
 
@@ -165,8 +166,6 @@ type Telling = dyn Fn(&Call) -> Result<Told, PageError> + Send + Sync;
 
 /// What a [`Scripted`] page does with an intent.
 enum Intents {
-    /// Nothing: it is a page that only sends.
-    None,
     /// Whatever the closure says.
     Told(Box<Telling>),
     /// Builds the request as the tab does, from invented page values and
@@ -186,12 +185,6 @@ pub(crate) struct Scripted {
 }
 
 impl Scripted {
-    pub(super) fn new(
-        answer: impl Fn(&PageRequest) -> Result<PageResponse, PageError> + Send + Sync + 'static,
-    ) -> Arc<Self> {
-        Self::made(Box::new(answer), Intents::None)
-    }
-
     /// A page that answers each intent as `tell` says, and sends nothing.
     pub(crate) fn telling(
         tell: impl Fn(&Call) -> Result<Told, PageError> + Send + Sync + 'static,
@@ -273,6 +266,7 @@ impl Scripted {
         match &call.ask {
             Ask::Viewer => Ok(Told::Viewer(viewer)),
             Ask::Tray => Ok(Told::Tray(tray.clone())),
+            Ask::Home { .. } => Ok(Told::Home(crate::web::Home::default())),
             Ask::Document { path } => {
                 let request = PageRequest {
                     method: super::page::Method::Get,
@@ -334,14 +328,8 @@ fn page_of_the_session() -> crate::page_values::PageValues {
 }
 
 impl Page for Scripted {
-    fn send(&self, request: PageRequest) -> PageFuture<'_> {
-        let answer = self.sent(request);
-        Box::pin(async move { answer })
-    }
-
     fn ask(&self, call: Call) -> AskFuture<'_> {
         let told = match &self.intents {
-            Intents::None => Err(PageError::Browser("this page answers no intents".into())),
             Intents::Told(tell) => tell(&call),
             Intents::Building(app, tray) => self.built(app, tray, &call),
         };
@@ -446,4 +434,87 @@ pub(crate) fn page_said(status: u16, body: &str) -> PageResponse {
         body: body.to_string(),
         ..Default::default()
     }
+}
+
+/// What an observer was told, kept as values a test compares.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum Heard {
+    Asked {
+        op: snob_core::telemetry::Op,
+        via: snob_core::budget::Via,
+        status: u16,
+        waited: Option<std::time::Duration>,
+        bytes: u64,
+        page: Option<u16>,
+        body: Option<String>,
+        error: Option<snob_core::telemetry::ErrorClass>,
+    },
+    Undecoded(snob_core::telemetry::Op, String),
+    Cooled(snob_core::telemetry::ErrorClass, std::time::Duration),
+    Waited(std::time::Duration),
+    Fetched {
+        status: u16,
+        bytes: u64,
+        ok: bool,
+    },
+}
+
+/// An observer that keeps everything it is told, in order.
+#[derive(Default)]
+pub(crate) struct Keeping {
+    heard: std::sync::Mutex<Vec<Heard>>,
+}
+
+impl Keeping {
+    pub(crate) fn heard(&self) -> Vec<Heard> {
+        self.heard.lock().unwrap().clone()
+    }
+
+    fn keep(&self, heard: Heard) {
+        self.heard.lock().unwrap().push(heard);
+    }
+}
+
+impl Observer for Keeping {
+    fn asked(&self, asked: &Asked<'_>) {
+        self.keep(Heard::Asked {
+            op: asked.op,
+            via: asked.via,
+            status: asked.status,
+            waited: asked.waited,
+            bytes: asked.bytes,
+            page: asked.page,
+            body: asked.body.map(str::to_string),
+            error: asked.error.map(crate::error::IgError::class),
+        });
+    }
+
+    fn undecoded(&self, op: snob_core::telemetry::Op, body: &str) {
+        self.keep(Heard::Undecoded(op, body.to_string()));
+    }
+
+    fn cooled(&self, cause: &crate::error::IgError, for_how_long: std::time::Duration) {
+        self.keep(Heard::Cooled(cause.class(), for_how_long));
+    }
+
+    fn waited(&self, owed: std::time::Duration) {
+        self.keep(Heard::Waited(owed));
+    }
+
+    fn fetched(&self, fetched: &Fetched) {
+        self.keep(Heard::Fetched {
+            status: fetched.status,
+            bytes: fetched.bytes,
+            ok: fetched.ok,
+        });
+    }
+}
+
+/// [`spending_client`] whose pacer tells a [`Keeping`] how each request went.
+pub(crate) fn observed_client(page: Arc<dyn Page>) -> (IgClient, Arc<Counting>, Arc<Keeping>) {
+    let budget = Arc::new(Counting::default());
+    let keeping = Arc::new(Keeping::default());
+    let pacer = Pacer::new(Arc::clone(&budget) as Arc<dyn RateBudget>)
+        .observed_by(Arc::clone(&keeping) as Arc<dyn Observer>);
+    (built(NOWHERE, pacer, false).through(page), budget, keeping)
 }

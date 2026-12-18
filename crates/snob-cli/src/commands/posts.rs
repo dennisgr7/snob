@@ -1,17 +1,11 @@
 //! `snob posts`: the posts on an account's grid, and how to keep a copy.
+//! **Every listing (the grid, a tab, or one post looked into) is
+//! `api::content::Posts`, and every download (`-d`) is
+//! `api::media::DownloadPosts`**; the terminal view reads through an
+//! account kept open for it.
 //!
-//! `highlights` twice over, in the same shape: `snob posts someone` numbers
-//! the grid, and `snob posts someone 3` opens the third post and numbers what
-//! it holds, a carousel's photos and videos, or the one file a photo or a
-//! reel is. `-d`, `-o`, `--format` and `-i` mean on each listing what they
-//! mean on `highlights`'; without a post's number `-d` takes whole posts.
-//!
-//! **What it costs** is in [`crate::posts`]: the profile, then one read per
-//! page of twelve posts. The listing reads the first page, or `--pages`; a
-//! post's number past them reads on until the grid holds it, up to one
-//! sitting. Listing what a post holds costs nothing more, as the grid's
-//! answer carries every item of every post; the view, which shows a post's
-//! comments, opens one with the two reads the app opens it with.
+//! **What it costs** is in [`snob_engine::actions::posts`]: the profile, then one read per
+//! page of twelve posts.
 //!
 //! **A reader that comes back** names the newest posts it already has with
 //! `--until`, and the read stops at the first page that holds one
@@ -19,313 +13,254 @@
 //! (`pages_read`) and whether it got there (`until`), so what is new is told
 //! from what was only not read.
 //!
-//! **A private account the viewer does not follow is told apart from an
-//! account with no posts**, as `highlights` tells it.
+//! **A private account the viewer does not follow is told apart from an account
+//! with no posts**, as `highlights` tells it.
+//!
+//! **`--tab reels|tagged|reposts` reads another of the profile's tabs**
+//! ([`posts::read_tab`]) the same way, a page of it a request: the listing,
+//! `--pages`, `--until`, the view and `-d` alike.
 
 use std::path::Path;
 
-use anyhow::{Result, anyhow};
+use anyhow::Result;
 use comfy_table::Cell;
+use snob_core::doc::saved::SavedPosts;
 use snob_core::model::printable;
-use snob_store::paths::AccountPaths;
-use snob_store::secrets::SecretStore;
-
-use crate::cli::{
-    DownloadSelection, Format, MediaActionArgs, PostsArgs, Quality, StoryFormat, VideoArgs,
+use snob_core::outcome::Outcome;
+use snob_engine::actions::lists::target;
+use snob_engine::actions::posts::{
+    self, Fetched, Grid, GridRead, Listed, Post, read_grid, read_tab,
 };
+use snob_engine::api::{self, Document as _};
+use snob_engine::foundations::sentences;
+use snob_engine::foundations::shortcode::{MediaPk, code_of};
+use snob_engine::local::paths::AccountPaths;
+use snob_engine::local::secrets::SecretStore;
+
+use crate::cli::{Format, PostsArgs, StoryFormat};
 use crate::commands::common;
-use crate::exit::ExitCode;
-use crate::media::{self, empty_document};
-use crate::output;
 use crate::output::Presentation;
-use crate::posts::{self, Fetched, Grid, GridRead, Post, Videos, files_of, post_json, read_grid};
-use crate::report;
+use crate::output::media::empty_document;
 use crate::ui;
 
-pub async fn run(args: PostsArgs, store: SecretStore, paths: &AccountPaths) -> Result<ExitCode> {
+pub async fn run(args: PostsArgs, store: SecretStore, paths: &AccountPaths) -> Result<Outcome> {
     args.action.refuse_stdout_download_early()?;
-    let videos = videos_of(&args.video, &args.action)?;
-    let app = common::reader(&store, paths, args.action.interactive, false)?;
-    let typed = common::target_or_own(&app, args.target.as_deref()).await?;
-    let known = crate::engine::target::known_pk_of(&app, args.target.as_deref(), &typed)?;
+    let until: Vec<MediaPk> = args.until.iter().map(|link| link.pk()).collect();
+    if let Some(selection) = args.action.selection() {
+        let destination = args.action.output.as_deref();
+        let (into, mode) = crate::output::media::save_target(destination, false);
+        let request = api::media::download_posts::Request {
+            target: args.target.clone(),
+            tab: args.tab.read(),
+            pages: args.pages,
+            until,
+            post: args.post.map(|n| n as usize),
+            items: crate::output::media::chosen(selection),
+            videos: crate::output::media::videos_asked(&args.video),
+            into,
+            bounds: snob_engine::actions::media::Bounds::default(),
+            mode,
+        };
+        return match crate::case::run::<api::media::DownloadPosts>(request, None).await? {
+            SavedPosts::Hidden { username, .. } => {
+                ui::info(&format!(
+                    "the posts of @{} are not visible: the account is private and you do not follow it",
+                    printable(&username)
+                ));
+                Ok(Outcome::Ok)
+            }
+            SavedPosts::Empty { username, what } => {
+                ui::info(&format!("@{} has no {what}.", printable(&username)));
+                Ok(Outcome::Ok)
+            }
+            SavedPosts::Saved(saved) => {
+                crate::output::media::print_saved(&saved.report, destination, mode, "files")
+            }
+            SavedPosts::Batch(batch) => {
+                crate::output::media::print_saved(&batch.report, destination, mode, "files")
+            }
+        };
+    }
 
-    // Decided before anything is read, because it decides how much is: the
-    // view reads the first page and the next as it is scrolled to, and the
-    // printed form what `--pages` says. `--pages` asks for the printed form
-    // as a format does.
-    // `--until` asks for the printed form too: it is about how far a
-    // listing reads.
+    // Decided before anything is read, because it decides how much is: the view
+    // reads the first page and the next as it is scrolled to, and the printed
+    // form what `--pages` says.
     let browses = args.action.browses(
         args.list.format.is_some() || args.pages.is_some() || !args.until.is_empty(),
         ui::a_human_would_watch_the_listing_scroll_by(),
     );
-    let until: Vec<_> = args.until.iter().map(|link| link.pk()).collect();
-    let pages = match args.pages {
-        _ if browses => 1,
-        Some(pages) => pages,
-        None if until.is_empty() => 1,
-        None => posts::UNTIL_PAGES,
-    };
+    if !browses {
+        let request = api::content::posts::Request {
+            target: args.target.clone(),
+            tab: args.tab.read(),
+            pages: args.pages,
+            until,
+            pictures: false,
+            post: args.post.map(|n| n as usize),
+        };
+        let listed = crate::case::run::<api::content::Posts>(request, None).await?;
+        let Some(grid) = shown(&listed, &args)? else {
+            return Ok(Outcome::Ok);
+        };
+        let destination = args.action.output.as_deref();
+        if let Some(number) = args.post {
+            let post = &grid.posts[number as usize - 1];
+            return list_items(&listed, post, args.list.format, destination);
+        }
+        return list_grid(grid, &listed, args.list.format, destination);
+    }
+
+    let app = common::reader(&store, paths, args.action.interactive, false)?;
+    let typed = common::target_or_own(&app, args.target.as_deref()).await?;
+    let known = target::known_pk_of(&app, args.target.as_deref(), &typed)?;
     let at_least = args
         .post
         .map_or(0, |n| usize::try_from(n).unwrap_or(usize::MAX));
 
-    let (fetched, read) = read_grid(
-        app.client(),
-        &typed,
-        app.viewer().pk,
-        known,
-        pages,
-        at_least,
-        &until,
-    )
-    .await?;
-    let asked = Asked {
-        until: !until.is_empty(),
-        read,
-    };
-    let grid = match fetched {
-        Fetched::Grid(grid) => grid,
-        Fetched::Hidden { username } => {
-            ui::info(&format!(
-                "the posts of @{} are not visible: the account is private and you do not follow it",
-                printable(&username)
-            ));
-            if args.action.selection().is_none() && !args.action.interactive {
-                let destination = args.action.output.as_deref();
-                let format = common::checked_format(args.list.format, destination, "a grid")?;
-                empty_document(format, destination, || {
-                    Ok(serde_json::to_string_pretty(&serde_json::json!({
-                        "username": username,
-                        "posts": null,
-                    }))?)
-                })?;
-            }
-            return Ok(ExitCode::Ok);
+    let (fetched, read) = match args.tab.read() {
+        None => read_grid(&app, &typed, app.viewer().pk, known, 1, at_least, &until).await?,
+        Some(tab) => {
+            read_tab(
+                &app,
+                &typed,
+                app.viewer().pk,
+                known,
+                tab,
+                1,
+                at_least,
+                &until,
+            )
+            .await?
         }
     };
-
     if app.cancel().is_canceled() {
-        return Ok(ExitCode::Interrupted);
+        return Ok(Outcome::Interrupted);
     }
-
-    if grid.posts.is_empty() {
-        ui::info(&format!("@{} has no posts.", printable(&grid.username)));
-        if args.action.selection().is_none() && !args.action.interactive {
-            let destination = args.action.output.as_deref();
-            let format = common::checked_format(args.list.format, destination, "a grid")?;
-            empty_document(format, destination, || {
-                grid_json(&grid, &asked, Format::Json)
-            })?;
-        }
-        return Ok(ExitCode::Ok);
-    }
+    let listed = Listed {
+        fetched,
+        read,
+        asked_until: !until.is_empty(),
+        pictures: Vec::new(),
+        selected: None,
+    };
+    let Some(grid) = shown(&listed, &args)? else {
+        return Ok(Outcome::Ok);
+    };
 
     if let Some(number) = args.post
         && number as usize > grid.posts.len()
     {
-        return Err(no_such_post(&grid, number as usize));
+        return Err(grid.holder().no_such(number as usize));
     }
 
-    if browses {
-        let start = args.post.map(|number| number as usize - 1);
-        return crate::ui::posts::browse_grid(app.client(), grid, start, app.viewer(), paths).await;
-    }
-
-    let destination = args.action.output.as_deref();
-    match (args.post, args.action.selection()) {
-        (None, Some(selection)) => {
-            let numbers =
-                media::numbers_of(selection, grid.posts.len(), |n| no_such_post(&grid, n))?;
-            let chosen: Vec<&Post> = numbers.iter().map(|n| &grid.posts[n - 1]).collect();
-            let files = videos.prepare(files_of(&chosen));
-            posts::download(app.client_shared(), files, destination).await
-        }
-        (None, None) => {
-            // A post's picture is its first item's: what its square on the
-            // grid shows.
-            let pictures = match args.list.small_pictures {
-                true => {
-                    let firsts = grid
-                        .posts
-                        .iter()
-                        .enumerate()
-                        .map(|(index, post)| {
-                            (index + 1, post.items.first().and_then(|i| i.thumb.clone()))
-                        })
-                        .collect();
-                    Some(media::small_pictures(app.client(), firsts).await?)
-                }
-                false => None,
-            };
-            list_grid(&grid, &asked, pictures, args.list.format, destination)
-        }
-        (Some(number), selection) => {
-            let post = &grid.posts[number as usize - 1];
-            match selection {
-                Some(selection) => {
-                    download_items(&app, post, selection, destination, &videos).await
-                }
-                None => list_items(
-                    &grid.username,
-                    number as usize,
-                    post,
-                    args.list.format,
-                    destination,
-                ),
-            }
-        }
-    }
+    let start = args.post.map(|number| number as usize - 1);
+    crate::ui::posts::browse_grid(&app, grid.clone(), start, paths).await
 }
 
-/// `-d` inside one post: the items by the numbers its listing printed.
-pub(crate) async fn download_items(
-    app: &crate::app::App,
-    post: &Post,
-    selection: DownloadSelection,
-    destination: Option<&Path>,
-    videos: &Videos,
-) -> Result<ExitCode> {
-    let numbers = media::numbers_of(selection, post.items.len(), |n| no_such_item(post, n))?;
-    let files = videos.prepare(numbers.iter().map(|n| post.file(n - 1)).collect());
-    posts::download(app.client_shared(), files, destination).await
-}
-
-/// What `-d` saves a video as, decided before anything is asked of
-/// Instagram, so a `--quality best` with no ffmpeg costs nothing. One file
-/// to standard output is the progressive one: a join cannot be streamed.
-pub(crate) fn videos_of(video: &VideoArgs, action: &MediaActionArgs) -> Result<Videos> {
-    if action.selection().is_none() {
-        return Ok(Videos::Compat { say_how: false });
-    }
-    if action.output.as_deref().is_some_and(output::is_stdout) {
-        if video.quality == Some(Quality::Best) {
-            anyhow::bail!(
-                "-o - streams one file as it arrives, and a video at its best is two \
-                 joined once both are whole; save it to a file, or leave out --quality best"
-            );
+/// The grid `listed` holds, when it holds posts; else what a person is told
+/// instead, **a private account the viewer does not follow apart from one
+/// with no posts**, and for a run that prints a document the grid's own,
+/// with nothing in it.
+fn shown<'a>(listed: &'a Listed, args: &PostsArgs) -> Result<Option<&'a Grid>> {
+    let grid = match &listed.fetched {
+        Fetched::Hidden { username } => {
+            ui::info(&format!(
+                "the posts of @{} are not visible: the account is private and you do not follow it",
+                printable(username)
+            ));
+            None
         }
-        return Ok(Videos::Compat { say_how: false });
-    }
-    Videos::resolve(video.quality, video.ffmpeg.as_deref())
-}
-
-/// The sentence for a post number the grid does not hold.
-fn no_such_post(grid: &Grid, number: usize) -> anyhow::Error {
-    let read = grid.posts.len();
-    let more = if grid.next.is_some() {
-        " in the pages read; --pages reads further"
-    } else {
-        ""
+        Fetched::Grid(grid) if grid.posts.is_empty() => {
+            ui::info(&format!(
+                "@{} has no {}.",
+                printable(&grid.username),
+                grid.what()
+            ));
+            None
+        }
+        Fetched::Grid(grid) => Some(grid),
     };
-    anyhow!(
-        "there is no post {number}: the grid of @{} holds {}{more}",
-        printable(&grid.username),
-        match read {
-            1 => "one".to_string(),
-            n => format!("{n} posts"),
-        }
-    )
+    if grid.is_none() && args.action.selection().is_none() && !args.action.interactive {
+        let destination = args.action.output.as_deref();
+        let format = common::checked_format(args.list.format, destination, "a grid")?;
+        empty_document(format, destination, || grid_json(listed, Format::Json))?;
+    }
+    Ok(grid)
 }
 
-/// The sentence for an item number a post does not hold.
-pub(crate) fn no_such_item(post: &Post, asked: usize) -> anyhow::Error {
-    anyhow!(
-        "there is no item {asked}: the post {} holds {}",
-        post.code,
-        match post.items.len() {
-            1 => "one".to_string(),
-            n => format!("{n} items"),
-        }
-    )
-}
-
-/// How a grid's listing was asked for and read: whether `--until` named a
-/// post to stop at, and how the read went.
-#[derive(Debug, Clone, Copy, Default)]
-struct Asked {
-    until: bool,
-    read: GridRead,
-}
-
-impl Asked {
-    /// What a person is told of a read `--until` shaped, on standard error:
-    /// a listing that stopped where it was asked to, or one that never got
-    /// there, looks the same in a table.
-    fn say(&self, grid: &Grid) {
-        if !self.until {
-            return;
-        }
-        let pages = match self.read.pages {
-            1 => "one page".to_string(),
-            n => format!("{n} pages"),
-        };
-        match self.read.reached {
-            Some(pk) => ui::info(&format!(
-                "Read {pages}, as far as the post {}.",
-                snob_ig::shortcode::code_of(pk)
-            )),
-            None if grid.next.is_some() => ui::info(&format!(
-                "Read {pages} and none holds a post named with --until: there are more \
-                 new posts than these, or that post is gone or pinned. --pages reads further."
-            )),
-            None => ui::info(&format!(
-                "Read {pages}, the whole grid, and none holds a post named with --until."
-            )),
-        }
+/// What a person is told of a read `--until` shaped (`asked_until`), on
+/// standard error: a listing that stopped where it was asked to, or one
+/// that never got there, looks the same in a table.
+fn say_how_far(grid: &Grid, asked_until: bool, read: GridRead) {
+    if !asked_until {
+        return;
+    }
+    let pages = match read.pages {
+        1 => "one page".to_string(),
+        n => format!("{n} pages"),
+    };
+    match read.reached {
+        Some(pk) => ui::info(&format!(
+            "Read {pages}, as far as the post {}.",
+            code_of(pk)
+        )),
+        None if grid.next.is_some() => ui::info(&format!(
+            "Read {pages} and none holds a post named with --until: there are more \
+             new posts than these, or that post is gone or pinned. --pages reads further."
+        )),
+        None => ui::info(&format!(
+            "Read {pages}, the whole grid, and none holds a post named with --until."
+        )),
     }
 }
 
-/// Prints the grid. The numbers here are what the second positional and a
-/// grid-level `-d` take.
+/// Prints the grid `listed` holds.
 fn list_grid(
     grid: &Grid,
-    asked: &Asked,
-    pictures: Option<Vec<serde_json::Value>>,
+    listed: &Listed,
     format: Option<StoryFormat>,
     destination: Option<&Path>,
-) -> Result<ExitCode> {
+) -> Result<Outcome> {
     let format = common::checked_format(format, destination, "a grid")?;
     let text = match format {
-        Format::Json | Format::Ndjson => {
-            media::with_pictures(grid_json(grid, asked, format)?, pictures)?
-        }
+        Format::Json | Format::Ndjson => grid_json(listed, format)?,
         _ => grid_table(grid, Presentation::detect(destination)),
     };
-    asked.say(grid);
+    say_how_far(grid, listed.asked_until, listed.read);
+    let tab = match grid.tab {
+        None => String::new(),
+        Some(tab) => format!(" --tab {}", tab.segment()),
+    };
     let hint = format!(
-        "snob posts {} <number> to look inside one, -d <number> to save one whole, or -i to browse",
+        "snob posts {}{tab} <number> to look inside one, -d <number> to save one whole, or -i to browse",
         printable(&grid.username)
     );
-    media::print_listing(text, destination, &hint)
+    crate::output::media::print_listing(text, destination, &hint)
 }
 
-/// Prints what one post holds, after what it says. The numbers here are
-/// what `-d` takes.
+/// Prints what one post holds, after what it says.
 pub(crate) fn list_items(
-    username: &str,
-    number: usize,
+    listed: &Listed,
     post: &Post,
     format: Option<StoryFormat>,
     destination: Option<&Path>,
-) -> Result<ExitCode> {
+) -> Result<Outcome> {
     let format = common::checked_format(format, destination, "a post's listing")?;
     let text = match format {
         Format::Json | Format::Ndjson => {
-            let rows = post_json(post, None)["items"]
+            let document = listed
+                .selected_document()
+                .map(|selected| selected.to_json())
+                .unwrap_or_default();
+            let rows = document["post"]["items"]
                 .as_array()
                 .cloned()
                 .unwrap_or_default();
-            media::rows_or_envelope(rows, format, |_| {
-                serde_json::json!({
-                    "username": username,
-                    "post": post_json(post, Some(number)),
-                })
-            })?
+            crate::output::media::rows_or_envelope(rows, format, |_| document)?
         }
         _ => post_text(post, Presentation::detect(destination)),
     };
-    media::print_listing(
+    crate::output::media::print_listing(
         text,
         destination,
         "--download <number> to save one, or --interactive to see it with its comments",
@@ -340,7 +275,7 @@ pub(crate) fn post_text(post: &Post, presentation: Presentation) -> String {
         text.push_str(&line);
         text.push('\n');
     }
-    let mut table = media::listing_table(&["#", "Kind", "Size"], presentation);
+    let mut table = crate::output::media::listing_table(&["#", "Kind", "Size"], presentation);
     for (index, item) in post.items.iter().enumerate() {
         table.add_row([
             Cell::new(index + 1),
@@ -366,11 +301,15 @@ pub fn about(post: &Post) -> Vec<String> {
         what.push_str(&format!(" · {length}"));
     }
     lines.push(what);
-    let mut when = report::dated(post.taken_at);
-    if let Some(place) = &post.location {
-        when.push_str(&format!(" · {place}"));
+    // A tab's post carries no date: its place, if any, stands alone.
+    let mut when: Vec<String> = Vec::new();
+    if post.taken_at != snob_core::Epoch::default() {
+        when.push(sentences::dated(post.taken_at));
     }
-    lines.push(when);
+    when.extend(post.location.clone());
+    if !when.is_empty() {
+        lines.push(when.join(" · "));
+    }
     lines.push(post.link());
     let marks: Vec<&str> = [
         (post.pinned, "Pinned"),
@@ -379,6 +318,7 @@ pub fn about(post: &Post) -> Vec<String> {
     ]
     .into_iter()
     .filter_map(|(on, mark)| on.then_some(mark))
+    .chain(post.ai_label.as_deref().map(ai_mark))
     .collect();
     if !marks.is_empty() {
         lines.push(marks.join(" · "));
@@ -396,6 +336,10 @@ pub fn about(post: &Post) -> Vec<String> {
     }
     if !post.mentions.is_empty() {
         lines.push(format!("Mentions: {}", names(&post.mentions)));
+    }
+    // Another account's words, filtered when they were read (`Post::notes`).
+    for note in &post.notes {
+        lines.push(format!("Note: {note}"));
     }
     let mut counts: Vec<String> = Vec::new();
     if let Some(liked) = post.liked_line() {
@@ -422,6 +366,13 @@ pub fn about(post: &Post) -> Vec<String> {
             ));
         }
         counts.push(plays);
+    } else if let Some(n) = post.views {
+        // A video Instagram counts by views (a feed or IGTV one in the reels
+        // tab) has no plays to say, and its views are not plays.
+        counts.push(match n {
+            1 => "1 view".into(),
+            n => format!("{} views", posts::grouped(n)),
+        });
     }
     if let Some(n) = post.reposts.filter(|n| *n > 0) {
         counts.push(match n {
@@ -439,6 +390,19 @@ pub fn about(post: &Post) -> Vec<String> {
         lines.push(counts.join(" · "));
     }
     lines
+}
+
+/// What a post's AI label says, as the app's label reads in English: how
+/// Instagram found AI made or changed it (`Post::ai_label`), its own word
+/// for a method not seen yet.
+pub fn ai_mark(label: &str) -> &'static str {
+    match label {
+        "AI_CREATED" => "AI info: made with AI",
+        "AI_EDITED" => "AI info: edited with AI",
+        "CLASSIFIER_SCORE_HIGH" => "AI info: Instagram detected AI",
+        "SELF_DISCLOSURE_FLOW" => "AI info: its author says AI was used",
+        _ => "AI info",
+    }
 }
 
 /// `@a, @b`.
@@ -459,7 +423,7 @@ pub(crate) fn size_of(width: Option<u32>, height: Option<u32>) -> String {
 }
 
 fn grid_table(grid: &Grid, presentation: Presentation) -> String {
-    let mut table = media::listing_table(
+    let mut table = crate::output::media::listing_table(
         &["#", "Kind", "Posted", "Likes", "Comments", "Caption"],
         presentation,
     );
@@ -472,7 +436,7 @@ fn grid_table(grid: &Grid, presentation: Presentation) -> String {
         table.add_row([
             Cell::new(index + 1),
             Cell::new(post.kind.label()),
-            Cell::new(report::dated(post.taken_at)),
+            Cell::new(post.posted()),
             Cell::new(likes),
             Cell::new(post.comments.map_or("-".into(), posts::grouped)),
             Cell::new(headline_cell(post, 60)),
@@ -508,45 +472,41 @@ pub(crate) fn clipped(text: &str, width: usize) -> String {
     }
 }
 
-/// The grid's JSON document: the posts under `posts`, and beside them how
-/// many the profile says it has, whether the grid goes on past what was
-/// read, how many pages were asked for (`pages_read`, one request each, the
-/// profile's own reads apart), and for a read `--until` shaped, whether it
-/// reached one of the posts named and which (`until`, `null` when none was
-/// named).
-fn grid_json(grid: &Grid, asked: &Asked, format: Format) -> Result<String> {
-    let rows: Vec<serde_json::Value> = grid
-        .posts
-        .iter()
-        .enumerate()
-        .map(|(index, post)| post_json(post, Some(index + 1)))
-        .collect();
-    let until = asked.until.then(|| {
-        serde_json::json!({
-            "reached": asked.read.reached.is_some(),
-            "code": asked.read.reached.map(snob_ig::shortcode::code_of),
-        })
-    });
-    media::rows_or_envelope(rows, format, |rows| {
-        serde_json::json!({
-            "username": grid.username,
-            "declared_posts": grid.declared,
-            "more": grid.next.is_some(),
-            "pages_read": asked.read.pages,
-            "until": until,
-            "posts": rows,
-        })
-    })
+/// The grid's JSON, the engine's document (`snob_core::doc::posts::Grid`):
+/// NDJSON is its posts alone, one to a line.
+fn grid_json(listed: &Listed, format: Format) -> Result<String> {
+    let document = listed.to_json();
+    let rows = document["posts"].as_array().cloned().unwrap_or_default();
+    crate::output::media::rows_or_envelope(rows, format, |_| document)
 }
 
 #[cfg(test)]
 mod tests {
-    use snob_ig::model::post::Media;
+    use snob_engine::foundations::ig::PostMedia as Media;
 
     use super::*;
 
     fn post(json: &str) -> Post {
         Post::from_media(&serde_json::from_str::<Media>(json).unwrap(), "someone")
+    }
+
+    /// A post's AI label is said among its marks in plain words, never the
+    /// label's own text, and a method not seen yet as the app's own word.
+    #[test]
+    fn an_ai_label_is_said_among_the_marks() {
+        let labeled = |method: &str| {
+            about(&post(&format!(
+                r#"{{"pk":"1","media_type":1,"timeline_pinned_user_ids":["7"],"user":{{"pk":"7"}},
+                "ai_label_info":{{"gen_ai_detection_method":"{method}","subtitle_text":"x"}}}}"#
+            )))
+        };
+        assert!(
+            labeled("AI_EDITED").contains(&"Pinned · AI info: edited with AI".to_string()),
+            "{:?}",
+            labeled("AI_EDITED")
+        );
+        assert!(labeled("A_NEW_ONE").contains(&"Pinned · AI info".to_string()));
+        assert!(!labeled("NONE").iter().any(|line| line.contains("AI")));
     }
 
     #[test]
@@ -605,6 +565,22 @@ mod tests {
     }
 
     #[test]
+    fn a_video_that_counts_views_says_them_and_no_plays() {
+        let video = post(
+            r#"{"pk":"6","product_type":"feed","media_type":2,"taken_at":1790510400,
+            "like_count":3,"user":{"pk":"42","username":"someone"},"view_count":1234}"#,
+        );
+        assert_eq!(video.plays, None);
+        assert_eq!(video.views, Some(1234));
+        assert_eq!(
+            about(&video).last().map(String::as_str),
+            Some("3 likes · 1,234 views")
+        );
+        let once = post(r#"{"pk":"7","media_type":2,"view_count":1}"#);
+        assert_eq!(about(&once).last().map(String::as_str), Some("1 view"));
+    }
+
+    #[test]
     fn a_long_caption_is_clipped_in_a_row() {
         assert_eq!(clipped("abcdef", 3), "abc…");
         assert_eq!(clipped("abc", 3), "abc");
@@ -619,12 +595,9 @@ mod tests {
         let other = post(r#"{"pk":"2","user":{"pk":"42"},"caption":{"text":"hello"}}"#);
         assert_eq!(headline_cell(&pinned, 60), format!("{PIN} hello"));
         assert_eq!(headline_cell(&other, 60), "hello");
-        let grid = Grid {
-            username: "someone".into(),
-            posts: vec![pinned, other],
-            next: None,
-            declared: Some(2),
-        };
+        let mut grid = Grid::of("someone", None, None);
+        grid.posts = vec![pinned, other];
+        grid.declared = Some(2);
         let plain = Presentation {
             interactive: false,
             hyperlinks: false,

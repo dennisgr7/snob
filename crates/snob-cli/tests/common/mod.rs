@@ -1,6 +1,6 @@
 //! Fixtures shared by the integration tests.
 //!
-//! The credentials, the default `ListArgs` and the `App` builder live here once,
+//! The credentials, the default `ListArgs` and the `Acting` builder live here once,
 //! so adding a flag to `ListArgs` touches this file and not every suite that is
 //! testing something else.
 //!
@@ -12,19 +12,16 @@
 #![allow(dead_code)]
 
 /// The fake Instagram in the web app's shapes, and a tab on it with no
-/// browser. Only a `testing` build can hand a client a page of its own
-/// (`IgClient::with_page`), and most of the binaries that compile this file
-/// are not one.
+/// browser (`snob-fake-ig`). Only a `testing` build can hand a client a page
+/// of its own (`IgClient::with_page`), and most of the binaries that compile
+/// this file are not one.
 #[cfg(feature = "testing")]
-pub mod ig;
-#[cfg(feature = "testing")]
-pub mod tab;
+pub use snob_fake_ig::{tab, world as ig};
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
-use snob_cli::app::{App, Viewer};
 use snob_cli::cli::{
     BrowseArgs, ConsentArgs, FilterArgs, ListArgs, OutputArgs, ProgressArgs, WalkArgs,
 };
@@ -32,12 +29,13 @@ use snob_core::Pk;
 use snob_core::budget::{RateBudget, UnlimitedRateBudget};
 use snob_core::model::User;
 use snob_core::session::{Session, SessionOrigin};
-use snob_ig::client::IgClient;
-use snob_ig::pace::Pacer;
-use snob_store::paths::{AccountPaths, AppPaths};
-use snob_store::secrets::SecretStore;
-use snob_store::store::Store;
-use snob_store::store::rate_budget::SqliteRateBudget;
+use snob_engine::fixtures;
+use snob_engine::foundations::ig::IgClient;
+use snob_engine::foundations::pace::Pacer;
+use snob_engine::local::paths::{AccountPaths, AppPaths};
+use snob_engine::local::secrets::SecretStore;
+use snob_engine::session::app::{Acting, Viewer};
+use snob_engine::session::budget;
 use url::Url;
 use wiremock::MockServer;
 
@@ -96,41 +94,71 @@ pub fn client(server: &MockServer) -> IgClient {
     client_with(server, Arc::new(UnlimitedRateBudget))
 }
 
-/// An `App` over [`client_with`], viewing as [`ME`] under the name "me".
-pub fn app_with(server: &MockServer, db: Store, budget: Arc<dyn RateBudget>) -> App {
-    App::for_test(
+/// An `Acting` over [`client_with`] backed by `db_path`, viewing as [`ME`] under "me".
+pub fn app_with_at(server: &MockServer, db_path: &Path, budget: Arc<dyn RateBudget>) -> Acting {
+    Acting::for_test_at(
         client_with(server, budget),
-        db,
+        db_path,
         Viewer {
             pk: ME,
             username: Some("me".into()),
         },
     )
+    .unwrap()
 }
 
-/// [`app_with`] on an unlimited budget: what almost every test wants.
-pub fn app(server: &MockServer, db: Store) -> App {
-    app_with(server, db, Arc::new(UnlimitedRateBudget))
+/// An `Acting` over [`client_with`] backed by `account`'s database, viewing as [`ME`].
+pub fn app_account_with(
+    server: &MockServer,
+    account: &AccountPaths,
+    budget: Arc<dyn RateBudget>,
+) -> Acting {
+    Acting::for_test_account(
+        client_with(server, budget),
+        account,
+        Viewer {
+            pk: ME,
+            username: Some("me".into()),
+        },
+    )
+    .unwrap()
 }
 
-/// An `App` of `server`, as [`app_with`] builds one, that asks and sends
+/// [`app_with_at`] on an unlimited budget over `root/test.db`: what almost every test wants.
+pub fn app(server: &MockServer, root: &Path) -> Acting {
+    app_with_at(server, &db_path(root), Arc::new(UnlimitedRateBudget))
+}
+
+/// An `Acting` over an in-memory store, viewing as [`ME`] under "me".
+pub fn app_in_memory(server: &MockServer) -> Acting {
+    Acting::for_test_in_memory(
+        client(server),
+        Viewer {
+            pk: ME,
+            username: Some("me".into()),
+        },
+    )
+    .unwrap()
+}
+
+/// An `Acting` of `server`, as [`app_account_with`] builds one, that asks and sends
 /// through a [`tab::TestTab`] on `world`: the browser path, with no browser.
 #[cfg(feature = "testing")]
 pub fn app_web(
     server: &MockServer,
     world: &ig::World,
-    db: Store,
+    db_path: &Path,
     budget: Arc<dyn RateBudget>,
     viewer: Viewer,
-) -> App {
+) -> Acting {
     let client = client_with(server, budget);
     let tab = tab::TestTab::new(world, client.session());
-    App::for_test(client.with_page(Arc::new(tab)), db, viewer)
+    Acting::for_test_at(client.with_page(Arc::new(tab)), db_path, viewer).unwrap()
 }
 
-/// The database a test keeps under its own temporary root.
-pub fn open_db(root: &Path) -> Store {
-    Store::open_at(&root.join("test.db")).unwrap()
+/// The path to the database a test keeps under its own temporary root.
+pub fn db_path(root: &Path) -> PathBuf {
+    root.join("test.db")
 }
 
 /// Account [`ME`]'s files under a test's own root.
@@ -139,20 +167,16 @@ pub fn account_at(root: &Path) -> AccountPaths {
 }
 
 /// A budget over account [`ME`]'s database under `root`, and where it is.
-///
-/// Opening the store first is not optional: it is what creates the schema, and
-/// the budget opens its own connection to the same file expecting tables.
-pub fn budget_at(root: &Path) -> (AccountPaths, Arc<SqliteRateBudget>) {
+pub fn budget_at(root: &Path) -> (AccountPaths, Arc<dyn RateBudget>) {
     let paths = account_at(root);
-    let _schema = Store::open(&paths).unwrap();
-    let budget = Arc::new(SqliteRateBudget::open(&paths).unwrap());
+    let budget = budget::rate_budget_for_test(&paths).unwrap();
     (paths, budget)
 }
 
 pub const HOUR: Duration = Duration::from_secs(3600);
 
 /// Puts the account in a rate-limit cooldown of `length`, as a push-back does.
-pub fn start_cooldown(budget: &SqliteRateBudget, length: Duration) {
+pub fn start_cooldown(budget: &Arc<dyn RateBudget>, length: Duration) {
     budget.start_cooldown("rate_limit", length).unwrap();
 }
 
@@ -172,6 +196,9 @@ pub fn user(pk: u64, name: &str) -> User {
         is_private: None,
         is_verified: None,
         pfp_url: None,
+        pfp_anonymous: None,
+        you_follow: None,
+        you_requested: None,
     }
 }
 
@@ -195,12 +222,47 @@ pub async fn requests(server: &MockServer) -> usize {
 /// Written through the same `Store` the binary uses, so the row lands where the
 /// run will look for it rather than where the test thinks it should.
 pub fn remember_doc_ids(root: &Path) {
-    let db = Store::open(&account_at(root)).expect("the sandbox database opens");
+    let account = account_at(root);
     for (name, id) in [
         ("usePolarisFollowMutation", "26508036048874888"),
         ("usePolarisUnfollowMutation", "27789106940691111"),
     ] {
-        db.remember(&format!("graphql.doc_id.{name}"), id)
+        fixtures::remember_at(&account, &format!("graphql.doc_id.{name}"), id)
             .expect("the sandbox database is writable");
+    }
+}
+
+/// An ffmpeg of the test's own in `dir`: one that writes its two inputs,
+/// one after the other, where its last argument says, as a join would put
+/// both into one file; or, `failing`, one that says why and exits 1.
+pub fn fake_ffmpeg(dir: &Path, failing: bool) -> std::path::PathBuf {
+    if cfg!(windows) {
+        let path = dir.join("ffmpeg.cmd");
+        // The output is the twentieth argument; cmd reaches past the ninth
+        // only by shifting.
+        let script = if failing {
+            "@echo off\r\necho the input is not a video 1>&2\r\nexit /b 1\r\n".to_string()
+        } else {
+            format!(
+                "@echo off\r\nsetlocal\r\nset \"V=%~7\"\r\nset \"A=%~9\"\r\n{}copy /b \"%V%\"+\"%A%\" \"%~9\" >NUL\r\n",
+                "shift\r\n".repeat(11)
+            )
+        };
+        std::fs::write(&path, script).unwrap();
+        path
+    } else {
+        let path = dir.join("ffmpeg");
+        let script = if failing {
+            "#!/bin/sh\necho the input is not a video >&2\nexit 1\n"
+        } else {
+            "#!/bin/sh\ncat \"$7\" \"$9\" > \"${20}\"\n"
+        };
+        std::fs::write(&path, script).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        path
     }
 }

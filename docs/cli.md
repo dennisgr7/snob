@@ -1,0 +1,71 @@
+# The command line
+
+## Which account a command acts as
+
+Several signed in, none active and none named refuses a command that acts as an account
+(exit 1, "none is active"), `watch start` among them. What acts as no account goes on
+(`UseCase::who`): `watch automations`, `watch status`, `watch deliver`, `watch unit`,
+`watch library` and `account list`.
+
+## Output contract
+
+What a person, a script or an agent reads is the documents of `snob_core::doc` and the
+models they carry, each pinned by a snapshot (`crates/snob-core/tests/documents.rs`): a
+change is a contract change, fields added and never removed or redefined. A failure's
+`reason` is one of `snob_core::doc::error::Reason`; the exit numbers are
+`snob_core::doc::error::exit_number`, and `snob --help` tells them. Every string another
+person wrote goes through `snob_core::model::printable` before a terminal, a JSON list or
+a report.
+
+- **No at sign in a command handed over to be typed back**: PowerShell eats an unquoted
+  one, and the command answers about the user's own account.
+
+## What snob records
+
+What the command line says and records of itself is `crates/snob-cli/src/telemetry.rs`;
+`snob telemetry` is `crates/snob-cli/src/commands/telemetry.rs`.
+
+## Development flags
+
+`snob flags` is `api::flags` (docs/engine.md, "Flags"); `crates/snob-cli/tests/parity/flags.rs`
+holds its exits.
+
+## What agents may do
+
+`snob mcp settings --permission ACTION=STATE` (repeated) keeps what agents may do
+(docs/mcp.md, "What agents may do"); `snob mcp settings` lists it. It never governs the
+command line itself.
+
+## The desktop app's settings
+
+`snob app` is `api::app::Settings` (docs/engine.md, "The desktop app's settings"): it
+shows them, and changes them only where the app is installed; a person at the terminal
+is asked nothing. `crates/snob-cli/tests/parity/config.rs` holds it to `snob_config`.
+`--incognito` changes only what the desktop app sends of what its person looks at; the
+command line never marks anything as seen, whatever it says, and its help says so.
+
+## Terminal UI
+
+- **A view entered from another is lent its guard and scratch directory**; from the
+  profile card never call `ui::stories::browse` or `ui::highlights::browse`.
+- **A view's keys are in a table beside its binding** (`KEYS`, shown by `?`), and a test
+  presses every key it names: change both together. `h j k l` are the arrows.
+- **`tray` and `feed` print lines or `--json` and draw no view**: the Home screen is the
+  desktop app's. `feed --pages` counts pages, as `posts --pages` does, and `--after` takes
+  the `next` of a `--json` before; the lines print no cursor, a few kilobytes of text.
+  `tray --state`, `--name` and `--limit` choose the rings shown from the tray read whole,
+  each keeping its `number`, and `total` counts them all; `feed --no-suggested` leaves
+  Instagram's suggestions out, counted (`suggested_left_out`). An
+  account the tray did not name prints `(no name)`, never its pk: `snob stories` takes the
+  username a tray line shows, and a pk would read as one. Only snob's browser reads
+  either: a run without it (`SNOB_NO_BROWSER`) is refused with reason `browser_only`,
+  nothing sent.
+- **`stories` and `highlights` are separate commands** because a highlight has a tray
+  level and an items level (`snob highlights someone 2`); `posts` has both too.
+
+## Stories are handed to the system viewer
+
+A view writes the file into the session's scratch directory (`ui/browser/scratch.rs`)
+and opens it with `opener` in the user's own viewer. **The one thing drawn in the
+terminal is a still picture** (`ui/preview.rs`): never a video, never anything marked as
+seen.

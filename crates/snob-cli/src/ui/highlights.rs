@@ -1,25 +1,5 @@
 //! The interactive highlights browser: the tray as a list of folders, and
 //! inside each one the story browser's own moves.
-//!
-//! One loop over two levels rather than two loops, because the terminal
-//! machinery — the `Tui` guard and the scratch directory — is per *session*,
-//! and leaving a folder must not tear any of it down. Everything
-//! terminal-shaped is `ui::tui`'s, and the items view is
-//! `stories::draw_items_view`.
-//!
-//! What the levels change is only what a row is and what the three verbs do.
-//! At the tray a row is a folder: Enter walks in, D keeps everything in it,
-//! and the items arrive on the first walk-in and are kept for the session —
-//! reopening a folder is free, like reopening a story. Inside, a row is a
-//! story in all but expiry: Enter hands it to the system viewer, D keeps it
-//! under the very name `snob highlights someone 2 -d 3` would write, and
-//! Left, Backspace or Esc walks back out with the folder's selection
-//! remembered; Esc leaves only from the tray.
-//!
-//! Fetching inside the loop blocks the keys, deliberately: the story browser
-//! already sits on the CDN for megabytes between keystrokes, one `reels_media`
-//! request is smaller than that, and a browser that queues keystrokes against
-//! a request in flight answers them against a list the user cannot see yet.
 
 use std::path::PathBuf;
 
@@ -30,19 +10,18 @@ use ratatui::layout::Constraint;
 use ratatui::text::Line;
 use ratatui::widgets::{Cell, Row, TableState};
 use snob_core::model::printable;
-use snob_ig::client::IgClient;
-use snob_store::paths::AppPaths;
-use snob_store::secrets::SecretStore;
+use snob_core::outcome::Outcome;
+use snob_engine::actions::highlights::{self, Highlight, Tray};
+use snob_engine::actions::media::{Saved, Story, Videos, save_story};
+use snob_engine::foundations::sentences;
+use snob_engine::local::paths::AppPaths;
+use snob_engine::local::secrets::SecretStore;
+use snob_engine::session::app::{Acting, Viewer};
 
-use crate::app::Viewer;
-use crate::commands::highlights::{Entry, Tray, items_of_entry};
-use crate::exit::ExitCode;
-use crate::media::{Saved, Story, save_story};
-use crate::report;
 use crate::ui::accounts::{self, Browsed, Picked};
 use crate::ui::browser::busy::Busy;
 use crate::ui::browser::input::{self, Action, Raw, page, watching_cancel_keys};
-use crate::ui::browser::scratch::{ABANDONED_AFTER, Scratch};
+use crate::ui::browser::scratch::Scratch;
 use crate::ui::help;
 use crate::ui::preview;
 use crate::ui::stories;
@@ -76,22 +55,18 @@ impl Folder {
     }
 }
 
-/// Drives the two lists until the user leaves them, or picks another account
-/// to see them as. `note` is said on the first frame.
-///
-/// `start` is an entry to open before the first frame — `snob highlights
-/// someone 2 -i` — already checked against the tray by the caller.
+/// Drives the two lists until the user leaves them, or picks another account to
+/// see them as.
 pub async fn browse(
-    client: &IgClient,
+    app: &Acting,
     tray: &Tray,
     start: Option<usize>,
-    viewer: &Viewer,
     paths: &AppPaths,
     secrets: &SecretStore,
     mut note: String,
 ) -> Result<Browsed> {
-    snob_store::paths::sweep_old_scratch(&paths.stories_root(), ABANDONED_AFTER);
-    let scratch = Scratch::new(paths.story_scratch())?;
+    let viewer = app.viewer();
+    let scratch = Scratch::open(paths)?;
 
     let mut tui =
         tui::claim_fullscreen("--no-interactive prints the listing; --download saves without one")?;
@@ -112,7 +87,7 @@ pub async fn browse(
     // that cannot be opened leaves the user at the tray with the reason in
     // the note line rather than exiting an interface that just appeared.
     if let Some(index) = start {
-        match walk_in(client, tray, index, &mut folders).await {
+        match walk_in(app, tray, index, &mut folders).await {
             Ok(true) => level = Level::Inside(index),
             Ok(false) => note = empty_note(index),
             Err(e) => note = format!("Could not open it: {e}"),
@@ -120,7 +95,7 @@ pub async fn browse(
     }
 
     // Every way out passes the receipts: see `tui::print_receipts`.
-    let outcome: Result<ExitCode> = async {
+    let outcome: Result<Outcome> = async {
         loop {
             let total = match level {
                 Level::Tray => tray.entries.len(),
@@ -182,7 +157,7 @@ pub async fn browse(
             };
             gallery.want(wanted.filter(|_| pictures));
             let read = gallery
-                .read(|address| Box::pin(async move { client.download(&address).await.ok() }))
+                .read(|address| Box::pin(app.download_preview(&address)))
                 .await
                 .map_err(input::unreadable)?;
             let Some(action) = bound_from(level, read) else {
@@ -222,8 +197,8 @@ pub async fn browse(
                         let (result, stopped) = busy
                             .run(
                                 &mut tui,
-                                client.pacer().cancel_token(),
-                                walk_in(client, tray, selected, &mut folders),
+                                app.cancel(),
+                                walk_in(app, tray, selected, &mut folders),
                             )
                             .await;
                         match result {
@@ -259,9 +234,9 @@ pub async fn browse(
                         let (result, stopped) = busy
                             .run(
                                 &mut tui,
-                                client.pacer().cancel_token(),
+                                app.cancel(),
                                 crate::ui::stories::open(
-                                    client,
+                                    app,
                                     &stem_of(tray, index),
                                     items,
                                     selected,
@@ -279,9 +254,9 @@ pub async fn browse(
                 Action::Download => match level {
                     Level::Tray => {
                         let (folder_note, stopped) = watching_cancel_keys(
-                            client.pacer().cancel_token(),
+                            app.cancel(),
                             keep_folder(
-                                client,
+                                app,
                                 &mut tui,
                                 tray,
                                 selected,
@@ -320,17 +295,18 @@ pub async fn browse(
                         let (result, stopped) = busy
                             .run(
                                 &mut tui,
-                                client.pacer().cancel_token(),
+                                app.cancel(),
                                 crate::ui::stories::keep(
-                                    client,
+                                    app,
                                     &stem_of(tray, index),
                                     items,
                                     selected,
-                                    &mut folder.opened,
+                                    &folder.opened,
+                                    &Videos::Compat { say_how: false },
                                 ),
                             )
                             .await;
-                        note = tui::saved_note(result, &mut receipts);
+                        note = tui::kept_note(result, &mut receipts);
                         if let Some(code) = stopped.leave() {
                             break Ok(code);
                         }
@@ -344,8 +320,8 @@ pub async fn browse(
                     }
                 }
                 Action::Redraw => tui.terminal.clear()?,
-                Action::Quit => break Ok(ExitCode::Ok),
-                Action::Interrupt => break Ok(ExitCode::Interrupted),
+                Action::Quit => break Ok(Outcome::Ok),
+                Action::Interrupt => break Ok(Outcome::Interrupted),
                 Action::Accounts => {
                     let picked =
                         accounts::pick(&mut tui, secrets, paths, viewer, |frame| match level {
@@ -378,7 +354,7 @@ pub async fn browse(
                         Picked::Stay => {}
                         Picked::Switch(to) => {
                             switch_to = Some(to);
-                            break Ok(ExitCode::Ok);
+                            break Ok(Outcome::Ok);
                         }
                         Picked::Leave(code) => break Ok(code),
                     }
@@ -455,9 +431,9 @@ pub async fn browse(
                             let (file, stopped) = busy
                                 .run(
                                     &mut tui,
-                                    client.pacer().cancel_token(),
+                                    app.cancel(),
                                     crate::ui::stories::fetched(
-                                        client,
+                                        app,
                                         &stem_of(tray, index),
                                         items,
                                         selected,
@@ -488,10 +464,7 @@ pub async fn browse(
                 }
                 Action::None => {}
             }
-            // The write-back. Skipped when the arm changed levels: `selected`
-            // still belongs to the level the keys were read at. The scroll offset
-            // starts over with the level, and the first draw pulls the remembered
-            // selection back into view.
+            // The write-back.
             if level == level_before {
                 match level {
                     Level::Tray => tray_selected = selected,
@@ -511,8 +484,7 @@ pub async fn browse(
 
 /// The next key, bound for the level the browser is at: `input::next`, but
 /// inside a folder Esc walks back out to the tray, as it does from the same
-/// folder opened from the profile card and from a post to its grid. At the
-/// tray, the top level, it leaves.
+/// folder opened from the profile card and from a post to its grid.
 fn bound_from(level: Level, read: Raw) -> Option<Action> {
     match read {
         Raw::Tick | Raw::Resized => None,
@@ -533,8 +505,7 @@ fn bound_at(level: Level, key: KeyEvent) -> Action {
     }
 }
 
-/// What `?` shows over the tray. Inside a highlight the keys are those of
-/// any list of items, `stories::FOLDER_KEYS`.
+/// What `?` shows over the tray.
 const TRAY_KEYS: &[help::Key] = &[
     help::MOVE,
     help::PAGE,
@@ -548,25 +519,21 @@ const TRAY_KEYS: &[help::Key] = &[
     help::STOP,
 ];
 
-/// `someone-2` for the entry at `index`: the command's own stem, so the
-/// browser and `-d` write the very same names. The command counts from one
-/// and the views from zero, and this is where that difference is written.
+/// `someone-2` for the entry at `index`: the command's own stem, so the browser
+/// and `-d` write the very same names.
 pub(crate) fn stem_of(tray: &Tray, index: usize) -> String {
     crate::commands::highlights::stem_of(tray, index + 1)
 }
 
 /// Fetches an entry's items on first opening; the session keeps them after.
-///
-/// `Ok(false)` is a folder with nothing in it — deleted since the tray was
-/// fetched, or genuinely empty — which is not worth walking into.
 pub(crate) async fn walk_in(
-    client: &IgClient,
+    app: &Acting,
     tray: &Tray,
     index: usize,
     folders: &mut [Folder],
 ) -> Result<bool> {
     if folders[index].items.is_none() {
-        let items = items_of_entry(client, tray, &tray.entries[index]).await?;
+        let items = highlights::items(app, tray, &tray.entries[index]).await?;
         folders[index].opened = vec![None; items.len()];
         folders[index].selected = 0;
         folders[index].items = Some(items);
@@ -577,18 +544,9 @@ pub(crate) async fn walk_in(
         .is_some_and(|items| !items.is_empty()))
 }
 
-/// D on a folder: everything in it, into the working directory, one at a
-/// time.
-///
-/// One at a time rather than through `download_many`, which reports each
-/// file on standard error as it lands — lines that would tear the frame this
-/// browser is holding. Between items this draws its own frame with the
-/// running tally, because a folder of forty items is minutes, and a screen
-/// frozen on its last frame reads as a hang. The note line gets the final
-/// tally; when anything was saved, the tally also joins the receipts,
-/// because the alternate screen takes the note away on exit.
+/// D on a folder: everything in it, into the working directory, one at a time.
 pub(crate) async fn keep_folder(
-    client: &IgClient,
+    app: &Acting,
     tui: &mut Tui,
     tray: &Tray,
     index: usize,
@@ -596,7 +554,7 @@ pub(crate) async fn keep_folder(
     viewer: &Viewer,
     receipts: &mut Vec<String>,
 ) -> String {
-    match walk_in(client, tray, index, folders).await {
+    match walk_in(app, tray, index, folders).await {
         Ok(true) => {}
         Ok(false) => return empty_note(index),
         Err(e) => return format!("Could not fetch it: {e}"),
@@ -611,12 +569,22 @@ pub(crate) async fn keep_folder(
         // The watcher wrapping this call cancels the pacer token on q and
         // Ctrl+C; read here, it turns "every remaining item fails fast" into
         // an honest early stop that keeps what already landed.
-        if client.pacer().cancel_token().is_canceled() {
+        if app.cancel().is_canceled() {
             stopped = true;
             break;
         }
         draw_saving(tui, &tray.username, viewer, index, number, total);
-        match save_story(client, &stem, items, number, std::path::Path::new(".")).await {
+        let videos = Videos::Compat { say_how: false };
+        match save_story(
+            app,
+            &stem,
+            items,
+            number,
+            std::path::Path::new("."),
+            &videos,
+        )
+        .await
+        {
             Ok(Saved::Now(_) | Saved::Already(_)) => kept += 1,
             Err(_) => failed += 1,
         }
@@ -645,13 +613,8 @@ pub(crate) async fn keep_folder(
     note
 }
 
-/// One frame between downloads: the chrome with the count moving on the
-/// bottom edge.
-///
-/// Drawn by the loop itself rather than by the view, because the view's own
-/// frame reads the folders the loop holds mutably. A draw failure is
-/// ignored on purpose — the save is the job, the frame is the report — and
-/// the caller's next ordinary frame repaints whatever this left behind.
+/// One frame between downloads: the chrome with the count moving on the bottom
+/// edge.
 fn draw_saving(
     tui: &mut Tui,
     username: &str,
@@ -817,7 +780,12 @@ fn draw_items(
 /// The heading of one open folder, `@someone · "trip" · 3 items`, for this
 /// browser and for the same folder opened from the profile card, so the two
 /// cannot name it two ways. An untitled one is named by its number.
-pub(crate) fn folder_title(username: &str, entry: &Entry, index: usize, items: usize) -> String {
+pub(crate) fn folder_title(
+    username: &str,
+    entry: &Highlight,
+    index: usize,
+    items: usize,
+) -> String {
     let name = if entry.title.is_empty() {
         format!("highlight {}", index + 1)
     } else {
@@ -832,11 +800,7 @@ pub(crate) fn folder_title(username: &str, entry: &Entry, index: usize, items: u
 
 /// One folder as a table row: number dim, title, the best count known
 /// right-aligned under its name, and when it last grew, dim as an aside.
-///
-/// The count the session has seen beats the count the tray declared, and
-/// the tray's number is honestly a declaration until the folder has been
-/// opened.
-fn tray_row(index: usize, entry: &Entry, folder: &Folder, colors: bool) -> Row<'static> {
+fn tray_row(index: usize, entry: &Highlight, folder: &Folder, colors: bool) -> Row<'static> {
     let dim = tui::paint(colors, tui::DIM);
     let count = match folder.items.as_ref() {
         Some(items) => items.len().to_string(),
@@ -845,7 +809,7 @@ fn tray_row(index: usize, entry: &Entry, folder: &Folder, colors: bool) -> Row<'
             None => "-".to_string(),
         },
     };
-    let updated = entry.updated_at.map(report::dated).unwrap_or_default();
+    let updated = entry.updated_at.map(sentences::dated).unwrap_or_default();
     let number = Line::from(format!("{}.", index + 1)).right_aligned();
     let title = if entry.title.is_empty() {
         "-".to_string()
@@ -863,15 +827,14 @@ fn tray_row(index: usize, entry: &Entry, folder: &Folder, colors: bool) -> Row<'
 
 #[cfg(test)]
 mod tests {
+    use super::*;
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
     use snob_core::Epoch;
+    use snob_engine::actions::media::Kind;
 
-    use super::*;
-    use crate::media::Kind;
-
-    fn entry(title: &str, declared: Option<u64>) -> Entry {
-        Entry {
+    fn entry(title: &str, declared: Option<u64>) -> Highlight {
+        Highlight {
             id: "highlight:1".into(),
             title: title.into(),
             declared_items: declared,
@@ -886,12 +849,15 @@ mod tests {
             items: items.map(|n| {
                 (0..n)
                     .map(|_| Story {
+                        pk: "1".into(),
                         kind: Kind::Photo,
                         taken_at: Epoch::new(1_700_000_000),
                         expiring_at: None,
                         url: None,
                         mentions: Vec::new(),
                         thumb: None,
+                        best: None,
+                        viewed: Default::default(),
                     })
                     .collect()
             }),

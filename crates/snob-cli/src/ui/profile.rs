@@ -1,51 +1,13 @@
 //! The interactive profile: the account's card, and everything on it opens.
 //!
-//! The card is the page reduced to a screenful — who they are, how you stand
-//! to each other, the counts, the highlights — with one cursor over it.
-//! Up/Down move between rows, Left/Right move within the horizontal ones,
-//! Enter opens what is under the cursor: the actions submenu, the stories,
-//! one of the lists, a highlight. Sub-views come back to the card with Left,
-//! Backspace or Esc; `q` leaves from anywhere.
+//! **What a click costs is paid at the click.**
 //!
-//! **What a click costs is paid at the click.** The card opens on what one
-//! `profile::fetch` with `MutualPolicy::Defer` already holds — about three
-//! requests — and everything deeper says its price first: the mutual walk
-//! runs when the number is opened, a followers or following walk is an
-//! inline y/n question naming the size, and on somebody else's account that
-//! question is the consent question, carried into the engine as
-//! `ListQuery.yes` with the answer recorded on the [`App`]. The posts tile
-//! asks nothing, being no list of people: it reads what `snob posts` opens
-//! with, the profile and the first page of the grid, under a box that says
-//! so.
-//!
-//! **Never call `ui::stories::browse` or `ui::highlights::browse` from
-//! here.** Each makes a [`Tui`] of its own — a second claim on the one
-//! terminal this card already holds — and each creates a [`Scratch`] at the
-//! same `story_scratch()` path, which deletes the live session's files. The
-//! shared internals (`walk_in`, `keep_folder`, `open`, `keep`) are the
-//! supported way in. `ui::people` is entered only through its `browse_in`,
-//! and `ui::posts` through its `browse_grid_in`, never `browse_grid`. Both
-//! borrow this card's guard and its scratch directory instead of
-//! building either: the card a list opens for one of its accounts ([`peek`])
-//! opens that account's picture and stories into the same directory.
+//! **Never call `ui::stories::browse` or `ui::highlights::browse` from here.**
 //!
 //! **The card is fitted to the terminal, and never loses a row to it**
-//! ([`fitted`]). The bio takes up to six rows and ends in `…` when it has
-//! more; `i` shows all the account says about itself, from what was already
-//! read. On a short terminal the bio's extra rows go first, then the blank
-//! rows, so that everything there is to open is still on screen.
-//!
-//! Walks are the other thing that cannot run under the browser's terminal
-//! state: the progress bars belong on the real screen, where their finished
-//! receipts stay in the user's scrollback, and raw mode would stairstep them
-//! anyway (it clears OPOST on Unix). [`Tui::suspend`] hands the terminal
-//! back before `engine::list` draws its bars; [`Tui::resume`] takes it back
-//! and repaints from nothing. Everything terminal-shaped beyond that is
-//! `ui::tui`'s — the guard, the chrome, and the receipts said on the real
-//! screen after the alternate screen has taken the frame away.
+//! ([`fitted`]).
 
 use std::path::PathBuf;
-use std::sync::Arc;
 
 use anyhow::Result;
 use console::measure_text_width;
@@ -55,26 +17,26 @@ use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::text::{Line, Span, Text};
 use ratatui::widgets::{Block, BorderType, Cell, Padding, Paragraph, Row, Table, TableState, Wrap};
 use snob_core::model::{ListKind, User, printable};
-use snob_ig::client::IgClient;
-use snob_store::paths::AppPaths;
-use snob_store::secrets::SecretStore;
+use snob_core::outcome::Outcome;
+use snob_engine::actions::highlights::{Highlight, Tray};
+use snob_engine::actions::lists::{self as engine};
+use snob_engine::actions::media::{self, Story};
+use snob_engine::actions::posts::Fetched;
+use snob_engine::actions::profile::{self, Picture};
+use snob_engine::foundations::pager;
+use snob_engine::local::paths::AppPaths;
+use snob_engine::local::secrets::SecretStore;
+use snob_engine::session::app::{Acting, Viewer};
 
-use crate::app::{App, Viewer};
 use crate::commands::common;
-use crate::commands::highlights::{Entry, Tray};
-use crate::commands::pfp::Picture;
-use crate::commands::profile::{Highlight, Profile, Visibility, badges};
-use crate::engine;
-use crate::exit::ExitCode;
-use crate::media::Story;
-use crate::posts::Fetched;
+use crate::commands::profile::{Profile, Visibility, badges};
 use crate::report;
 use crate::ui::accounts::{self, Browsed, Picked};
 use crate::ui::browser::busy::Busy;
 use crate::ui::browser::input::{
     self, Action, Raw, Stopped, action_of, page, watching_cancel_keys,
 };
-use crate::ui::browser::scratch::{ABANDONED_AFTER, Scratch};
+use crate::ui::browser::scratch::Scratch;
 use crate::ui::help;
 use crate::ui::highlights::{Folder, empty_note, folder_title, keep_folder, stem_of, walk_in};
 use crate::ui::people::Shelf;
@@ -114,8 +76,7 @@ enum CardRow {
     Highlights,
 }
 
-/// Which rows this profile has to move over. Absent parts are simply not
-/// focusable: a hidden tray is not a row that says "nothing".
+/// Which rows this profile has to move over.
 fn card_rows(profile: &Profile) -> Vec<CardRow> {
     card_rows_of(profile, false)
 }
@@ -129,7 +90,7 @@ fn card_rows_of(profile: &Profile, pictured: bool) -> Vec<CardRow> {
         rows.push(CardRow::Picture);
     }
     rows.push(CardRow::Actions);
-    if matches!(&profile.stories, Visibility::Shown(items) if !items.is_empty()) {
+    if matches!(&profile.stories, Some(Visibility::Shown(items)) if !items.is_empty()) {
         rows.push(CardRow::Stories);
     }
     if profile.mutual.as_ref().is_some_and(|m| m.count > 0) {
@@ -195,9 +156,8 @@ struct Media {
     mutual: Option<Vec<User>>,
     pfp: Option<Picture>,
     pfp_opened: Option<PathBuf>,
-    /// Whether fetching the picture is a request to Instagram and not the
-    /// CDN alone ([`picture_is_a_request`]). The read-only card says so on
-    /// the row, before the key.
+    /// Whether fetching the picture is a request to Instagram and not the CDN
+    /// alone ([`picture_is_a_request`]).
     pfp_is_a_request: bool,
     /// Whether the card draws the account's picture ([`pictured`]), and the
     /// small one it draws once that has arrived.
@@ -231,7 +191,7 @@ impl Media {
             picture: self.side.as_ref(),
             cover: self
                 .item_under_the_cursor(state)
-                .is_some_and(|item| item.kind == crate::media::Kind::Video),
+                .is_some_and(|item| item.kind == media::Kind::Video),
         }
     }
 }
@@ -277,16 +237,6 @@ fn adopt_avatar<'p>(
     media.avatar.is_none().then_some(address)
 }
 
-/// How a card's gallery fetches an address: a download, which is the tab's
-/// or the CDN client's and no request to Instagram, on a client the task
-/// holds for itself.
-fn fetching(client: &Arc<IgClient>) -> impl FnOnce(String) -> preview::Fetching<'static> + '_ {
-    move |address| {
-        let client = Arc::clone(client);
-        Box::pin(async move { client.download(&address).await.ok() })
-    }
-}
-
 /// Whether a card draws the account's picture: a run that draws pictures
 /// at all (`preview::Gallery::draws`), and an account that has one and says
 /// where a small copy of it is.
@@ -299,13 +249,13 @@ impl Media {
     /// tray the profile came with, nothing opened yet.
     fn of(profile: &Profile) -> Self {
         let stories = match &profile.stories {
-            Visibility::Shown(items) => items.clone(),
-            Visibility::Hidden => Vec::new(),
+            Some(Visibility::Shown(items)) => items.clone(),
+            Some(Visibility::Hidden) | None => Vec::new(),
         };
         let tray = Tray {
             username: profile.username.clone(),
             entries: match &profile.highlights {
-                Visibility::Shown(list) => list.iter().map(entry_of).collect(),
+                Visibility::Shown(list) => list.clone(),
                 Visibility::Hidden => Vec::new(),
             },
         };
@@ -328,9 +278,24 @@ impl Media {
 
 /// Whether the picture costs a request beyond the CDN's: only where the
 /// profile named no full-size picture and there is no page to have named it,
-/// which is when `commands::pfp::picture` asks the by-id endpoint.
-fn picture_is_a_request(app: &App, profile: &Profile) -> bool {
-    profile.pfp_full_size.is_none() && !app.client().has_page()
+/// which is when `snob_engine::profile::picture` asks the by-id endpoint.
+fn picture_is_a_request(app: &Acting, profile: &Profile) -> bool {
+    profile.pfp_full_size.is_none() && !app.has_page()
+}
+
+/// What a click on the card's Posts count reads: the first page of the
+/// account's grid, without re-reading the profile we already hold.
+pub async fn card_posts(app: &Acting, profile: &Profile) -> Result<Fetched> {
+    let own = app.viewer().pk == profile.pk;
+    if profile.is_private && !own && !profile.relation.is_some_and(|relation| relation.you_follow) {
+        return Ok(Fetched::Hidden {
+            username: profile.username.clone(),
+        });
+    }
+    let mut grid =
+        snob_engine::actions::posts::first_page(app, &profile.username, profile.pk, None).await?;
+    grid.declared = profile.posts;
+    Ok(Fetched::Grid(grid))
 }
 
 /// What a suspended piece of work left the loop to do.
@@ -338,21 +303,20 @@ enum After {
     /// Back on the card, with this in the note line.
     Stay(String),
     /// The session is over; the terminal is already restored.
-    Leave(ExitCode),
+    Leave(Outcome),
 }
 
 /// Drives the card until the user leaves it, or picks another account to
 /// see it as. `note` is said on the first frame.
 pub async fn browse(
-    app: &mut App,
+    app: &mut Acting,
     profile: &Profile,
     typed: Option<&str>,
     paths: &AppPaths,
     secrets: &SecretStore,
     mut note: String,
 ) -> Result<Browsed> {
-    snob_store::paths::sweep_old_scratch(&paths.stories_root(), ABANDONED_AFTER);
-    let scratch = Scratch::new(paths.story_scratch())?;
+    let scratch = Scratch::open(paths)?;
 
     let mut tui =
         tui::claim_fullscreen("--no-interactive prints the profile; --format and -o shape it")?;
@@ -373,11 +337,8 @@ pub async fn browse(
     media.pictured = pictured;
     media.pictures = preview::Gallery::draws();
     // The account's small picture, fetched once the card has been up for a
-    // moment and while the keys are read (`preview::Gallery`). Through a
-    // client of its own to hold: the walks this card starts take the `App`
-    // whole.
+    // moment and while the keys are read (`preview::Gallery`).
     let mut gallery = preview::Gallery::new();
-    let shared = app.client_shared();
 
     let colors = tui::colors_enabled();
     let mut receipts: Vec<String> = Vec::new();
@@ -385,10 +346,7 @@ pub async fn browse(
     let mut page_rows = 1usize;
     let mut switch_to: Option<Viewer> = None;
 
-    // The level as it is on screen, for a `Busy` to keep and wait over. A
-    // macro and not a closure: a closure made once would hold the media and
-    // the list for as long as it lived, and the fetch the wait is for needs
-    // them back. Each use borrows for the one frame it draws.
+    // The level as it is on screen, for a `Busy` to keep and wait over.
     macro_rules! level_frame {
         () => {
             |frame: &mut Frame<'_>| {
@@ -410,7 +368,7 @@ pub async fn browse(
     }
 
     // Every way out passes the receipts: see `tui::print_receipts`.
-    let outcome: Result<ExitCode> = async {
+    let outcome: Result<Outcome> = async {
         loop {
             let room = crate::ui::stories::room_for_a_picture(&tui, crate::ui::stories::STORY);
             want_pictures(profile, &mut media, &state, &mut gallery, room);
@@ -436,7 +394,7 @@ pub async fn browse(
             })?;
 
             let event = gallery
-                .read(fetching(&shared))
+                .read(|address| Box::pin(app.download_preview(&address)))
                 .await
                 .map_err(input::unreadable)?;
             let key = match event {
@@ -455,7 +413,7 @@ pub async fn browse(
 
             if state.ask != Ask::None {
                 match answer(key) {
-                    Answer::Interrupt => break Ok(ExitCode::Interrupted),
+                    Answer::Interrupt => break Ok(Outcome::Interrupted),
                     Answer::Yes => {
                         let pending = std::mem::replace(&mut state.ask, Ask::None);
                         let after = match pending {
@@ -522,7 +480,7 @@ pub async fn browse(
                     Picked::Stay => {}
                     Picked::Switch(to) => {
                         switch_to = Some(to);
-                        break Ok(ExitCode::Ok);
+                        break Ok(Outcome::Ok);
                     }
                     Picked::Leave(code) => break Ok(code),
                 }
@@ -631,9 +589,8 @@ pub async fn browse(
                             CardRow::Counts => match state.counts_col {
                                 // The grid, as `snob posts` opens it: the
                                 // profile and the grid's first page, under a
-                                // box and with no question, since it is no
-                                // list of people. A count of zero is an
-                                // answer the card already has.
+                                // box and with no question, since it is no list
+                                // of people.
                                 0 if profile.posts == Some(0) => {
                                     note = "No posts".to_string();
                                 }
@@ -644,18 +601,7 @@ pub async fn browse(
                                         level_frame!(),
                                     )?;
                                     let (read, stopped) = busy
-                                        .run(
-                                            &mut tui,
-                                            app.client().pacer().cancel_token(),
-                                            crate::posts::fetch_grid(
-                                                app.client(),
-                                                &profile.username,
-                                                viewer.pk,
-                                                Some(profile.pk),
-                                                1,
-                                                0,
-                                            ),
-                                        )
+                                        .run(&mut tui, app.cancel(), card_posts(app, profile))
                                         .await;
                                     if let Some(code) = stopped.leave() {
                                         break Ok(code);
@@ -674,9 +620,8 @@ pub async fn browse(
                                             let left = Box::pin(crate::ui::posts::browse_grid_in(
                                                 &mut tui,
                                                 &scratch,
-                                                app.client(),
+                                                app,
                                                 grid,
-                                                &viewer,
                                                 &mut receipts,
                                             ))
                                             .await?;
@@ -721,13 +666,8 @@ pub async fn browse(
                                 let (result, stopped) = busy
                                     .run(
                                         &mut tui,
-                                        app.client().pacer().cancel_token(),
-                                        walk_in(
-                                            app.client(),
-                                            &media.tray,
-                                            index,
-                                            &mut media.folders,
-                                        ),
+                                        app.cancel(),
+                                        walk_in(app, &media.tray, index, &mut media.folders),
                                     )
                                     .await;
                                 match result {
@@ -743,9 +683,9 @@ pub async fn browse(
                         Action::Download => {
                             if here == CardRow::Highlights {
                                 let (folder_note, stopped) = watching_cancel_keys(
-                                    app.client().pacer().cancel_token(),
+                                    app.cancel(),
                                     keep_folder(
-                                        app.client(),
+                                        app,
                                         &mut tui,
                                         &media.tray,
                                         state.hl_col,
@@ -762,8 +702,8 @@ pub async fn browse(
                             }
                         }
                         Action::Redraw => tui.terminal.clear()?,
-                        Action::Quit => break Ok(ExitCode::Ok),
-                        Action::Interrupt => break Ok(ExitCode::Interrupted),
+                        Action::Quit => break Ok(Outcome::Ok),
+                        Action::Interrupt => break Ok(Outcome::Interrupted),
                         // The last three are answered above, for every
                         // level at once.
                         Action::Back
@@ -796,7 +736,7 @@ pub async fn browse(
                                 let (text, stopped) = busy
                                     .run(
                                         &mut tui,
-                                        app.client().pacer().cancel_token(),
+                                        app.cancel(),
                                         pfp_open(app, profile, &mut media, &scratch),
                                     )
                                     .await;
@@ -816,7 +756,7 @@ pub async fn browse(
                                 let (text, stopped) = busy
                                     .run(
                                         &mut tui,
-                                        app.client().pacer().cancel_token(),
+                                        app.cancel(),
                                         pfp_keep(app, profile, &mut media, &mut receipts),
                                     )
                                     .await;
@@ -840,7 +780,7 @@ pub async fn browse(
                                 let (fetched, stopped) = busy
                                     .run(
                                         &mut tui,
-                                        app.client().pacer().cancel_token(),
+                                        app.cancel(),
                                         ensure_pfp(app, profile, &mut media),
                                     )
                                     .await;
@@ -861,8 +801,8 @@ pub async fn browse(
                         }
                         Action::Back => state.level = Level::Card,
                         Action::Redraw => tui.terminal.clear()?,
-                        Action::Quit => break Ok(ExitCode::Ok),
-                        Action::Interrupt => break Ok(ExitCode::Interrupted),
+                        Action::Quit => break Ok(Outcome::Ok),
+                        Action::Interrupt => break Ok(Outcome::Interrupted),
                         _ => {}
                     }
                 }
@@ -934,8 +874,8 @@ pub async fn browse(
                         }
                         Action::Back => state.level = Level::Card,
                         Action::Redraw => tui.terminal.clear()?,
-                        Action::Quit => break Ok(ExitCode::Ok),
-                        Action::Interrupt => break Ok(ExitCode::Interrupted),
+                        Action::Quit => break Ok(Outcome::Ok),
+                        Action::Interrupt => break Ok(Outcome::Interrupted),
                         Action::Preview => {
                             let at = state.stories_selected;
                             let kind = media.stories.get(at).map(|story| story.kind);
@@ -996,9 +936,9 @@ pub async fn browse(
                             let (result, stopped) = busy
                                 .run(
                                     &mut tui,
-                                    app.client().pacer().cancel_token(),
+                                    app.cancel(),
                                     crate::ui::stories::open(
-                                        app.client(),
+                                        app,
                                         &stem,
                                         items,
                                         folder.selected,
@@ -1023,25 +963,26 @@ pub async fn browse(
                             let (result, stopped) = busy
                                 .run(
                                     &mut tui,
-                                    app.client().pacer().cancel_token(),
+                                    app.cancel(),
                                     crate::ui::stories::keep(
-                                        app.client(),
+                                        app,
                                         &stem,
                                         items,
                                         folder.selected,
-                                        &mut folder.opened,
+                                        &folder.opened,
+                                        &media::Videos::Compat { say_how: false },
                                     ),
                                 )
                                 .await;
-                            note = tui::saved_note(result, &mut receipts);
+                            note = tui::kept_note(result, &mut receipts);
                             if let Some(code) = stopped.leave() {
                                 break Ok(code);
                             }
                         }
                         Action::Back => state.level = Level::Card,
                         Action::Redraw => tui.terminal.clear()?,
-                        Action::Quit => break Ok(ExitCode::Ok),
-                        Action::Interrupt => break Ok(ExitCode::Interrupted),
+                        Action::Quit => break Ok(Outcome::Ok),
+                        Action::Interrupt => break Ok(Outcome::Interrupted),
                         Action::Preview => {
                             let at = folder.selected;
                             let kind = items.get(at).map(|item| item.kind);
@@ -1059,9 +1000,9 @@ pub async fn browse(
                             let (file, stopped) = busy
                                 .run(
                                     &mut tui,
-                                    app.client().pacer().cancel_token(),
+                                    app.cancel(),
                                     crate::ui::stories::fetched(
-                                        app.client(),
+                                        app,
                                         &stem,
                                         items,
                                         at,
@@ -1157,19 +1098,7 @@ fn draw_level(
     }
 }
 
-/// One highlight of the profile as the tray type the fetchers take.
-fn entry_of(h: &Highlight) -> Entry {
-    Entry {
-        id: h.id.clone(),
-        title: h.title.clone(),
-        declared_items: h.items,
-        created_at: None,
-        updated_at: h.updated_at,
-        cover: h.cover.clone(),
-    }
-}
-
-fn entry_title(entry: &Entry) -> String {
+fn entry_title(entry: &Highlight) -> String {
     if entry.title.is_empty() {
         "(untitled)".to_string()
     } else {
@@ -1178,11 +1107,7 @@ fn entry_title(entry: &Entry) -> String {
 }
 
 /// The `y` was the consent, for the engine and for the next question alike.
-///
-/// Recorded only for somebody else's account — your own lists have nothing
-/// to agree to — and only when a name was typed, which is the only case the
-/// engine would ask about.
-fn consent_was_given(app: &mut App, typed: Option<&str>, own: bool) {
+fn consent_was_given(app: &mut Acting, typed: Option<&str>, own: bool) {
     if !own && let Some(name) = typed {
         app.record_consent(engine::target::clean(name));
     }
@@ -1201,7 +1126,7 @@ fn list_query(typed: Option<&str>) -> engine::ListQuery {
         max_pages: None,
         // Pause without the warning: from inside a drawn screen it would draw
         // over it. Pause never goes past the day's ceiling.
-        over_budget: Some(snob_ig::pager::OverBudget::Pause),
+        over_budget: Some(pager::OverBudget::Pause),
         walk_at_most_every: None,
     }
 }
@@ -1213,7 +1138,7 @@ fn subject_of(profile: &Profile) -> String {
 /// Enter on followers or following: the stored list when it still answers,
 /// the inline question when it would cost a walk.
 async fn list_open(
-    app: &mut App,
+    app: &mut Acting,
     tui: &mut Tui,
     receipts: &mut Vec<String>,
     scratch: &Scratch,
@@ -1238,12 +1163,12 @@ async fn list_open(
             app.viewer().clone(),
         );
         let code = crate::ui::people::browse_in(tui, app, &shelf, scratch, receipts).await?;
-        if code == ExitCode::Interrupted {
+        if code == Outcome::Interrupted {
             return Ok(After::Leave(code));
         }
         return Ok(After::Stay(format!(
             "{}, from the stored list",
-            report::accounts(people.len())
+            report::count(people.len(), "account")
         )));
     }
     state.ask = Ask::List(kind);
@@ -1252,7 +1177,7 @@ async fn list_open(
 
 /// The walk a `y` pays for, and the list it opens.
 async fn walk_and_open(
-    app: &mut App,
+    app: &mut Acting,
     tui: &mut Tui,
     receipts: &mut Vec<String>,
     scratch: &Scratch,
@@ -1270,11 +1195,16 @@ async fn walk_and_open(
         Err(e) => return stay_or_leave(app, tui, e),
     };
     if app.cancel().is_canceled() {
-        return Ok(After::Leave(ExitCode::Interrupted));
+        return Ok(After::Leave(Outcome::Interrupted));
     }
     tui.resume()?;
+    // The walk's own warning went to standard error under the suspended
+    // view, and resuming draws over it.
+    let short = report::why_short(&outcome)
+        .map(|why| format!(" · INCOMPLETE: {why}"))
+        .unwrap_or_default();
     if people.is_empty() {
-        return Ok(After::Stay(format!("The {kind} list is empty")));
+        return Ok(After::Stay(format!("The {kind} list is empty{short}")));
     }
     let shelf = Shelf::flat(
         format!("{kind} of {subject}"),
@@ -1282,20 +1212,20 @@ async fn walk_and_open(
         app.viewer().clone(),
     );
     let code = crate::ui::people::browse_in(tui, app, &shelf, scratch, receipts).await?;
-    if code == ExitCode::Interrupted {
+    if code == Outcome::Interrupted {
         return Ok(After::Leave(code));
     }
     Ok(After::Stay(format!(
-        "{} · {}",
-        report::accounts(people.len()),
-        report::requests(outcome.requests)
+        "{} · {}{short}",
+        report::count(people.len(), "account"),
+        report::count(outcome.requests, "request")
     )))
 }
 
 /// The scan a `y` pays for: both lists, crossed, as the tray `snob scan -i`
 /// shows.
 async fn scan_and_open(
-    app: &mut App,
+    app: &mut Acting,
     tui: &mut Tui,
     receipts: &mut Vec<String>,
     scratch: &Scratch,
@@ -1307,13 +1237,11 @@ async fn scan_and_open(
     let query = list_query(typed);
 
     let first = common::walk_named(app, &query, ListKind::Followers, &subject, |outcome| {
-        if outcome.is_complete() {
-            Ok(())
-        } else {
-            Err(anyhow::anyhow!(
-                "the followers list came back incomplete, and a crossing built on it would lie"
-            ))
-        }
+        common::require_complete(
+            ListKind::Followers,
+            outcome,
+            crate::commands::scan::NOT_THERE,
+        )
     })
     .await;
     let (followers, followers_outcome) = match first {
@@ -1327,7 +1255,7 @@ async fn scan_and_open(
         Err(e) => return stay_or_leave(app, tui, e),
     };
     if app.cancel().is_canceled() {
-        return Ok(After::Leave(ExitCode::Interrupted));
+        return Ok(After::Leave(Outcome::Interrupted));
     }
     tui.resume()?;
     if let Err(e) = engine::cooldown::check_same_moment(&followers_outcome, &following_outcome) {
@@ -1341,19 +1269,22 @@ async fn scan_and_open(
     );
     let shelf = Shelf::tray(format!("scan of {subject}"), &sets, app.viewer().clone());
     let code = crate::ui::people::browse_in(tui, app, &shelf, scratch, receipts).await?;
-    if code == ExitCode::Interrupted {
+    if code == Outcome::Interrupted {
         return Ok(After::Leave(code));
     }
     Ok(After::Stay(format!(
         "Scanned · {}",
-        report::requests(followers_outcome.requests + following_outcome.requests)
+        report::count(
+            followers_outcome.requests + following_outcome.requests,
+            "request"
+        )
     )))
 }
 
 /// Enter on the followed-by number: the mutual walk on the first click, the
 /// kept list after.
 async fn followed_by_open(
-    app: &mut App,
+    app: &mut Acting,
     tui: &mut Tui,
     receipts: &mut Vec<String>,
     scratch: &Scratch,
@@ -1371,8 +1302,8 @@ async fn followed_by_open(
             "Walking the accounts you follow that follow @{}...",
             printable(&profile.username)
         );
-        let walked = crate::commands::profile::mutuals(
-            app.client(),
+        let walked = profile::mutuals(
+            app,
             profile.pk,
             &profile.username,
             mutual.count,
@@ -1385,7 +1316,7 @@ async fn followed_by_open(
             Err(e) => return stay_or_leave(app, tui, e),
         }
         if app.cancel().is_canceled() {
-            return Ok(After::Leave(ExitCode::Interrupted));
+            return Ok(After::Leave(Outcome::Interrupted));
         }
         tui.resume()?;
     }
@@ -1399,28 +1330,28 @@ async fn followed_by_open(
         app.viewer().clone(),
     );
     let code = crate::ui::people::browse_in(tui, app, &shelf, scratch, receipts).await?;
-    if code == ExitCode::Interrupted {
+    if code == Outcome::Interrupted {
         return Ok(After::Leave(code));
     }
     Ok(After::Stay(format!(
         "{} you follow",
-        report::accounts(people.len())
+        report::count(people.len(), "account")
     )))
 }
 
 /// A failure while suspended: back on the card with the reason in the note —
 /// unless the user interrupted, which ends the session with the terminal
 /// already restored.
-fn stay_or_leave(app: &App, tui: &mut Tui, error: anyhow::Error) -> Result<After> {
+fn stay_or_leave(app: &Acting, tui: &mut Tui, error: anyhow::Error) -> Result<After> {
     if app.cancel().is_canceled() {
-        return Ok(After::Leave(ExitCode::Interrupted));
+        return Ok(After::Leave(Outcome::Interrupted));
     }
     tui.resume()?;
     Ok(After::Stay(format!("Could not walk it: {error}")))
 }
 
 /// Enter on the picture row: fetched once, then the story browser's open.
-async fn pfp_open(app: &App, profile: &Profile, media: &mut Media, scratch: &Scratch) -> String {
+async fn pfp_open(app: &Acting, profile: &Profile, media: &mut Media, scratch: &Scratch) -> String {
     if let Err(e) = ensure_pfp(app, profile, media).await {
         return could_not_fetch_the_picture(&e);
     }
@@ -1436,7 +1367,7 @@ async fn pfp_open(app: &App, profile: &Profile, media: &mut Media, scratch: &Scr
 
 /// D on the picture row: the very file `snob pfp` writes, where the user is.
 async fn pfp_keep(
-    app: &App,
+    app: &Acting,
     profile: &Profile,
     media: &mut Media,
     receipts: &mut Vec<String>,
@@ -1450,14 +1381,14 @@ async fn pfp_keep(
     tui::saved_note(crate::ui::pfp::keep(picture), receipts)
 }
 
-async fn ensure_pfp(app: &App, profile: &Profile, media: &mut Media) -> Result<()> {
+async fn ensure_pfp(app: &Acting, profile: &Profile, media: &mut Media) -> Result<()> {
     if media.pfp.is_none() {
         if profile.pfp_anonymous {
-            return Err(crate::commands::pfp::no_picture(&profile.username));
+            return Err(profile::no_picture(&profile.username));
         }
         media.pfp = Some(
-            crate::commands::pfp::picture(
-                app.client(),
+            profile::picture(
+                app,
                 profile.pk,
                 &profile.username,
                 profile.pfp_url.clone(),
@@ -1473,12 +1404,11 @@ async fn ensure_pfp(app: &App, profile: &Profile, media: &mut Media) -> Result<(
 // What the card and the card a list opens both do.
 
 /// Enter on a story: fetched and handed to the system viewer, under the box
-/// `busy` already drew the view for. The note it leaves, and whether a key
-/// stopped it.
+/// `busy` already drew the view for.
 async fn story_open(
     busy: Busy,
     tui: &mut Tui,
-    app: &App,
+    app: &Acting,
     profile: &Profile,
     media: &mut Media,
     index: usize,
@@ -1487,9 +1417,9 @@ async fn story_open(
     let (result, stopped) = busy
         .run(
             tui,
-            app.client().pacer().cancel_token(),
+            app.cancel(),
             crate::ui::stories::open(
-                app.client(),
+                app,
                 &profile.username,
                 &media.stories,
                 index,
@@ -1505,7 +1435,7 @@ async fn story_open(
 async fn story_keep(
     busy: Busy,
     tui: &mut Tui,
-    app: &App,
+    app: &Acting,
     profile: &Profile,
     media: &mut Media,
     index: usize,
@@ -1514,17 +1444,18 @@ async fn story_keep(
     let (result, stopped) = busy
         .run(
             tui,
-            app.client().pacer().cancel_token(),
+            app.cancel(),
             crate::ui::stories::keep(
-                app.client(),
+                app,
                 &profile.username,
                 &media.stories,
                 index,
-                &mut media.stories_opened,
+                &media.stories_opened,
+                &media::Videos::for_the_view(),
             ),
         )
         .await;
-    (tui::saved_note(result, receipts), stopped)
+    (tui::kept_note(result, receipts), stopped)
 }
 
 /// `p` on a story: the file Enter would open, fetched under the box `busy`
@@ -1533,7 +1464,7 @@ async fn story_keep(
 async fn story_fetched(
     busy: Busy,
     tui: &mut Tui,
-    app: &App,
+    app: &Acting,
     profile: &Profile,
     media: &mut Media,
     index: usize,
@@ -1541,9 +1472,9 @@ async fn story_fetched(
 ) -> (Result<PathBuf>, Stopped) {
     busy.run(
         tui,
-        app.client().pacer().cancel_token(),
+        app.cancel(),
         crate::ui::stories::fetched(
-            app.client(),
+            app,
             &profile.username,
             &media.stories,
             index,
@@ -1629,8 +1560,7 @@ const PEEK_KEYS: &[help::Key] = &[
     help::STOP,
 ];
 
-/// What `?` shows over the stories that card opens. `q` is back here, as it
-/// is on the card they were opened from, and there is no account to change.
+/// What `?` shows over the stories that card opens.
 const PEEK_STORIES_KEYS: &[help::Key] = &[
     help::MOVE,
     help::PAGE,
@@ -1707,9 +1637,7 @@ pub(crate) enum Peeked {
     Ignored,
 }
 
-/// Binds one key of the card a list opens. Deliberately not `action_of`:
-/// here `q` and Esc both mean "back to the list", where in the card they
-/// leave.
+/// Binds one key of the card a list opens.
 pub(crate) fn peek_key(key: KeyEvent) -> Peeked {
     let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
     let plain = !ctrl && !key.modifiers.contains(KeyModifiers::ALT);
@@ -1731,21 +1659,13 @@ pub(crate) fn peek_key(key: KeyEvent) -> Peeked {
     }
 }
 
-/// Whether the card a list opens can open this row: only what is a file
-/// away. The stories came with the profile, and looking at one is a download
-/// from the CDN, which is no request to Instagram; the picture is the same,
-/// or says on its row that it is one request ([`picture_is_a_request`]). A
-/// highlight is a walk, a list is a walk and a question, and the mutual
-/// followers are pages of a sitting: those stay with `snob profile`, which
-/// asks before it spends.
+/// Whether the card a list opens can open this row: only what is a file away.
 fn opens_in_a_list(row: CardRow) -> bool {
     matches!(row, CardRow::Picture | CardRow::Stories)
 }
 
-/// The hints under the card a list opens: the keys of the row under the
-/// cursor, when one opens, then the ones that are always there. `several`
-/// is whether there is more than one row to move between, and `cut` whether
-/// the bio is shown short of whole.
+/// The hints under the card a list opens: the keys of the row under the cursor,
+/// when one opens, then the ones that are always there.
 fn peek_hint(focus: Option<CardRow>, several: bool, cut: bool) -> String {
     let mut hint = String::new();
     if several {
@@ -1770,21 +1690,18 @@ fn peek_hint(focus: Option<CardRow>, several: bool, cut: bool) -> String {
 /// The card of the account under the cursor of a list, on the guard the list
 /// holds: what `snob profile` shows, without the rows that start a walk.
 ///
-/// **It opens what is a file away and nothing else** ([`opens_in_a_list`]):
-/// the picture and the stories the profile came with, each fetched when its
-/// key is pressed, under a [`Busy`], into `scratch`, which is the caller's:
-/// the list's own, or the card's when the list was opened from the card,
-/// since two scratch directories on one path is the second deleting the
-/// first's files. `i` shows the whole bio, and sends nothing.
-///
-/// `None` is back to the list; `Some` leaves the view with that code.
+/// **It opens what is a file away and nothing else** ([`opens_in_a_list`]): the
+/// picture and the stories the profile came with, each fetched when its key is
+/// pressed, under a [`Busy`], into `scratch`, which is the caller's: the list's
+/// own, or the card's when the list was opened from the card, since two scratch
+/// directories on one path is the second deleting the first's files.
 pub(crate) async fn peek(
     tui: &mut Tui,
-    app: &App,
+    app: &Acting,
     profile: &Profile,
     scratch: &Scratch,
     receipts: &mut Vec<String>,
-) -> Result<Option<ExitCode>> {
+) -> Result<Option<Outcome>> {
     let colors = tui::colors_enabled();
     let viewer = app.viewer().clone();
     let own = viewer.pk == profile.pk;
@@ -1798,7 +1715,6 @@ pub(crate) async fn peek(
     media.pictured = pictured(profile);
     media.pictures = preview::Gallery::draws();
     let mut gallery = preview::Gallery::new();
-    let shared = app.client_shared();
     let mut state = State {
         level: Level::Card,
         row: opening.first().copied().unwrap_or(0),
@@ -1840,7 +1756,7 @@ pub(crate) async fn peek(
         }
         tui.terminal.draw(peek_frame!())?;
         let read = gallery
-            .read(fetching(&shared))
+            .read(|address| Box::pin(app.download_preview(&address)))
             .await
             .map_err(input::unreadable)?;
         let key = match read {
@@ -1909,7 +1825,7 @@ pub(crate) async fn peek(
                 // `q` is back here, as it is on the card under this list.
                 Action::Back | Action::Quit => state.level = Level::Card,
                 Action::Redraw => tui.terminal.clear()?,
-                Action::Interrupt => return Ok(Some(ExitCode::Interrupted)),
+                Action::Interrupt => return Ok(Some(Outcome::Interrupted)),
                 Action::Web => {
                     note = tui::web_note(&tui::page_of(&profile.username), receipts);
                 }
@@ -1957,7 +1873,7 @@ pub(crate) async fn peek(
             .map(|place| (place, rows[state.row]));
         match peek_key(key) {
             Peeked::Back => return Ok(None),
-            Peeked::Interrupt => return Ok(Some(ExitCode::Interrupted)),
+            Peeked::Interrupt => return Ok(Some(Outcome::Interrupted)),
             Peeked::Redraw => tui.terminal.clear()?,
             Peeked::Browser => {
                 note = tui::web_note(&tui::page_of(&profile.username), receipts);
@@ -1992,7 +1908,7 @@ pub(crate) async fn peek(
                     let (text, stopped) = busy
                         .run(
                             tui,
-                            app.client().pacer().cancel_token(),
+                            app.cancel(),
                             pfp_open(app, profile, &mut media, scratch),
                         )
                         .await;
@@ -2009,7 +1925,7 @@ pub(crate) async fn peek(
                     let (text, stopped) = busy
                         .run(
                             tui,
-                            app.client().pacer().cancel_token(),
+                            app.cancel(),
                             pfp_keep(app, profile, &mut media, receipts),
                         )
                         .await;
@@ -2027,11 +1943,7 @@ pub(crate) async fn peek(
                     }
                     let busy = Busy::begin(tui, "Fetching the picture...", peek_frame!())?;
                     let (fetched, stopped) = busy
-                        .run(
-                            tui,
-                            app.client().pacer().cancel_token(),
-                            ensure_pfp(app, profile, &mut media),
-                        )
+                        .run(tui, app.cancel(), ensure_pfp(app, profile, &mut media))
                         .await;
                     if let Some(code) = stopped.leave() {
                         return Ok(Some(code));
@@ -2103,8 +2015,7 @@ fn viewing_rows(profile: &Profile) -> Vec<CardRow> {
 // ---------------------------------------------------------------------------
 // Frames. Pure rendering: state in, cells out, no terminal asked anything.
 
-/// The widest the card grows. Past this a line of facts stops being a card
-/// and starts being a banner; on a wide terminal the card centers instead.
+/// The widest the card grows.
 const CARD_MAX_W: u16 = 96;
 
 /// The most rows of the card a bio takes. Instagram's own form ends a bio
@@ -2125,16 +2036,13 @@ struct Fit {
     gaps: bool,
     /// The blank row inside the top border and inside the bottom one.
     padded: bool,
-    /// The picture drawn at the left of the about block, the text beside
-    /// it. Then the picture's row is that drawing and has no band of its
-    /// own ([`banded`]).
+    /// The picture drawn at the left of the about block, the text beside it.
     avatar: bool,
 }
 
-/// The picture on the card: this many columns, which at a pixel a column
-/// and two a row is a square of 16 by 16, and a row under it that says what
-/// it is and carries the cursor. Small on purpose: it says who the card is
-/// about at a glance, and Enter is one key away from the real thing.
+/// The picture on the card: this many columns, which at a pixel a column and
+/// two a row is a square of 16 by 16, and a row under it that says what it is
+/// and carries the cursor.
 const AVATAR_W: u16 = 16;
 const AVATAR_ROWS: u16 = AVATAR_W / 2 + 1;
 
@@ -2208,18 +2116,12 @@ fn banded(rows: &[CardRow], fit: Fit) -> impl Iterator<Item = &CardRow> + Clone 
         .filter(move |row| !(fit.avatar && **row == CardRow::Picture))
 }
 
-/// Fits the card to the rows of `area`, giving up first what costs least:
-/// the bio's rows past the second, since the whole of it is one `i` away;
-/// then the blank rows between the bands; then the ones inside the border;
-/// and the bio's second row last. **Never a row of the card**: a row is
-/// something to open, and one that fell off the bottom of a short terminal
-/// was there to move onto and not to see, which is what this replaced. A
-/// terminal too short for even that cuts the card at its bottom edge.
-///
-/// `pictured` is whether the card draws its picture (`Media::pictured`).
-/// The picture is the first thing given up: it is drawn only where the
-/// whole card fits with it, since under that it would be taking rows from
-/// the bio to show sixteen pixels of a face.
+/// Fits the card to the rows of `area`, giving up first what costs least: the
+/// bio's rows past the second, since the whole of it is one `i` away; then the
+/// blank rows between the bands; then the ones inside the border; and the bio's
+/// second row last. **Never a row of the card**: a row is something to open,
+/// and one that fell off the bottom of a short terminal was there to move onto
+/// and not to see, which is what this replaced.
 fn fitted(profile: &Profile, rows: &[CardRow], area: Rect, pictured: bool) -> Fit {
     let text_w = text_width(area);
     let fits = |fit: Fit| card_height(profile, rows, text_w, fit) <= area.height;
@@ -2250,10 +2152,9 @@ fn row_height(row: &CardRow) -> u16 {
     if *row == CardRow::Counts { 2 } else { 1 }
 }
 
-/// The bio as the card shows it, and whether that left any of it out:
-/// wrapped, its blank lines dropped, since a row of the card is worth more
-/// than a pause, and at most `rows` rows, the last ending in `…` where there
-/// was more. `i` shows all of it, as it was written ([`about_text`]).
+/// The bio as the card shows it, and whether that left any of it out: wrapped,
+/// its blank lines dropped, since a row of the card is worth more than a pause,
+/// and at most `rows` rows, the last ending in `…` where there was more.
 fn bio_on_the_card(bio: &str, width: usize, rows: usize) -> (Vec<String>, bool) {
     let width = width.max(8);
     let mut lines: Vec<String> = tui::wrapped(bio, width)
@@ -2321,9 +2222,8 @@ fn about_lines(
     lines
 }
 
-/// Everything the account says about itself, for the box `i` opens: the
-/// name, the category, the bio as it was written, blank lines and all, and
-/// the link. Wrapped here, so the box knows how far it can scroll.
+/// Everything the account says about itself, for the box `i` opens: the name,
+/// the category, the bio as it was written, blank lines and all, and the link.
 fn about_text(profile: &Profile, width: usize, colors: bool) -> Vec<Line<'static>> {
     let mut blocks: Vec<Vec<Line<'static>>> = Vec::new();
     let mut heading = Vec::new();
@@ -2374,7 +2274,6 @@ fn about_text(profile: &Profile, width: usize, colors: bool) -> Vec<Line<'static
 const ABOUT_MAX_W: u16 = 72;
 
 /// The box `i` opens over the card: [`about_text`], from line `scroll` on.
-/// Hands back the furthest it can scroll, which is 0 when all of it fits.
 fn about_modal(frame: &mut Frame<'_>, profile: &Profile, scroll: usize, colors: bool) -> usize {
     let dim = tui::paint(colors, tui::DIM);
     let bold = tui::paint(colors, tui::BOLD);
@@ -2420,10 +2319,8 @@ fn says_something(profile: &Profile) -> bool {
         || profile.external_url.is_some()
 }
 
-/// `i`: all the account says about itself, over the view `under` draws,
-/// until a key that does not scroll it is pressed. Nothing is fetched: it is
-/// what the card was opened with. The key that closes it is spent doing so,
-/// as in [`help::show`].
+/// `i`: all the account says about itself, over the view `under` draws, until a
+/// key that does not scroll it is pressed.
 fn show_about(
     tui: &mut Tui,
     profile: &Profile,
@@ -2457,7 +2354,6 @@ fn show_about(
 }
 
 /// Whether a key asks for the box of [`show_about`]: `i`, with nothing held.
-/// Bound here and not in `action_of`, since only the two cards have one.
 fn asks_about(key: KeyEvent) -> bool {
     key.code == KeyCode::Char('i')
         && !key
@@ -2546,10 +2442,8 @@ fn card_frame(
     frame.render_widget(block, card);
     let width = inner.width as usize;
 
-    // The vertical bands, built from the rows this profile has: an absent
-    // part is not a band that says "nothing". Band 0 is the about block;
-    // `at` is where each row landed, which depends on whether this terminal
-    // has the rows for a blank one between them.
+    // The vertical bands, built from the rows this profile has: an absent part
+    // is not a band that says "nothing".
     let about = about_lines(profile, fit.about_width(width), fit.bio, colors);
     let mut constraints = vec![Constraint::Length(about_rows(profile, width, fit))];
     let mut at = Vec::with_capacity(rows.len());
@@ -2674,9 +2568,7 @@ fn card_frame(
         }
     }
 
-    // The question, over everything and where the eyes are. Drawn last: the
-    // veil dims what is already on screen, and the modal's Clear keeps the
-    // veil out of the modal.
+    // The question, over everything and where the eyes are.
     if state.ask != Ask::None {
         tui::veil(frame, colors);
         question_modal(frame, &ask_wording(state.ask, own, profile), colors);
@@ -2685,8 +2577,7 @@ fn card_frame(
 
 /// One focusable row: a label, an optional dim aside, and a dim `›` at the
 /// right edge saying "this opens" (`opens`; the read-only card has no such
-/// rows). The selection covers the whole band, the
-/// way a row of a list would, not just the text.
+/// rows).
 fn draw_row_button(
     frame: &mut Frame<'_>,
     band: Rect,
@@ -2726,11 +2617,9 @@ fn draw_row_button(
     }
 }
 
-/// The counters as three tiles: the label dim on top, the number bold under
-/// it, and the focused tile inverted whole — `column_highlight_style` covers
-/// the full height of the rows area, which is exactly the two lines. The
-/// focused tile's label is not dim: dim and reverse video together is a
-/// faint background with the label lost in it on more than one theme.
+/// The counters as three tiles: the label dim on top, the number bold under it,
+/// and the focused tile inverted whole — `column_highlight_style` covers the
+/// full height of the rows area, which is exactly the two lines.
 fn draw_counts(
     frame: &mut Frame<'_>,
     band: Rect,
@@ -2786,18 +2675,16 @@ fn counted(n: Option<u64>) -> String {
     n.map(grouped).unwrap_or_else(|| "?".to_string())
 }
 
-/// The card's bottom edge: the note when there is one, otherwise the hints
-/// for the row under the cursor. A pending question is a modal, not a line
-/// here.
+/// The card's bottom edge: the note when there is one, otherwise the hints for
+/// the row under the cursor.
 fn card_footer_line(here: CardRow, cut: bool, note: &str, colors: bool) -> Line<'static> {
     tui::footer(note, &card_hint(here, cut), colors)
 }
 
-/// The account's picture at the left of the about block: the picture, once
-/// it has arrived, and under it the row that says what it is and carries
-/// the cursor, since a picture cannot be drawn in reverse video and still be
-/// the picture. Until it arrives its place is kept, empty, so that nothing
-/// on the card moves when it does.
+/// The account's picture at the left of the about block: the picture, once it
+/// has arrived, and under it the row that says what it is and carries the
+/// cursor, since a picture cannot be drawn in reverse video and still be the
+/// picture.
 fn draw_avatar(
     frame: &mut Frame<'_>,
     area: Rect,
@@ -2823,10 +2710,7 @@ fn draw_avatar(
     );
 }
 
-/// The card's hints. `cut` is whether the bio is shown short of whole, which
-/// is when `i` is worth naming here. The account key gives its place to the
-/// save on the highlights row, so that the line still fits a card 80 columns
-/// wide; `?` names every key.
+/// The card's hints.
 fn card_hint(here: CardRow, cut: bool) -> String {
     let mut hint = String::from("↑↓ move · ←→ pick · enter open");
     hint.push_str(match here {
@@ -2860,14 +2744,9 @@ fn question_size(question: &str, area: Rect) -> (u16, u16) {
     (width, height)
 }
 
-/// A y/n question about a walk, as a modal over the frame: double border —
-/// the only double in the program, the stroke that says "on top" without
-/// naming a color — over a `Clear`, at the optical center. The card asks its
-/// pending question with it, and the account list asks with it before walking
-/// again as another account.
-///
-/// No default answer on purpose: `ui::confirm` prints `[Y/n]`, but a walk of
-/// three hundred pages must not have an Enter that quietly starts it.
+/// A y/n question about a walk, as a modal over the frame: double border — the
+/// only double in the program, the stroke that says "on top" without naming a
+/// color — over a `Clear`, at the optical center.
 pub(crate) fn question_modal(frame: &mut Frame<'_>, question: &str, colors: bool) {
     let dim = tui::paint(colors, tui::DIM);
     let bold = tui::paint(colors, tui::BOLD);
@@ -2989,9 +2868,7 @@ fn draw_actions_panel(
     );
 }
 
-/// One chip. Focused: the text with a blank cell each side, inverted — the
-/// button a terminal knows how to draw, no brackets needed. Unfocused: the
-/// text plain. The `>` is what is left when there is no styling at all.
+/// One chip.
 fn chip(text: &str, focused: bool, colors: bool) -> Span<'static> {
     if focused {
         if colors {
@@ -3005,8 +2882,7 @@ fn chip(text: &str, focused: bool, colors: bool) -> Span<'static> {
 }
 
 /// Which chips fit: the smallest window that keeps `selected` whole, grown
-/// rightward while there is room. Widths are display columns; `sep` is what
-/// sits between two chips.
+/// rightward while there is room.
 fn chip_window(
     widths: &[usize],
     sep: usize,
@@ -3031,11 +2907,9 @@ fn chip_window(
     start..end
 }
 
-/// One physical row of chips, windowed to `width`, with a dim marker at
-/// either end that has chips cut off. The plain labels are measured; the
-/// styling lives in spans, so it never counts as columns. Three spaces
-/// between chips: with the focused chip an inverted block, the gap alone
-/// separates, and a glyph would fight the `·` inside the labels.
+/// One physical row of chips, windowed to `width`, with a dim marker at either
+/// end that has chips cut off. The plain labels are measured; the styling lives
+/// in spans, so it never counts as columns.
 fn chip_row(
     prefix: &str,
     labels: &[String],
@@ -3089,9 +2963,6 @@ fn grouped(n: u64) -> String {
 }
 
 /// The header's short words for how the two accounts stand to each other.
-///
-/// Attribute-shaped on purpose — they sit beside "verified, private" — where
-/// the printed document says the same thing as a sentence.
 fn relation_words(profile: &Profile) -> Vec<&'static str> {
     let mut words = Vec::new();
     if let Some(r) = profile.relation {
@@ -3146,13 +3017,13 @@ mod tests {
             followers: Some(1234),
             following: Some(567),
             posts: Some(128),
-            relation: Some(crate::commands::profile::Relation {
+            relation: Some(profile::Relation {
                 you_follow: true,
                 follows_you: false,
                 you_requested: false,
                 they_requested: true,
             }),
-            mutual: Some(crate::commands::profile::Mutual {
+            mutual: Some(profile::Mutual {
                 count: 33,
                 preview: vec!["ana".to_string()],
                 people: Vec::new(),
@@ -3161,14 +3032,17 @@ mod tests {
             highlights: Visibility::Shown(vec![Highlight {
                 id: "highlight:1".to_string(),
                 title: "trip".to_string(),
-                items: Some(5),
+                declared_items: Some(5),
+                created_at: None,
                 updated_at: None,
                 cover: None,
             }]),
             pfp_url: None,
             pfp_full_size: None,
             pfp_anonymous: false,
-            stories: Visibility::Shown(vec![]),
+            pfp_small: None,
+            story_up: false,
+            stories: Some(Visibility::Shown(vec![])),
             read_at: Epoch::new(0),
         }
     }
@@ -3179,7 +3053,7 @@ mod tests {
     fn the_card_only_offers_what_the_profile_has() {
         let full = {
             let mut p = bare_profile();
-            p.stories = Visibility::Shown(vec![story()]);
+            p.stories = Some(Visibility::Shown(vec![story()]));
             p
         };
         assert_eq!(
@@ -3194,7 +3068,7 @@ mod tests {
         );
 
         let mut hidden = bare_profile();
-        hidden.stories = Visibility::Hidden;
+        hidden.stories = Some(Visibility::Hidden);
         hidden.highlights = Visibility::Hidden;
         hidden.mutual = None;
         assert_eq!(
@@ -3210,12 +3084,15 @@ mod tests {
 
     fn story() -> Story {
         Story {
-            kind: crate::media::Kind::Photo,
+            pk: "1".into(),
+            kind: media::Kind::Photo,
             taken_at: Epoch::new(0),
             expiring_at: None,
             url: None,
             mentions: Vec::new(),
             thumb: None,
+            best: None,
+            viewed: Default::default(),
         }
     }
 
@@ -3322,24 +3199,17 @@ mod tests {
         );
     }
 
-    /// A profile highlight becomes the tray type without inventing a date.
+    /// A highlight with no title is said to have none, not drawn blank.
     #[test]
-    fn a_profile_highlight_becomes_a_tray_entry() {
-        let entry = entry_of(&Highlight {
+    fn a_highlight_with_no_title_is_called_untitled() {
+        let entry = Highlight {
             id: "highlight:9".to_string(),
             title: String::new(),
-            items: Some(3),
+            declared_items: Some(3),
+            created_at: None,
             updated_at: Some(Epoch::new(5)),
-            cover: Some("https://x.cdninstagram.com/cover.jpg".to_string()),
-        });
-        assert_eq!(
-            entry.cover.as_deref(),
-            Some("https://x.cdninstagram.com/cover.jpg")
-        );
-        assert_eq!(entry.id, "highlight:9");
-        assert_eq!(entry.declared_items, Some(3));
-        assert_eq!(entry.created_at, None);
-        assert_eq!(entry.updated_at, Some(Epoch::new(5)));
+            cover: None,
+        };
         assert_eq!(entry_title(&entry), "(untitled)");
     }
 
@@ -3375,7 +3245,7 @@ mod tests {
     #[test]
     fn the_card_is_a_centered_column_with_one_voice_at_the_bottom() {
         let mut profile = bare_profile();
-        profile.stories = Visibility::Shown(vec![story()]);
+        profile.stories = Some(Visibility::Shown(vec![story()]));
         let rows = card_rows(&profile);
         let media = Media::of(&profile);
         let state = State {
@@ -3471,7 +3341,7 @@ mod tests {
     #[test]
     fn the_question_lands_where_the_eyes_are_and_the_card_stays_behind_it() {
         let mut profile = bare_profile();
-        profile.stories = Visibility::Shown(vec![story()]);
+        profile.stories = Some(Visibility::Shown(vec![story()]));
         let rows = card_rows(&profile);
         let media = Media::of(&profile);
         let state = State {
@@ -3734,7 +3604,7 @@ mod tests {
     #[test]
     fn the_card_a_list_opens_can_open_its_stories() {
         let mut profile = bare_profile();
-        profile.stories = Visibility::Shown(vec![story(), story()]);
+        profile.stories = Some(Visibility::Shown(vec![story(), story()]));
         let rows = viewing_rows(&profile);
         assert_eq!(&rows[..2], [CardRow::Picture, CardRow::Stories]);
         assert!(opens_in_a_list(CardRow::Picture) && opens_in_a_list(CardRow::Stories));
@@ -3924,7 +3794,7 @@ mod tests {
     #[test]
     fn a_short_terminal_gives_up_the_air_before_a_row() {
         let mut profile = with_a_bio("one\ntwo\nthree\nfour");
-        profile.stories = Visibility::Shown(vec![story()]);
+        profile.stories = Some(Visibility::Shown(vec![story()]));
         let rows = card_rows(&profile);
         let media = Media::of(&profile);
         let draw = |height: u16, row: usize| {

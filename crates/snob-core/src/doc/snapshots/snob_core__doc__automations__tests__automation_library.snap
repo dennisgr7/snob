@@ -1,0 +1,47 @@
+---
+source: crates/snob-core/src/doc/automations.rs
+expression: "serde_json::to_string_pretty(&library().to_json()).unwrap()"
+---
+{
+  "automation": "abcd0000",
+  "bytes": 49125,
+  "most_bytes": 524288000,
+  "results": [
+    {
+      "account": "someone",
+      "at": 1773590400,
+      "available": true,
+      "bytes": 48213,
+      "count": null,
+      "id": 3,
+      "kind": "picture",
+      "node": 2,
+      "owned": true,
+      "path": "/home/me/.local/share/snob-ig/automations/abcd0000/library/pictures/someone-0a1b2c3d4e5f.jpg"
+    },
+    {
+      "account": null,
+      "at": 1773590400,
+      "available": true,
+      "bytes": 912,
+      "count": 4,
+      "id": 2,
+      "kind": "accounts",
+      "node": 3,
+      "owned": true,
+      "path": "/home/me/.local/share/snob-ig/automations/abcd0000/library/results/3-1773590400.json"
+    },
+    {
+      "account": "someone",
+      "at": 1773500000,
+      "available": false,
+      "bytes": 2097152,
+      "count": null,
+      "id": 1,
+      "kind": "media",
+      "node": 4,
+      "owned": false,
+      "path": "/home/me/Videos/someone-C1a2B3-1.mp4"
+    }
+  ]
+}

@@ -1,0 +1,69 @@
+---
+source: crates/snob-engine/src/actions/lists/estimate.rs
+expression: "serde_json::to_string_pretty(&priced.to_json()).unwrap()"
+---
+{
+  "accounts": 49,
+  "accounts_left": 2000,
+  "cooldown_until": 1773590400,
+  "day_waits": 0,
+  "dry_run": true,
+  "lists": [
+    {
+      "fate": "reused_unless_moved",
+      "limited": {
+        "declared": 600000,
+        "shown": 49,
+        "taken_at": 1773583200
+      },
+      "list": "followers",
+      "pages": {
+        "least": 1,
+        "most": 1
+      },
+      "requests": {
+        "least": 0,
+        "most": 3
+      },
+      "size": 600000,
+      "taken_at": 1773583200,
+      "to_read": 49,
+      "truncated": false
+    },
+    {
+      "fate": "unknown",
+      "limited": null,
+      "list": "following",
+      "pages": {
+        "least": 1,
+        "most": 1
+      },
+      "requests": {
+        "least": 3,
+        "most": 4
+      },
+      "size": null,
+      "taken_at": null,
+      "to_read": 0,
+      "truncated": false
+    }
+  ],
+  "pauses": false,
+  "requests": {
+    "least": 7,
+    "most": 11
+  },
+  "requests_left": 180,
+  "rest_owed_seconds": 600,
+  "seconds": {
+    "least": 602,
+    "most": 920
+  },
+  "sends_now": false,
+  "to_find": 4,
+  "unknown_pages": true,
+  "viewer": {
+    "pk": 7,
+    "username": "someone"
+  }
+}

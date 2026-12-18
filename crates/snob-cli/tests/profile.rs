@@ -9,14 +9,26 @@
 
 mod common;
 
-use common::{
-    HOUR, ME as VIEWER, account_at, app, app_with, budget_at, client, start_cooldown, user,
-};
-use snob_cli::commands::profile::{MutualPolicy, Visibility, fetch};
+use std::sync::Arc;
+
+use common::{HOUR, ME as VIEWER, account_at, app_account_with, client, start_cooldown, user};
+use snob_cli::commands::profile::{MutualPolicy, Reads, Visibility, fetch};
 use snob_core::Pk;
-use snob_store::store::Store;
+use snob_core::budget::UnlimitedRateBudget;
+use snob_engine::session::app::{Acting, Viewer};
 use wiremock::matchers::{method, path, query_param};
 use wiremock::{Mock, MockServer, ResponseTemplate};
+
+fn app(server: &MockServer) -> Acting {
+    Acting::for_test_in_memory(
+        client(server),
+        Viewer {
+            pk: VIEWER,
+            username: None,
+        },
+    )
+    .unwrap()
+}
 
 /// A profile answer with the fields `profile` reads, and room for the few
 /// that vary between cases.
@@ -91,17 +103,17 @@ async fn a_private_account_you_do_not_follow_is_not_asked_for_what_it_hides() {
         .await;
 
     let profile = fetch(
-        &client(&server),
+        &app(&server),
         "someone",
         VIEWER,
-        MutualPolicy::WalkNow,
+        Reads::all(MutualPolicy::WalkNow),
         None,
     )
     .await
     .unwrap();
 
     assert_eq!(profile.highlights, Visibility::Hidden);
-    assert_eq!(profile.stories_up(), Visibility::Hidden);
+    assert_eq!(profile.stories_up(), Some(Visibility::Hidden));
     assert!(profile.is_private);
     let relation = profile.relation.expect("somebody else's account");
     assert!(!relation.you_follow && relation.follows_you);
@@ -134,16 +146,16 @@ async fn an_account_with_nobody_in_common_costs_no_mutual_request() {
     mount_stories(&server, 0).await;
 
     let profile = fetch(
-        &client(&server),
+        &app(&server),
         "someone",
         VIEWER,
-        MutualPolicy::WalkNow,
+        Reads::all(MutualPolicy::WalkNow),
         None,
     )
     .await
     .unwrap();
 
-    assert_eq!(profile.stories_up(), Visibility::Shown(0));
+    assert_eq!(profile.stories_up(), Some(Visibility::Shown(0)));
     let mutual = profile.mutual.expect("somebody else's account");
     assert_eq!(mutual.count, 0);
     assert!(mutual.people.is_empty() && mutual.complete);
@@ -151,7 +163,7 @@ async fn an_account_with_nobody_in_common_costs_no_mutual_request() {
         Visibility::Shown(list) => {
             assert_eq!(list.len(), 1);
             assert_eq!(list[0].title, "trip");
-            assert_eq!(list[0].items, Some(5));
+            assert_eq!(list[0].declared_items, Some(5));
         }
         Visibility::Hidden => panic!("a public account hides nothing"),
     }
@@ -196,16 +208,16 @@ async fn the_mutual_list_follows_the_cursor_to_the_end() {
         .await;
 
     let profile = fetch(
-        &client(&server),
+        &app(&server),
         "someone",
         VIEWER,
-        MutualPolicy::WalkNow,
+        Reads::all(MutualPolicy::WalkNow),
         None,
     )
     .await
     .unwrap();
 
-    assert_eq!(profile.stories_up(), Visibility::Shown(2));
+    assert_eq!(profile.stories_up(), Some(Visibility::Shown(2)));
     let mutual = profile.mutual.expect("somebody else's account");
     assert_eq!(mutual.count, 14);
     assert_eq!(mutual.people.len(), 14);
@@ -235,10 +247,10 @@ async fn deferring_the_mutual_walk_spends_no_mutual_request() {
     mount_stories(&server, 2).await;
 
     let profile = fetch(
-        &client(&server),
+        &app(&server),
         "someone",
         VIEWER,
-        MutualPolicy::Defer,
+        Reads::all(MutualPolicy::Defer),
         None,
     )
     .await
@@ -255,7 +267,7 @@ async fn deferring_the_mutual_walk_spends_no_mutual_request() {
     assert_eq!(profile.pk, Pk::new(7));
     // The stories arrive as items, not as a count, so the view can open them
     // without a second request.
-    assert!(matches!(profile.stories, Visibility::Shown(ref items) if items.len() == 2));
+    assert!(matches!(profile.stories, Some(Visibility::Shown(ref items)) if items.len() == 2));
 
     let asked = paths(&server.received_requests().await.unwrap());
     assert_eq!(asked.len(), 3, "{asked:?}");
@@ -275,10 +287,10 @@ async fn your_own_account_has_no_relation_and_no_mutuals() {
     mount_stories(&server, 1).await;
 
     let profile = fetch(
-        &client(&server),
+        &app(&server),
         "someone",
         VIEWER,
-        MutualPolicy::WalkNow,
+        Reads::all(MutualPolicy::WalkNow),
         None,
     )
     .await
@@ -288,7 +300,7 @@ async fn your_own_account_has_no_relation_and_no_mutuals() {
     assert!(profile.mutual.is_none());
     // Private, and yours: the reels are yours to see.
     assert!(matches!(profile.highlights, Visibility::Shown(ref l) if l.len() == 1));
-    assert_eq!(profile.stories_up(), Visibility::Shown(1));
+    assert_eq!(profile.stories_up(), Some(Visibility::Shown(1)));
     assert_eq!(profile.followers, Some(244));
     assert_eq!(profile.posts, Some(6));
 
@@ -306,7 +318,11 @@ async fn enter_on_a_list_row_reads_one_profile_and_nothing_else() {
     mount_tray(&server, 7).await;
     mount_stories(&server, 2).await;
     let tmp = tempfile::tempdir().unwrap();
-    let app = app(&server, Store::open(&account_at(tmp.path())).unwrap());
+    let app = app_account_with(
+        &server,
+        &account_at(tmp.path()),
+        Arc::new(UnlimitedRateBudget),
+    );
 
     let profile = snob_cli::ui::people::read_profile(&app, &user(7, "someone"))
         .await
@@ -335,8 +351,8 @@ async fn a_rate_limit_on_the_read_is_an_error_and_the_next_enter_waits() {
         .mount(&server)
         .await;
     let tmp = tempfile::tempdir().unwrap();
-    let (paths, budget) = budget_at(tmp.path());
-    let app = app_with(&server, Store::open(&paths).unwrap(), budget);
+    let (paths, budget) = common::budget_at(tmp.path());
+    let app = app_account_with(&server, &paths, budget);
     let person = user(7, "someone");
 
     let first = snob_cli::ui::people::read_profile(&app, &person)
@@ -364,9 +380,9 @@ async fn a_rate_limit_on_the_read_is_an_error_and_the_next_enter_waits() {
 async fn a_cooldown_refuses_the_read_without_a_request() {
     let server = MockServer::start().await;
     let tmp = tempfile::tempdir().unwrap();
-    let (paths, budget) = budget_at(tmp.path());
+    let (paths, budget) = common::budget_at(tmp.path());
     start_cooldown(&budget, 2 * HOUR);
-    let app = app_with(&server, Store::open(&paths).unwrap(), budget);
+    let app = app_account_with(&server, &paths, budget);
 
     let error = snob_cli::ui::people::read_profile(&app, &user(7, "someone"))
         .await
@@ -386,7 +402,11 @@ async fn an_account_that_is_not_found_is_an_error_not_a_crash() {
         .mount(&server)
         .await;
     let tmp = tempfile::tempdir().unwrap();
-    let app = app(&server, Store::open(&account_at(tmp.path())).unwrap());
+    let app = app_account_with(
+        &server,
+        &account_at(tmp.path()),
+        Arc::new(UnlimitedRateBudget),
+    );
 
     let error = snob_cli::ui::people::read_profile(&app, &user(7, "someone"))
         .await

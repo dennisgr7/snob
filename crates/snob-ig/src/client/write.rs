@@ -1,60 +1,48 @@
-//! The follow and the unfollow, and everything only a write needs.
+//! The follow, the unfollow, a reel's like and its undo, a post's like,
+//! its save and their undoing, a story's like and its undo, everything only
+//! a write needs, and the one report.
 //!
-//! **One file, so that the rule can be checked by opening it.** `AGENTS.md`
-//! says a write leaves only through [`IgClient::post`], without a browser, or
-//! as a [`web::Ask::Write`] asked of the page; this is the only file that
-//! does either, and the two mutations below are the only things that reach
-//! them.
-//!
-//! What can be sent is a [`graphql::Mutation`] rather than a path, so the set
-//! of writes this program can make is the set of variants that enum has --
-//! which is what makes a third one a compile error rather than a string
-//! somebody typed.
+//! **The only file that writes** (docs/instagram.md, "The write regime"): a
+//! follow or an unfollow leaves through [`IgClient::post`] without a
+//! browser, or as a [`web::Ask::Write`] asked of the page; a reel's like as
+//! one asked of the reels tab alone ([`IgClient::like_from_the_page`]); a
+//! post's six as one asked of the home tab alone
+//! ([`IgClient::post_from_the_page`]), a story's like and its undo too, from
+//! the story's own address ([`IgClient::story_from_the_page`]). Each takes a [`graphql::Mutation`],
+//! never a path, so another write is a compile error. **And the only one that reports**: a reel's play start
+//! leaves through [`IgClient::report`] alone, as a [`web::Ask::Played`]
+//! asked of the reels tab, and takes a [`graphql::Report`] and a reel a
+//! clips answer served, never a path or a pk.
 
 use serde::de::DeserializeOwned;
 use snob_core::Pk;
+use snob_core::budget::Via;
 
+use crate::allowlist::Operation;
 use crate::error::IgError;
 use crate::graphql;
+use crate::model::clips::{self, LikedReel, Seed, ServedReel};
+use crate::model::comet;
 use crate::model::{FriendshipResult, FriendshipStatus};
+use crate::observe::Asked;
 use crate::page_values::PageValues;
+use crate::shortcode::MediaPk;
 use crate::web;
 
 use super::IgClient;
-use super::ask::{answered, told_otherwise};
+use super::ask::{Sent, answered, told_otherwise};
 use super::headers::Surface;
 use super::transport::{Answer, MAX_BODY_BYTES, load_of, read_capped, retry_after, served_of};
 
-/// Whether a refused mutation is worth spending a discovery walk on.
+/// Whether a refused mutation is worth a discovery walk and a second attempt.
 ///
-/// **Narrow on purpose.** A rotated identifier and a throttled account both
-/// come back as a refusal, and walking megabytes of JavaScript at an account
-/// Instagram has just said no to is the opposite of what the pacing rules are
-/// for. So everything that means "stop asking" is excluded: a push-back, an
-/// action block, a challenge, a dead session, a cancellation. What is left is
-/// the shapes a bad `doc_id` actually takes — a 400 with a body that did not
-/// parse, or one that did and said nothing useful.
-/// **`NotFound` is in here and is not in `IgError::worth_a_second_route`**, and
-/// the two are not contradicting each other. There, a 404 means the
-/// account does not exist and a second lookup would be a second request spent
-/// confirming it. Here, a 404 is one of the ways Instagram refuses an operation
-/// it no longer serves under that identifier, and the discovery walk costs it
-/// nothing: it reads the CDN, not the API, so a wrong guess is bytes rather
-/// than a request against the account's budget.
-///
-/// **And narrow in a second direction, which is the one that matters for a
-/// write.** The walk ends in a second attempt at the mutation, and a second
-/// mutation is only safe when the first is known not to have happened. A 4xx
-/// and a 404 say so; a 200 carrying `errors` says so -- that is a GraphQL
-/// refusal, and the shape a stale identifier actually arrives in -- unless
-/// the errors say not to repeat it ([`IgError::QueryRefused`]). A 5xx does
-/// not: an edge that answers 502 may have forwarded the request before it
-/// failed. Nor does the redirect either arm reports (an `Unexpected` 3xx
-/// from `post`, status 0 from the page), nor a 200 whose body would not
-/// decode, which is a write that very probably happened and an answer this
-/// program could not read. Letting any of those through would send the
-/// follow again on a budget paid once and a confirmation given once -- the
-/// replay the redirect policy exists to prevent, arriving by another road.
+/// **Narrow twice over.** Everything that means "stop asking" is out: a
+/// push-back, a challenge, a dead session, a cancellation. And the second
+/// attempt is only safe when the first is known not to have happened: a 4xx,
+/// a 404 (here a way of refusing a stale identifier; the walk reads the CDN,
+/// not the API) or a 200 carrying `errors` that do not say otherwise
+/// ([`IgError::QueryRefused`]) say so. A 5xx, a redirect, and a 200 that
+/// would not decode do not: the write may have happened.
 fn worth_rediscovering(error: &IgError) -> bool {
     match error {
         IgError::NotFound { .. } => true,
@@ -65,55 +53,58 @@ fn worth_rediscovering(error: &IgError) -> bool {
     }
 }
 
+/// Whether `answer` is a repost of `post` under `root`: the note made, by
+/// the post's bare pk (`media_id`), as both reposts of the recording of
+/// 2026-12-17 were answered.
+fn reposted(answer: &serde_json::Value, root: &str, post: MediaPk) -> bool {
+    answer
+        .get("data")
+        .and_then(|data| data.get(root))
+        .and_then(|note| note.get("media_id"))
+        .and_then(serde_json::Value::as_str)
+        .and_then(|id| id.parse::<u64>().ok())
+        == Some(post.get())
+}
+
+/// Whether `answer` is about `post` under `root`: its `media.id`, which may
+/// carry the owner (`<pk>_<owner pk>`), as a save's did (the recording of
+/// 2026-12-17).
+fn echoes(answer: &serde_json::Value, root: &str, post: MediaPk) -> bool {
+    answer
+        .get("data")
+        .and_then(|data| data.get(root))
+        .and_then(|root| root.get("media"))
+        .and_then(|media| media.get("id"))
+        .and_then(|id| match id {
+            serde_json::Value::String(id) => id
+                .split_once('_')
+                .map_or(id.as_str(), |(pk, _)| pk)
+                .parse::<u64>()
+                .ok(),
+            serde_json::Value::Number(id) => id.as_u64(),
+            _ => None,
+        })
+        == Some(post.get())
+}
+
 impl IgClient {
     /// **The only function in this workspace that sends anything other than a
-    /// GET to Instagram without a browser.** Everything the write rule in
-    /// `AGENTS.md` promises is enforced on the way through here; from the
-    /// page, [`IgClient::ask_page`] keeps the same promises for a
+    /// GET to Instagram without a browser**, a follow or an unfollow. From
+    /// the page, [`IgClient::ask_page`] keeps the same promises for a
     /// [`web::Ask::Write`], and this refuses to send.
     ///
-    /// What it does that [`IgClient::get`] does not, each of them there
-    /// because a write is not a read:
+    /// - **It pays the write budget**, before it sends.
+    /// - **It refuses without a CSRF token**: Instagram's 403 would cost a
+    ///   request and a write slot and read as a dead session.
+    /// - **It sends `Origin`**, which the Fetch standard requires on a POST.
+    /// - **It follows no redirect** ([`super::transport::api_policy`]).
+    /// - **It is not abandoned once in flight**: giving up on a write costs
+    ///   knowing whether it happened. It is cancelable up to the moment it is
+    ///   sent (`clear_to_send_write` reads the token) and not after.
+    /// - **It cannot be pointed anywhere**: it takes a [`graphql::Mutation`].
     ///
-    /// - **It pays the write budget**, not the read one, and like `get` it pays
-    ///   before it sends. There is no argument that selects between the two:
-    ///   `get` calls `clear_to_send` and this calls `clear_to_send_write`, so
-    ///   the choice is made by which function the caller reached rather than by
-    ///   a value it passed.
-    /// - **It refuses without a CSRF token instead of finding out.** Instagram
-    ///   would answer 403, and that 403 would cost a request, a slot of write
-    ///   budget and — because `classify` reads a 403 as a dead session — a
-    ///   message telling the user to log in again when their session is fine.
-    ///   Sent with `reqwest` (`SNOB_NO_BROWSER`, or a test server), a `snob
-    ///   login --paste` session has none unless `--csrftoken` gave it one.
-    /// - **It sends `Origin`**, which the Fetch standard requires on a POST even
-    ///   when the request is same-origin. See the comment in
-    ///   [`IgClient::dressed`] for the half of that rule which lives on
-    ///   the read side.
-    /// - **It follows no redirect at all**: the API client's policy is
-    ///   `none()`, and [`super::transport::api_policy`] says why a write
-    ///   depends on that.
-    /// - **It is not abandoned once it is in flight**, and that is one of the
-    ///   two places this program does not do what `AGENTS.md` says about
-    ///   Ctrl+C; the other is [`IgClient::ask_page`], for a
-    ///   [`web::Ask::Write`] from the page.
-    ///   Every read races the cancel token against the socket, because giving
-    ///   up on a read costs nothing: the answer was going to be thrown away.
-    ///   Giving up on a write costs the one thing worth having, which is
-    ///   knowing whether it happened — the request has already gone, Instagram
-    ///   may well act on it, and reporting "canceled" to somebody who is now
-    ///   following an account is worse than making them wait out the timeout.
-    ///
-    ///   The boundary is exact rather than convenient: `clear_to_send_write`
-    ///   reads the token before it reserves and again inside the wait, so a
-    ///   write is cancelable up to the moment it is sent and not after it. The
-    ///   uncancelable part is the part that must not be abandoned.
-    /// - **It cannot be pointed anywhere.** It takes a
-    ///   [`graphql::Mutation`], not a path; the crate doc says why that is what
-    ///   makes a third write a compile error.
-    ///
-    /// `referer` is the profile page the button would have been clicked on, in
-    /// the same spelling `get` wants: a path with no leading slash.
+    /// `referer` is the profile page the button would have been clicked on, a
+    /// path with no leading slash.
     async fn post<T: DeserializeOwned>(
         &self,
         write: graphql::Mutation,
@@ -121,16 +112,13 @@ impl IgClient {
         referer: &str,
         style: Surface<'_>,
     ) -> Result<T, IgError> {
-        // Before the budget is charged, so that a session which cannot write
-        // does not spend a slot discovering it. The token itself is put on the
-        // request by `dressed`, which adds it whenever the session has
-        // one; this guard is what makes "whenever" mean "always" on this path.
+        // Before the budget is charged: a session that cannot write must not
+        // spend a slot discovering it.
         if !self.can_write() {
             return Err(IgError::NoCsrfToken);
         }
-        // From the page, a write is asked of the tab, which builds it beside
-        // the document's values ([`IgClient::write_from_the_page`]); it is
-        // never sent as a request built here.
+        // From the page a write is asked of the tab
+        // ([`IgClient::write_from_the_page`]), never built here.
         if self.page.is_some() {
             return Err(IgError::NotAllowed(format!(
                 "POST {} built outside the tab",
@@ -141,6 +129,7 @@ impl IgClient {
         let url = self.base.join(write.path())?;
         tracing::debug!(%url, operation = write.friendly_name(), "POST");
         let endpoint = url.path().to_string();
+        let op = crate::observe::op_of_operation(Operation::of_write(write));
 
         self.pacer.clear_to_send_write().await?;
 
@@ -149,35 +138,59 @@ impl IgClient {
             .header("Origin", self.base.as_str().trim_end_matches('/'))
             .form(form);
 
-        let response = request.send().await?;
+        self.plain_http_allowed()?;
+        let sent = std::time::Instant::now();
+        let response = request
+            .send()
+            .await
+            .map_err(IgError::from)
+            .inspect_err(|error| self.tell_unanswered(op, Via::Direct, error))?;
         self.remember_claim(&response);
 
         let status = response.status();
-        // Read before the body, for the same reason `get_body` reads it there:
-        // the header is on the response, and a body that will not read must not
-        // take the one measurement worth having away with it.
+        let heard = Asked {
+            waited: Some(sent.elapsed()),
+            ..Asked::of(op, Via::Direct, status.as_u16())
+        };
+        // Read before the body: one that will not read must not take them away.
         let retry_after = retry_after(&response);
         let load = load_of(&response);
         let served = served_of(&response);
 
-        // A redirect reaches here as a status rather than as a new request,
-        // because the policy is `none()`. It is not success and it is not
-        // something to replay, so it is reported as what it is.
+        // With the policy `none()` a redirect arrives as a status. It is
+        // neither success nor something to replay.
         if status.is_redirection() {
-            return Err(IgError::Unexpected {
+            let error = IgError::Unexpected {
                 status: status.as_u16(),
                 body: "Instagram redirected a write, which is never followed".into(),
+            };
+            self.tell(Asked {
+                error: Some(&error),
+                ..heard
             });
+            return Err(error);
         }
 
         let body = match read_capped(response, MAX_BODY_BYTES).await {
             Ok(body) => body,
             Err(_) if !status.is_success() => String::new(),
-            Err(e) => return Err(e),
+            Err(e) => {
+                self.tell(Asked {
+                    error: Some(&e),
+                    ..heard
+                });
+                return Err(e);
+            }
         };
+        self.tell(Asked {
+            bytes: body.len() as u64,
+            body: Some(&body),
+            ..heard
+        });
 
         self.decode(&Answer {
             endpoint,
+            op,
             status: status.as_u16(),
             body,
             retry_after,
@@ -186,8 +199,7 @@ impl IgClient {
         })
     }
 
-    /// Follows an account. **A write.** See [`IgClient::post`], and
-    /// [`IgClient::write_from_the_page`] for a browser.
+    /// Follows an account. **A write.** See [`IgClient::post`].
     pub async fn follow(
         &self,
         pk: Pk,
@@ -198,8 +210,7 @@ impl IgClient {
             .await
     }
 
-    /// Unfollows an account. **A write.** See [`IgClient::post`], and
-    /// [`IgClient::write_from_the_page`] for a browser.
+    /// Unfollows an account. **A write.** See [`IgClient::post`].
     pub async fn unfollow(
         &self,
         pk: Pk,
@@ -210,39 +221,22 @@ impl IgClient {
             .await
     }
 
-    /// The `doc_id` of a mutation, out of the page's own JavaScript.
+    /// The `doc_id` of a mutation, out of the page's own JavaScript, fetched
+    /// with no cookie and no app id and not charged to the request budget.
     ///
-    /// The walk goes through the **CDN client**, which is the right one twice
-    /// over: those bundles really are on the CDN, and that client carries no
-    /// cookie and no app id -- a public script has no business being fetched
-    /// with a session attached. It also means they are not charged against
-    /// Instagram's request budget, for the reason [`IgClient::download`]
-    /// already gives about pictures.
-    ///
-    /// `bundles` are the ones the page the write is made from names, in the
-    /// page's order, which puts the chunk its route needs near the front: read
-    /// off the HTML without a browser, and handed back by the tab with one.
-    /// **Only those [`graphql::is_bundle`] takes are opened**, whatever list
-    /// they came in: the host rule is the command's, so a list that crossed
-    /// the owner's socket cannot point the walk anywhere else.
-    async fn doc_id_for(
+    /// `bundles` are the ones the page the write is made from names, in its
+    /// order. **Only those [`graphql::is_bundle`] takes are opened**, so a
+    /// list that crossed the owner's socket cannot point the walk elsewhere.
+    async fn doc_id_for<D: graphql::DocIds + ?Sized>(
         &self,
         mutation: graphql::Mutation,
         bundles: &[String],
-        ids: &dyn graphql::DocIds,
+        ids: &D,
     ) -> Result<String, IgError> {
-        /// One bundle. Instagram's largest is around five megabytes; twelve is
-        /// a ceiling rather than a target, and it is here for the reason every
-        /// other ceiling in this file is.
+        /// Instagram's largest bundle is around five megabytes.
         const MAX_BUNDLE_BYTES: usize = 12 * 1024 * 1024;
-        /// How many to open before giving up.
-        ///
-        /// **A page names around four hundred and forty of these**, so this is
-        /// a real bound rather than a formality: the walk is bytes off the CDN
-        /// and minutes of wall clock, and it happens once per rotation because
-        /// the answer is cached. Sixty is roughly seven megabytes, measured.
-        /// Past that the answer is more likely to be that the shape changed
-        /// than that the right chunk is one further along.
+        /// A page names about 440 bundles; sixty is roughly seven megabytes,
+        /// measured. Past that the shape has more likely changed.
         const MOST_BUNDLES: usize = 60;
 
         let name = mutation.friendly_name();
@@ -251,13 +245,8 @@ impl IgClient {
         for url in walked.take(MOST_BUNDLES) {
             let bytes = match self.download_capped(url, MAX_BUNDLE_BYTES).await {
                 Ok(bytes) => bytes,
-                // The user stopping it is not a bundle that would not come
-                // down. Read as one, an interrupt here would churn through the
-                // remaining sixty and then report Instagram's original
-                // refusal, with its exit code, for what was a Ctrl+C.
+                // A Ctrl+C is not a bundle that would not come down.
                 Err(IgError::Canceled) => return Err(IgError::Canceled),
-                // A bundle that will not come down is not the end of the
-                // search: there are others, and the next may hold it.
                 Err(_) => continue,
             };
             if let Some(id) = graphql::doc_id_in(&String::from_utf8_lossy(&bytes), name) {
@@ -270,33 +259,14 @@ impl IgClient {
         Err(IgError::MutationNotFound { name })
     }
 
-    /// The body of both, because the two differ by one word.
+    /// The body of both writes, which differ by one word: `POST /api/graphql`
+    /// naming the mutation (see [`crate::graphql`]).
     ///
-    /// # Which request
-    ///
-    /// `POST /api/graphql`, naming the mutation, as the real web client sent it
-    /// in an August 2026 capture -- see [`crate::graphql`], which carries the
-    /// finding and the two REST routes that change nothing.
-    ///
-    /// Two requests, and both are paid for: the page the write is made from,
-    /// and the mutation. The page is the expensive one at around six hundred
-    /// kilobytes, and it is why there is no bulk mode to be tempted by even if
-    /// the rule allowed one.
-    ///
-    /// The profile loaded is **the target's**, which is the page a browser
-    /// would have been on when the button was pressed. From the browser that
-    /// is what the write is made from: its route, its referrer and the app's
-    /// calls on it go into the form. Without one, any logged-in page would
-    /// hand out the same tokens, so it is coherence rather than necessity --
-    /// but a request whose `Referer` names a page nobody loaded is the kind of
-    /// small incoherence the rest of this module exists to avoid.
-    ///
-    /// The `doc_id` is what is known, and otherwise what was captured.
-    /// [`graphql::Mutation::seed_doc_id`] explains why there is a captured
-    /// value at all, and why discovery is the recovery rather than the way in.
-    ///
+    /// Two paid requests: the target's profile page, which is where the button
+    /// would have been pressed, and the mutation. The `doc_id` is the one found
+    /// last, else the captured seed ([`graphql::Mutation::seed_doc_id`]).
     /// **Nothing is read after the write**: the answer carries the
-    /// relationship it left, and that is the result.
+    /// relationship it left.
     async fn friendship(
         &self,
         mutation: graphql::Mutation,
@@ -304,12 +274,17 @@ impl IgClient {
         username: &str,
         ids: &dyn graphql::DocIds,
     ) -> Result<FriendshipStatus, IgError> {
-        // **Before the page.** `post` refuses without a CSRF token too, but by
-        // then the expensive half has been spent: a profile page is around six
-        // hundred kilobytes and a paid-for request. Without the browser, every
-        // `snob login --paste` without `--csrftoken` is such a session.
+        // Before the page: `post` refuses too, but only after a paid request
+        // of about 600 KB.
         if !self.can_write() {
             return Err(IgError::NoCsrfToken);
+        }
+        // A reel's like is made from the reels tab alone.
+        if mutation.of_a_reel() {
+            return Err(IgError::NotAllowed(format!(
+                "POST {} made to an account",
+                mutation.path()
+            )));
         }
 
         let referer = if username.is_empty() {
@@ -326,42 +301,31 @@ impl IgClient {
 
         let html = self.page(&format!("/{referer}")).await?;
         // **Whose page it is, before any token is read off it.** A logged-out
-        // page carries both tokens, so the tokens alone do not tell one apart
-        // (`graphql::extract_tokens`); its `PolarisViewer` does. A page served
-        // to nobody, to an unread viewer, or to another account cannot
-        // authorize a write as this session, so it is reported as a dead
-        // session and nothing is posted.
+        // page carries both tokens; its `PolarisViewer` tells it apart. A page
+        // served to nobody or to another account authorizes no write.
         let values = PageValues::parse(&html);
         if web::viewer_of(&values, self.session.ds_user_id).is_err() {
             return Err(IgError::SessionExpired);
         }
-        // A page without the tokens cannot authorize a mutation either.
         let tokens = graphql::extract_tokens(&html).ok_or(IgError::SessionExpired)?;
 
         let doc_id = Self::known_doc_id(mutation, ids);
         let bundles = graphql::bundles_in(&html);
-        self.rediscovering(mutation, doc_id, &bundles, ids, async |doc_id: &str| {
-            self.mutate(mutation, &tokens, doc_id, pk, &referer).await
+        let (tokens, referer) = (&tokens, referer.as_str());
+        self.rediscovering(mutation, doc_id, &bundles, ids, |doc_id| async move {
+            self.mutate(mutation, tokens, &doc_id, pk, referer).await
         })
         .await
     }
 
-    /// A write from the browser: the tab loads the profile it is made from,
-    /// one paid read, and then builds the write beside that document's
-    /// values and the app's calls on it, paid from the write budget. The
-    /// command sees neither the HTML nor a token: only the document's status
-    /// and the bundles it names, which the rediscovery walks.
+    /// A write from the browser: the tab loads the profile (one paid read),
+    /// then builds the write beside that document's values, paid from the
+    /// write budget. The command sees neither the HTML nor a token.
     ///
-    /// **The write's wait comes first.** The write budget can hold a write
-    /// back for a quarter of an hour, which outlasts the browser, and the
-    /// write is built only on the document it is made from, while the tab
-    /// is still on it. So the wait is paid before the profile is loaded
-    /// ([`crate::pace::Pacer::rested_for_a_write`]), and the write follows
-    /// the document as a person's click follows the page.
-    ///
-    /// A document served to nobody, or to another account, ends it as an
-    /// expired session before the write is asked; a document that is not a
-    /// success is refused as any answer is.
+    /// **The write's wait comes first**
+    /// ([`crate::pace::Pacer::rested_for_a_write`]): the write bucket can hold
+    /// one back a quarter of an hour, and the write is built only while the
+    /// tab is still on its document.
     async fn write_from_the_page(
         &self,
         mutation: graphql::Mutation,
@@ -371,7 +335,7 @@ impl IgClient {
     ) -> Result<FriendshipStatus, IgError> {
         self.pacer.rested_for_a_write().await?;
         let ask = web::Ask::Document { path: path.into() };
-        let endpoint = ask.endpoint();
+        let endpoint = Sent::of(&ask);
         let web::Told::Document { answer, bundles } = self.ask_page(ask, "").await? else {
             return Err(told_otherwise("a document"));
         };
@@ -381,14 +345,13 @@ impl IgClient {
         }
 
         let doc_id = Self::known_doc_id(mutation, ids);
-        self.rediscovering(mutation, doc_id, &bundles, ids, async |doc_id: &str| {
-            self.write_asked(mutation, pk, doc_id, path).await
+        self.rediscovering(mutation, doc_id, &bundles, ids, |doc_id| async move {
+            self.write_asked(mutation, pk, &doc_id, path).await
         })
         .await
     }
 
-    /// One attempt at the mutation from the page: the write asked of the
-    /// tab, under `doc_id`, on the profile's route, made from `referrer`.
+    /// One attempt at the mutation from the page.
     async fn write_asked(
         &self,
         mutation: graphql::Mutation,
@@ -396,13 +359,15 @@ impl IgClient {
         doc_id: &str,
         referrer: &str,
     ) -> Result<FriendshipStatus, IgError> {
+        let variables = graphql::variables(mutation, graphql::Target::Account(pk))
+            .ok_or_else(|| IgError::NotAllowed(format!("POST {}", mutation.path())))?;
         let ask = web::Ask::Write {
             mutation,
-            variables: graphql::variables(pk),
+            variables,
             doc_id: doc_id.into(),
-            route: graphql::PROFILE_ROUTE.into(),
+            route: mutation.route().into(),
         };
-        let endpoint = ask.endpoint();
+        let endpoint = Sent::of(&ask);
         let web::Told::Answer(answer) = self.ask_page(ask, referrer).await? else {
             return Err(told_otherwise("a write"));
         };
@@ -410,31 +375,252 @@ impl IgClient {
         Ok(answer.status())
     }
 
-    /// The `doc_id` a mutation is sent under first: the one found last, or
-    /// the seed.
-    fn known_doc_id(mutation: graphql::Mutation, ids: &dyn graphql::DocIds) -> String {
+    /// The first half of a like by link: the reels tab loads the reel's own
+    /// document, `/reels/<code>/` (one paid read, as any document is), and
+    /// hands back the reel it preloads and the bundles it names; its HTML
+    /// stays in the tab. **A `code` no reel's address spells is refused with
+    /// nothing sent.**
+    pub async fn reel_by_link(&self, code: &str) -> Result<ReelDocument, IgError> {
+        let path = format!("{}{code}/", crate::allowlist::REELS);
+        if !web::reels_address(&path) {
+            return Err(IgError::NotAllowed(format!(
+                "a navigation to {}",
+                path.escape_debug()
+            )));
+        }
+        let ask = web::Ask::Document { path };
+        let endpoint = Sent::of(&ask);
+        let web::Told::Reel {
+            answer,
+            bundles,
+            seed,
+        } = self.ask_page(ask, "").await?
+        else {
+            return Err(told_otherwise("a reel's document"));
+        };
+        let answer = answered(&endpoint, answer);
+        if !answer.is_success() {
+            return Err(self.refuse(&answer));
+        }
+        Ok(ReelDocument {
+            seed: seed.as_deref().and_then(Seed::read),
+            bundles,
+        })
+    }
+
+    /// A reel's like (`wanted`) or its undo, asked of the reels tab at
+    /// `referrer`, the reel's `/reels/<code>/`, on the document that served
+    /// `reel`; whether the reel is liked, as the answer says. **A write**:
+    /// refused without a CSRF token, not abandoned once in flight, sent with
+    /// `Origin` and following no redirect. **Paid as the person's pace**
+    /// ([`IgClient::ask_page`]): no write bucket and no profile document.
+    /// Sent once more under a number rediscovered in `bundles`, the
+    /// document's, only when the first answer says it did not happen.
+    pub async fn like_from_the_page<D: graphql::DocIds + ?Sized>(
+        &self,
+        reel: &LikedReel,
+        wanted: bool,
+        referrer: &str,
+        bundles: &[String],
+        ids: &D,
+    ) -> Result<bool, IgError> {
+        let mutation = if wanted {
+            graphql::Mutation::LikeReel
+        } else {
+            graphql::Mutation::UnlikeReel
+        };
+        let doc_id = Self::known_doc_id(mutation, ids);
+        self.rediscovering(mutation, doc_id, bundles, ids, |doc_id| async move {
+            self.like_asked(mutation, reel, &doc_id, referrer).await
+        })
+        .await
+    }
+
+    /// One attempt at a like or its undo from the reels tab.
+    async fn like_asked(
+        &self,
+        mutation: graphql::Mutation,
+        reel: &LikedReel,
+        doc_id: &str,
+        referrer: &str,
+    ) -> Result<bool, IgError> {
+        let variables = graphql::variables(mutation, graphql::Target::Reel(reel))
+            .ok_or_else(|| IgError::NotAllowed(format!("POST {}", mutation.path())))?;
+        let ask = web::Ask::Write {
+            mutation,
+            variables,
+            doc_id: doc_id.into(),
+            route: mutation.route().into(),
+        };
+        let endpoint = Sent::of(&ask);
+        let web::Told::Answer(answer) = self.ask_page(ask, referrer).await? else {
+            return Err(told_otherwise("a like"));
+        };
+        let answer: serde_json::Value = self.decode(&answered(&endpoint, answer))?;
+        let root = Operation::of_write(mutation).root_field();
+        clips::liked_in(&answer, root, reel.pk())
+            .ok_or_else(|| IgError::Decode("a like's answer that says nothing of its reel".into()))
+    }
+
+    /// A post's like, its save, its repost or their undoing (`mutation`),
+    /// asked of the home tab on `/`, naming `post`, which the home feed must
+    /// have served there: **the tab adds the tracking token it served with
+    /// it**, and refuses a post it did not serve with nothing sent. Whether
+    /// the post is liked (a like and its undo), saved (a save and its undo)
+    /// or reposted (a repost and its undo) now, as the answer says. **A
+    /// write**: refused without a CSRF token, not abandoned once in flight.
+    /// **Paid as the person's pace**, but for a repost, which pays the write
+    /// bucket and is refused when it would wait for it longer than a press
+    /// may (`IgError::WaitTooLong`); and sent **once, under its recorded
+    /// number alone**: one that is refused says so, and a person presses
+    /// again.
+    pub async fn post_from_the_page(
+        &self,
+        mutation: graphql::Mutation,
+        post: MediaPk,
+    ) -> Result<bool, IgError> {
+        let refused = || IgError::NotAllowed(format!("POST {}", mutation.path()));
+        if !mutation.of_a_post() {
+            return Err(refused());
+        }
+        let variables =
+            graphql::variables(mutation, graphql::Target::Post(post)).ok_or_else(refused)?;
+        let ask = web::Ask::Write {
+            mutation,
+            variables,
+            doc_id: mutation.seed_doc_id().into(),
+            route: mutation.route().into(),
+        };
+        let endpoint = Sent::of(&ask);
+        let web::Told::Answer(answer) = self.ask_page(ask, "/").await? else {
+            return Err(told_otherwise("a post's write"));
+        };
+        let answer: serde_json::Value = self.decode(&answered(&endpoint, answer))?;
+        let root = Operation::of_write(mutation).root_field();
+        let said = match mutation {
+            graphql::Mutation::LikePost | graphql::Mutation::UnlikePost => {
+                clips::liked_in(&answer, root, post)
+            }
+            graphql::Mutation::SavePost => echoes(&answer, root, post).then_some(true),
+            graphql::Mutation::UnsavePost => echoes(&answer, root, post).then_some(false),
+            graphql::Mutation::Repost => reposted(&answer, root, post).then_some(true),
+            graphql::Mutation::UndoRepost => echoes(&answer, root, post).then_some(false),
+            graphql::Mutation::Follow
+            | graphql::Mutation::Unfollow
+            | graphql::Mutation::LikeReel
+            | graphql::Mutation::UnlikeReel
+            | graphql::Mutation::LikeStory
+            | graphql::Mutation::UnlikeStory => None,
+        };
+        said.ok_or_else(|| {
+            IgError::Decode("a post's write's answer that says nothing of its post".into())
+        })
+    }
+
+    /// A story's like or its undo (`mutation`), asked of the home tab from
+    /// the story's own address, `/stories/<owner>/<story pk>/`, naming
+    /// `story`, which the home tray's gallery must have served there: the
+    /// tab refuses a story it did not serve with nothing sent. Whether the
+    /// story is liked now: the answer names nothing but its root, as both
+    /// of the recording of 2026-12-17 did. **A write**: refused without a
+    /// CSRF token, not abandoned once in flight. **Paid as the person's
+    /// pace**, and sent **once, under its recorded number alone**.
+    pub async fn story_from_the_page(
+        &self,
+        mutation: graphql::Mutation,
+        owner: &str,
+        story: MediaPk,
+    ) -> Result<bool, IgError> {
+        let refused = || IgError::NotAllowed(format!("POST {}", mutation.path()));
+        if !mutation.of_a_story() || !crate::allowlist::profile_name(owner) {
+            return Err(refused());
+        }
+        let variables =
+            graphql::variables(mutation, graphql::Target::Story(story)).ok_or_else(refused)?;
+        let ask = web::Ask::Write {
+            mutation,
+            variables,
+            doc_id: mutation.seed_doc_id().into(),
+            route: mutation.route().into(),
+        };
+        let endpoint = Sent::of(&ask);
+        let referrer = format!("/stories/{owner}/{story}/");
+        let web::Told::Answer(answer) = self.ask_page(ask, &referrer).await? else {
+            return Err(told_otherwise("a story's like"));
+        };
+        let answer: serde_json::Value = self.decode(&answered(&endpoint, answer))?;
+        let root = Operation::of_write(mutation).root_field();
+        let answered = answer
+            .get("data")
+            .and_then(|data| data.get(root))
+            .is_some_and(serde_json::Value::is_object);
+        answered
+            .then_some(mutation == graphql::Mutation::LikeStory)
+            .ok_or_else(|| IgError::Decode("a story's like's answer that says nothing".into()))
+    }
+
+    /// Tells Instagram the desktop app's Reels viewer started playing
+    /// `reel`, as `start` says, under `play`, an id new for this play start:
+    /// `report`, from `referrer`, the reel's `/reels/<code>/`. **Paid as the
+    /// person's pace** (`IgClient::ask_page`): a cooldown or a cancel stops
+    /// it, nothing is charged or waited for. An answer that is not the echo
+    /// of the reel and the play is no success; one that pushes back starts
+    /// the cooldown, as any answer of Instagram's does.
+    pub async fn report(
+        &self,
+        report: graphql::Report,
+        reel: &ServedReel,
+        start: web::PlayStart,
+        play: web::PlayId,
+        referrer: &str,
+    ) -> Result<(), IgError> {
+        let (vi, si) = (reel.pk().to_string(), play.as_str().to_string());
+        let ask = match report {
+            graphql::Report::Play => web::played(reel, start, play),
+        };
+        let endpoint = Sent::of(&ask);
+        let web::Told::Answer(answer) = self.ask_page(ask, referrer).await? else {
+            return Err(told_otherwise("a play report"));
+        };
+        let answer = answered(&endpoint, answer);
+        if !answer.is_success() {
+            return Err(self.refuse(&answer));
+        }
+        match comet::read(&answer.body) {
+            Some(comet::Answer::Payload(payload)) if comet::echoes(&payload, &vi, &si) => Ok(()),
+            Some(comet::Answer::Error(error)) => Err(self.refuse(&Answer {
+                body: error.as_api_body(),
+                ..answer
+            })),
+            _ => Err(IgError::Decode(
+                "a play report's answer that does not echo it".into(),
+            )),
+        }
+    }
+
+    /// The `doc_id` a mutation is sent under first: the one found last, or the seed.
+    fn known_doc_id<D: graphql::DocIds + ?Sized>(mutation: graphql::Mutation, ids: &D) -> String {
         ids.get(mutation.friendly_name())
             .unwrap_or_else(|| mutation.seed_doc_id().to_string())
     }
 
-    /// `send` under `doc_id`, and once more under a rediscovered one only
-    /// when the first answer says the write did not happen.
-    ///
-    /// **The recovery path.** A rotated identifier is refused, and the
-    /// refusal looks like several other things — so rather than trying to
-    /// read Instagram's mind, the walk runs and is worth something only if it
-    /// comes back with a *different* answer. It costs megabytes off the CDN,
-    /// which is why it is here and not on the way in, and the original error
-    /// is what the user hears if it fails.
-    async fn rediscovering(
+    /// `send` under `doc_id`, and once more under a rediscovered one only when
+    /// the first answer says the write did not happen
+    /// ([`worth_rediscovering`]) and the walk found a different id. The
+    /// original error is what the user hears otherwise.
+    async fn rediscovering<T, D, Sent>(
         &self,
         mutation: graphql::Mutation,
         doc_id: String,
         bundles: &[String],
-        ids: &dyn graphql::DocIds,
-        send: impl AsyncFn(&str) -> Result<FriendshipStatus, IgError>,
-    ) -> Result<FriendshipStatus, IgError> {
-        match send(&doc_id).await {
+        ids: &D,
+        send: impl Fn(String) -> Sent,
+    ) -> Result<T, IgError>
+    where
+        D: graphql::DocIds + ?Sized,
+        Sent: Future<Output = Result<T, IgError>>,
+    {
+        match send(doc_id.clone()).await {
             Ok(status) => Ok(status),
             Err(first) if worth_rediscovering(&first) => {
                 let Ok(found) = self.doc_id_for(mutation, bundles, ids).await else {
@@ -447,13 +633,13 @@ impl IgClient {
                     name = mutation.friendly_name(),
                     "the stored identifier was stale; trying the new one"
                 );
-                send(&found).await
+                send(found).await
             }
             Err(other) => Err(other),
         }
     }
 
-    /// One attempt at the mutation.
+    /// One attempt at the mutation without a browser.
     async fn mutate(
         &self,
         mutation: graphql::Mutation,
@@ -462,7 +648,8 @@ impl IgClient {
         pk: Pk,
         referer: &str,
     ) -> Result<FriendshipStatus, IgError> {
-        let body = graphql::mutation_body(tokens, mutation, doc_id, pk);
+        let body = graphql::mutation_body(tokens, mutation, doc_id, pk)
+            .ok_or_else(|| IgError::NotAllowed(format!("POST {}", mutation.path())))?;
         let form: Vec<(&str, &str)> = body.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
 
         let answer: FriendshipResult = self
@@ -478,6 +665,15 @@ impl IgClient {
             .await?;
         Ok(answer.status())
     }
+}
+
+/// A reel's own document, as the reels tab loaded it for a like by link.
+#[derive(Debug, Clone)]
+pub struct ReelDocument {
+    /// The reel it preloads; `None` when it preloads none that reads.
+    pub seed: Option<Seed>,
+    /// The bundles it names, where a like's number is looked for again.
+    pub bundles: Vec<String>,
 }
 
 #[cfg(test)]
@@ -1196,7 +1392,11 @@ mod tests {
             asks[1].ask,
             web::Ask::Write {
                 mutation: graphql::Mutation::Follow,
-                variables: graphql::variables(Pk::new(7)),
+                variables: graphql::variables(
+                    graphql::Mutation::Follow,
+                    graphql::Target::Account(Pk::new(7))
+                )
+                .expect("a follow's variables"),
                 doc_id: "11111111111111111".into(),
                 route: graphql::PROFILE_ROUTE.into(),
             }
@@ -1346,12 +1546,6 @@ mod tests {
     }
 
     impl Page for HeardAfterThePage {
-        fn send(
-            &self,
-            request: crate::client::page::PageRequest,
-        ) -> crate::client::page::PageFuture<'_> {
-            self.page.send(request)
-        }
         fn ask(&self, call: web::Call) -> crate::client::page::AskFuture<'_> {
             self.page.ask(call)
         }
@@ -1420,5 +1614,163 @@ mod tests {
             .await
             .unwrap_err();
         assert!(matches!(error, IgError::NoCsrfToken), "{error:?}");
+    }
+
+    /// A reel a clips answer served, with an invented pk.
+    fn a_served_reel() -> crate::model::clips::Connection {
+        crate::model::clips::Connection::read(concat!(
+            r#"{"data":{"xdt_api__v1__clips__home__connection_v2":{"edges":["#,
+            r#"{"node":{"media":{"pk":"3100000000000000031","code":"DAbCdEfGh31","product_type":"clips"}}}"#,
+            r#"],"page_info":{"end_cursor":"c1","has_next_page":true}}}}"#
+        ))
+        .unwrap()
+    }
+
+    /// The tab's answer to a report: the echo of its reel and play, as the
+    /// recorded ones were, unless `echo` is false.
+    fn answering_reports(echo: bool) -> std::sync::Arc<Scripted> {
+        Scripted::building(move |request| {
+            let form: Vec<(String, String)> =
+                url::form_urlencoded::parse(request.body.as_deref().unwrap_or("").as_bytes())
+                    .into_owned()
+                    .collect();
+            let d = form
+                .iter()
+                .find(|(name, _)| name == "d")
+                .map(|(_, d)| serde_json::from_str::<serde_json::Value>(d).unwrap())
+                .unwrap();
+            let si = if echo {
+                d["si"].clone()
+            } else {
+                "f0000000000000000".into()
+            };
+            let body = serde_json::json!({
+                "__ar": 1,
+                "payload": { "vi": d["vi"], "si": si, "d": { "c": 0 }, "a": { "t": "s" } },
+            });
+            Ok(page_said(200, &format!("for (;;);{body}")))
+        })
+    }
+
+    fn start() -> web::PlayStart {
+        web::PlayStart {
+            muted: true,
+            start_ms: 0,
+            played_ms: 0,
+        }
+    }
+
+    /// A report goes as the web's does, from the reel's address, paid as
+    /// the person's pace: nothing charged, nothing waited for, nothing
+    /// counted in the sitting.
+    #[tokio::test]
+    async fn a_play_report_charges_no_bucket_and_is_read_by_its_echo() {
+        let page = answering_reports(true);
+        let (client, budget) =
+            spending_client(std::sync::Arc::clone(&page) as std::sync::Arc<dyn Page>);
+        let feed = a_served_reel();
+        client
+            .report(
+                graphql::Report::Play,
+                feed.items[0].served(),
+                start(),
+                web::PlayId::of([0x12; 8]),
+                "/reels/DAbCdEfGh31/",
+            )
+            .await
+            .unwrap();
+        assert_eq!(budget.reserved(), (0, 0), "no bucket charged");
+        assert!(budget.order().is_empty(), "nothing asked of the budget");
+        assert_eq!(client.pacer().spent(), 0);
+        let sent = page.asked();
+        assert_eq!(sent.len(), 1);
+        assert!(
+            sent[0].url.ends_with(graphql::Report::Play.path()),
+            "{}",
+            sent[0].url
+        );
+        assert!(
+            sent[0].referrer.ends_with("/reels/DAbCdEfGh31/"),
+            "{}",
+            sent[0].referrer
+        );
+    }
+
+    /// An answer that does not echo the reel and the play is no success.
+    #[tokio::test]
+    async fn a_play_report_answered_without_its_echo_is_no_success() {
+        let page = answering_reports(false);
+        let (client, _) = spending_client(page as std::sync::Arc<dyn Page>);
+        let feed = a_served_reel();
+        let error = client
+            .report(
+                graphql::Report::Play,
+                feed.items[0].served(),
+                start(),
+                web::PlayId::of([0x12; 8]),
+                "/reels/DAbCdEfGh31/",
+            )
+            .await
+            .unwrap_err();
+        assert!(matches!(error, IgError::Decode(_)), "{error:?}");
+    }
+
+    /// In a cooldown nothing goes, not even a play report.
+    #[tokio::test]
+    async fn a_play_report_is_not_sent_in_a_cooldown() {
+        let page = answering_reports(true);
+        let (client, budget) =
+            spending_client(std::sync::Arc::clone(&page) as std::sync::Arc<dyn Page>);
+        budget.cool_down();
+        let feed = a_served_reel();
+        let error = client
+            .report(
+                graphql::Report::Play,
+                feed.items[0].served(),
+                start(),
+                web::PlayId::of([0x12; 8]),
+                "/reels/DAbCdEfGh31/",
+            )
+            .await
+            .unwrap_err();
+        assert!(matches!(error, IgError::InCooldown { .. }), "{error:?}");
+        assert!(page.asks().is_empty(), "the tab was asked nothing");
+        assert!(page.asked().is_empty(), "and sent nothing");
+    }
+
+    /// A push-back on a report starts the cooldown, whether its status says
+    /// it or the Comet envelope's error does.
+    #[tokio::test]
+    async fn a_push_back_on_a_play_report_starts_the_cooldown() {
+        for (status, body) in [
+            (
+                429,
+                r#"{"message":"Please wait a few minutes before you try again.","status":"fail"}"#,
+            ),
+            (
+                200,
+                r#"for (;;);{"__ar":1,"error":1390008,"errorSummary":"Blocked","errorDescription":"Please wait a few minutes before you try again.","payload":null}"#,
+            ),
+        ] {
+            let page = Scripted::building(move |_| Ok(page_said(status, body)));
+            let (client, budget) = spending_client(page as std::sync::Arc<dyn Page>);
+            let feed = a_served_reel();
+            let error = client
+                .report(
+                    graphql::Report::Play,
+                    feed.items[0].served(),
+                    start(),
+                    web::PlayId::of([0x12; 8]),
+                    "/reels/DAbCdEfGh31/",
+                )
+                .await
+                .unwrap_err();
+            assert!(error.is_push_back(), "{status}: {error:?}");
+            assert!(
+                client.pacer().cooldown().unwrap().is_some(),
+                "{status}: the cooldown is written down"
+            );
+            assert_eq!(budget.reserved(), (0, 0));
+        }
     }
 }

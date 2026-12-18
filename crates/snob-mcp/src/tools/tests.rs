@@ -1,0 +1,739 @@
+use super::*;
+
+mod autojobs;
+mod case;
+mod likers;
+mod lists;
+mod media;
+mod posts;
+mod profile;
+mod scan;
+mod sign_out;
+mod status;
+mod surface;
+mod whoami;
+mod writes;
+
+fn plan(name: &str, args: &Map<String, Value>, offer: Offer<'_>) -> Result<Plan, Unplannable> {
+    prepare(name, args, offer).map(|prepared| prepared.plan)
+}
+
+/// A server that offers everything: the writes, and downloads into
+/// [`DOWNLOADS`].
+const EVERYTHING: Offer<'static> = Offer {
+    writes: snob_engine::agents::mcp_server::Writes::both(true),
+    downloads: Some(DOWNLOADS),
+    accounts: true,
+    naming: false,
+    pinned: None,
+};
+const DOWNLOADS: &str = "/srv/snob downloads";
+/// One that offers the reads alone.
+const READS: Offer<'static> = Offer {
+    writes: snob_engine::agents::mcp_server::Writes::both(false),
+    downloads: None,
+    accounts: false,
+    naming: false,
+    pinned: None,
+};
+
+/// A call says which account it acts as only where the server lets it,
+/// and then the account is the child's own flag, part of what a yes is
+/// bound to and of what a page is held under, and named in the question.
+#[test]
+fn a_call_acts_as_the_account_it_names_where_the_server_lets_it() {
+    let follow = |args: Value| call("snob_follow", args).unwrap();
+    let plain = follow(json!({"account": "someone"}));
+    let as_me = follow(json!({"account": "someone", "as_account": "@me"}));
+    let as_other = follow(json!({"account": "someone", "as_account": "43"}));
+    assert_eq!(as_me.args, plain.args, "no part of the command");
+    assert_eq!(plain.globals(), Vec::<String>::new());
+    assert_eq!(as_me.globals(), ["--account=me"]);
+    assert_eq!(as_other.globals(), ["--account=43"]);
+    // A use case's question is its own, asked once it says so ahead.
+    let mut as_me = as_me;
+    as_me.asking(&snob_engine::api::Question {
+        text: "Follow @someone on Instagram?".into(),
+        warning: None,
+        about: snob_engine::api::About::Write,
+    });
+    assert!(as_me.ask.unwrap().text.ends_with("as the account me."));
+
+    // A page of one account's list is not another's.
+    let list = |args: Value| call("snob_list", args).unwrap().page.unwrap().of;
+    assert_ne!(
+        list(json!({"list": "followers", "as_account": "me"})),
+        list(json!({"list": "followers", "as_account": "other"}))
+    );
+    assert_ne!(
+        list(json!({"list": "followers", "as_account": "me"})),
+        list(json!({"list": "followers"}))
+    );
+
+    // Not a name, or a flag: refused.
+    for wrong in ["--no-keyring", "a b", "", "x".repeat(40).as_str()] {
+        assert!(
+            call("snob_status", json!({"as_account": wrong})).is_err(),
+            "{wrong}"
+        );
+    }
+    assert!(call("snob_accounts", json!({"as_account": "me"})).is_err());
+
+    // A server that does not let a call choose refuses the argument,
+    // lists no accounts, and says why.
+    let refused = plan(
+        "snob_status",
+        json!({"as_account": "me"}).as_object().unwrap(),
+        READS,
+    );
+    assert!(
+        matches!(refused, Err(Unplannable::Invalid(_))),
+        "{refused:?}"
+    );
+    assert_eq!(
+        plan("snob_accounts", &Map::new(), READS),
+        Err(Unplannable::NoSuchTool("snob_accounts".into()))
+    );
+    let names = |offer| specs(offer).iter().map(|s| s.name).collect::<Vec<_>>();
+    assert!(!names(READS).contains(&"snob_accounts"));
+    let takes = |offer: Offer<'_>, tool: &str| {
+        specs(offer)
+            .into_iter()
+            .find(|spec| spec.name == tool)
+            .is_some_and(|spec| spec.input["properties"].get(AS_ACCOUNT).is_some())
+    };
+    assert!(takes(EVERYTHING, "snob_list"));
+    assert!(takes(EVERYTHING, "snob_job"));
+    assert!(!takes(EVERYTHING, "snob_accounts"));
+    assert!(!takes(EVERYTHING, "snob_logout"));
+    assert!(!takes(READS, "snob_list"));
+}
+
+fn call(name: &str, args: Value) -> Result<Plan, Unplannable> {
+    plan(name, args.as_object().unwrap(), EVERYTHING)
+}
+
+/// A refusal says back the start of what the client sent, filtered, and
+/// never the whole of it: a name, a value of any JSON type, a key.
+#[test]
+fn a_refusal_says_back_only_the_start_of_what_it_was_sent() {
+    assert_eq!(echoed("friends"), "friends");
+    assert_eq!(echoed(json!("x")), "\"x\"");
+    assert_eq!(echoed("a\u{202e}b\u{1b}c"), "abc");
+    let long = "x".repeat(100_000);
+    let said = echoed(&long);
+    assert_eq!(said, format!("{}...", "x".repeat(MOST_ECHOED)));
+    let refused = |tool: &str, args: Value| match call(tool, args) {
+        Err(Unplannable::Invalid(why)) => why,
+        other => panic!("{other:?}"),
+    };
+    for why in [
+        refused("snob_list", json!({ "list": long })),
+        refused("snob_list", json!({ "list": "followers", "mode": [long] })),
+        refused("snob_list", json!({ "list": "followers", "account": long })),
+        refused(
+            "snob_list",
+            json!({ "list": "followers", long.as_str(): 1 }),
+        ),
+        refused("snob_list", json!({ "list": "followers", "limit": long })),
+        refused("snob_job", json!({ "job_id": long })),
+        refused(
+            "snob_post",
+            json!({ "link": "DAbCdEfGhIj", "replies_of": [long] }),
+        ),
+    ] {
+        assert!(why.len() < 200, "{} bytes said back", why.len());
+    }
+}
+
+#[test]
+fn the_accounts_here_change_only_with_any_account_and_a_yes() {
+    let accounts = Offer {
+        accounts: true,
+        naming: false,
+        ..READS
+    };
+    let in_offer = |offer: Offer<'_>| {
+        specs(offer)
+            .into_iter()
+            .filter(|spec| ACCOUNT_TOOLS.contains(&spec.name))
+            .count()
+    };
+    assert_eq!(in_offer(READS), 0);
+    assert_eq!(in_offer(accounts), 3);
+    for name in ACCOUNT_TOOLS {
+        assert!(matches!(
+            plan(name, json!({"account": "me"}).as_object().unwrap(), READS),
+            Err(Unplannable::NoSuchTool(_))
+        ));
+        // None of them acts as an account.
+        assert!(
+            !specs(accounts)
+                .iter()
+                .find(|spec| spec.name == name)
+                .unwrap()
+                .input["properties"]
+                .as_object()
+                .unwrap()
+                .contains_key(AS_ACCOUNT)
+        );
+    }
+
+    // `snob_account_use` runs as its use case, which asks (`tests/status.rs`), and
+    // so do signing every account out and purging (`tests/sign_out.rs`).
+}
+
+#[test]
+fn the_writes_are_offered_only_when_allowed() {
+    let names = |offer| specs(offer).iter().map(|s| s.name).collect::<Vec<_>>();
+    assert!(!names(READS).contains(&"snob_follow"));
+    assert!(names(EVERYTHING).contains(&"snob_follow"));
+    // Not listed is not there: the same answer as for a name made up.
+    let refused = plan(
+        "snob_follow",
+        json!({"account": "x"}).as_object().unwrap(),
+        READS,
+    );
+    assert_eq!(refused, Err(Unplannable::NoSuchTool("snob_follow".into())));
+    assert_eq!(
+        call("snob_nothing", json!({})),
+        Err(Unplannable::NoSuchTool("snob_nothing".into()))
+    );
+    // A tool that is there, called wrongly, is a different answer.
+    assert!(matches!(
+        call("snob_follow", json!({})),
+        Err(Unplannable::Invalid(_))
+    ));
+}
+
+#[test]
+fn every_read_of_your_own_asks_nothing() {
+    let own = call("snob_list", json!({"list": "followers"})).unwrap();
+    assert!(own.ask.is_none());
+    assert!(!own.args.contains(&"-y".to_string()));
+}
+
+#[test]
+fn a_name_that_could_be_a_flag_is_refused() {
+    for name in ["--refresh", "-y", "a b", "", "åå‰", "x\u{202e}"] {
+        assert!(
+            call("snob_profile", json!({ "account": name })).is_err(),
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn an_argument_the_tool_does_not_take_is_refused() {
+    assert!(call("snob_list", json!({"list": "fans", "mod": "stored"})).is_err());
+    assert!(call("snob_status", json!({"x": 1})).is_err());
+}
+
+#[test]
+fn the_calls_that_ask_take_a_confirmation_and_the_others_do_not() {
+    let takes = |name: &str| {
+        specs(EVERYTHING)
+            .into_iter()
+            .find(|spec| spec.name == name)
+            .unwrap()
+            .input["properties"]
+            .get(CONFIRMATION)
+            .is_some()
+    };
+    for name in [
+        "snob_list",
+        "snob_follow",
+        "snob_unfollow",
+        "snob_like",
+        "snob_unlike",
+    ] {
+        assert!(takes(name), "{name}");
+    }
+    for name in ["snob_status", "snob_profile"] {
+        assert!(!takes(name), "{name}");
+    }
+    // Taken out before planning: a tool that never asks refuses it as
+    // any other argument it does not take.
+    assert!(matches!(
+        call("snob_status", json!({ "confirmation": "x" })),
+        Err(Unplannable::Invalid(_))
+    ));
+}
+
+#[test]
+fn only_calls_that_may_reach_instagram_take_the_spending_permit() {
+    let spends = |name: &str, args: Value| call(name, args).unwrap().spends;
+    for (name, args, expected) in [
+        ("snob_status", json!({}), Spends::Nothing),
+        (
+            "snob_list",
+            json!({"list": "fans", "mode": "stored"}),
+            Spends::Nothing,
+        ),
+        (
+            "snob_list",
+            json!({"list": "fans", "dry_run": true}),
+            Spends::Nothing,
+        ),
+        ("snob_list", json!({"list": "fans"}), Spends::Reads),
+        (
+            "snob_list",
+            json!({"list": "fans", "account": "x", "mode": "refresh"}),
+            Spends::Reads,
+        ),
+        ("snob_profile", json!({}), Spends::Reads),
+        ("snob_follow", json!({"account": "x"}), Spends::Writes),
+        ("snob_unfollow", json!({"account": "x"}), Spends::Writes),
+    ] {
+        assert_eq!(spends(name, args.clone()), expected, "{name} {args}");
+    }
+}
+
+#[test]
+fn a_job_run_on_a_yes_is_told_how_it_was_given_after_the_binding() {
+    let args = json!({"list": "fans", "account": "x"});
+    let walk = call("snob_list", args.clone()).unwrap();
+    let line = walk
+        .start_line(
+            "snob_list",
+            args.as_object().unwrap(),
+            Some("Claude Code 2.1"),
+            Some(&Confirmed {
+                via: ConfirmedVia::Chat,
+                client: Some("Claude Code 2.1"),
+                agent: Some(snob_core::doc::mcp::AgentKind::Claude),
+            }),
+        )
+        .unwrap();
+    let after = line.iter().position(|arg| arg == "--").unwrap();
+    assert!(
+        line[after + 1..].ends_with(&[
+            "--confirmed-via=chat".to_string(),
+            "--confirmed-for=Claude Code 2.1".to_string(),
+            "--confirmed-agent=claude".to_string(),
+        ]),
+        "{line:?}"
+    );
+    assert!(!line.iter().any(|arg| arg.starts_with("--mcp-write-cap")));
+
+    // No client, no flag for one; no confirmation, no confirmed flags.
+    let form = walk
+        .start_line(
+            "snob_list",
+            args.as_object().unwrap(),
+            None,
+            Some(&Confirmed {
+                via: ConfirmedVia::Form,
+                client: None,
+                agent: None,
+            }),
+        )
+        .unwrap();
+    let after = form.iter().position(|arg| arg == "--").unwrap();
+    assert!(
+        form[after + 1..].ends_with(&["--confirmed-via=form".to_string()]),
+        "{form:?}"
+    );
+    let plain = walk
+        .start_line("snob_list", args.as_object().unwrap(), None, None)
+        .unwrap();
+    let after = plain.iter().position(|arg| arg == "--").unwrap();
+    assert_eq!(&plain[after + 1..], walk.args.as_slice());
+
+    // Only Run::Job calls produce a start_line, and job_plan filters to them.
+    let follow = call("snob_follow", json!({"account": "someone"})).unwrap();
+    assert!(
+        follow
+            .start_line("snob_follow", &Map::new(), None, None)
+            .is_none()
+    );
+    assert!(
+        job_plan(
+            "snob_follow",
+            json!({"account": "someone"}).as_object().unwrap(),
+            EVERYTHING
+        )
+        .unwrap()
+        .is_none()
+    );
+    assert!(
+        job_plan("snob_list", args.as_object().unwrap(), EVERYTHING)
+            .unwrap()
+            .is_some()
+    );
+}
+
+#[test]
+fn a_client_is_named_in_a_few_plain_characters() {
+    assert_eq!(
+        client_label("claude-code", "2.1.0").as_deref(),
+        Some("claude-code 2.1.0")
+    );
+    // Controls, invisibles and anything else outside the set are gone,
+    // and what is left is one line of at most 64.
+    assert_eq!(
+        client_label("evil\u{202e}\n--yes; rm", "1\u{200b}.0").as_deref(),
+        Some("evil --yes rm 1.0")
+    );
+    assert_eq!(client_label(&"x".repeat(100), "1").unwrap().len(), 64);
+    assert_eq!(client_label("\u{202e}", ""), None);
+    assert_eq!(client_label("åå‰", "ç‰ˆ"), None);
+}
+
+#[test]
+fn a_page_takes_no_dry_run_and_only_a_whole_number() {
+    for args in [
+        json!({"list": "fans", "offset": -1}),
+        json!({"list": "fans", "offset": 1.5}),
+        json!({"list": "fans", "offset": "200"}),
+        json!({"list": "fans", "dry_run": true, "offset": 1}),
+    ] {
+        assert!(
+            matches!(
+                call("snob_list", args.clone()),
+                Err(Unplannable::Invalid(_))
+            ),
+            "{args}"
+        );
+    }
+    // The first page of a refresh is still a refresh.
+    let refresh = call(
+        "snob_list",
+        json!({"list": "fans", "mode": "refresh", "offset": 0}),
+    )
+    .unwrap();
+    assert!(refresh.args.contains(&"--refresh".to_string()));
+    // And a page is a list's: no other tool takes one.
+    assert!(call("snob_profile", json!({"offset": 1})).is_err());
+    assert!(
+        call("snob_list", json!({"list": "fans", "dry_run": true}))
+            .unwrap()
+            .page
+            .is_none()
+    );
+    // Only a later page is refused with a dry run, not the first.
+    assert!(
+        call(
+            "snob_list",
+            json!({"list": "fans", "dry_run": true, "offset": 0})
+        )
+        .is_ok()
+    );
+}
+
+#[test]
+fn the_description_gives_the_page_size() {
+    let list = specs(READS)
+        .into_iter()
+        .find(|spec| spec.name == "snob_list")
+        .unwrap();
+    // Said where a page is asked for, beside next_offset.
+    let offset = list.input["properties"]["offset"]["description"]
+        .as_str()
+        .unwrap();
+    assert!(
+        offset.contains(&format!("up to {} accounts", crate::answer::PAGE)),
+        "{offset}"
+    );
+}
+
+#[test]
+fn wait_seconds_and_offset_stay_out_of_the_command_line() {
+    let plain = call("snob_list", json!({"list": "fans", "account": "x"})).unwrap();
+    let waiting = call(
+        "snob_list",
+        json!({"list": "fans", "account": "x", "wait_seconds": 45}),
+    )
+    .unwrap();
+    assert_eq!(waiting.args, plain.args);
+    assert_eq!(waiting.page, plain.page, "held under the same call");
+    assert_eq!(plain.run, Run::Job { wait: WAIT_SECONDS });
+    assert_eq!(waiting.run, Run::Job { wait: 45 });
+
+    // Started as a job: the wait goes to the start, the command after
+    // `--` is the plan's with its yes, and neither the wait nor the
+    // offset is in what the job records it was started with.
+    let arguments = json!({"list": "fans", "account": "x", "wait_seconds": 45, "offset": 0});
+    let line = waiting
+        .start_line(
+            "snob_list",
+            arguments.as_object().unwrap(),
+            Some("client 1"),
+            Some(&Confirmed {
+                via: ConfirmedVia::Chat,
+                client: Some("client 1"),
+                agent: None,
+            }),
+        )
+        .unwrap();
+    assert_eq!(
+        line[..5],
+        [
+            "__job",
+            "start",
+            "--wait=45s",
+            "--tool=snob_list",
+            r#"--arguments={"account":"x","list":"fans"}"#,
+        ]
+    );
+    assert_eq!(line[5], "--started-by=client 1");
+    let after = line.iter().position(|arg| arg == "--").unwrap();
+    let mut command = waiting.args.clone();
+    command.extend([
+        "--confirmed-via=chat".into(),
+        "--confirmed-for=client 1".into(),
+    ]);
+    assert_eq!(line[after + 1..], command[..]);
+    assert!(
+        !line.iter().any(|arg| arg == "--spend-alone"),
+        "the walk is given it by its supervisor"
+    );
+
+    for refused in [json!(51), json!(-1), json!(1.5), json!("20")] {
+        assert!(
+            call(
+                "snob_list",
+                json!({"list": "fans", "wait_seconds": refused})
+            )
+            .is_err(),
+            "{refused}"
+        );
+    }
+    assert_eq!(
+        call("snob_list", json!({"list": "fans", "wait_seconds": 0}))
+            .unwrap()
+            .run,
+        Run::Job { wait: 0 }
+    );
+}
+
+#[test]
+fn only_a_list_that_may_be_walked_runs_as_a_job() {
+    let run = |name: &str, args: Value| call(name, args).unwrap().run;
+    for (name, args) in [
+        ("snob_list", json!({"list": "followers"})),
+        (
+            "snob_list",
+            json!({"list": "fans", "account": "x", "mode": "refresh"}),
+        ),
+        ("snob_list", json!({"list": "fans", "offset": 0})),
+    ] {
+        assert!(matches!(run(name, args.clone()), Run::Job { .. }), "{args}");
+    }
+    for (name, args) in [
+        ("snob_status", json!({})),
+        ("snob_list", json!({"list": "fans", "mode": "stored"})),
+        ("snob_list", json!({"list": "fans", "dry_run": true})),
+        ("snob_list", json!({"list": "fans", "offset": 200})),
+        ("snob_profile", json!({})),
+        ("snob_follow", json!({"account": "x"})),
+        ("snob_unfollow", json!({"account": "x"})),
+        ("snob_like", json!({"reel": "DAbCdEfGhIj"})),
+        ("snob_unlike", json!({"reel": "DAbCdEfGhIj"})),
+        ("snob_jobs", json!({})),
+    ] {
+        assert_eq!(run(name, args.clone()), Run::Inline, "{name} {args}");
+    }
+}
+
+/// `openWorldHint` says what a tool's plans can spend: a tool none of
+/// whose plans reaches Instagram is not open world, and one that may is.
+#[test]
+fn only_the_tools_that_may_reach_instagram_are_open_world() {
+    let id = format!("j{}", "0".repeat(26));
+    let reaching = |name: &str| match name {
+        "snob_status" | "snob_accounts" | "snob_snapshots" | "snob_changes" | "snob_whoami"
+        | "snob_automations" | "snob_scans" | "snob_config" | "snob_stories_tray"
+        | "snob_home_feed" => vec![json!({})],
+        "snob_config_change" => vec![
+            json!({"mcp": {"card": true}}),
+            json!({"flags": {"turn": "reset"}}),
+            json!({"recording": "off"}),
+        ],
+        "snob_automation_run" => vec![json!({"id": "watch"})],
+        "snob_logout" => vec![json!({"account": "me"})],
+        "snob_login" => vec![json!({}), json!({"account": "me"})],
+        "snob_logout_all" => vec![json!({})],
+        "snob_purge" => vec![json!({}), json!({"account": "x"})],
+        "snob_jobs" => vec![json!({}), json!({"all": true})],
+        "snob_job" | "snob_job_cancel" => vec![json!({"job_id": id})],
+        "snob_list" => vec![
+            json!({"list": "fans"}),
+            json!({"list": "fans", "mode": "stored"}),
+        ],
+        "snob_profile" | "snob_posts" | "snob_stories" | "snob_highlights" => {
+            vec![json!({})]
+        }
+        "snob_post" | "snob_post_likers" | "snob_post_download" => {
+            vec![json!({"link": "DTYHCKvDNxy"})]
+        }
+        "snob_highlights_download" => vec![json!({"account": "x", "highlight": 1})],
+        "snob_like" | "snob_unlike" => vec![json!({"reel": "DAbCdEfGhIj"})],
+        "snob_fetch" => vec![json!({"address": "https://scontent.cdninstagram.com/v/1_n.jpg"})],
+        _ => vec![json!({"account": "x"})],
+    };
+    let every = specs(EVERYTHING);
+    assert_eq!(every.len(), 37, "every tool is pinned here");
+    for spec in every {
+        // Its child sends nothing, and starts a run that does.
+        let starts_a_run = spec.name == "snob_automation_run";
+        // The call spends nothing of an account's budget, and the browser it
+        // opens is on Instagram's login page.
+        let starts_a_sign_in = spec.name == "snob_login";
+        let may_reach = starts_a_run
+            || starts_a_sign_in
+            || reaching(spec.name)
+                .into_iter()
+                .map(|args| call(spec.name, args).unwrap())
+                .any(|plan| plan.spends != Spends::Nothing);
+        assert_eq!(spec.open_world, may_reach, "{}", spec.name);
+    }
+}
+
+#[test]
+fn the_job_tools_read_one_job_by_its_id_and_send_nothing() {
+    let id = format!("j{}", "0".repeat(26));
+    let show = prepare(
+        "snob_job",
+        json!({"job_id": id, "offset": 400}).as_object().unwrap(),
+        EVERYTHING,
+    )
+    .unwrap();
+    assert_eq!(show.plan.run, Run::Show { offset: 400 });
+    assert_eq!(show.plan.spends, Spends::Nothing);
+    assert!(show.plan.ask.is_none());
+    assert!(matches!(
+        show.action,
+        ToolAction::Jobs(jobs::JobCall::Show {
+            wait_seconds: WAIT_SECONDS,
+            offset: 400,
+            ..
+        })
+    ));
+    let waited = prepare(
+        "snob_job",
+        json!({"job_id": id, "wait_seconds": 0})
+            .as_object()
+            .unwrap(),
+        EVERYTHING,
+    )
+    .unwrap();
+    assert!(matches!(
+        waited.action,
+        ToolAction::Jobs(jobs::JobCall::Show {
+            wait_seconds: 0,
+            ..
+        })
+    ));
+
+    let cancel = call("snob_job_cancel", json!({"job_id": id})).unwrap();
+    assert_eq!(cancel.run, Run::Cancel);
+    assert_eq!(cancel.spends, Spends::Nothing);
+
+    // Offered whether or not writes are.
+    let names: Vec<_> = specs(READS).iter().map(|spec| spec.name).collect();
+    for name in ["snob_job", "snob_jobs", "snob_job_cancel"] {
+        assert!(names.contains(&name), "{name}");
+    }
+}
+
+#[test]
+fn snob_job_refuses_an_id_that_is_not_one() {
+    for id in [
+        json!("--all"),
+        json!("j123"),
+        json!("../j00000000000000000000000000"),
+        json!(format!("J{}", "0".repeat(26))),
+        json!(7),
+        json!(null),
+    ] {
+        for tool in ["snob_job", "snob_job_cancel"] {
+            assert!(
+                matches!(
+                    call(tool, json!({ "job_id": id })),
+                    Err(Unplannable::Invalid(_))
+                ),
+                "{tool} {id}"
+            );
+        }
+    }
+    assert!(call("snob_job", json!({})).is_err());
+    assert!(call("snob_jobs", json!({"all": "yes"})).is_err());
+    assert!(
+        call(
+            "snob_job_cancel",
+            json!({"job_id": format!("j{}", "0".repeat(26)), "wait_seconds": 5})
+        )
+        .is_err()
+    );
+}
+
+#[test]
+fn the_time_a_walk_takes_is_said_as_the_pace_gives_it() {
+    // "About an hour for 2,000 accounts": inside what the pace alone
+    // gives for the pages 2,000 accounts take, as the fewest and the
+    // most accounts a page can hold.
+    let pages = (
+        snob_engine::actions::lists::walk::pages_to_walk(2_000),
+        snob_engine::actions::lists::walk::pages_to_walk_at_most(2_000),
+    );
+    let (least, most) = snob_engine::actions::lists::estimate::walks_seconds(&[pages], 0, 0);
+    assert!(least <= 3600 && 3600 <= most, "{least} to {most}");
+    let list = specs(READS)
+        .into_iter()
+        .find(|spec| spec.name == "snob_list")
+        .unwrap();
+    assert!(
+        list.description
+            .contains("about an hour for 2,000 accounts")
+    );
+    assert!(
+        list.description
+            .contains("rest of 5 to 15 minutes every 40 pages")
+    );
+    assert_eq!(snob_engine::foundations::pace::PAGES_PER_SITTING, 40);
+    assert_eq!(
+        snob_engine::foundations::pace::SITTING_PAUSE_MS,
+        (5 * 60_000, 15 * 60_000)
+    );
+}
+
+/// A list asked for with no session fails: no session is no answer of a
+/// list's (`snob_status` answers it, on its use case: `tests/status.rs`).
+#[test]
+fn a_list_without_a_session_is_no_answer() {
+    let list = call("snob_list", json!({"list": "followers"})).unwrap();
+    assert!(!list.answers.contains(&Outcome::NoSession));
+}
+
+/// A finished job's list is held under the job and the account the call
+/// acts as, whatever page and wait the call asks for: one account is
+/// never handed the list held for another, nor one job another's.
+#[test]
+fn a_jobs_list_is_held_under_the_job_and_the_account() {
+    let id = format!("j{}", "0".repeat(26));
+    let other = format!("j{}", "1".repeat(26));
+    let held_as = |args: Value| call("snob_job", args).unwrap().page.unwrap().of;
+    let plain = held_as(json!({"job_id": id}));
+    assert_eq!(plain, job_held_as(&id));
+    assert_eq!(
+        held_as(json!({"job_id": id, "wait_seconds": 0, "offset": 200})),
+        plain
+    );
+    assert_ne!(held_as(json!({"job_id": other})), plain);
+    let as_me = held_as(json!({"job_id": id, "as_account": "me"}));
+    assert_ne!(as_me, plain);
+    assert_ne!(as_me, held_as(json!({"job_id": id, "as_account": "other"})));
+    // And never what a list's own call is held under.
+    let list = call("snob_list", json!({"list": "followers"})).unwrap();
+    assert_ne!(list.page.unwrap().of, plain);
+    let page = call("snob_job", json!({"job_id": id, "offset": 200}))
+        .unwrap()
+        .page
+        .unwrap();
+    assert_eq!(page.offset, 200);
+    assert!(
+        !page.held_only,
+        "a page not held is read from the job's file"
+    );
+}

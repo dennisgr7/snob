@@ -1,43 +1,19 @@
-//! The interactive posts browser: a profile's grid as a list, and inside
-//! each post what it says, its items and its comments.
+//! The interactive posts browser: a profile's grid as a list, and inside each
+//! post what it says, its items and its comments.
 //!
-//! The highlights browser's shape, two levels in one loop, so that the
-//! terminal and the scratch directory last the session. At the grid a row is
-//! a post: Enter opens it, D keeps all of it, and reaching the last row reads
-//! the grid's next page, as scrolling the app's grid does. Inside, the post is
-//! what the app shows under it: whose it is and with whom, when and where, the
-//! caption, who is tagged and mentioned, "Liked by ...", and its items, with
-//! its comments a key away. `snob post LINK` opens straight inside.
-//!
-//! **A post is opened with the two reads the app opens it with** (its info
-//! and its first page of comments, [`crate::posts::open`]), once a session:
-//! walking out and back in costs nothing. More comments are one read a page,
-//! on `n`, never on their own.
-//!
-//! The keys are the other browsers' where they mean the same thing; inside a
-//! post the arrows across, and `h` and `l` with them, move between its items,
-//! as the app's arrows do, and Esc or Backspace walk back out. `?` shows the
-//! keys of the level, `w` hands the post's page to the system's browser, and
-//! `p` draws the item on screen in a build that draws pictures
-//! (`ui::preview`). Not bound, and kept for what comes next: `r` and `L`.
+//! **A post is opened with the two reads the app opens it with** (its first
+//! page of comments and its info, [`snob_engine::actions::posts::open`], or
+//! [`snob_engine::actions::posts::open_link`] before the view for `snob post`), once a
+//! session: walking out and back in costs nothing.
 //!
 //! **Every wait is under a box that says what it is** (`ui::browser::busy`):
 //! opening a post, an item, a page of the grid or of the comments, saving.
-//! The post a command asked for is read that way too, on the first frame,
-//! so that nothing is fetched with the screen saying nothing.
 //!
-//! **What does not fit is said where there is room for it.** A narrow grid
-//! drops its columns from the right, comments first; a wide one puts all the
-//! selected post says in a panel beside the list, from what the grid already
-//! read, and Space puts the same in a box at any width. Inside a post the
-//! text is wrapped here and not by the paragraph, so that the comments
-//! scroll to their last row and no further ([`visual`]), and so that the
-//! item on screen stays in view under a caption taller than the terminal.
+//! **What does not fit is said where there is room for it.**
 //!
-//! **It can be entered on a terminal somebody else holds**: the profile
-//! card's posts tile comes in through [`browse_grid_in`], with the card's
-//! guard and its scratch directory, and Esc at the grid goes back to the
-//! card.
+//! **It can be entered on a terminal somebody else holds**: the profile card's
+//! posts tile comes in through [`browse_grid_in`], with the card's guard and
+//! its scratch directory, and Esc at the grid goes back to the card.
 
 use anyhow::Result;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
@@ -46,19 +22,18 @@ use ratatui::layout::{Constraint, Layout};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, BorderType, Borders, Cell, Padding, Paragraph, Row, TableState};
 use snob_core::model::printable;
-use snob_ig::client::IgClient;
-use snob_store::paths::AppPaths;
+use snob_core::outcome::Outcome;
+use snob_engine::actions::media::Kind;
+use snob_engine::actions::posts::{self, Comments, Grid, Opened, Post};
+use snob_engine::local::paths::AppPaths;
+use snob_engine::session::app::{Acting, Viewer};
 
-use crate::app::Viewer;
-use crate::commands::post::comment_line;
+use crate::commands::post::{MORE_NOT_SHOWN, comment_line};
 use crate::commands::posts::{about, headline_cell, size_of};
-use crate::exit::ExitCode;
-use crate::media::Kind;
-use crate::posts::{self, Comments, Grid, Opened, Post};
-use crate::report;
+
 use crate::ui::browser::busy::Busy;
 use crate::ui::browser::input::{self, Action, Raw, page};
-use crate::ui::browser::scratch::{ABANDONED_AFTER, Scratch};
+use crate::ui::browser::scratch::Scratch;
 use crate::ui::help;
 use crate::ui::preview;
 use crate::ui::tui::{self, Tui};
@@ -83,15 +58,15 @@ enum Key {
     Comments,
     /// `n`: the next page of comments.
     MoreComments,
+    /// `r`: the replies under the topmost comment on screen that has more.
+    Replies,
     /// Space, at the grid: all the selected post says, in a box.
     About,
     /// Esc and Backspace: walk back out, or leave where there is no out.
     Back,
 }
 
-/// Binds one key. Plain, or with shift, and nothing else, as every browser
-/// binds them (`input::action_of` says why). A key this browser gives a
-/// meaning of its own is one line here and one in the table `?` shows.
+/// Binds one key.
 fn key_of(key: KeyEvent) -> Key {
     let plain = !key.modifiers.contains(KeyModifiers::CONTROL)
         && !key.modifiers.contains(KeyModifiers::ALT);
@@ -106,6 +81,7 @@ fn key_of(key: KeyEvent) -> Key {
         KeyCode::Char('D') => Key::SaveAll,
         KeyCode::Char('c') => Key::Comments,
         KeyCode::Char('n') => Key::MoreComments,
+        KeyCode::Char('r') => Key::Replies,
         KeyCode::Char(' ') => Key::About,
         KeyCode::Esc | KeyCode::Backspace => Key::Back,
         _ => Key::Shared(input::action_of(key)),
@@ -149,6 +125,11 @@ const POST_KEYS: &[help::Key] = &[
     help::key("D", "save every item of the post here", KeyCode::Char('D')),
     help::key("c", "show or hide the comments", KeyCode::Char('c')),
     help::key("n", "read more comments", KeyCode::Char('n')),
+    help::key(
+        "r",
+        "read the replies of the topmost comment on screen with more",
+        KeyCode::Char('r'),
+    ),
     help::key("w", "open the post on the web", KeyCode::Char('w')),
     help::key("esc backspace", "back to the grid, or leave", KeyCode::Esc),
     help::REDRAW,
@@ -197,14 +178,12 @@ enum Level {
 enum First {
     /// `snob posts someone 3`: open that post of the grid.
     Open(usize),
-    /// `snob post LINK`: the comments of the one post.
-    Comments,
 }
 
 /// How the keys ended a session.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Ended {
-    Leave(ExitCode),
+    Leave(Outcome),
     /// Out of a grid another view opened, back to that view.
     Back,
 }
@@ -223,60 +202,54 @@ struct Seen {
 /// Browses `grid`, opening post `start` (zero-based) on the first frame when
 /// one was asked for.
 pub async fn browse_grid(
-    client: &IgClient,
+    app: &Acting,
     grid: Grid,
     start: Option<usize>,
-    viewer: &Viewer,
     paths: &AppPaths,
-) -> Result<ExitCode> {
-    let mut session = Session::at_a_grid(client, grid, false);
+) -> Result<Outcome> {
+    let mut session = Session::at_a_grid(app, grid, false);
     session.selected = start.unwrap_or(0);
     session.first = start.map(First::Open);
-    session.run(viewer, paths).await
+    session.run(app.viewer(), paths).await
 }
 
-/// Browses the one post a link named, inside it from the first frame. Its
-/// comments are read as it opens, as the app reads them.
+/// Browses the one post a link named, inside it from the first frame.
 pub async fn browse_post(
-    client: &IgClient,
+    app: &Acting,
     post: Post,
-    viewer: &Viewer,
+    comments: Result<Comments>,
     paths: &AppPaths,
-) -> Result<ExitCode> {
+) -> Result<Outcome> {
+    let (comments, note) = match comments {
+        Ok(comments) => (Some(comments), String::new()),
+        Err(e) => (None, format!("Could not read the comments: {e:#}")),
+    };
     let session = Session {
-        client,
+        app,
         grid: None,
-        details: vec![Some(Detail::new(post, None))],
+        details: vec![Some(Detail::new(post, comments))],
         level: Level::Post(0),
         selected: 0,
-        note: String::new(),
+        note,
         receipts: Vec::new(),
         lent: false,
-        first: Some(First::Comments),
+        first: None,
         gallery: preview::Gallery::new(),
         pictures: preview::Gallery::draws(),
     };
-    session.run(viewer, paths).await
+    session.run(app.viewer(), paths).await
 }
 
 /// The same grid on a terminal somebody else holds.
-///
-/// The profile card enters here with its own guard and its own scratch
-/// directory: a second of either is a second claim on the one terminal, and
-/// a directory made on the path of the first, which takes the first one's
-/// files with it when it goes. The receipts are the card's to print, after
-/// its guard drops. `None` is back to the card; `Some` leaves the view with
-/// that code.
 pub(crate) async fn browse_grid_in(
     tui: &mut Tui,
     scratch: &Scratch,
-    client: &IgClient,
+    app: &Acting,
     grid: Grid,
-    viewer: &Viewer,
     receipts: &mut Vec<String>,
-) -> Result<Option<ExitCode>> {
-    let mut session = Session::at_a_grid(client, grid, true);
-    let ended = session.run_in(tui, scratch, viewer).await;
+) -> Result<Option<Outcome>> {
+    let mut session = Session::at_a_grid(app, grid, true);
+    let ended = session.run_in(tui, scratch, app.viewer()).await;
     receipts.append(&mut session.receipts);
     Ok(match ended? {
         Ended::Back => None,
@@ -285,7 +258,7 @@ pub(crate) async fn browse_grid_in(
 }
 
 struct Session<'a> {
-    client: &'a IgClient,
+    app: &'a Acting,
     /// `None` for a post a link named, which has no grid to walk back to.
     grid: Option<Grid>,
     /// Each post of the grid once opened, by index.
@@ -304,10 +277,10 @@ struct Session<'a> {
 }
 
 impl<'a> Session<'a> {
-    fn at_a_grid(client: &'a IgClient, grid: Grid, lent: bool) -> Self {
+    fn at_a_grid(app: &'a Acting, grid: Grid, lent: bool) -> Self {
         let details = grid.posts.iter().map(|_| None).collect();
         Self {
-            client,
+            app,
             grid: Some(grid),
             details,
             level: Level::Grid,
@@ -350,9 +323,8 @@ impl<'a> Session<'a> {
     }
 
     /// The session on a terminal and a scratch directory of its own.
-    async fn run(mut self, viewer: &Viewer, paths: &AppPaths) -> Result<ExitCode> {
-        snob_store::paths::sweep_old_scratch(&paths.stories_root(), ABANDONED_AFTER);
-        let scratch = Scratch::new(paths.story_scratch())?;
+    async fn run(mut self, viewer: &Viewer, paths: &AppPaths) -> Result<Outcome> {
+        let scratch = Scratch::open(paths)?;
         let mut tui = tui::claim_fullscreen(
             "--no-interactive prints the listing; --download saves without one",
         )?;
@@ -364,7 +336,7 @@ impl<'a> Session<'a> {
         Ok(match ended? {
             Ended::Leave(code) => code,
             // Nothing lent this terminal, so there is nowhere back to.
-            Ended::Back => ExitCode::Ok,
+            Ended::Back => Outcome::Ok,
         })
     }
 
@@ -380,17 +352,13 @@ impl<'a> Session<'a> {
                     self.open_post(index, tui, &mut list, viewer, colors, &mut seen)
                         .await?
                 }
-                First::Comments => {
-                    self.first_comments(tui, &mut list, viewer, colors, &mut seen)
-                        .await?
-                }
             };
             if let Some(code) = left {
                 return Ok(Ended::Leave(code));
             }
         }
 
-        let client = self.client;
+        let app = self.app;
         loop {
             self.draw(tui, &mut list, viewer, colors, &mut seen)?;
             // The small picture of what the cursor is on, where the frame
@@ -403,7 +371,7 @@ impl<'a> Session<'a> {
             self.gallery.want(wanted.as_deref());
             let raw = self
                 .gallery
-                .read(|address| Box::pin(async move { client.download(&address).await.ok() }))
+                .read(|address| Box::pin(app.download_preview(&address)))
                 .await
                 .map_err(input::unreadable)?;
             let key = match raw {
@@ -436,9 +404,9 @@ impl<'a> Session<'a> {
     ) -> Result<Option<Ended>> {
         match key {
             Key::Shared(Action::Interrupt) => {
-                return Ok(Some(Ended::Leave(ExitCode::Interrupted)));
+                return Ok(Some(Ended::Leave(Outcome::Interrupted)));
             }
-            Key::Shared(Action::Quit) => return Ok(Some(Ended::Leave(ExitCode::Ok))),
+            Key::Shared(Action::Quit) => return Ok(Some(Ended::Leave(Outcome::Ok))),
             Key::Shared(Action::Redraw) => {
                 tui.terminal.clear()?;
                 return Ok(None);
@@ -534,7 +502,7 @@ impl<'a> Session<'a> {
                 return Ok(Some(if self.lent {
                     Ended::Back
                 } else {
-                    Ended::Leave(ExitCode::Ok)
+                    Ended::Leave(Outcome::Ok)
                 }));
             }
             // Left walks out of a sub-view of the card, as it does out of
@@ -550,17 +518,11 @@ impl<'a> Session<'a> {
             let busy = Busy::begin(tui, "Reading the next page...", |frame| {
                 self.frame(frame, list, viewer, colors, seen);
             })?;
-            let client = self.client;
+            let app = self.app;
             let Some(grid) = self.grid.as_mut() else {
                 return Ok(None);
             };
-            let (read, stopped) = busy
-                .run(
-                    tui,
-                    client.pacer().cancel_token(),
-                    posts::more(client, grid),
-                )
-                .await;
+            let (read, stopped) = busy.run(tui, app.cancel(), posts::more(app, grid)).await;
             if let Some(code) = stopped.leave() {
                 return Ok(Some(Ended::Leave(code)));
             }
@@ -588,7 +550,7 @@ impl<'a> Session<'a> {
         scratch: &Scratch,
     ) -> Result<Option<Ended>> {
         let leave = |code| Ok(Some(Ended::Leave(code)));
-        let client = self.client;
+        let app = self.app;
         let Some(detail) = self.detail_mut(index) else {
             self.level = Level::Grid;
             return Ok(None);
@@ -629,9 +591,9 @@ impl<'a> Session<'a> {
                 let (result, stopped) = busy
                     .run(
                         tui,
-                        client.pacer().cancel_token(),
-                        posts::open_item(
-                            client,
+                        app.cancel(),
+                        crate::output::posts::open_item(
+                            app,
                             &detail.post,
                             at,
                             scratch.dir(),
@@ -654,8 +616,14 @@ impl<'a> Session<'a> {
                 let (result, stopped) = busy
                     .run(
                         tui,
-                        client.pacer().cancel_token(),
-                        posts::keep_item(client, &detail.post, at, &detail.opened),
+                        app.cancel(),
+                        posts::keep_item(
+                            app,
+                            &detail.post,
+                            at,
+                            &detail.opened,
+                            std::path::Path::new("."),
+                        ),
                     )
                     .await;
                 let said = result.as_ref().ok().and_then(|kept| kept.said.clone());
@@ -692,9 +660,9 @@ impl<'a> Session<'a> {
                 let (file, stopped) = busy
                     .run(
                         tui,
-                        client.pacer().cancel_token(),
+                        app.cancel(),
                         posts::fetched_item(
-                            client,
+                            app,
                             &detail.post,
                             at,
                             scratch.dir(),
@@ -741,8 +709,8 @@ impl<'a> Session<'a> {
                 let (read, stopped) = busy
                     .run(
                         tui,
-                        client.pacer().cancel_token(),
-                        posts::more_comments(client, &detail.post, comments),
+                        app.cancel(),
+                        posts::more_comments(app, &detail.post, comments),
                     )
                     .await;
                 if let Some(code) = stopped.leave() {
@@ -752,9 +720,53 @@ impl<'a> Session<'a> {
                     self.note = format!("Could not read more comments: {e}");
                 }
             }
+            Key::Replies => {
+                let Some(any_missing) = detail
+                    .comments
+                    .as_ref()
+                    .map(|c| c.lines.iter().any(posts::CommentLine::replies_missing))
+                else {
+                    self.note = "The comments could not be read when it opened".into();
+                    return Ok(None);
+                };
+                if !detail.showing_comments {
+                    self.note = "c shows the comments, and r then reads a thread".into();
+                    return Ok(None);
+                }
+                let scroll = detail.scroll.min(furthest);
+                let Some(at) = replies_target(detail, seen.text_width, scroll) else {
+                    self.note = if any_missing {
+                        "No comment from here down has replies to read; scroll up".into()
+                    } else {
+                        "No comment has replies to read".into()
+                    };
+                    return Ok(None);
+                };
+                let busy = Busy::begin(tui, "Reading the replies...", |frame| {
+                    self.frame(frame, list, viewer, colors, seen);
+                })?;
+                let Some(detail) = self.detail_mut(index) else {
+                    return Ok(None);
+                };
+                let post = detail.post.clone();
+                let Some(line) = detail.comments.as_mut().and_then(|c| c.lines.get_mut(at)) else {
+                    return Ok(None);
+                };
+                let (read, stopped) = busy
+                    .run(tui, app.cancel(), posts::replies_under(app, &post, line))
+                    .await;
+                if let Some(code) = stopped.leave() {
+                    return leave(code);
+                }
+                match read {
+                    Ok(true) => {}
+                    Ok(false) => self.note = "Instagram answered no replies to it".into(),
+                    Err(e) => self.note = format!("Could not read the replies: {e}"),
+                }
+            }
             Key::Back | Key::Shared(Action::Back) => {
                 if self.grid.is_none() {
-                    return leave(ExitCode::Ok);
+                    return leave(Outcome::Ok);
                 }
                 self.level = Level::Grid;
                 *list = TableState::default();
@@ -773,9 +785,7 @@ impl<'a> Session<'a> {
     }
 
     /// Opens post `index` of the grid: the app's two reads the first time,
-    /// under a box that says so, nothing after. A post that could not be
-    /// read stays at the grid, the reason in the note line. `Some` is the
-    /// way out.
+    /// under a box that says so, nothing after.
     async fn open_post(
         &mut self,
         index: usize,
@@ -784,7 +794,7 @@ impl<'a> Session<'a> {
         viewer: &Viewer,
         colors: bool,
         seen: &mut Seen,
-    ) -> Result<Option<ExitCode>> {
+    ) -> Result<Option<Outcome>> {
         if self.detail(index).is_some() {
             self.level = Level::Post(index);
             return Ok(None);
@@ -795,14 +805,8 @@ impl<'a> Session<'a> {
         let busy = Busy::begin(tui, format!("Opening post {}...", index + 1), |frame| {
             self.frame(frame, list, viewer, colors, seen);
         })?;
-        let client = self.client;
-        let (opened, stopped) = busy
-            .run(
-                tui,
-                client.pacer().cancel_token(),
-                posts::open(client, &post),
-            )
-            .await;
+        let app = self.app;
+        let (opened, stopped) = busy.run(tui, app.cancel(), posts::open(app, &post)).await;
         if let Some(code) = stopped.leave() {
             return Ok(Some(code));
         }
@@ -819,40 +823,6 @@ impl<'a> Session<'a> {
         Ok(None)
     }
 
-    /// The comments of the one post a link named, read under a box over the
-    /// post, which is already on screen without them. `Some` is the way out.
-    async fn first_comments(
-        &mut self,
-        tui: &mut Tui,
-        list: &mut TableState,
-        viewer: &Viewer,
-        colors: bool,
-        seen: &mut Seen,
-    ) -> Result<Option<ExitCode>> {
-        let busy = Busy::begin(tui, "Reading the comments...", |frame| {
-            self.frame(frame, list, viewer, colors, seen);
-        })?;
-        let client = self.client;
-        let Some(detail) = self.detail_mut(0) else {
-            return Ok(None);
-        };
-        let (comments, stopped) = busy
-            .run(
-                tui,
-                client.pacer().cancel_token(),
-                posts::first_comments(client, &detail.post),
-            )
-            .await;
-        if let Some(code) = stopped.leave() {
-            return Ok(Some(code));
-        }
-        match comments {
-            Ok(comments) => detail.comments = Some(comments),
-            Err(e) => self.note = format!("Could not read the comments: {e}"),
-        }
-        Ok(None)
-    }
-
     /// D: every item of `post` where the user works. `Some` is the way out.
     async fn keep_all(
         &mut self,
@@ -862,19 +832,35 @@ impl<'a> Session<'a> {
         viewer: &Viewer,
         colors: bool,
         seen: &mut Seen,
-    ) -> Result<Option<ExitCode>> {
+    ) -> Result<Option<Outcome>> {
         let busy = Busy::begin(tui, "Saving every item of the post...", |frame| {
             self.frame(frame, list, viewer, colors, seen);
         })?;
-        let client = self.client;
-        let (kept, stopped) = busy
+        let app = self.app;
+        let (summary, stopped) = busy
             .run(
                 tui,
-                client.pacer().cancel_token(),
-                posts::keep_post(client, post),
+                app.cancel(),
+                posts::keep_post(app, post, std::path::Path::new(".")),
             )
             .await;
-        let (note, saved) = kept;
+        let saved = summary.kept > 0;
+        let mut note = if summary.canceled {
+            format!("Stopped after {} of {}", summary.kept, summary.total)
+        } else if summary.failed == 0 {
+            format!(
+                "Saved {} of {} from {} here",
+                summary.kept, summary.total, summary.code
+            )
+        } else {
+            format!(
+                "Saved {} of {} from {}; {} failed",
+                summary.kept, summary.total, summary.code, summary.failed
+            )
+        };
+        if !summary.canceled && summary.smaller > 0 {
+            note.push_str(&format!("; {} as the app's smaller file", summary.smaller));
+        }
         if saved {
             self.receipts.push(note.clone());
         }
@@ -951,9 +937,7 @@ impl<'a> Session<'a> {
 /// The least width the caption keeps before a column is given up for it.
 const CAPTION_MIN: u16 = 20;
 
-/// Which of the grid's columns a width has room for. The number, the kind
-/// and the caption are always there; the rest go from the right, the
-/// comments first, then the likes, then the date, as the account list's do.
+/// Which of the grid's columns a width has room for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Columns {
     posted: bool,
@@ -977,8 +961,7 @@ fn columns(width: u16) -> Columns {
 }
 
 /// From this many columns the grid has a panel beside it that says all the
-/// selected post does. Under it the list needs the room, and Space opens
-/// the same in a box.
+/// selected post does.
 const PANEL_FROM: u16 = 110;
 
 /// The panel's width, its left border and padding in it: about a third of
@@ -1061,7 +1044,7 @@ fn draw_grid(
             Cell::from(post.kind.label()),
         ];
         if shown.posted {
-            cells.push(Cell::from(report::dated(post.taken_at)).style(dim));
+            cells.push(Cell::from(post.posted()).style(dim));
         }
         if shown.likes {
             cells.push(Cell::from(Line::from(likes).right_aligned()));
@@ -1208,8 +1191,7 @@ fn about_modal(frame: &mut Frame<'_>, post: &Post, colors: bool) {
     frame.render_widget(Paragraph::new(lines), inner);
 }
 
-/// Space: [`about_modal`] over the view `under` draws, until a key is
-/// pressed. The key is spent closing it, as in `help::show`.
+/// Space: [`about_modal`] over the view `under` draws, until a key is pressed.
 fn show_about(tui: &mut Tui, post: &Post, mut under: impl FnMut(&mut Frame<'_>)) -> Result<()> {
     let colors = tui::colors_enabled();
     loop {
@@ -1223,14 +1205,13 @@ fn show_about(tui: &mut Tui, post: &Post, mut under: impl FnMut(&mut Frame<'_>))
     }
 }
 
-/// The rows `lines` take at `width` columns, each line that is too wide
-/// wrapped at its blanks under its own indent, in its own style.
+/// The rows `lines` take at `width` columns, each line that is too wide wrapped
+/// at its blanks under its own indent, in its own style.
 ///
 /// **Wrapped here, and not by the paragraph that draws them**: a paragraph
 /// wraps as it draws and tells nobody how many rows that made, so a scroll
-/// bounded by the lines that went in stops short of the bottom as soon as
-/// one comment takes two rows. With the rows counted before they are drawn
-/// the comments scroll to their last row and stop ([`furthest`]).
+/// bounded by the lines that went in stops short of the bottom as soon as one
+/// comment takes two rows.
 fn visual(lines: Vec<Line<'static>>, width: usize) -> Vec<Line<'static>> {
     let width = width.max(8);
     let mut rows = Vec::with_capacity(lines.len());
@@ -1264,13 +1245,8 @@ fn furthest(detail: &Detail, seen: &Seen) -> usize {
         .saturating_sub(seen.page_rows.max(1))
 }
 
-/// Draws one post: what it says, its items with the one on screen marked,
-/// and its comments when they are shown. `out` is what Esc is called here.
-///
-/// With the comments hidden nothing scrolls by a key, and the arrows move
-/// between the items: the item on screen is kept in view, even under a
-/// caption taller than the terminal, which would otherwise push the items
-/// under the bottom edge with no key to reach them.
+/// Draws one post: what it says, its items with the one on screen marked, and
+/// its comments when they are shown.
 #[expect(clippy::too_many_arguments, reason = "one frame's worth of state")]
 fn draw_post(
     frame: &mut Frame<'_>,
@@ -1341,7 +1317,7 @@ fn draw_post(
     );
     block = block.title_bottom(tui::footer(
         note,
-        &format!("←→ item · o open · d save · c comments · n more · ? keys · {out}"),
+        &format!("←→ item · o open · d save · c comments · n more · r replies · ? keys · {out}"),
         colors,
     ));
     frame.render_widget(block, area);
@@ -1363,6 +1339,33 @@ fn draw_post(
 
 /// The lines of one post as [`draw_post`] shows it.
 fn post_lines(detail: &Detail, colors: bool) -> Vec<Line<'static>> {
+    marked_lines(detail, colors).0
+}
+
+/// Which comment `r` reads the replies of: of the comments shown, the topmost
+/// one at or under row `scroll` of the post's text wrapped to `width` (what the
+/// screen starts at) whose thread holds more than the page showed.
+fn replies_target(detail: &Detail, width: usize, scroll: usize) -> Option<usize> {
+    let comments = detail.comments.as_ref()?;
+    let (lines, marks) = marked_lines(detail, false);
+    let mut row = 0;
+    let mut starts = Vec::with_capacity(lines.len());
+    for line in lines {
+        starts.push(row);
+        row += visual(vec![line], width).len();
+    }
+    marks
+        .iter()
+        .enumerate()
+        .filter(|(at, _)| comments.lines.get(*at).is_some_and(|c| c.replies_missing()))
+        .find(|(_, line)| starts.get(**line).is_some_and(|start| *start >= scroll))
+        .map(|(at, _)| at)
+}
+
+/// [`post_lines`], and the index among them of the line each comment
+/// starts on, in the comments' order.
+fn marked_lines(detail: &Detail, colors: bool) -> (Vec<Line<'static>>, Vec<usize>) {
+    let mut marks = Vec::new();
     let post = &detail.post;
     let dim = tui::paint(colors, tui::DIM);
     let bold = tui::paint(colors, tui::BOLD);
@@ -1397,10 +1400,21 @@ fn post_lines(detail: &Detail, colors: bool) -> Vec<Line<'static>> {
                     lines.push(Line::from("none").style(dim));
                 }
                 for comment in &comments.lines {
+                    marks.push(lines.len());
                     lines.push(Line::from(comment_line(comment)));
                     for reply in &comment.replies {
                         lines.push(Line::from(format!("    ↳ {}", comment_line(reply))).style(dim));
                     }
+                    if comment.more_replies == Some(true) {
+                        lines.push(Line::from(format!("    {MORE_NOT_SHOWN}")).style(dim));
+                    }
+                }
+                if comments
+                    .lines
+                    .iter()
+                    .any(posts::CommentLine::replies_missing)
+                {
+                    lines.push(Line::from("r reads the replies of a comment").style(dim));
                 }
                 if comments.next.is_some() {
                     lines.push(Line::from("n reads more").style(dim));
@@ -1415,7 +1429,7 @@ fn post_lines(detail: &Detail, colors: bool) -> Vec<Line<'static>> {
         lines.push(Line::default());
         lines.push(Line::from("c shows the comments").style(dim));
     }
-    lines
+    (lines, marks)
 }
 
 #[cfg(test)]
@@ -1423,10 +1437,10 @@ mod tests {
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
     use snob_core::Epoch;
-    use snob_ig::model::post::Media;
+    use snob_engine::actions::posts::CommentLine;
+    use snob_engine::foundations::ig::PostMedia as Media;
 
     use super::*;
-    use crate::posts::CommentLine;
 
     fn post() -> Post {
         let media: Media = serde_json::from_str(
@@ -1440,12 +1454,11 @@ mod tests {
     }
 
     fn grid() -> Grid {
-        Grid {
-            username: "someone".into(),
-            posts: vec![post(), post()],
-            next: Some("x".into()),
-            declared: Some(30),
-        }
+        let mut grid = Grid::of("someone", None, None);
+        grid.posts = vec![post(), post()];
+        grid.next = Some("x".into());
+        grid.declared = Some(30);
+        grid
     }
 
     fn comment(author: &str, text: &str) -> CommentLine {
@@ -1458,6 +1471,9 @@ mod tests {
             replies: Vec::new(),
             pk: None,
             author_pk: None,
+            author_picture: None,
+            more_replies: None,
+            edited: None,
         }
     }
 
@@ -1828,6 +1844,7 @@ mod tests {
         );
         assert_eq!(key(KeyCode::Char('c')), Key::Comments);
         assert_eq!(key(KeyCode::Char('n')), Key::MoreComments);
+        assert_eq!(key(KeyCode::Char('r')), Key::Replies);
         assert_eq!(key(KeyCode::Char(' ')), Key::About);
         assert_eq!(key(KeyCode::Esc), Key::Back);
         assert_eq!(key(KeyCode::Char('q')), Key::Shared(Action::Quit));
@@ -1848,9 +1865,45 @@ mod tests {
             "a modified arrow belongs to somebody else"
         );
         // Kept for what comes next, and bound to nothing meanwhile.
-        for free in ['r', 'L'] {
-            assert_eq!(key(KeyCode::Char(free)), Key::Shared(Action::None));
+        assert_eq!(
+            key_of(KeyEvent::new(KeyCode::Char('L'), KeyModifiers::SHIFT)),
+            Key::Shared(Action::None)
+        );
+    }
+
+    /// `r` reads the thread of the topmost comment on screen that has more
+    /// than the page showed: one scrolled past is not it, one shown whole is
+    /// never it, and with none from the top of the screen down it is none.
+    #[test]
+    fn r_reads_the_topmost_comment_on_screen_with_replies_to_read() {
+        let mut whole = comment("whole", "one reply, shown");
+        whole.replies_count = 1;
+        whole.replies = vec![comment("owner", "yes")];
+        let mut first = comment("first", "nine replies");
+        first.replies_count = 9;
+        let mut second = comment("second", "two replies");
+        second.replies_count = 2;
+        let mut detail = Detail::new(
+            post(),
+            Some(comments(vec![
+                whole,
+                first,
+                second,
+                comment("quiet", "none"),
+            ])),
+        );
+        detail.showing_comments = true;
+        assert_eq!(replies_target(&detail, 200, 0), Some(1));
+        let (lines, marks) = marked_lines(&detail, false);
+        assert_eq!(lines.len(), post_lines(&detail, false).len());
+        // Scrolled to the second's row, the first is above the screen.
+        assert_eq!(replies_target(&detail, 200, marks[2]), Some(2));
+        assert_eq!(replies_target(&detail, 200, marks[3]), None);
+        // Once its thread is read, a comment is not read again.
+        if let Some(comments) = detail.comments.as_mut() {
+            comments.lines[1].more_replies = Some(false);
         }
+        assert_eq!(replies_target(&detail, 200, 0), Some(2));
     }
 
     /// Every key the two boxes name is bound to something here.

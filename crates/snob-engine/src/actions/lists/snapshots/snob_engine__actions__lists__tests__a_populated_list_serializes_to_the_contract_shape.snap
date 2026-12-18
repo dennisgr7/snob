@@ -1,0 +1,18 @@
+---
+source: crates/snob-engine/src/actions/lists/mod.rs
+expression: "serde_json::to_string_pretty(&populated().to_json()).unwrap()"
+---
+[
+  {
+    "full_name": "Close Friend",
+    "is_private": false,
+    "is_verified": true,
+    "pk": 5001,
+    "username": "close",
+    "you_follow": false
+  },
+  {
+    "pk": 5002,
+    "username": "other"
+  }
+]

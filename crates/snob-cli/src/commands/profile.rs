@@ -1,185 +1,30 @@
-//! `snob profile`: an account the way its page shows it, for a handful of
-//! requests.
-//!
-//! The counters, the bio, whether you follow each other, who you follow that
-//! follows them, the highlights under the bio and whether anything is up right
-//! now — which is what a person sees on opening a profile, and what every
-//! other command here answers a narrower question about at a higher price.
-//! `scan` walks two lists to cross them; this reads the page and stops.
-//!
-//! **What it costs**: one request for the profile, which is the one every
-//! command makes to turn a name into an id; one for the highlights and one for
-//! the stories, both skipped when the account is private and not followed,
-//! because neither is served then; and one per twelve accounts you follow that
-//! follow them, skipped when there are none. A typical account is three or
-//! four requests, and the closing line says what it was.
-//!
-//! **It does not ask for consent**, for the reason `stories` gives. This is a
-//! few requests about one account, and the only list in it is made of people
-//! *you* follow, which is your own list. It stores nothing.
-//!
-//! **Reading a highlight's tray does not tell anybody you looked**, for the
-//! reason `stories` gives; `crates/snob-core/tests/no_seen.rs` holds it.
+//! `snob profile`: an account the way its page shows it, read by the engine's
+//! use case (`api::content::Profile`; `snob_engine::actions::profile` says
+//! what it costs), printed here, or the card a terminal browses.
 
 use anyhow::Result;
-use snob_core::Epoch;
-use snob_core::model::{User, printable};
-use snob_ig::client::IgClient;
-use snob_ig::pace::Pace;
-use snob_store::paths::AccountPaths;
-use snob_store::secrets::SecretStore;
+use snob_core::outcome::Outcome;
+use snob_engine::actions::lists::target;
+pub use snob_engine::actions::profile::{
+    Mutual, MutualPolicy, Profile, Reads, Relation, Visibility, fetch, read,
+};
+use snob_engine::actions::whose::Whose;
+use snob_engine::api::{Document, Failure, WhenHeld};
+use snob_engine::foundations::sentences;
+use snob_engine::local::paths::AccountPaths;
+use snob_engine::local::secrets::SecretStore;
+use snob_engine::session::app::{Acting, Viewer};
 
-use crate::app::{App, Viewer};
 use crate::cli::{Format, ProfileArgs, ProfileFormat};
 use crate::commands::common::{self, Switched};
-use crate::commands::stories::story_from;
-use crate::engine::target;
-use crate::exit::ExitCode;
-use crate::media::Story;
 use crate::output::{self, Presentation, Rendered};
 use crate::report;
 use crate::ui;
 
-/// How many pages of the mutual list are walked before the rest is counted
-/// rather than named.
-///
-/// Twelve names a page is what the endpoint serves, so this is 120 names for
-/// ten requests. Past that the list stops being something a person reads on a
-/// profile and becomes a list command's job, and this command's cost stops
-/// being a handful. The cap is said out loud when it is hit, never applied in
-/// silence.
-const MUTUAL_PAGE_CAP: usize = 10;
-
 /// How many names the "followed by" line puts before it starts counting.
 const NAMES_SHOWN: usize = 3;
 
-/// What the page shows, reduced to what this command prints.
-#[derive(Debug)]
-pub struct Profile {
-    /// The account's id, kept so the interactive view can page and fetch
-    /// without re-resolving the name it already paid to resolve.
-    pub pk: snob_core::Pk,
-    /// As Instagram spells it, not as it was typed.
-    pub username: String,
-    pub full_name: Option<String>,
-    pub biography: Option<String>,
-    pub external_url: Option<String>,
-    pub is_private: bool,
-    pub is_verified: bool,
-    /// The category a business or creator account shows under its name.
-    /// Instagram sends an empty string for one that has none, and that is
-    /// `None` here rather than a blank line.
-    pub category: Option<String>,
-    pub followers: Option<u64>,
-    pub following: Option<u64>,
-    pub posts: Option<u64>,
-    /// How the viewer and this account stand to each other. `None` on the
-    /// viewer's own account, where the question has no answer.
-    pub relation: Option<Relation>,
-    /// The accounts you follow that follow this one. `None` on your own
-    /// account.
-    pub mutual: Option<Mutual>,
-    pub highlights: Visibility<Vec<Highlight>>,
-    /// The address of the profile picture at the size the page serves —
-    /// the fallback [`crate::commands::pfp::picture`] takes, so looking at
-    /// the picture from the interactive view costs one request, not two.
-    pub pfp_url: Option<String>,
-    /// The address of the full-size picture, when the profile read carries
-    /// it: from the browser it does, and looking at the picture then costs
-    /// no request at all.
-    pub pfp_full_size: Option<String>,
-    /// The account keeps the default avatar, which is no picture to show.
-    pub pfp_anonymous: bool,
-    /// The stories up right now. The printed forms only ever say how many —
-    /// [`Profile::stories_up`] — and the interactive view opens them, which
-    /// is why the items are kept rather than counted and dropped.
-    pub stories: Visibility<Vec<Story>>,
-    /// The date the summary describes. It is the moment it was read, and it is
-    /// carried so the JSON dates itself like every other object here.
-    pub read_at: Epoch,
-}
-
-/// Which way the follows go between the viewer and the account.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Relation {
-    pub you_follow: bool,
-    pub follows_you: bool,
-    /// You asked and they have not answered.
-    pub you_requested: bool,
-    /// They asked and you have not answered.
-    pub they_requested: bool,
-}
-
-/// "Followed by a, b and 31 others", and as much of the list as was walked.
-#[derive(Debug, Default)]
-pub struct Mutual {
-    /// The count the page shows, which is Instagram's and not a length here.
-    pub count: u64,
-    /// The three names the page itself puts in the sentence. They are not the
-    /// first three of the list below — the page picks, and the sentence here
-    /// says what the page says.
-    pub preview: Vec<String>,
-    /// The names, in the order the mutual tab lists them.
-    pub people: Vec<User>,
-    /// Whether `people` is the whole list. False when the walk stopped at
-    /// [`MUTUAL_PAGE_CAP`], and the closing line says so.
-    pub complete: bool,
-}
-
-/// A part of the page that a private account keeps from those who do not
-/// follow it.
-///
-/// Carried as its own case rather than as an empty list, because "no
-/// highlights" and "highlights you may not see" are different sentences and a
-/// summary that printed the first for the second would be wrong in the way
-/// this tool goes to lengths not to be.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Visibility<T> {
-    Shown(T),
-    /// Private, and the viewer does not follow it.
-    Hidden,
-}
-
-/// One highlight as the tray lists it.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Highlight {
-    /// `highlight:<id>`, the spelling the items are fetched with.
-    pub id: String,
-    /// Filtered: it came off somebody else's profile and it is going to a
-    /// terminal. Empty when the highlight has none, which happens.
-    pub title: String,
-    pub items: Option<u64>,
-    /// When something was last added to it.
-    pub updated_at: Option<Epoch>,
-    /// Its cover's address, for a view to draw
-    /// (`commands::highlights::cover_of`). Not in the JSON contract.
-    pub cover: Option<String>,
-}
-
-impl Profile {
-    /// How many stories are up, which is all the printed forms say about
-    /// them. The items themselves are [`Profile::stories`]'s.
-    pub fn stories_up(&self) -> Visibility<usize> {
-        match &self.stories {
-            Visibility::Shown(items) => Visibility::Shown(items.len()),
-            Visibility::Hidden => Visibility::Hidden,
-        }
-    }
-}
-
-/// Whether [`fetch`] walks the mutual list or leaves it for a later click.
-///
-/// The printed document names the walked list, so the static path pays for
-/// it up front. The interactive view shows the count the page already sent
-/// and walks only when the number is opened — up to ten requests that a
-/// glance at a profile should not cost.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum MutualPolicy {
-    WalkNow,
-    Defer,
-}
-
-pub async fn run(args: ProfileArgs, store: SecretStore, paths: &AccountPaths) -> Result<ExitCode> {
+pub async fn run(args: ProfileArgs, store: SecretStore, paths: &AccountPaths) -> Result<Outcome> {
     // Settled before the session is opened and long before a request is
     // spent, like every destination here.
     let format = output::effective_format(args.format.map(Into::into), args.output.as_deref());
@@ -192,79 +37,86 @@ pub async fn run(args: ProfileArgs, store: SecretStore, paths: &AccountPaths) ->
     output::check_destination(format, args.output.as_deref())?;
 
     let browses = args.browses(crate::ui::a_human_would_watch_the_listing_scroll_by());
-
-    // A bar only for the browser, whose clicks can start real walks. The
-    // printed path stays barless: a handful of requests does not need one,
-    // and the summary is short enough that a bar would outlast it.
-    let app = common::reader(&store, paths, args.interactive, browses)?;
-    let typed = common::target_or_own(&app, args.target.as_deref()).await?;
-
-    let before = app.client().pacer().spent();
-    let policy = if browses {
-        // The browser pays for the mutual walk at the click that asks for it.
-        MutualPolicy::Defer
-    } else {
-        MutualPolicy::WalkNow
-    };
-    let known = target::known_pk_of(&app, args.target.as_deref(), &typed)?;
-    let profile = fetch(app.client(), &typed, app.viewer().pk, policy, known).await?;
-
-    if app.cancel().is_canceled() {
-        return Ok(ExitCode::Interrupted);
+    if args.interactive {
+        crate::ui::people::check_drawable()?;
     }
 
     // The card instead of the document — the default at a terminal, the
     // decision made above.
     if browses {
-        // A pacer wait during the fetch may have drawn a bar; the card must
-        // not share the screen with it. `finish` also leaves the stack ready
-        // for the walks the clicks can start.
-        app.progress().finish();
-        return browse(app, profile, args.target, before, &store, paths).await;
+        return card(args, store, paths).await;
     }
-    let spent = app.client().pacer().spent().saturating_sub(before);
+
+    // No bar: a bar is the browser's, whose clicks can start real walks.
+    // The document says how many accounts you follow follow them and the
+    // names the page shows, which the profile carries; their list is walked
+    // only at a person's key in the card.
+    let read = crate::case::run_quiet::<snob_engine::api::content::Profile>(
+        snob_engine::api::content::profile::Request {
+            target: args.target.clone(),
+            mutual: MutualPolicy::Defer,
+            stories: true,
+            known: None,
+        },
+    )
+    .await?;
+    let profile = &read.profile;
 
     let presentation = Presentation::detect(args.output.as_deref());
     let hints = format == Format::Table && presentation.interactive;
-    let rendered = render(&profile, format, args.target.is_some(), hints)?;
+    let rendered = render(profile, format, args.target.is_some(), hints)?;
     output::write_rendered(&Rendered::Text(rendered), args.output.as_deref())?;
 
-    let mut line = format!(
+    ui::info(&format!(
         "profile of @{} - {}",
         profile.username,
-        report::requests(spent)
-    );
-    if let Some(mutual) = &profile.mutual
-        && !mutual.complete
-    {
-        line.push_str(&format!(
-            " - {} of the {} accounts you follow that follow them are named; the rest were not \
-             walked",
-            mutual.people.len(),
-            mutual.count
-        ));
-    }
-    ui::info(&line);
+        report::count(read.requests, "request")
+    ));
 
-    Ok(ExitCode::Ok)
+    Ok(Outcome::Ok)
+}
+
+/// The card: a view, which keeps its account open for the reads its clicks
+/// start, so it opens it itself, refused in a cooldown before anything is
+/// opened, as the use case is.
+async fn card(args: ProfileArgs, store: SecretStore, paths: &AccountPaths) -> Result<Outcome> {
+    // A bar for the browser, whose clicks can start real walks.
+    let app = crate::front::engine()
+        .account(&crate::front::who())
+        .and_then(|account| account.begin(crate::front::front(true), WhenHeld::Refuse))
+        .map_err(Failure::into_error)?;
+    let app = Box::new(app);
+    let whose = Whose::of(&app, args.target.as_deref()).await?;
+    let before = app.spent();
+    // The browser pays for the mutual walk at the click that asks for it.
+    let profile = read(
+        &app,
+        &whose.typed,
+        Reads::all(MutualPolicy::Defer),
+        whose.known,
+    )
+    .await?;
+    if app.cancel().is_canceled() {
+        return Ok(Outcome::Interrupted);
+    }
+    // A pacer wait during the fetch may have drawn a bar; the card must not
+    // share the screen with it.
+    app.progress().finish();
+    browse(app, profile, args.target, before, &store, paths).await
 }
 
 /// The card, as the account the command runs as and then as each account the
-/// card switches to. A switch fetches the profile again as the new account,
-/// because how the two stand to each other is the viewer's.
-///
-/// The closing line counts each account's session as it is left: the fetch
-/// plus whatever the clicks spent.
+/// card switches to.
 async fn browse(
-    app: Box<App>,
+    app: Box<Acting>,
     profile: Profile,
     target: Option<String>,
     before: u32,
     store: &SecretStore,
     paths: &AccountPaths,
-) -> Result<ExitCode> {
+) -> Result<Outcome> {
     struct Session {
-        app: Box<App>,
+        app: Box<Acting>,
         profile: Profile,
         /// The account shown, `None` when it is the viewer's own.
         target: Option<String>,
@@ -284,18 +136,12 @@ async fn browse(
         async |s: &Session, to: Viewer| {
             let name = s.profile.username.clone();
             let from = s.app.viewer();
-            let switched = common::switch(store, paths, from, &to, true, async |app: &mut App| {
-                let known = target::known_pk(app, &name)?;
-                fetch(
-                    app.client(),
-                    &name,
-                    app.viewer().pk,
-                    MutualPolicy::Defer,
-                    known,
-                )
-                .await
-            })
-            .await?;
+            let switched =
+                common::switch(store, paths, from, &to, true, async |app: &mut Acting| {
+                    let known = target::known_pk(app, &name)?;
+                    read(app, &name, Reads::all(MutualPolicy::Defer), known).await
+                })
+                .await?;
             Ok(match switched {
                 Switched::To((app, profile)) => {
                     app.progress().finish();
@@ -311,7 +157,7 @@ async fn browse(
             })
         },
         |s: &Session, several: bool| {
-            let spent = s.app.client().pacer().spent().saturating_sub(s.before);
+            let spent = s.app.spent().saturating_sub(s.before);
             let whom = if several {
                 format!(" as {}", s.app.viewer().label())
             } else {
@@ -320,7 +166,7 @@ async fn browse(
             ui::info(&format!(
                 "profile of @{}{whom} - {}",
                 s.profile.username,
-                report::requests(spent)
+                report::count(spent, "request")
             ));
         },
     )
@@ -333,250 +179,12 @@ fn shown(profile: &Profile, viewer: snob_core::Pk) -> Option<String> {
     (profile.pk != viewer).then(|| profile.username.clone())
 }
 
-/// The network half, kept apart from the session and the filesystem so a test
-/// can drive it against a mock server.
-///
-/// `viewer` is the session's own id, which is what decides whether the
-/// account is the viewer's: compared by id rather than by name, because the
-/// session may not know its own name yet and a name can be spelled two ways.
-/// `known` is the account's pk when this machine has seen it
-/// ([`target::known_pk`]).
-pub async fn fetch(
-    client: &IgClient,
-    typed: &str,
-    viewer: snob_core::Pk,
-    policy: MutualPolicy,
-    known: Option<snob_core::Pk>,
-) -> Result<Profile> {
-    let info = client.profile_named(target::clean(typed), known).await?;
-    let own = info.id == viewer;
-    let is_private = info.is_private.unwrap_or(false);
-    let you_follow = info.followed_by_viewer.unwrap_or(false);
-
-    // A private account serves its reels — the highlights and the stories —
-    // only to its followers. Asking would spend two requests on two empty
-    // answers, and then print "no highlights" for an account that has some.
-    let visible = own || !is_private || you_follow;
-
-    let relation = (!own).then(|| Relation {
-        you_follow,
-        follows_you: info.follows_viewer.unwrap_or(false),
-        you_requested: info.requested_by_viewer.unwrap_or(false),
-        they_requested: info.has_requested_viewer.unwrap_or(false),
-    });
-
-    let mutual_count = info.mutual.as_ref().map(|m| m.count).unwrap_or(0);
-    let mutual_preview: Vec<String> = info
-        .mutual
-        .as_ref()
-        .map(|m| m.names().map(printable).collect())
-        .unwrap_or_default();
-    let mutual = if own {
-        None
-    } else {
-        Some(match policy {
-            MutualPolicy::WalkNow => {
-                mutuals(
-                    client,
-                    info.id,
-                    &info.username,
-                    mutual_count,
-                    mutual_preview,
-                )
-                .await?
-            }
-            // Nothing spent and nothing claimed: an empty, incomplete list is
-            // "not walked yet", which is exactly what it is.
-            MutualPolicy::Defer => Mutual {
-                count: mutual_count,
-                preview: mutual_preview,
-                people: Vec::new(),
-                complete: false,
-            },
-        })
-    };
-
-    // The profile already says how many there are; a count of zero is the
-    // answer, and asking the tray for it spent a request on an empty list.
-    // Unknown still asks.
-    let highlights = if visible && info.highlight_reel_count == Some(0) {
-        Visibility::Shown(Vec::new())
-    } else if visible {
-        let tray = client.highlights_tray(info.id, &info.username).await?;
-        Visibility::Shown(
-            tray.into_iter()
-                .map(|h| Highlight {
-                    cover: crate::commands::highlights::cover_of(&h),
-                    id: h.id,
-                    title: printable(h.title.as_deref().unwrap_or("")),
-                    items: h.media_count,
-                    updated_at: h.updated_timestamp,
-                })
-                .collect(),
-        )
-    } else {
-        Visibility::Hidden
-    };
-
-    // The profile says when the newest story was posted, and zero is none
-    // up: the same answer the reel would give, for no request.
-    let stories = if visible && info.latest_reel_media == Some(0) {
-        Visibility::Shown(Vec::new())
-    } else if visible {
-        let reel = client.stories(info.id, &info.username).await?;
-        Visibility::Shown(
-            reel.map(|r| r.items.iter().map(story_from).collect())
-                .unwrap_or_default(),
-        )
-    } else {
-        Visibility::Hidden
-    };
-
-    Ok(Profile {
-        pk: info.id,
-        username: printable(&info.username),
-        full_name: info
-            .full_name
-            .as_deref()
-            .map(printable)
-            .filter(|s| !s.is_empty()),
-        // Filtered a line at a time: `printable` turns a newline into a space,
-        // and a bio is the one text here whose line breaks are its author's.
-        biography: info
-            .biography
-            .as_deref()
-            .map(|bio| bio.lines().map(printable).collect::<Vec<_>>().join("\n"))
-            .filter(|s| !s.trim().is_empty()),
-        // Filtered like every sibling field: a URL is server-supplied text,
-        // and a control character in it reaches the terminal all the same.
-        external_url: info
-            .external_url
-            .as_deref()
-            .map(printable)
-            .filter(|s| !s.is_empty()),
-        is_private,
-        is_verified: info.is_verified.unwrap_or(false),
-        category: info
-            .category_name
-            .as_deref()
-            .map(printable)
-            .filter(|s| !s.is_empty()),
-        followers: info.follower_count(),
-        following: info.following_count(),
-        posts: info.posts.map(|e| e.count),
-        relation,
-        mutual,
-        highlights,
-        pfp_url: info
-            .profile_pic_url_hd
-            .clone()
-            .or(info.profile_pic_url.clone()),
-        pfp_full_size: crate::commands::pfp::full_size_of(&info),
-        pfp_anonymous: info.anonymous_picture == Some(true),
-        stories,
-        read_at: snob_core::clock::now(),
-    })
-}
-
-/// The accounts you follow that follow this one, walked a page at a time.
-///
-/// The count comes from the profile and is trusted as the size; the names come
-/// from the mutual endpoint, and the walk stops when it says there is no next
-/// page or at [`MUTUAL_PAGE_CAP`], whichever is first. A count of zero spends
-/// nothing: there is nothing to name.
-///
-/// Takes the pieces rather than the wire struct, so the interactive view —
-/// which deferred the walk and holds only a [`Profile`] — can pay for it at
-/// the click that asks for it.
-pub(crate) async fn mutuals(
-    client: &IgClient,
-    pk: snob_core::Pk,
-    username: &str,
-    count: u64,
-    preview: Vec<String>,
-) -> Result<Mutual> {
-    if count == 0 {
-        return Ok(Mutual {
-            count,
-            preview,
-            people: Vec::new(),
-            complete: true,
-        });
-    }
-
-    // **A rest a sitting owes is paid first**, before the list is opened,
-    // as a list walk pays it: these pages are part of the account's sitting.
-    if rest_before_a_page(client).await? {
-        return Err(snob_ig::error::IgError::Canceled.into());
-    }
-    // **Opened as a person opens it**: a look at the profile first, as long
-    // as a list walk waits before its first page (`Pace::dwell`), and then
-    // the app's navigation to the mutual tab, which has an address of its
-    // own (`IgClient::open_list`).
-    if client.dwell_before_a_list(&Pace::default()).await {
-        return Err(snob_ig::error::IgError::Canceled.into());
-    }
-    client.open_list(username, true).await?;
-
-    let mut people: Vec<User> = Vec::new();
-    let mut cursor: Option<String> = None;
-    let mut complete = false;
-    for page_number in 0..MUTUAL_PAGE_CAP {
-        // **A step between pages, as a person scrolling the list makes**, the
-        // same one a list walk takes. The shared bucket alone lets a burst of
-        // twenty through, which would make ten pages faster than any list is
-        // read here.
-        if page_number > 0
-            && (rest_before_a_page(client).await? || client.step_between(&Pace::default()).await)
-        {
-            return Err(snob_ig::error::IgError::Canceled.into());
-        }
-        let page = client
-            .mutual_followers_page(pk, username, cursor.as_deref())
-            .await?;
-        people.extend(page.users.iter().map(User::from));
-        // Part of the sitting a list walk rests after: a page that fills it
-        // owes the rest to the next page anybody walks, this list's next
-        // one included.
-        client
-            .pacer()
-            .page_walked(&Pace::default(), snob_core::clock::now_ms())
-            .await?;
-        match page.next_max_id.filter(|c| !c.is_empty()) {
-            Some(next) => cursor = Some(next),
-            None => {
-                complete = true;
-                break;
-            }
-        }
-    }
-    Ok(Mutual {
-        count,
-        preview,
-        people,
-        complete,
-    })
-}
-
-/// Pays a rest the account's sitting owes before a page of the mutual list,
-/// saying so on standard error: no bar draws for this walk, and the command
-/// would otherwise stand still for minutes without a word. `true` when it
-/// was canceled.
-async fn rest_before_a_page(client: &IgClient) -> Result<bool> {
-    Ok(client
-        .rest_before_a_page(&Pace::default(), |left| {
-            crate::ui::info(&format!(
-                "Resting {} between sittings before the next page of the list.",
-                crate::report::rest_left(left)
-            ));
-        })
-        .await?)
-}
-
 fn render(profile: &Profile, format: Format, explicit_target: bool, hints: bool) -> Result<String> {
     Ok(match format {
+        // The engine's document (`snob_core::doc::profile`), as an agent is
+        // handed it.
         Format::Json => {
-            let mut s = serde_json::to_string_pretty(&as_json(profile))?;
+            let mut s = serde_json::to_string_pretty(&profile.to_json())?;
             s.push('\n');
             s
         }
@@ -585,70 +193,7 @@ fn render(profile: &Profile, format: Format, explicit_target: bool, hints: bool)
     })
 }
 
-/// Every value here is a stable token, never a human-facing string: rewording
-/// a message must not be able to break this contract.
-fn as_json(profile: &Profile) -> serde_json::Value {
-    let visible = |v: &Visibility<serde_json::Value>| match v {
-        Visibility::Shown(value) => value.clone(),
-        Visibility::Hidden => serde_json::Value::Null,
-    };
-    let highlights = match &profile.highlights {
-        Visibility::Shown(list) => Visibility::Shown(serde_json::json!(
-            list.iter()
-                .enumerate()
-                .map(|(index, h)| serde_json::json!({
-                    "number": index + 1,
-                    "id": h.id,
-                    "title": h.title,
-                    "items": h.items,
-                    "updated_at": h.updated_at,
-                }))
-                .collect::<Vec<_>>()
-        )),
-        Visibility::Hidden => Visibility::Hidden,
-    };
-    let stories_up = match profile.stories_up() {
-        Visibility::Shown(n) => Visibility::Shown(serde_json::json!(n)),
-        Visibility::Hidden => Visibility::Hidden,
-    };
-    serde_json::json!({
-        "username": profile.username,
-        "full_name": profile.full_name,
-        "biography": profile.biography,
-        "external_url": profile.external_url,
-        "private": profile.is_private,
-        "verified": profile.is_verified,
-        "category": profile.category,
-        "counts": {
-            "followers": profile.followers,
-            "following": profile.following,
-            "posts": profile.posts,
-        },
-        "relation": profile.relation.map(|r| serde_json::json!({
-            "you_follow": r.you_follow,
-            "follows_you": r.follows_you,
-            "you_requested": r.you_requested,
-            "they_requested": r.they_requested,
-        })),
-        "followed_by": profile.mutual.as_ref().map(|m| serde_json::json!({
-            "count": m.count,
-            "accounts": m.people,
-            "complete": m.complete,
-        })),
-        // `null` for a part the account keeps from non-followers, which is
-        // not the same as an empty list or a zero.
-        "highlights": visible(&highlights),
-        "stories_up": visible(&stories_up),
-        "hidden": !matches!(profile.highlights, Visibility::Shown(_)),
-        "read_at": profile.read_at,
-    })
-}
-
 /// "Followed by @ana, @luis, @eva and 30 others".
-///
-/// Built on the count and the names the page shows rather than on the walk,
-/// so the sentence is the page's whether or not the walk reached the end. The
-/// walk's first names stand in only when the page sent none.
 fn followed_by_line(mutual: &Mutual) -> Option<String> {
     if mutual.count == 0 {
         return None;
@@ -721,8 +266,8 @@ pub(crate) fn relation_line(relation: Relation) -> String {
 }
 
 fn as_text(profile: &Profile, explicit_target: bool, hints: bool) -> String {
-    // No at sign in anything handed over to be typed back; AGENTS.md says
-    // why, and `scan` does the same.
+    // No at sign in anything handed over to be typed back; docs/cli.md says
+    // why ("Output contract"), and `scan` does the same.
     let suffix = if explicit_target {
         format!(" {}", profile.username)
     } else {
@@ -800,14 +345,14 @@ fn as_text(profile: &Profile, explicit_target: bool, hints: bool) -> String {
                     "  {:>2}  {}  {}",
                     index + 1,
                     console::pad_str(&clip(&h.title, 24), width, console::Alignment::Left, None),
-                    match h.items {
+                    match h.declared_items {
                         Some(1) => "1 item".to_string(),
                         Some(n) => format!("{n} items"),
                         None => String::new(),
                     }
                 );
                 if let Some(at) = h.updated_at {
-                    row.push_str(&format!(", updated {}", report::stored_on(at)));
+                    row.push_str(&format!(", updated {}", sentences::stored_on(at)));
                 }
                 // A tray that knows no count leaves the padding behind.
                 rows.push(row.trim_end().to_string());
@@ -819,9 +364,9 @@ fn as_text(profile: &Profile, explicit_target: bool, hints: bool) -> String {
         ),
     }
     match profile.stories_up() {
-        Visibility::Shown(0) => rows.push(format!("{:<14}none", "Stories up:")),
-        Visibility::Shown(n) => rows.push(format!("{:<14}{n}", "Stories up:")),
-        Visibility::Hidden => {}
+        Some(Visibility::Shown(0)) => rows.push(format!("{:<14}none", "Stories up:")),
+        Some(Visibility::Shown(n)) => rows.push(format!("{:<14}{n}", "Stories up:")),
+        Some(Visibility::Hidden) | None => {}
     }
 
     if hints {
@@ -830,7 +375,7 @@ fn as_text(profile: &Profile, explicit_target: bool, hints: bool) -> String {
             "{:<14}snob scan{suffix}        followers and following, crossed (walks both lists)",
             "Next:"
         ));
-        if matches!(profile.stories_up(), Visibility::Shown(n) if n > 0) {
+        if matches!(profile.stories_up(), Some(Visibility::Shown(n)) if n > 0) {
             rows.push(format!(
                 "{:<14}snob stories{suffix}     see and download what is up",
                 ""
@@ -907,9 +452,7 @@ fn as_markdown(profile: &Profile) -> String {
     if let Some(url) = &profile.external_url {
         // An autolink ends at the first `>` and breaks on a space, so a link
         // whose text carries either would spill the rest into the document as
-        // markdown of the server's choosing. Percent-encoded rather than
-        // escaped: `md::escape` is for labels, and a backslash inside `<…>`
-        // is part of the address.
+        // markdown of the server's choosing.
         let safe = url
             .replace('<', "%3C")
             .replace('>', "%3E")
@@ -952,8 +495,8 @@ fn as_markdown(profile: &Profile) -> String {
                     "| {} | {} | {} | {} |\n",
                     index + 1,
                     output::md::escape(&h.title),
-                    h.items.map(|n| n.to_string()).unwrap_or_default(),
-                    h.updated_at.map(report::stored_on).unwrap_or_default()
+                    h.declared_items.map(|n| n.to_string()).unwrap_or_default(),
+                    h.updated_at.map(sentences::stored_on).unwrap_or_default()
                 ));
             }
         }
@@ -962,14 +505,14 @@ fn as_markdown(profile: &Profile) -> String {
         }
     }
     match profile.stories_up() {
-        Visibility::Shown(0) => s.push_str("\nNothing up right now.\n"),
-        Visibility::Shown(1) => s.push_str("\n1 story up right now.\n"),
-        Visibility::Shown(n) => s.push_str(&format!("\n{n} stories up right now.\n")),
-        Visibility::Hidden => {}
+        Some(Visibility::Shown(0)) => s.push_str("\nNothing up right now.\n"),
+        Some(Visibility::Shown(1)) => s.push_str("\n1 story up right now.\n"),
+        Some(Visibility::Shown(n)) => s.push_str(&format!("\n{n} stories up right now.\n")),
+        Some(Visibility::Hidden) | None => {}
     }
     s.push_str(&format!(
         "\n*Read {}.*\n",
-        report::stored_on(profile.read_at)
+        sentences::stored_on(profile.read_at)
     ));
     s
 }
@@ -995,7 +538,10 @@ impl From<ProfileFormat> for Format {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use snob_core::Pk;
+    use snob_core::model::User;
+    use snob_core::{Epoch, Pk};
+    use snob_engine::actions::highlights::Highlight;
+    use snob_engine::actions::media::{Kind, Story};
 
     fn person(name: &str) -> User {
         User {
@@ -1005,17 +551,23 @@ mod tests {
             is_private: None,
             is_verified: None,
             pfp_url: None,
+            pfp_anonymous: None,
+            you_follow: None,
+            you_requested: None,
         }
     }
 
     fn story() -> Story {
         Story {
-            kind: crate::media::Kind::Photo,
+            pk: "1".into(),
+            kind: Kind::Photo,
             taken_at: Epoch::new(0),
             expiring_at: None,
             url: None,
             mentions: Vec::new(),
             thumb: None,
+            best: None,
+            viewed: Default::default(),
         }
     }
 
@@ -1050,14 +602,17 @@ mod tests {
             highlights: Visibility::Shown(vec![Highlight {
                 id: "highlight:1".to_string(),
                 title: "trip".to_string(),
-                items: Some(5),
+                declared_items: Some(5),
+                created_at: None,
                 updated_at: None,
                 cover: None,
             }]),
             pfp_url: None,
             pfp_full_size: None,
             pfp_anonymous: false,
-            stories: Visibility::Shown(vec![story(), story()]),
+            pfp_small: None,
+            story_up: true,
+            stories: Some(Visibility::Shown(vec![story(), story()])),
             read_at: Epoch::new(0),
         }
     }
@@ -1111,12 +666,12 @@ mod tests {
     fn a_private_account_you_do_not_follow_says_what_it_keeps_back() {
         let mut profile = sample();
         profile.highlights = Visibility::Hidden;
-        profile.stories = Visibility::Hidden;
+        profile.stories = Some(Visibility::Hidden);
         let text = as_text(&profile, true, false);
         assert!(text.contains("not visible"), "{text}");
         assert!(!text.contains("Stories up"), "{text}");
 
-        let json = as_json(&profile);
+        let json = profile.to_json();
         assert!(json["highlights"].is_null());
         assert!(json["stories_up"].is_null());
         assert_eq!(json["hidden"], true);
@@ -1150,7 +705,7 @@ mod tests {
 
     #[test]
     fn the_json_carries_stable_tokens() {
-        let json = as_json(&sample());
+        let json = sample().to_json();
         assert_eq!(json["counts"]["followers"], 244);
         assert_eq!(json["relation"]["follows_you"], true);
         assert_eq!(json["followed_by"]["count"], 33);
@@ -1186,7 +741,8 @@ mod tests {
         profile.highlights = Visibility::Shown(vec![Highlight {
             id: "highlight:1".to_string(),
             title: html.to_string(),
-            items: Some(1),
+            declared_items: Some(1),
+            created_at: None,
             updated_at: None,
             cover: None,
         }]);
@@ -1212,5 +768,54 @@ mod tests {
         let wide = clip(&"字".repeat(30), 24);
         assert!(console::measure_text_width(&wide) <= 24, "{wide}");
         assert!(wide.ends_with('…'));
+    }
+
+    /// `--format json` prints the contract document byte for byte, as
+    /// `snob_core::doc::profile` pins it.
+    #[test]
+    fn the_json_is_the_profile_document() {
+        let mut profile = sample();
+        profile.external_url = Some("https://example.test/me".into());
+        profile.category = Some("Photographer".into());
+        profile.pfp_url = Some("https://cdn.example/pfp.jpg".into());
+        profile.pfp_full_size = Some("https://cdn.example/pfp-full.jpg".into());
+        profile.read_at = Epoch::new(1_773_576_000);
+        if let Some(mutual) = profile.mutual.as_mut() {
+            for (index, account) in mutual.people.iter_mut().enumerate() {
+                account.pk = Pk::new(10 + index as u64);
+                account.full_name = Some("Friend Name".into());
+                account.is_private = Some(false);
+                account.is_verified = Some(true);
+                account.pfp_url = Some("https://cdn.example/friend.jpg".into());
+            }
+        }
+        profile.highlights = Visibility::Shown(vec![Highlight {
+            id: "highlight:1".into(),
+            title: "trip".into(),
+            declared_items: Some(5),
+            created_at: None,
+            updated_at: Some(Epoch::new(1_773_489_600)),
+            cover: Some("https://cdn.example/cover.jpg".into()),
+        }]);
+        profile.stories = Some(Visibility::Shown(vec![Story {
+            pk: "1".into(),
+            kind: Kind::Photo,
+            taken_at: Epoch::new(1_773_576_000),
+            expiring_at: Some(Epoch::new(1_773_662_400)),
+            url: Some("https://cdn.example/story.jpg".into()),
+            mentions: vec!["friend".into()],
+            thumb: Some("https://cdn.example/story-thumb.jpg".into()),
+            best: None,
+            viewed: Default::default(),
+        }]));
+        let printed = render(&profile, Format::Json, true, false).unwrap();
+        let pinned = snob_core::doc::profile::populated();
+        assert_eq!(
+            printed,
+            format!(
+                "{}\n",
+                serde_json::to_string_pretty(&pinned.to_json()).unwrap()
+            )
+        );
     }
 }

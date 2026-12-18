@@ -1,223 +1,48 @@
-//! `snob status`: where the account stands, read from what is stored here.
-//!
-//! **Sends nothing and writes nothing.** It is the question somebody asks
-//! before a heavy walk, and it must not cost what it reports on: no request,
-//! no budget, no browser, no database brought into being for an account that
-//! has none yet, and nothing in one that has changed. The one move it shares
-//! with every command is `main`'s, of a data directory a much older snob left
-//! in its single-account layout; without it there is no account here to
-//! report on.
-//!
-//! One of the listed exceptions to "commands take an App": an `App` would
-//! create the database, refresh the User-Agent and settle the day's retention,
-//! each a write. It reads the account's database with
-//! [`Store::read_existing`], and `shared.db` the same way, which neither
-//! migrates the file nor checkpoints its log.
+//! `snob status`: what is kept of the account and where it stands, sending
+//! nothing. **The engine's use case** (`api::accounts::Status`): this file
+//! prints its document with `--json`, or says it as text.
+
+use std::time::Duration;
 
 use anyhow::Result;
-use serde_json::{Value, json};
-use snob_core::model::{ListKind, printable};
+use snob_core::doc::mcp::AgentKind;
+use snob_core::doc::status::{Act, Answers, Bucket, Found, Report};
+use snob_core::model::printable;
+use snob_core::outcome::Outcome;
 use snob_core::{Epoch, EpochMs};
-use snob_store::paths::{AccountPaths, AppPaths};
-use snob_store::registry::Registry;
-use snob_store::secrets::SecretStore;
-use snob_store::store::answers::{self, AnswersDay};
-use snob_store::store::rate_budget::{self, BucketState, BudgetState};
-use snob_store::store::shared::Shared;
-use snob_store::store::{Store, accounts, mcp_acts, snapshots, users, watch as watch_store};
+use snob_engine::agents::mcp_acts::{self, Via};
+use snob_engine::api;
+use snob_engine::api::Document;
+use snob_engine::foundations::sentences;
 
-use crate::cli::{StatusArgs, StatusSections};
-use crate::exit::ExitCode;
+use crate::cli::StatusArgs;
 use crate::report;
 
-/// Reports on `account`, the account resolved for this run, and with
-/// `--json` and no section named on the updater as well (`update::report`,
-/// read from its file), `sandboxed` saying whether this run is a sandbox's.
-/// A section named narrows the report to it, as it always has.
-pub fn run(
-    args: StatusArgs,
-    secrets: &SecretStore,
-    paths: &AppPaths,
-    account: Option<AccountPaths>,
-    sandboxed: bool,
-) -> Result<ExitCode> {
-    let viewer = report::acting_as().map(|viewer| viewer.json());
-    // Where the session was found, not where this run would put a new one:
-    // on a machine with no keyring, `login` fell back to the file, and every
-    // later run reads it from there.
-    let located = match &account {
-        Some(account) => secrets.session_of(account).load_located()?,
-        None => None,
-    };
-    let (Some((session, storage)), Some(account)) = (located, account) else {
-        return no_session(
-            &args,
-            viewer,
-            "no session is stored on this computer",
-            paths,
-            sandboxed,
-        );
-    };
-    // A session this computer no longer sends as is no session to report on
-    // either, and is said as what it is: every command refuses it at its
-    // start (`App::open`), with the same code.
-    if crate::owner::signed_out(paths, &session) {
-        return no_session(&args, viewer, report::SIGNED_OUT_HERE, paths, sandboxed);
+/// Reports on the account this run acts as, and with `--json` and no section
+/// named on the updater as well (`update::report`, read from its file).
+pub async fn run(args: StatusArgs) -> Result<Outcome> {
+    let report = crate::case::run::<api::accounts::Status>(
+        api::accounts::status::Request {
+            sections: args.sections(),
+            update: !args.names_a_section(),
+        },
+        None,
+    )
+    .await?;
+    // With no session to report on: the sentence on standard error with its
+    // advice, and with `--json` every section asked for null beside the
+    // error, as `whoami` gives every field with no session.
+    if let Some(error) = &report.doc.error {
+        eprintln!("{}. Run \"snob login\".", report::opening(&error.message));
     }
-
-    let now = snob_core::clock::now_ms();
-    // An account that has never sent anything has no database, and its
-    // budget is at rest: read over an empty one rather than making its file.
-    let store = match Store::read_existing(&account)? {
-        Some(store) => store,
-        None => Store::in_memory()?,
-    };
-    let shared = Shared::read_existing(paths).unwrap_or_else(|e| {
-        tracing::debug!(error = %e, "shared.db could not be read; no brake is reported");
-        None
-    });
-    let budget = rate_budget::state(store.conn(), shared.as_ref(), now)?;
-    let held = budget.held_until(now);
-    let braked = braked_names(&budget, held, paths);
-
-    let pk = account.pk();
-    let sections = args.sections();
-    let mut lists = Vec::new();
-    if sections.lists {
-        let counters = accounts::find(store.conn(), pk)?;
-        for kind in [ListKind::Followers, ListKind::Following] {
-            lists.push(Stored {
-                kind,
-                latest: snapshots::latest_complete(store.conn(), pk, kind)?,
-                resumable: snapshots::is_resumable(store.conn(), pk, kind)?,
-                counter: counters.as_ref().and_then(|c| c.counter(kind)),
-                polled_at: counters.as_ref().and_then(|c| c.polled_at),
-            });
-        }
-    }
-    let mut runs = Vec::new();
-    if sections.watch {
-        for run in watch_store::last_runs(store.conn())? {
-            let name = users::name(store.conn(), run.account_pk)?;
-            runs.push((run, name));
-        }
-    }
-
-    // How long Instagram's answers took, and the floor the pace would put
-    // under the next step from the latest of them (`Pacer::slowed`).
-    let answered = if sections.answers {
-        let rule = snob_ig::pace::Pace::default().slow;
-        let recent = answers::recent_waits(store.conn(), rule.since(now), rule.samples)?;
-        Answered {
-            day: answers::last_day(store.conn(), now)?,
-            slowing: slowing(rule.floor(&recent)),
-        }
-    } else {
-        Answered::default()
-    };
-
-    // What agents were told yes to, through `snob mcp`: the day the cap on
-    // their writes counts.
-    let acts = if sections.agents {
-        mcp_acts::last_day(store.conn(), now)?
-    } else {
-        Vec::new()
-    };
-    // The walks agents left running, read from their files and their locks,
-    // which asking does not write (`jobs::look`).
-    let jobs: Vec<crate::jobs::Seen> = if sections.jobs {
-        crate::jobs::all(&account, now.get())?
-            .into_iter()
-            .filter(|seen| !seen.status.finished())
-            .collect()
-    } else {
-        Vec::new()
-    };
-
-    let found = Found {
-        sections,
-        session: &session,
-        storage: storage.as_str(),
-        budget: &budget,
-        answered: &answered,
-        held,
-        braked: &braked,
-        lists: &lists,
-        runs: &runs,
-        acts: &acts,
-        jobs: &jobs,
-        now,
-    };
     if args.output.json {
-        let mut out = found.json();
-        out["viewer"] = viewer.unwrap_or(Value::Null);
-        if !args.names_a_section() {
-            out["update"] = crate::update::report(paths, sandboxed);
-        }
-        crate::ui::say!("{}", serde_json::to_string_pretty(&out)?);
-    } else {
-        crate::ui::say!("{}", found.text());
+        crate::case::print_json(&report)?;
+    } else if report.doc.error.is_none() {
+        crate::ui::say!("{}", format_text(&report));
     }
-
     // The account's state, whatever sections were printed: a script asks
     // "may I send" with any of them.
-    Ok(if held.is_some() {
-        ExitCode::RateLimited
-    } else {
-        ExitCode::Ok
-    })
-}
-
-/// What is said with no session to report on, `why` being the reason: the
-/// sentence on standard error with its advice, and with `--json` every
-/// section asked for there and null, as `whoami` gives every field with no
-/// session, beside the error.
-fn no_session(
-    args: &StatusArgs,
-    viewer: Option<Value>,
-    why: &str,
-    paths: &AppPaths,
-    sandboxed: bool,
-) -> Result<ExitCode> {
-    let mut said = format!("{why}.");
-    said[..1].make_ascii_uppercase();
-    eprintln!("{said} Run \"snob login\".");
-    if args.output.json {
-        let mut out = serde_json::Map::new();
-        for key in args.sections().names() {
-            out.insert(key.into(), Value::Null);
-        }
-        out.insert(
-            "error".into(),
-            json!({
-                "code": ExitCode::NoSession.as_str(),
-                "message": why,
-            }),
-        );
-        out.insert("viewer".into(), viewer.unwrap_or(Value::Null));
-        if !args.names_a_section() {
-            out.insert("update".into(), crate::update::report(paths, sandboxed));
-        }
-        crate::ui::say!("{}", serde_json::to_string_pretty(&Value::Object(out))?);
-    }
-    Ok(ExitCode::NoSession)
-}
-
-/// The accounts whose push-backs braked every account, named from the
-/// registry, when the brake is what holds this one.
-fn braked_names(budget: &BudgetState, held: Option<EpochMs>, paths: &AppPaths) -> Vec<String> {
-    let Some(brake) = &budget.brake else {
-        return Vec::new();
-    };
-    if held != Some(brake.until) {
-        return Vec::new();
-    }
-    let registry = Registry::load(paths).unwrap_or_default();
-    brake
-        .accounts
-        .iter()
-        .map(|&pk| crate::app::label(pk, registry.get(pk).map(|r| r.username.as_str())))
-        .collect()
+    Ok(report.outcome())
 }
 
 /// A line of the text form: the label padded to a column, then the value.
@@ -230,24 +55,9 @@ fn row(label: &str, value: &str) -> String {
     format!("  {label:<14} {value}")
 }
 
-/// The answers of the day, and how much longer than its shortest the next
-/// step would be for them.
-#[derive(Default)]
-struct Answered {
-    day: AnswersDay,
-    slowing: Option<std::time::Duration>,
-}
-
-/// The floor slow answers put under a step, when it is longer than the
-/// shortest step the pace draws: only then does it lengthen any.
-fn slowing(floor: Option<std::time::Duration>) -> Option<std::time::Duration> {
-    let shortest = std::time::Duration::from_millis(snob_ig::pace::STEP_MS.0);
-    floor.filter(|floor| *floor > shortest)
-}
-
 /// A length of time as a line of `status` says it: milliseconds under a
 /// second, tenths of a second above.
-fn took(wait: std::time::Duration) -> String {
+fn took(wait: Duration) -> String {
     let ms = wait.as_millis();
     if ms < 1_000 {
         format!("{ms} ms")
@@ -256,513 +66,348 @@ fn took(wait: std::time::Duration) -> String {
     }
 }
 
-/// One of the account's own lists, as stored.
-struct Stored {
-    kind: ListKind,
-    latest: Option<snapshots::Snapshot>,
-    resumable: bool,
-    counter: Option<u64>,
-    polled_at: Option<Epoch>,
+/// A section read, when it was asked for.
+fn read<T>(section: &Option<Option<T>>) -> Option<&T> {
+    section.as_ref().and_then(Option::as_ref)
 }
 
-/// Everything read, for the two ways of saying it.
-struct Found<'a> {
-    sections: StatusSections,
-    session: &'a snob_core::session::Session,
-    storage: &'a str,
-    budget: &'a BudgetState,
-    answered: &'a Answered,
-    held: Option<EpochMs>,
-    braked: &'a [String],
-    lists: &'a [Stored],
-    runs: &'a [(watch_store::Run, Option<String>)],
-    acts: &'a [mcp_acts::Act],
-    jobs: &'a [crate::jobs::Seen],
-    now: EpochMs,
-}
-
-impl Found<'_> {
-    /// Every value a stable token or a number; moments in seconds, as
-    /// `whoami` gives them. A moment something may happen again (`until`,
-    /// `free_at`, `next_*_at`) is rounded up to its second, so a script that
-    /// waits until it is not a second early.
-    fn json(&self) -> Value {
-        let mut out = serde_json::Map::new();
-        if self.sections.session {
-            out.insert(
-                "session".into(),
-                json!({
-                    "pk": self.session.ds_user_id,
-                    "username": self.session.username,
-                    "origin": self.session.origin.as_str(),
-                    "storage": self.storage,
-                    "created_at": self.session.created_at,
-                    "validated_at": self.session.validated_at,
-                }),
-            );
-        }
-        if self.sections.budget {
-            let b = self.budget;
-            let bucket = |s: &BucketState| json!({ "left": s.left, "most": s.most, "free_at": s.free_at.to_epoch_not_before() });
-            out.insert(
-                "budget".into(),
-                json!({
-                    "requests_now": b.requests_now(),
-                    "next_request_at": b.next_request_at().to_epoch_not_before(),
-                    "pace": bucket(&b.pace),
-                    "day": bucket(&b.daily),
-                    "writes": bucket(&b.writes),
-                    "next_write_at": b.next_write_at.to_epoch_not_before(),
-                    "accounts_read": b.accounts_read,
-                    "accounts_ceiling": b.accounts_ceiling,
-                    "accounts_left": b.accounts_left(),
-                }),
-            );
-        }
-        if self.sections.answers {
-            let day = &self.answered.day;
-            let ms = |wait: Option<std::time::Duration>| wait.map(|w| w.as_millis() as u64);
-            out.insert(
-                "answers".into(),
-                json!({
-                    "count": day.answers,
-                    "refused": day.refused,
-                    "median_ms": ms(day.median),
-                    "p95_ms": ms(day.p95),
-                    "slowest_ms": ms(day.slowest),
-                    "via": day.via.map(snob_core::budget::Via::as_str),
-                    "load": day.load.as_ref().map(|(value, at)| json!({
-                        "value": printable(value),
-                        "at": at.to_epoch(),
-                    })),
-                    "slowing_ms": ms(self.answered.slowing),
-                }),
-            );
-        }
-        if self.sections.cooldown {
-            let last = self.budget.last_cooldown.as_ref().map(|c| {
-                json!({
-                    "until": c.until.to_epoch_not_before(),
-                    "set_at": c.set_at.to_epoch(),
-                    "reason": c.reason,
-                    "strikes": c.strikes,
-                    "escalates_until": c.escalates_until().to_epoch_not_before(),
-                })
-            });
-            let brake =
-                self.budget.brake.as_ref().map(
-                    |b| json!({ "until": b.until.to_epoch_not_before(), "accounts": b.accounts }),
-                );
-            out.insert(
-                "cooldown".into(),
-                json!({
-                    "active": self.held.is_some(),
-                    "until": self.held.map(EpochMs::to_epoch_not_before),
-                    "last": last,
-                    "brake": brake,
-                }),
-            );
-        }
-        if self.sections.lists {
-            let mut lists = serde_json::Map::new();
-            for list in self.lists {
-                lists.insert(
-                    list.kind.as_str().into(),
-                    json!({
-                        "taken_at": list.latest.as_ref().and_then(|s| s.taken_at),
-                        "members": list.latest.as_ref().map(|s| s.member_count),
-                        "declared": list.latest.as_ref().and_then(|s| s.declared_count),
-                        "resumable": list.resumable,
-                        "counter": list.counter,
-                        "polled_at": list.polled_at,
-                    }),
-                );
-            }
-            out.insert("lists".into(), Value::Object(lists));
-        }
-        if self.sections.watch {
-            let runs: Vec<Value> = self
-                .runs
-                .iter()
-                .map(|(run, name)| {
-                    json!({
-                        "pk": run.account_pk,
-                        // Through `printable`, as every name somebody else
-                        // chose is before it reaches a JSON reader.
-                        "username": name.as_deref().map(printable),
-                        "at": run.started_at,
-                        "outcome": run.outcome.as_ref().map(|o| o.as_str()),
-                        "requests": run.requests,
-                        "changes": run.changes,
-                    })
-                })
-                .collect();
-            out.insert("watch".into(), json!({ "last_runs": runs }));
-        }
-        if self.sections.agents {
-            // The name is the one the agent's call gave, as the server
-            // checked it, and the client is the server's reduction of what
-            // the client said; both through `printable` all the same.
-            let acts: Vec<Value> = self
-                .acts
-                .iter()
-                .map(|act| {
-                    json!({
-                        "at": act.at.to_epoch(),
-                        "action": act.action,
-                        "write": act.is_write(),
-                        "target": {
-                            "pk": act.target_pk,
-                            "username": act.target_name.as_deref().map(printable),
-                        },
-                        "via": act.via,
-                        "client": act.client.as_deref().map(printable),
-                    })
-                })
-                .collect();
-            out.insert(
-                "agents".into(),
-                json!({ "writes": self.agent_writes(), "acts": acts }),
-            );
-        }
-        if self.sections.jobs {
-            // What `snob jobs --json` says of each, narrowed to what a status
-            // is asked for: what, since when, how far, and for whom.
-            let running: Vec<Value> = self
-                .jobs
-                .iter()
-                .map(|seen| {
-                    let record = crate::jobs::show::record(seen, self.now.get());
-                    let mut kept = serde_json::Map::new();
-                    for key in [
-                        "job_id",
-                        "status",
-                        "command",
-                        "account",
-                        "created_at",
-                        "started_by",
-                        "progress",
-                        "eta_seconds",
-                    ] {
-                        kept.insert(key.into(), record[key].clone());
-                    }
-                    Value::Object(kept)
-                })
-                .collect();
-            out.insert("jobs".into(), json!({ "running": running }));
-        }
-        Value::Object(out)
-    }
-
-    fn text(&self) -> String {
-        let mut blocks: Vec<Vec<String>> = Vec::new();
-        if self.sections.session {
-            let s = self.session;
-            let who = match &s.username {
-                Some(name) => format!("@{} ({})", printable(name), s.ds_user_id),
-                None => s.ds_user_id.to_string(),
-            };
-            let checked = match s.validated_at {
-                Some(at) => format!("last checked {}", report::stored_on(at)),
-                None => "never checked".to_string(),
-            };
-            blocks.push(vec![
-                field("Account", &who),
-                field(
-                    "Session",
-                    &format!(
-                        "{}, kept in {}; {checked}",
-                        match s.origin {
-                            snob_core::session::SessionOrigin::Browser => {
-                                "signed in through the browser"
-                            }
-                            snob_core::session::SessionOrigin::Paste => "pasted by hand",
-                        },
-                        match self.storage {
-                            "keyring" => "the system keyring",
-                            _ => "a file",
-                        }
-                    ),
-                ),
-            ]);
-        }
-        if self.sections.budget {
-            let b = self.budget;
-            blocks.push(vec![
-                "Budget".to_string(),
-                row(
-                    "Requests",
-                    &format!(
-                        "{} now without a wait{}",
-                        b.requests_now(),
-                        if b.requests_now() == 0 {
-                            format!(", the next {}", self.when(b.next_request_at()))
-                        } else {
-                            String::new()
-                        }
-                    ),
-                ),
-                row(
-                    "In a row",
-                    &format!(
-                        "{} of {}{}",
-                        b.pace.left,
-                        b.pace.most,
-                        self.free_again(&b.pace)
-                    ),
-                ),
-                row(
-                    "Today",
-                    &format!(
-                        "{} of {}{}",
-                        b.daily.left,
-                        b.daily.most,
-                        self.free_again(&b.daily)
-                    ),
-                ),
-                row(
-                    "Writes",
-                    &format!(
-                        "{} of {} in a row{}",
-                        b.writes.left,
-                        b.writes.most,
-                        // Said only when the next one waits: on the write
-                        // bucket, or on the reads a write pays as well.
-                        if b.next_write_at > self.now {
-                            format!("; the next {}", self.when(b.next_write_at))
-                        } else {
-                            String::new()
-                        }
-                    ),
-                ),
-                row(
-                    "Accounts read",
-                    &format!(
-                        "{} of {} in the last 24 hours",
-                        b.accounts_read, b.accounts_ceiling
-                    ),
-                ),
-            ]);
-        }
-        if self.sections.answers {
-            blocks.push(self.answers_text());
-        }
-        if self.sections.cooldown {
-            let mut lines = vec!["Cooldown".to_string()];
-            match self.held {
-                Some(until) => {
-                    let mut said = report::held_until(&crate::app::Held {
-                        until_ms: until,
-                        braked: self.braked.to_vec(),
-                    });
-                    said[..1].make_ascii_uppercase();
-                    lines.push(format!("  {said}"));
-                }
-                None => lines.push("  None; requests may go out".to_string()),
-            }
-            if let Some(last) = &self.budget.last_cooldown {
-                lines.push(row(
-                    "The last one",
-                    &format!(
-                        "{} on {}, strike {}",
-                        printable(&last.reason),
-                        report::stored_on(last.set_at.to_epoch()),
-                        last.strikes
-                    ),
-                ));
-                if self.now < last.escalates_until() {
-                    lines.push(format!(
-                        "  Another push-back before {} would be longer",
-                        report::stored_on(last.escalates_until().to_epoch())
-                    ));
-                }
-            }
-            blocks.push(lines);
-        }
-        if self.sections.lists {
-            let mut lines = vec!["Lists".to_string()];
-            for list in self.lists {
-                let name = match list.kind {
-                    ListKind::Followers => "Followers",
-                    ListKind::Following => "Following",
-                };
-                let stored = match &list.latest {
-                    Some(s) => format!(
-                        "{} stored {}",
-                        s.member_count,
-                        s.taken_at.map_or("earlier".to_string(), report::stored_on)
-                    ),
-                    None => "none stored".to_string(),
-                };
-                let counter = match (list.counter, list.polled_at) {
-                    (Some(n), Some(at)) => {
-                        format!("; the counter said {n} {}", report::stored_on(at))
-                    }
-                    _ => String::new(),
-                };
-                let resume = if list.resumable {
-                    "; a walk is left to resume"
-                } else {
-                    ""
-                };
-                lines.push(row(name, &format!("{stored}{counter}{resume}")));
-            }
-            blocks.push(lines);
-        }
-        if self.sections.watch {
-            let mut lines = vec!["Monitor".to_string()];
-            if self.runs.is_empty() {
-                lines.push("  It has not run from this account".to_string());
-            }
-            for (run, name) in self.runs {
-                let outcome = run.outcome.as_ref().map_or("unfinished", |o| o.as_str());
-                lines.push(format!(
-                    "  {}  {outcome} {}, {} requests, {} changes",
-                    crate::app::label(run.account_pk, name.as_deref()),
-                    report::stored_on(run.started_at),
-                    run.requests,
-                    run.changes
-                ));
-            }
-            blocks.push(lines);
-        }
-        if self.sections.agents {
-            let mut lines = vec!["Agents".to_string()];
-            if self.acts.is_empty() {
-                lines.push(
-                    "  Told yes to nothing through snob mcp in the last 24 hours".to_string(),
-                );
-            } else {
-                lines.push(row(
-                    "Writes",
-                    &format!("{} in the last 24 hours", self.agent_writes()),
-                ));
-            }
-            for act in self.acts {
-                lines.push(format!(
-                    "  {}  {}",
-                    report::stored_on(act.at.to_epoch()),
-                    told_yes(act)
-                ));
-            }
-            blocks.push(lines);
-        }
-        if self.sections.jobs {
-            let mut lines = vec!["Jobs".to_string()];
-            if self.jobs.is_empty() {
-                lines.push("  No walk is running as a job".to_string());
-            }
-            for seen in self.jobs {
-                lines.push(format!(
-                    "  {}",
-                    crate::jobs::show::line(seen, self.now.get())
-                ));
-            }
-            blocks.push(lines);
-        }
-        blocks
-            .iter()
-            .map(|block| block.join("\n"))
-            .collect::<Vec<_>>()
-            .join("\n\n")
-    }
-
-    /// The answers of the day, as the text form says them.
-    fn answers_text(&self) -> Vec<String> {
-        let day = &self.answered.day;
-        let mut lines = vec!["Answers".to_string()];
-        if day.answers == 0 {
-            lines.push("  None from Instagram in the last 24 hours".to_string());
-            return lines;
-        }
-        let refused = match day.refused {
-            0 => String::new(),
-            n => format!(", {n} refused"),
+fn format_text(report: &Report) -> String {
+    let found: &Found = &report.doc.found;
+    let now = report.now;
+    let mut blocks: Vec<Vec<String>> = Vec::new();
+    if let Some(s) = read(&found.session) {
+        let who = match &s.username {
+            Some(name) => format!("@{} ({})", printable(name), s.pk),
+            None => s.pk.to_string(),
         };
-        lines.push(row(
-            "Last 24 hours",
-            &format!("{}{refused}", report::answers(day.answers)),
-        ));
-        if let (Some(median), Some(p95), Some(slowest)) = (day.median, day.p95, day.slowest) {
-            lines.push(row(
-                "Took",
+        let checked = match s.validated_at {
+            Some(at) => format!("last checked {}", sentences::stored_on(at)),
+            None => "never checked".to_string(),
+        };
+        blocks.push(vec![
+            field("Account", &who),
+            field(
+                "Session",
                 &format!(
-                    "{} at the median, {} or less for 95 in 100, {} the slowest",
-                    took(median),
-                    took(p95),
-                    took(slowest)
+                    "{}, kept in {}; {checked}",
+                    match s.origin {
+                        snob_core::session::SessionOrigin::Browser => {
+                            "signed in through the browser"
+                        }
+                        snob_core::session::SessionOrigin::Paste => "pasted by hand",
+                    },
+                    match s.storage.as_str() {
+                        "keyring" => "the system keyring",
+                        _ => "a file",
+                    }
                 ),
-            ));
+            ),
+        ]);
+    }
+    if let Some(b) = read(&found.budget) {
+        blocks.push(vec![
+            "Budget".to_string(),
+            row(
+                "Requests",
+                &format!(
+                    "{} now without a wait{}",
+                    b.requests_now,
+                    if b.requests_now == 0 {
+                        format!(", the next {}", when(now, b.next_request_at))
+                    } else {
+                        String::new()
+                    }
+                ),
+            ),
+            row(
+                "In a row",
+                &format!(
+                    "{} of {}{}",
+                    b.pace.left,
+                    b.pace.most,
+                    free_again(now, &b.pace)
+                ),
+            ),
+            row(
+                "Today",
+                &format!(
+                    "{} of {}{}",
+                    b.day.left,
+                    b.day.most,
+                    free_again(now, &b.day)
+                ),
+            ),
+            row(
+                "Writes",
+                &format!(
+                    "{} of {} in a row{}",
+                    b.writes.left,
+                    b.writes.most,
+                    // Said only when the next one waits: on the write
+                    // bucket, or on the reads a write pays as well.
+                    if after(now, b.next_write_at) {
+                        format!("; the next {}", when(now, b.next_write_at))
+                    } else {
+                        String::new()
+                    }
+                ),
+            ),
+            row(
+                "Accounts read",
+                &format!(
+                    "{} of {} in the last 24 hours",
+                    b.accounts_read, b.accounts_ceiling
+                ),
+            ),
+        ]);
+    }
+    if let Some(answers) = read(&found.answers) {
+        blocks.push(answers_text(answers));
+    }
+    if let Some(cooldown) = read(&found.cooldown) {
+        let mut lines = vec!["Cooldown".to_string()];
+        match &report.held {
+            Some(said) => lines.push(format!("  {}", report::opening(said))),
+            None => lines.push("  None; requests may go out".to_string()),
         }
-        if let Some((load, at)) = &day.load {
+        if let Some(last) = &cooldown.last {
             lines.push(row(
-                "Load",
-                &format!("{} {}", printable(load), report::stored_on(at.to_epoch())),
+                "The last one",
+                &format!(
+                    "{} on {}, strike {}",
+                    printable(&last.reason),
+                    sentences::stored_on(last.set_at),
+                    last.strikes
+                ),
+            ));
+            if after(now, last.escalates_until) {
+                lines.push(format!(
+                    "  Another push-back before {} would be longer",
+                    sentences::stored_on(last.escalates_until)
+                ));
+            }
+        }
+        blocks.push(lines);
+    }
+    if let Some(lists) = read(&found.lists) {
+        let mut lines = vec!["Lists".to_string()];
+        for (kind, list) in lists {
+            let name = match kind.as_str() {
+                "followers" => "Followers",
+                "following" => "Following",
+                other => other,
+            };
+            let stored = match list.members {
+                Some(members) => format!(
+                    "{members} stored {}",
+                    list.taken_at
+                        .map_or("earlier".to_string(), sentences::stored_on)
+                ),
+                None => "none stored".to_string(),
+            };
+            let counter = match (list.counter, list.polled_at) {
+                (Some(n), Some(at)) => {
+                    format!("; the counter said {n} {}", sentences::stored_on(at))
+                }
+                _ => String::new(),
+            };
+            let resume = if list.resumable {
+                "; a walk is left to resume"
+            } else {
+                ""
+            };
+            lines.push(row(name, &format!("{stored}{counter}{resume}")));
+        }
+        blocks.push(lines);
+    }
+    if let Some(watch) = read(&found.watch) {
+        let mut lines = vec!["Monitor".to_string()];
+        if watch.last_runs.is_empty() {
+            lines.push("  It has not run from this account".to_string());
+        }
+        for run in &watch.last_runs {
+            lines.push(format!(
+                "  {}  {} {}, {} requests, {} changes",
+                sentences::label(run.pk, run.username.as_deref()),
+                run.outcome.as_deref().unwrap_or("unfinished"),
+                sentences::stored_on(run.at),
+                run.requests,
+                run.changes
             ));
         }
+        blocks.push(lines);
+    }
+    if let Some(agents) = read(&found.agents) {
+        let mut lines = vec!["Agents".to_string()];
+        if agents.acts.is_empty() {
+            lines.push("  Told yes to nothing through snob mcp in the last 24 hours".to_string());
+        } else {
+            lines.push(row(
+                "Writes",
+                &format!("{} in the last 24 hours", agents.writes),
+            ));
+        }
+        for act in &agents.acts {
+            lines.push(format!(
+                "  {}  {}",
+                sentences::stored_on(act.at),
+                told_yes(act)
+            ));
+        }
+        blocks.push(lines);
+    }
+    if found.jobs.is_some() {
+        let mut lines = vec!["Jobs".to_string()];
+        if report.jobs.is_empty() {
+            lines.push("  No walk is running as a job".to_string());
+        }
+        for line in &report.jobs {
+            lines.push(format!("  {line}"));
+        }
+        blocks.push(lines);
+    }
+    if let Some(waiting) = report.doc.update.as_ref().and_then(update_waiting) {
+        blocks.push(vec![field("Update", &waiting)]);
+    }
+    blocks
+        .iter()
+        .map(|block| block.join("\n"))
+        .collect::<Vec<_>>()
+        .join("\n\n")
+}
+
+/// The release waiting, in the words of `snob update --status`: `None` when
+/// none is.
+fn update_waiting(update: &serde_json::Value) -> Option<String> {
+    let available = update["available"].as_str()?;
+    let staged = update["staged"]["version"].as_str() == Some(available);
+    Some(match (staged, update["by_hand"].as_str()) {
+        (true, _) => format!("snob {available} is downloaded and waiting to be applied"),
+        (false, Some(command)) => format!("snob {available} is out; update with: {command}"),
+        (false, None) => format!("snob {available} is out"),
+    })
+}
+
+/// The answers of the day, as the text form says them.
+fn answers_text(day: &Answers) -> Vec<String> {
+    let mut lines = vec!["Answers".to_string()];
+    if day.count == 0 {
+        lines.push("  None from Instagram in the last 24 hours".to_string());
+        return lines;
+    }
+    let refused = match day.refused {
+        0 => String::new(),
+        n => format!(", {n} refused"),
+    };
+    lines.push(row(
+        "Last 24 hours",
+        &format!("{}{refused}", report::count(day.count, "answer")),
+    ));
+    if let (Some(median), Some(p95), Some(slowest)) = (day.median_ms, day.p95_ms, day.slowest_ms) {
         lines.push(row(
-            "Pace",
-            &match self.answered.slowing {
-                Some(floor) => format!(
-                    "slowed: the latest answers were slow, so a step lasts at least {}",
-                    took(floor)
-                ),
-                None => "as usual: the latest answers were not slow".to_string(),
-            },
+            "Took",
+            &format!(
+                "{} at the median, {} or less for 95 in 100, {} the slowest",
+                took(Duration::from_millis(median)),
+                took(Duration::from_millis(p95)),
+                took(Duration::from_millis(slowest))
+            ),
         ));
-        lines
     }
-
-    /// How many of the acts were follows or unfollows: what the cap counts.
-    fn agent_writes(&self) -> usize {
-        self.acts.iter().filter(|act| act.is_write()).count()
+    if let Some(load) = &day.load {
+        lines.push(row(
+            "Load",
+            &format!(
+                "{} {}",
+                printable(&load.value),
+                sentences::stored_on(load.at)
+            ),
+        ));
     }
+    lines.push(row(
+        "Pace",
+        &match day.slowing_ms {
+            Some(floor) => format!(
+                "slowed: the latest answers were slow, so a step lasts at least {}",
+                took(Duration::from_millis(floor))
+            ),
+            None => "as usual: the latest answers were not slow".to_string(),
+        },
+    ));
+    lines
+}
 
-    /// When a spent bucket lets the next one through, said after its count.
-    fn free_again(&self, bucket: &BucketState) -> String {
-        if bucket.left > 0 {
-            String::new()
-        } else {
-            format!("; the next {}", self.when(bucket.free_at))
-        }
+/// Whether the moment `at`, to the second, is still to come at `now`.
+fn after(now: EpochMs, at: Epoch) -> bool {
+    at.get().saturating_mul(1_000) > now.get()
+}
+
+/// When a spent bucket lets the next one through, said after its count.
+fn free_again(now: EpochMs, bucket: &Bucket) -> String {
+    if bucket.left > 0 {
+        String::new()
+    } else {
+        format!("; the next {}", when(now, bucket.free_at))
     }
+}
 
-    /// "now", or the moment, rounded up to its second as the JSON's is.
-    fn when(&self, at: EpochMs) -> String {
-        if at <= self.now {
-            "now".to_string()
-        } else {
-            report::stored_on(at.to_epoch_not_before())
-        }
+/// "now", or the moment, which the document rounds up to its second.
+fn when(now: EpochMs, at: Epoch) -> String {
+    if after(now, at) {
+        sentences::stored_on(at)
+    } else {
+        "now".to_string()
     }
 }
 
 /// One act an agent was told yes to, as a line: what, how the yes was
-/// given, and through which client.
-fn told_yes(act: &mcp_acts::Act) -> String {
+/// given, and through which client. Its names are the document's, already
+/// printable. **The agent an OAuth grant names comes first**, as it was
+/// checked; the name a client gave itself follows it, or stands alone over
+/// standard input and output or with the key, where no grant names one.
+fn told_yes(act: &Act) -> String {
     let who = act
-        .target_name
+        .target
+        .username
         .as_deref()
-        .map(|name| format!("@{}", printable(name)));
-    let what = match (act.action.as_str(), &who) {
-        (verb @ ("follow" | "unfollow"), Some(who)) => format!("{verb} {who}"),
-        (list, Some(who)) => format!("read {who}'s {}", printable(list)),
-        (list, None) => format!("read your {}", printable(list)),
+        .map(|name| format!("@{name}"));
+    let code = act.reel.as_ref().map(|reel| reel.code.as_str());
+    let what = match (act.action.as_str(), &who, code) {
+        ("mcp_settings", _, _) => "change the MCP server's settings".to_string(),
+        ("flag_change", _, _) => "change the development flags".to_string(),
+        ("app_settings", _, _) => "change the desktop app's settings".to_string(),
+        ("recording_on", _, _) => "turn on snob's record of its own use".to_string(),
+        ("recording_off", _, _) => "turn off snob's record of its own use".to_string(),
+        (mcp_acts::SIGN_IN, _, _) => "started a sign-in as this account".to_string(),
+        (verb, _, Some(code)) => format!("{verb} the reel {code}"),
+        (verb @ ("follow" | "unfollow"), Some(who), None) => format!("{verb} {who}"),
+        (list, Some(who), None) => format!("read {who}'s {}", printable(list)),
+        (list, None, None) => format!("read your {}", printable(list)),
     };
-    let how = match act.via.as_str() {
-        "form" | "elicitation" => "yes given in a form".to_string(),
-        "chat" => "yes given in the chat".to_string(),
-        other => format!("yes given by {}", printable(other)),
+    let how = match Via::parse(&act.via) {
+        Some(Via::Form | Via::Elicitation) => "yes given in a form".to_string(),
+        Some(Via::Chat) => "yes given in the chat".to_string(),
+        Some(Via::Card) => "yes given on a card".to_string(),
+        Some(Via::Allowed) => "allowed in what agents may do, no yes asked".to_string(),
+        None if act.via == mcp_acts::BY_THE_PERSON => "the person signed in".to_string(),
+        None => format!("yes given by {}", printable(&act.via)),
     };
-    match &act.client {
-        Some(client) => format!("{what}, {how}, through {}", printable(client)),
-        None => format!("{what}, {how}"),
+    let agent = act.agent.map(|agent| match agent {
+        AgentKind::Agent => "an agent",
+        named => named.name(),
+    });
+    match (agent, &act.client) {
+        (Some(agent), Some(client)) => format!("{what}, {how}, through {agent} ({client})"),
+        (Some(agent), None) => format!("{what}, {how}, through {agent}"),
+        (None, Some(client)) => format!("{what}, {how}, through {client}"),
+        (None, None) => format!("{what}, {how}"),
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use snob_core::doc::status::{self as doc, Agents, Load, Reel, Target};
 
     fn args(flags: &[&str]) -> StatusArgs {
         use clap::Parser;
@@ -772,6 +417,13 @@ mod tests {
             crate::cli::Command::Status(args) => args,
             other => panic!("{other:?}"),
         }
+    }
+
+    /// The populated report with only `found` in it.
+    fn with(found: Found) -> Report {
+        let mut report = doc::reported();
+        report.doc.found = found;
+        report
     }
 
     /// No section named is every section; one named is that one alone.
@@ -788,60 +440,103 @@ mod tests {
         assert_eq!(args(&["--answers"]).sections().names(), ["answers"]);
     }
 
-    /// The JSON carries only what was asked for.
+    /// Every section, said in its block, in order.
     #[test]
-    fn the_json_carries_the_sections_asked_for() {
-        let session = snob_core::session::Session::from_sessionid(
-            "42%3AAbCdEfGh%3A20",
-            "Mozilla/5.0",
-            snob_core::session::SessionOrigin::Paste,
-        )
-        .unwrap();
-        let store = Store::in_memory().unwrap();
-        let now = snob_core::clock::now_ms();
-        let budget = rate_budget::state(store.conn(), None, now).unwrap();
-        let found = Found {
-            sections: args(&["--budget"]).sections(),
-            session: &session,
-            storage: "file",
-            budget: &budget,
-            answered: &Answered::default(),
-            held: None,
-            braked: &[],
-            lists: &[],
-            runs: &[],
-            acts: &[],
-            jobs: &[],
-            now,
-        };
-        let out = found.json();
-        let keys: Vec<&String> = out.as_object().unwrap().keys().collect();
-        assert_eq!(keys, vec!["budget"]);
-        assert_eq!(out["budget"]["day"]["left"], 2_001);
+    fn every_section_is_said_in_its_block() {
+        let text = format_text(&doc::reported());
+        let headings: Vec<&str> = text
+            .split("\n\n")
+            .map(|block| block.lines().next().unwrap())
+            .collect();
         assert_eq!(
-            out["budget"]["requests_now"], 21,
-            "the pace binds before the day does"
+            headings,
+            [
+                "Account    @me (42)",
+                "Budget",
+                "Answers",
+                "Cooldown",
+                "Lists",
+                "Monitor",
+                "Agents",
+                "Jobs",
+                field("Update", "snob 0.9.1 is out; update with: snob update").as_str()
+            ],
+            "{text}"
         );
-        assert_eq!(out["budget"]["accounts_left"], 2_000);
-        assert!(found.text().starts_with("Budget"));
+        assert!(
+            text.contains("pasted by hand, kept in the system keyring"),
+            "{text}"
+        );
+        assert!(
+            text.contains("  The account is in cooldown until"),
+            "{text}"
+        );
+        assert!(text.contains("rate_limit on "), "{text}");
+        assert!(text.contains("244 stored "), "{text}");
+        assert!(text.contains("; a walk is left to resume"), "{text}");
+        assert!(text.contains("@someone  ok "), "{text}");
+        assert!(text.contains("  j0123456789ABCDEFGHJKMNPQRS"), "{text}");
+    }
+
+    /// A release waiting is said once the updater was read, and nothing is
+    /// said with none waiting.
+    #[test]
+    fn a_release_waiting_is_said_in_a_line() {
+        let mut staged = doc::an_update();
+        staged["staged"] = serde_json::json!({ "at": 1, "at_iso": null, "version": "0.9.1" });
+        assert_eq!(
+            update_waiting(&staged).as_deref(),
+            Some("snob 0.9.1 is downloaded and waiting to be applied")
+        );
+        let mut by_itself = doc::an_update();
+        by_itself["by_hand"] = serde_json::Value::Null;
+        assert_eq!(
+            update_waiting(&by_itself).as_deref(),
+            Some("snob 0.9.1 is out")
+        );
+        let mut current = doc::an_update();
+        current["available"] = serde_json::Value::Null;
+        assert_eq!(update_waiting(&current), None);
+        let mut report = with(Found::default());
+        report.doc.update = Some(current);
+        assert_eq!(format_text(&report), "");
+    }
+
+    /// The text says only what was asked for.
+    #[test]
+    fn the_text_says_the_sections_asked_for() {
+        let budget = with(Found {
+            budget: doc::populated_sections().budget,
+            ..Found::default()
+        });
+        assert!(format_text(&budget).starts_with("Budget"));
+        assert!(!format_text(&budget).contains("Cooldown"));
     }
 
     #[test]
-    fn what_an_agent_was_told_yes_to_is_said_in_a_line_and_in_the_json() {
-        let now = snob_core::clock::now_ms();
-        let act =
-            |action: &str, target: Option<&str>, via: &str, client: Option<&str>| mcp_acts::Act {
-                at: now,
-                action: action.into(),
-                target_pk: None,
-                target_name: target.map(str::to_string),
-                via: via.into(),
-                client: client.map(str::to_string),
-            };
-        let acts = [
-            act("unfollow", Some("someone"), "chat", Some("test 0")),
-            act("followers", Some("other"), "form", None),
-            act("fans", None, "elicitation", Some("x")),
+    fn what_an_agent_was_told_yes_to_is_said_in_a_line() {
+        let act = |action: &str,
+                   target: Option<&str>,
+                   reel: Option<&str>,
+                   via: &str,
+                   client: Option<&str>| Act {
+            at: Epoch::new(1_773_575_700),
+            action: action.into(),
+            write: matches!(action, "follow" | "unfollow" | "like" | "unlike"),
+            target: Target {
+                pk: None,
+                username: target.map(str::to_string),
+            },
+            reel: reel.map(|code| Reel { code: code.into() }),
+            via: via.into(),
+            client: client.map(str::to_string),
+            agent: None,
+        };
+        let acts = vec![
+            act("unfollow", Some("someone"), None, "chat", Some("test 0")),
+            act("followers", Some("other"), None, "form", None),
+            act("fans", None, None, "elicitation", Some("x")),
+            act("like", None, Some("DAbCdEfGhIj"), "form", None),
         ];
         assert_eq!(
             told_yes(&acts[0]),
@@ -855,94 +550,67 @@ mod tests {
             told_yes(&acts[2]),
             "read your fans, yes given in a form, through x"
         );
-
-        let session = snob_core::session::Session::from_sessionid(
-            "42%3AAbCdEfGh%3A20",
-            "Mozilla/5.0",
-            snob_core::session::SessionOrigin::Paste,
-        )
-        .unwrap();
-        let store = Store::in_memory().unwrap();
-        let budget = rate_budget::state(store.conn(), None, now).unwrap();
-        let found = Found {
-            sections: args(&["--agents"]).sections(),
-            session: &session,
-            storage: "file",
-            budget: &budget,
-            answered: &Answered::default(),
-            held: None,
-            braked: &[],
-            lists: &[],
-            runs: &[],
-            acts: &acts,
-            jobs: &[],
-            now,
+        assert_eq!(
+            told_yes(&acts[3]),
+            "like the reel DAbCdEfGhIj, yes given in a form"
+        );
+        assert_eq!(
+            told_yes(&act("follow", Some("someone"), None, "card", None)),
+            "follow @someone, yes given on a card"
+        );
+        assert_eq!(
+            told_yes(&act("login", None, None, "person", Some("x"))),
+            "started a sign-in as this account, the person signed in, through x"
+        );
+        assert_eq!(
+            told_yes(&act("login", None, None, "form", None)),
+            "started a sign-in as this account, yes given in a form"
+        );
+        let granted = |agent, client: Option<&str>| Act {
+            agent: Some(agent),
+            ..act("follow", Some("someone"), None, "chat", client)
         };
-        let out = found.json();
-        assert_eq!(out["agents"]["writes"], 1);
-        assert_eq!(out["agents"]["acts"][0]["action"], "unfollow");
-        assert_eq!(out["agents"]["acts"][0]["write"], true);
-        assert_eq!(out["agents"]["acts"][0]["target"]["username"], "someone");
-        assert_eq!(out["agents"]["acts"][0]["via"], "chat");
-        assert_eq!(out["agents"]["acts"][1]["client"], Value::Null);
-        let text = found.text();
+        assert_eq!(
+            told_yes(&granted(AgentKind::Grok, Some("grok-bot 1.0"))),
+            "follow @someone, yes given in the chat, through Grok (grok-bot 1.0)"
+        );
+        assert_eq!(
+            told_yes(&granted(AgentKind::Chatgpt, None)),
+            "follow @someone, yes given in the chat, through ChatGPT"
+        );
+        assert_eq!(
+            told_yes(&granted(AgentKind::Agent, Some("Codex 1.0"))),
+            "follow @someone, yes given in the chat, through an agent (Codex 1.0)"
+        );
+        let text = format_text(&with(Found {
+            agents: Some(Some(Agents { writes: 2, acts })),
+            ..Found::default()
+        }));
         assert!(text.starts_with("Agents\n"), "{text}");
-        assert!(text.contains("1 in the last 24 hours"), "{text}");
+        assert!(text.contains("2 in the last 24 hours"), "{text}");
     }
 
     /// The answers of the day, and the floor the latest of them put under
-    /// a step, said in the JSON and in lines.
+    /// a step, said in lines.
     #[test]
-    fn the_answers_of_the_day_are_said_in_the_json_and_in_lines() {
-        use snob_core::budget::Via;
-        let session = snob_core::session::Session::from_sessionid(
-            "42%3AAbCdEfGh%3A20",
-            "Mozilla/5.0",
-            snob_core::session::SessionOrigin::Paste,
-        )
-        .unwrap();
-        let store = Store::in_memory().unwrap();
-        let now = snob_core::clock::now_ms();
-        let budget = rate_budget::state(store.conn(), None, now).unwrap();
-        let answered = |day| Answered {
-            day,
-            slowing: slowing(Some(std::time::Duration::from_millis(6_400))),
-        };
-        let day = AnswersDay {
-            answers: 12,
+    fn the_answers_of_the_day_are_said_in_lines() {
+        let day = Answers {
+            count: 12,
             refused: 1,
-            median: Some(std::time::Duration::from_millis(420)),
-            p95: Some(std::time::Duration::from_millis(3_200)),
-            slowest: Some(std::time::Duration::from_millis(3_400)),
-            load: Some(("x-ig-capacity-level=3".to_string(), now)),
-            via: Some(Via::Browser),
+            median_ms: Some(420),
+            p95_ms: Some(3_200),
+            slowest_ms: Some(3_400),
+            via: None,
+            load: Some(Load {
+                value: "x-ig-capacity-level=3".into(),
+                at: Epoch::new(1_773_575_700),
+            }),
+            slowing_ms: Some(6_400),
         };
-        let answered = answered(day);
-        let found = Found {
-            sections: args(&["--answers"]).sections(),
-            session: &session,
-            storage: "file",
-            budget: &budget,
-            answered: &answered,
-            held: None,
-            braked: &[],
-            lists: &[],
-            runs: &[],
-            acts: &[],
-            jobs: &[],
-            now,
-        };
-        let out = found.json();
-        let keys: Vec<&String> = out.as_object().unwrap().keys().collect();
-        assert_eq!(keys, vec!["answers"]);
-        assert_eq!(out["answers"]["count"], 12);
-        assert_eq!(out["answers"]["refused"], 1);
-        assert_eq!(out["answers"]["median_ms"], 420);
-        assert_eq!(out["answers"]["p95_ms"], 3_200);
-        assert_eq!(out["answers"]["via"], "browser");
-        assert_eq!(out["answers"]["load"]["value"], "x-ig-capacity-level=3");
-        assert_eq!(out["answers"]["slowing_ms"], 6_400);
-        let text = found.text();
+        let text = format_text(&with(Found {
+            answers: Some(Some(day.clone())),
+            ..Found::default()
+        }));
         assert!(text.starts_with("Answers\n"), "{text}");
         assert!(text.contains("12 answers, 1 refused"), "{text}");
         assert!(
@@ -951,19 +619,24 @@ mod tests {
         );
         assert!(text.contains("at least 6.4 s"), "{text}");
 
-        // An answer at no more than the shortest step slows nothing, and
-        // a day with none says so.
-        assert_eq!(slowing(Some(std::time::Duration::from_millis(900))), None);
-        let none = Answered::default();
-        let found = Found {
-            answered: &none,
-            ..found
+        let none = Answers {
+            count: 0,
+            slowing_ms: None,
+            ..day
         };
-        assert_eq!(found.json()["answers"]["slowing_ms"], Value::Null);
-        assert!(
-            found.text().contains("None from Instagram"),
-            "{}",
-            found.text()
-        );
+        let text = format_text(&with(Found {
+            answers: Some(Some(none)),
+            ..Found::default()
+        }));
+        assert!(text.contains("None from Instagram"), "{text}");
+    }
+
+    /// A moment is "now" once its second has come, and said otherwise.
+    #[test]
+    fn a_moment_is_now_once_its_second_has_come() {
+        let now = EpochMs::new(1_773_576_000_000);
+        assert_eq!(when(now, Epoch::new(1_773_576_000)), "now");
+        assert_eq!(when(now, Epoch::new(1_773_575_000)), "now");
+        assert_ne!(when(now, Epoch::new(1_773_576_001)), "now");
     }
 }

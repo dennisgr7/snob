@@ -1,0 +1,30 @@
+---
+source: crates/snob-core/src/doc/likers.rs
+expression: "serde_json::to_string_pretty(&populated().to_json()).unwrap()"
+---
+{
+  "accounts": [
+    {
+      "follows_you": false,
+      "full_name": "Some One",
+      "is_private": true,
+      "is_verified": false,
+      "pfp_anonymous": false,
+      "pfp_url": "https://scontent.cdninstagram.com/v/pfp.jpg",
+      "pk": 9,
+      "username": "close",
+      "you_follow": true
+    },
+    {
+      "follows_you": null,
+      "pk": 10,
+      "username": "other",
+      "you_follow": null
+    }
+  ],
+  "code": "DdzEShhEWCR",
+  "complete": false,
+  "likes": 80,
+  "shown": 2,
+  "url": "https://www.instagram.com/p/DdzEShhEWCR/"
+}

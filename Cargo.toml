@@ -1,21 +1,38 @@
 [workspace]
 resolver = "3"
-members = ["crates/snob-ig", "crates/snob-core", "crates/snob-store", "crates/snob-cli"]
+members = [
+    "crates/snob-ig",
+    "crates/snob-core",
+    "crates/snob-engine",
+    "crates/snob-mcp",
+    "crates/snob-cli",
+    "testing/fake-ig",
+    "testing/test-features",
+    "xtask",
+]
 
 [workspace.package]
-version = "0.9.1"
+version = "1.0.0"
 edition = "2024"
 # The oldest compiler every locked dependency accepts: rusqlite_migration 2.6
 # declares 1.95, so a `cargo install --git` on anything older fails in the
 # dependency rather than being refused here with a message that says why.
 rust-version = "1.95"
 license = "MIT"
-repository = "https://github.com/dennisgr7/snob-cli"
+repository = "https://github.com/dennisgr7/snob"
 
 [workspace.dependencies]
 snob-core = { path = "crates/snob-core" }
-snob-store = { path = "crates/snob-store" }
 snob-ig = { path = "crates/snob-ig" }
+snob-engine = { path = "crates/snob-engine" }
+snob-mcp = { path = "crates/snob-mcp" }
+# The fake Instagram the tests talk to: a dev-dependency only, wherever it
+# is named.
+snob-fake-ig = { path = "testing/fake-ig" }
+# The features a test build gives its dependencies, whichever crates it is
+# asked for: a dev-dependency only, wherever it is named. `cargo hakari
+# generate` writes it (`.config/hakari.toml`).
+snob-test-features = { path = "testing/test-features" }
 
 anyhow = "1"
 thiserror = "2"
@@ -72,16 +89,23 @@ clap = { version = "4", features = ["derive", "env"] }
 # **An account id does not depend on this**, and that is the stronger half:
 # `snob_core::Pk` is a newtype that implements neither `ToSql` nor `FromSql`,
 # so `params![pk]` does not compile whatever this feature says, and
-# `store::pk_to_sql` / `pk_from_sql` are the only road. The feature stays off
+# `store::db::pk_to_sql` / `pk_from_sql` are the only road. The feature stays off
 # for everything else in the schema that is counted rather than identified.
 # `backup` is SQLite's own online backup, a few lines of bindings and no
 # dependency: `snob status` reads a database an older snob left by copying it
 # into memory and migrating the copy, since migrating the file would be a
-# write (`store::read_only`).
+# write (`store::db::read_only`).
 rusqlite = { version = "0.41", features = ["bundled", "backup"] }
 rusqlite_migration = "2.7"
 fastrand = "2.5"
-chrono = "0.4"
+# Dates and the zone the machine is set to: the monitor's calendar, and every
+# moment the tools print. `tz-system` finds the zone; `tzdb-zoneinfo` reads the
+# database a Unix system keeps, and `tzdb-bundle-platform` embeds one only
+# where the system keeps none (Windows), so a Windows binary still starts with
+# no file beside it. Not `tzdb-concatenated`, Android's database, which an
+# Android build would add; not `tz-fat` or `perf-inline`, speed nothing here
+# needs, paid for in memory and size.
+jiff = { version = "1.0.3", default-features = false, features = ["std", "tz-system", "tzdb-zoneinfo", "tzdb-bundle-platform"] }
 directories = "6"
 # `keyring-core` plus one store per platform, rather than the `keyring` crate:
 # `keyring 4.x` calls itself sample code, and what it does on each platform is
@@ -111,9 +135,9 @@ apple-native-keyring-store = { version = "1", default-features = false, features
 # signs with RustCrypto: this project does not link a C crypto library.
 zbus-secret-service-keyring-store = { version = "1", features = ["crypto-rust"] }
 # Only on Linux, and only to ask logind for an `idle` inhibitor while a walk
-# reads (`snob_cli::power`). It costs no crate: the keyring's Secret Service
-# backend already compiles it, with these same default features, on every
-# Linux build.
+# reads (`snob_engine::system::power`). It costs no crate: the keyring's
+# Secret Service backend already compiles it, with these same default
+# features, on every Linux build.
 zbus = "5"
 comfy-table = "8"
 indicatif = "0.18"
@@ -135,13 +159,15 @@ zune-jpeg = { version = "0.5", default-features = false, features = ["std"] }
 # version: it moves fast (eight releases in the two months before this one),
 # the protocol revision it speaks is part of what `snob mcp` promises a
 # client, and a minor bump is a change to read before taking. No default
-# features: those add the tool macros, which this crate does without.
-rmcp = { version = "=3.10.0", default-features = false }
-# What `snob mcp --listen` serves HTTP with (`commands::mcp::http`), and
+# features: those add the tool macros, which this crate does without, and
+# `chrono`, which adds only chrono-typed accessors to annotations: rmcp keeps
+# its own time in jiff whatever the features.
+rmcp = { version = "=3.12.0", default-features = false }
+# What `snob mcp --listen` serves HTTP with (`snob_mcp::http`), and
 # nothing else: **every one of these was already in the tree** through
 # reqwest, which builds hyper's client and `http1` on every target. What is
 # new is hyper's `server` half; the features are named where they are used,
-# in crates/snob-cli/Cargo.toml.
+# in crates/snob-mcp/Cargo.toml.
 hyper = { version = "1", default-features = false }
 hyper-util = { version = "0.1", default-features = false }
 http = "1"
@@ -156,8 +182,8 @@ bytes = "1"
 # `ZipArchive` reading an export. Today this changes nothing in the tree --
 # rust_xlsxwriter asks for the umbrella and features are additive -- but the
 # line states what this dependency is for, and the day the xlsx writer is
-# measured out (see AGENTS.md) zopfli leaves with it instead of staying behind
-# unasked-for.
+# measured out (docs/engine.md, "Costs worth knowing") zopfli leaves with it
+# instead of staying behind unasked-for.
 #
 # At least 9.0.5: every zip before it has GHSA-m665-v7pm-7grj (two readers of
 # one archive see different files), and 9.0.0 fixed the RUSTSEC-2026-0367 to
@@ -208,8 +234,7 @@ console = "0.16.6"
 # starting with the two defects it closes.
 crossterm = { version = "0.29", default-features = false, features = ["events", "bracketed-paste", "windows"] }
 # What the interactive views draw with: the browsers and the profile card on the
-# alternate screen, the menu in a small inline viewport. Its measured cost is
-# in AGENTS.md, under "Costs worth knowing".
+# alternate screen, the menu in a small inline viewport.
 #
 # `default-features = false` and one feature. `crossterm_0_29` is the backend,
 # pinned to the workspace's crossterm so there is one copy (see above). What the
@@ -237,16 +262,18 @@ url = "2"
 # Talking to a browser we launched, over the DevTools protocol on two inherited
 # pipes: they have no address for anything else on the machine to connect to,
 # and framing NUL-separated JSON needs no library.
-# `crates/snob-cli/src/pipe.rs` carries the reasoning and the cost.
+# `crates/snob-engine/src/system/pipe.rs` carries the reasoning and the cost.
 #
 # Only for the Unix half of that: `dup2` in a `pre_exec` hook is what puts the
 # two pipe ends in front of the browser as descriptors 3 and 4. Windows needs
 # no such crate -- it goes through `windows-sys`, which is already here.
-# `snob-cli` also takes it wherever `std` stops short on Unix, each use
-# saying why; the list of them is kept in one place, AGENTS.md "Platforms".
-# `snob-store` takes it for `geteuid` and the `O_DIRECTORY`/`O_NOFOLLOW` flags:
-# the scratch root is opened without following a link, made `0700` through
-# that descriptor, and asked who owns it (`paths.rs`).
+# `snob-engine` and `snob-mcp` also take it wherever `std` stops short on
+# Unix, each use
+# saying why; the list of them is kept in one place, docs/release.md "Platforms".
+# `snob-engine` also takes it for `geteuid` and the `O_DIRECTORY`/`O_NOFOLLOW`
+# flags: the scratch root is opened without following a link, made `0700`
+# through that descriptor, and asked who owns it (`store/fs_security.rs`);
+# and for `statvfs`, a disk's size and free room (`store/disk.rs`).
 libc = "0.2"
 base64 = "0.23"
 # The monitor's configuration file. Reading only: the file is written by hand
@@ -275,7 +302,8 @@ zeroize = "1"
 # local accounts. And `FILE_ATTRIBUTE_NOT_CONTENT_INDEXED`, because a query
 # against the live Windows Search index returned files out of the browser
 # profile -- where a second copy of the session sits during a login.
-# `paths::create_private_dir` carries both.
+# `paths::create_private_dir` carries both. The second feature also asks a
+# disk its size and free room (`GetDiskFreeSpaceExW`, `snob_engine::local::disk`).
 #
 # `Win32_System_Threading`, `Win32_System_Pipes`, `Win32_System_JobObjects` and
 # `Win32_Security` are the Windows half of launching the browser on a pipe:
@@ -290,25 +318,50 @@ zeroize = "1"
 # Windows, so nothing in std can be asked instead.
 #
 # `Win32_System_Power` is what keeps the machine from sleeping on its own while
-# a walk sends requests (`snob_cli::power`): a power request, the documented
-# way to say so, which closing the lid or choosing Sleep still overrides.
+# a walk sends requests (`snob_engine::system::power`): a power request, the
+# documented way to say so, which closing the lid or choosing Sleep still
+# overrides.
 #
 # `Win32_UI_WindowsAndMessaging`, with `Win32_Graphics_Gdi` for the window
 # class's one brush field and `Win32_System_LibraryLoader` for the module
 # handle it is registered under, are the owner's window that hears the end of
-# the session (`snob_cli::owner::end_of_session`): a process with no console
+# the session (`snob_engine::browser::owner::end_of_session`): a process with no console
 # and no window is told nothing when Windows signs out or shuts down.
 #
 # `Win32_System_Diagnostics_ToolHelp` is for one question: which process
 # started this one, so that a run a program drives stops when that program
-# goes (`snob_cli::parent`). A snapshot of the processes is the documented
-# way to ask it; the other is `NtQueryInformationProcess`, which is `ntdll`'s
-# and says it may change.
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Security", "Win32_Security_Cryptography", "Win32_Globalization", "Win32_Security_Authorization", "Win32_Storage_FileSystem", "Win32_System_Diagnostics_ToolHelp", "Win32_System_JobObjects", "Win32_System_LibraryLoader", "Win32_System_Pipes", "Win32_System_Power", "Win32_System_Threading", "Win32_System_WindowsProgramming", "Win32_UI_WindowsAndMessaging"] }
+# goes (`snob_engine::system::parent`). A snapshot of the processes is the
+# documented way to ask it; the other is `NtQueryInformationProcess`, which is
+# `ntdll`'s and says it may change.
+windows-sys = { version = "0.101", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Security", "Win32_Security_Cryptography", "Win32_Globalization", "Win32_Security_Authorization", "Win32_Storage_FileSystem", "Win32_System_Diagnostics_ToolHelp", "Win32_System_JobObjects", "Win32_System_LibraryLoader", "Win32_System_Pipes", "Win32_System_Power", "Win32_System_Threading", "Win32_System_WindowsProgramming", "Win32_UI_WindowsAndMessaging"] }
 
 # Test-only
 wiremock = "0.6"
 tempfile = "3"
+# Property tests for the parsers. `default-features = false` with `std`
+# compiles `proptest!` and its strategies without pulling in `fork` (process
+# forking / `rusty-fork`), `timeout` or `bit-set`.
+proptest = { version = "1", default-features = false, features = ["std"] }
+# Snapshots of the JSON output contracts. `default-features = false` drops
+# YAML/TOML/redaction/glob machinery so tests snapshot `serde_json::to_string_pretty`
+# directly with only `once_cell`, `similar` and `tempfile`.
+insta = { version = "1", default-features = false }
+
+# Line tables only, in development and test builds: a backtrace still names
+# its file and line, and nothing here is stepped through in a debugger. With
+# full debug info the target directory of this workspace reached 65 GB and
+# filled the disk; measured on Windows x86-64, every test binary of the
+# workspace builds cold in 1 min 40 s into 5.6 GB.
+[profile.dev]
+debug = "line-tables-only"
+
+# The dependencies carry none: their frames in a backtrace keep their names
+# and lose their lines, which nobody reads here. Measured on every test binary
+# of the workspace (2026-12-09): the target directory from 7.7 GB to 6.6 GB on
+# Windows x86-64 and to 6.1 GB on Linux arm64, where building again after a
+# change to `snob-engine` went from 57 s to 47 s.
+[profile.dev.package."*"]
+debug = false
 
 [profile.release]
 # `"s"` rather than `3`, and the numbers are from this program rather than from
@@ -363,10 +416,8 @@ linker_messages = "allow"
 # the settled position on that is that a lint earns its place by catching a
 # defect this codebase actually had.
 #
-# Not `unsafe_op_in_unsafe_fn`, which is the obvious companion and is moot
-# twice: it is warn-by-default in edition 2024, which this workspace is on, and
-# there is not one `unsafe fn` defined anywhere in the tree. Every unsafe here
-# is a block.
+# Not `unsafe_op_in_unsafe_fn`, which is the obvious companion and is moot:
+# it is warn-by-default in edition 2024, which this workspace is on.
 undocumented_unsafe_blocks = "warn"
 # The second, and it clears the same bar. Dropping the result of a builder
 # that returns `Self` is a silent no-op: `Pacer::new(budget).with_cancel(token);`

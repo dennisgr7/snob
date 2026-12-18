@@ -2,81 +2,109 @@
 
 use anyhow::Result;
 use snob_core::Pk;
-use snob_store::config;
-use snob_store::paths::AppPaths;
-use snob_store::secrets::SecretStore;
+use snob_core::automation::{Started, WATCH_TOML};
+use snob_core::outcome::Outcome;
+use snob_engine::automation::automations::claim::{claim, claim_when_free};
+use snob_engine::automation::automations::run::{Recorded, any_on_a_schedule, named};
+use snob_engine::automation::monitor::RunTiming;
+use snob_engine::automation::monitor::delivery::delivery_from;
+use snob_engine::automation::monitor::posts::refuse_what_cannot_be_saved;
+use snob_engine::automation::monitor::run::{power_is_back, settle_all, waits_for_power};
+use snob_engine::automation::monitor::scheduled::{DueCheck, due_for as engine_due_for};
+use snob_engine::automation::monitor::watched::watched_from;
+use snob_engine::foundations::exit::ExitError;
+use snob_engine::foundations::sentences;
+use snob_engine::local::paths::AppPaths;
+use snob_engine::local::secrets::SecretStore;
+use snob_engine::local::watch_config::{self, WatchConfig};
 
 use crate::cli::WatchOnceArgs;
-use crate::exit::ExitCode;
 use crate::report;
 use crate::ui;
 
-use super::delivery::delivery_from;
-use super::run::{Printing, run_viewers, settle_all};
-use super::watched::watched_from;
+use super::run::{Printing, run_automation, run_due, run_viewers};
+use super::schedule::names_no_schedule;
+use super::webhook_given;
 
 /// One run of the monitor: look, report, and remember having reported.
-///
-/// **The scheduled run without the loop**, which is what the README's "one run,
-/// for cron or a systemd timer" describes: the webhook and the accounts both
-/// come from `watch.toml`, through the same `watched_from` the scheduled mode
-/// asks. Building the watched set from the command line alone would never walk
-/// an account `watch setup` added, and typing the name instead would fail every
-/// unattended run, because `Watched::asking` discards the recorded consent that
-/// is the only thing such a run accepts.
-///
-/// An entry that names no viewer is read as `in_use`, the account this
-/// command resolved, if any.
 pub(super) async fn once(
     args: WatchOnceArgs,
     secrets: SecretStore,
     paths: &AppPaths,
     in_use: Option<Pk>,
-) -> Result<ExitCode> {
-    // Settled before anything can refuse: a session that has gone, or a webhook
-    // address `webhook::check` refuses, would otherwise leave owed reports aging
-    // past `MAX_AGE_SECS`, where `due` no longer returns them and `failed` (the
-    // only other thing that expires one) is never reached, while `status` goes
-    // on promising the next run will try them.
+) -> Result<Outcome> {
     settle_all(paths);
+    if args.when_due {
+        snob_engine::automation::automations::scheduler_asked(paths, snob_core::clock::now());
+    }
 
-    // Before the session is opened and long before a request is spent, so a
-    // webhook address that could never work costs nothing to find out about.
-    // The file is read here too: `once` on a timer should need no more
-    // arguments than the scheduled mode does.
-    let configured = config::load(paths)?;
-    let began = snob_core::clock::now();
-    // A run by hand was due for nothing; one a timer asked for was due for
-    // the moment the schedule names, which is what tells it late.
-    let timing = if args.when_due {
-        let Some(due_at) = due_for(paths, configured.as_ref(), began)? else {
-            return Ok(ExitCode::Ok);
-        };
-        crate::engine::watch::RunTiming::due(due_at, began, std::time::Duration::ZERO)
+    if let Some(id) = args.automation.clone().filter(|id| id != WATCH_TOML) {
+        return by_id(args, &secrets, paths, in_use, &id).await;
+    }
+
+    let every_due = args.when_due && args.automation.is_none();
+    // Held from before asking whether it is due until the run ends, so a
+    // system timer and the app's own asking together run it once; a run by
+    // hand waits for one going.
+    let claimed = if args.when_due {
+        claim(paths, WATCH_TOML)?
     } else {
-        crate::engine::watch::RunTiming::by_hand(began)
+        claim_when_free(paths, WATCH_TOML, "watch.toml").await?
     };
-    let delivery = delivery_from(&args.delivery, configured.as_ref(), &secrets)?;
+    let Some(_claim) = claimed else {
+        if !args.when_due {
+            return Ok(Outcome::Interrupted);
+        }
+        tracing::debug!("watch.toml's run is already going elsewhere");
+        return if every_due {
+            due_elsewhere(&args, &secrets, paths, in_use).await
+        } else {
+            Ok(Outcome::Ok)
+        };
+    };
+    let configured = watch_config::load(paths)?;
+    let began = snob_core::clock::now();
+    let timing = if args.when_due {
+        // A timer asks whether or not the monitor was ever set up: with no
+        // schedule in `watch.toml` it has nothing due, and the automations
+        // are still looked at. Only a run that named an account is told that
+        // the schedule is missing.
+        let monitor_has_no_schedule =
+            every_due && args.target.is_none() && configured.as_ref().is_none_or(names_no_schedule);
+        let due = if monitor_has_no_schedule {
+            if !any_on_a_schedule(paths) {
+                say_nothing_is_scheduled();
+            }
+            None
+        } else {
+            due_for(paths, configured.as_ref(), began)?
+        };
+        let Some(due_at) = due else {
+            return if every_due {
+                due_elsewhere(&args, &secrets, paths, in_use).await
+            } else {
+                Ok(Outcome::Ok)
+            };
+        };
+        RunTiming::due(due_at, began, std::time::Duration::ZERO)
+    } else {
+        RunTiming::by_hand(began)
+    };
+    let delivery = delivery_from(
+        &webhook_given(&args.delivery),
+        configured.as_ref(),
+        &secrets,
+    )?;
 
     let watched = watched_from(args.target.clone(), configured.as_ref(), in_use);
-    // A `quality = "best"` with no ffmpeg here, refused as an impossible
-    // webhook address is: before anything is opened or spent.
-    super::posts::refuse_what_cannot_be_saved(&watched)?;
+    refuse_what_cannot_be_saved(&watched)?;
 
-    // A run on a timer at a critical battery would be cut off by the system
-    // hibernating under it. It is not run, and says so; the timer's next
-    // turn runs it once there is power. 130, an interrupted run's code: nothing
-    // is wrong, and nothing was done.
-    if super::run::waits_for_power(paths, snob_core::clock::now()) {
+    if waits_for_power(paths, snob_core::clock::now()) {
         ui::warn(report::BATTERY_CRITICAL_HOLD);
-        return Ok(ExitCode::Interrupted);
+        return Ok(Outcome::Interrupted);
     }
-    super::run::power_is_back(paths);
+    power_is_back(paths);
 
-    // Said before the question about somebody's lists, which `engine::list`
-    // asks and which knows nothing about where a report goes: the answer is
-    // read as leave to send what changes in them to this address too, as the
-    // wizard's question says. Only to somebody who can be asked.
     if let Some(delivery) = delivery.as_ref()
         && ui::can_be_asked()
     {
@@ -90,6 +118,7 @@ pub(super) async fn once(
         }
     }
 
+    let recorded = Recorded::start(paths, WATCH_TOML, began);
     let outcome = run_viewers(
         paths,
         &secrets,
@@ -100,25 +129,27 @@ pub(super) async fn once(
         timing,
     )
     .await;
+    if let Some(recorded) = recorded {
+        recorded.finish_watch(&outcome);
+    }
+    let elsewhere = if every_due {
+        due_elsewhere(&args, &secrets, paths, in_use).await
+    } else {
+        Ok(Outcome::Ok)
+    };
 
-    // Said whether or not an account failed: a run that stopped halfway still
-    // spent requests, and this is the mode somebody is watching.
     ui::info(&format!(
         "{} - {}",
-        report::stored_on(snob_core::clock::now()),
-        report::requests(outcome.spent)
+        sentences::stored_on(snob_core::clock::now()),
+        report::count(outcome.spent, "request")
     ));
 
     if let Some(e) = outcome.failed {
         return Err(e);
     }
-    // A run whose own verdict is good but whose report did not arrive is not
-    // a 0: on a timer nothing tries the report again before the next run, and
-    // a status that said all was well left nobody to look. Its own reason, so
-    // a script can tell it from a run that read nothing.
-    if outcome.code == ExitCode::Ok && delivery.as_ref().is_some_and(|d| d.left_undelivered()) {
-        return Err(crate::exit::ExitError::new(
-            ExitCode::Error,
+    if outcome.code == Outcome::Ok && delivery.as_ref().is_some_and(|d| d.left_undelivered()) {
+        return Err(ExitError::new(
+            Outcome::Error,
             "the run went through, but a report did not reach the webhook; it stays queued \
              for the next run, unless it was given up on as said above",
         )
@@ -126,61 +157,162 @@ pub(super) async fn once(
         .into());
     }
 
-    // The run's own verdict, as written into `watch_runs`. The exit codes exist
-    // so a caller on a timer can tell "wait" from "log in again" without
-    // parsing text, and `once` is the mode that is put on a timer.
-    Ok(outcome.code)
+    let elsewhere = elsewhere?;
+    Ok(if outcome.code == Outcome::Ok {
+        elsewhere
+    } else {
+        outcome.code
+    })
 }
 
-/// `--when-due`: whether the schedule in the file says a run is owed now,
-/// asked of the evaluator the scheduled mode sleeps on, from the same last
-/// run (`scheduled::seed_for`), so a timer that asks every quarter of an hour
-/// runs on the schedule `snob watch` would keep, a quarter of an hour late
-/// at most. The jitter is not rolled: the timer's own cadence already keeps
-/// runs off the second the grid names. Not due costs nothing: no session is
-/// read and nothing is sent, and it is said on standard error **only to a
-/// terminal**: a timer asks 96 times a day, and each line would be one more in
-/// its journal, or one more mail from cron. The trace says it at `debug`.
-///
-/// **A timer keeps nothing between two looks**, so the first look is written
-/// down (`Shared::ask_since`) and a calendar that has never run counts the
-/// moments it owes from it (`schedule::due_asked_since`). Asked only from the
-/// minute of `now`, `--at 09:00` under a task that looks at :07, :22, :37 and
-/// :52 would never be due.
-///
-/// `Some` when a run is owed, with the moment it was owed for
-/// (`schedule::due_moment`), which the run records to be told late from on
-/// time; inside, `None` for an interval no run has started.
+/// `--automation <id>`: one run of an automation made in the app, by hand,
+/// or when `--when-due` finds it due.
+async fn by_id(
+    args: WatchOnceArgs,
+    secrets: &SecretStore,
+    paths: &AppPaths,
+    in_use: Option<Pk>,
+    id: &str,
+) -> Result<Outcome> {
+    use snob_engine::automation::automations::{Next, next_run};
+
+    let automation = named(paths, id)?;
+    let claimed = if args.when_due {
+        claim(paths, id)?
+    } else {
+        claim_when_free(paths, id, &automation.name).await?
+    };
+    let Some(_claim) = claimed else {
+        if args.when_due {
+            tracing::debug!("already running elsewhere");
+            return Ok(Outcome::Ok);
+        }
+        return Ok(Outcome::Interrupted);
+    };
+    if args.delivery.webhook.is_some()
+        || !args.delivery.header.is_empty()
+        || args
+            .delivery
+            .sign_with
+            .as_ref()
+            .is_some_and(|key| key.secret().is_some())
+    {
+        ui::warn(
+            "an automation sends to its own webhook, so --webhook, --header and --sign-with do \
+             nothing with --automation",
+        );
+    }
+    let began = snob_core::clock::now();
+    let timing = if args.when_due {
+        match next_run(paths, &automation, began)? {
+            (Next::Now, due_at) => RunTiming::due(due_at, began, std::time::Duration::ZERO),
+            (Next::At(at), _) => {
+                tracing::debug!(
+                    "not due yet: the next run is on {}",
+                    sentences::stored_on(at)
+                );
+                return Ok(Outcome::Ok);
+            }
+            (Next::ByHand, _) => {
+                tracing::debug!("not due: it runs only when somebody runs it");
+                return Ok(Outcome::Ok);
+            }
+            (Next::Never, _) => {
+                return Err(anyhow::anyhow!(
+                    "this automation never comes round: it is not finished, or nothing matches \
+                     its schedules"
+                ));
+            }
+        }
+    } else {
+        RunTiming::by_hand(began)
+    };
+    if waits_for_power(paths, snob_core::clock::now()) {
+        ui::warn(report::BATTERY_CRITICAL_HOLD);
+        return Ok(Outcome::Interrupted);
+    }
+    power_is_back(paths);
+    let started = if args.when_due {
+        Started::BySchedule
+    } else {
+        Started::ByHand
+    };
+    let summary = run_automation(
+        paths,
+        secrets,
+        &automation,
+        started,
+        Printing::watched(args.output.json),
+        !args.progress.no_progress,
+        timing,
+        in_use,
+    )
+    .await;
+    ui::info(&format!(
+        "{} - {}",
+        sentences::stored_on(snob_core::clock::now()),
+        report::count(summary.spent, "request")
+    ));
+    if let Some(e) = summary.failed {
+        return Err(e);
+    }
+    Ok(summary.code)
+}
+
+async fn due_elsewhere(
+    args: &WatchOnceArgs,
+    secrets: &SecretStore,
+    paths: &AppPaths,
+    in_use: Option<Pk>,
+) -> Result<Outcome> {
+    let printing = Printing::watched(args.output.json);
+    let ran = run_due(paths, secrets, printing, !args.progress.no_progress, in_use).await;
+    let mut code = Outcome::Ok;
+    let mut last: Option<anyhow::Error> = None;
+    for summary in ran {
+        if code == Outcome::Ok {
+            code = summary.code;
+        }
+        if let Some(e) = summary.failed
+            && let Some(earlier) = last.replace(e)
+        {
+            report::print_error(&earlier, printing.wording());
+        }
+    }
+    match last {
+        Some(e) => Err(e),
+        None => Ok(code),
+    }
+}
+
+/// What a person typing `--when-due` in a terminal is told when nothing is on
+/// a schedule; a timer's journal is not told, it would get it 96 times a day.
+fn say_nothing_is_scheduled() {
+    use std::io::IsTerminal as _;
+    let said = concat!(
+        "Nothing is scheduled, so nothing is due. Run \"snob watch setup\", ",
+        "or write a schedule in watch.toml, such as every = \"6h\"."
+    );
+    if std::io::stderr().is_terminal() {
+        ui::info(said);
+    } else {
+        tracing::debug!("{said}");
+    }
+}
+
 fn due_for(
     paths: &AppPaths,
-    configured: Option<&config::WatchConfig>,
+    configured: Option<&WatchConfig>,
     now: snob_core::Epoch,
 ) -> Result<Option<Option<snob_core::Epoch>>> {
-    use snob_core::watch::schedule::{self, Due};
-
-    // Not the flags' sentence: `once` has none of them, and `--when-due` reads
-    // the file alone.
-    if configured.is_none_or(super::schedule::names_no_schedule) {
-        return Err(anyhow::anyhow!(
-            "how often should this run? --when-due takes the schedule from watch.toml, and it \
-             names none.\nRun \"snob watch setup\", or write one in it, such as every = \"6h\"."
-        ));
-    }
-    let schedule =
-        super::schedule::schedule_from(&crate::cli::WatchRunArgs::default(), configured)?;
-    let last_run = super::scheduled::seed_for(paths, &schedule, now)?;
-    let asked_since = snob_store::store::shared::Shared::open(paths)?.ask_since(now)?;
-    match schedule::due_asked_since(&schedule, last_run, asked_since, now, &chrono::Local) {
-        Due::Now { .. } => Ok(Some(schedule::due_moment(
-            &schedule,
-            last_run,
-            Some(asked_since),
-            now,
-            &chrono::Local,
-        ))),
-        Due::At(at) => {
+    match engine_due_for(paths, configured, now)? {
+        DueCheck::Due { due_at } => Ok(Some(due_at)),
+        DueCheck::NotDue { next_at } => {
             use std::io::IsTerminal as _;
-            let said = format!("Not due yet: the next run is on {}.", report::stored_on(at));
+            let said = format!(
+                "Not due yet: the next run is on {}.",
+                sentences::stored_on(next_at)
+            );
             if std::io::stderr().is_terminal() {
                 ui::info(&said);
             } else {
@@ -188,35 +320,25 @@ fn due_for(
             }
             Ok(None)
         }
-        Due::Never => Err(anyhow::anyhow!(
-            "this schedule can never come round: nothing matches it"
-        )),
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::commands::watch::fixtures::owed_long_ago;
-    use snob_store::config::WatchConfig;
-    use snob_store::store::deliveries;
+    use crate::commands::watch::fixtures::{owed_long_ago, test_app};
+    use snob_engine::fixtures;
+    use snob_engine::local::watch_config::{AccountConfig, ConsentConfig};
 
-    /// And neither does a webhook the run refuses.
-    ///
-    /// `delivery_from` ends in `webhook::check`, and both modes call it before
-    /// anything is opened, so an address that could never work costs nothing to
-    /// find out about; retention must still happen. A header this tool already
-    /// sends is a natural thing to write into `[webhook.headers]`, and it is
-    /// refused.
     #[tokio::test]
     async fn a_webhook_the_run_refuses_still_lets_the_queue_settle() {
         let tmp = tempfile::tempdir().unwrap();
-        let paths = snob_store::paths::AppPaths::rooted_at(tmp.path());
+        let paths = AppPaths::rooted_at(tmp.path());
         let account = paths.account(snob_core::Pk::new(42));
         let now = snob_core::clock::now();
         let id = owed_long_ago(&account, now);
 
-        let secrets = snob_store::secrets::SecretStore::new(paths.clone(), true)
+        let secrets = SecretStore::new(paths.clone(), true)
             .with_service(&format!("snob-ig-test-refused-{}", std::process::id()));
         let args = WatchOnceArgs {
             delivery: crate::cli::WebhookArgs {
@@ -228,47 +350,32 @@ mod tests {
             },
             target: None,
             when_due: false,
+            automation: None,
             output: crate::cli::StatusOutputArgs { json: false },
             progress: crate::cli::ProgressArgs { no_progress: true },
         };
 
         let refused = once(args, secrets, &paths, Some(account.pk())).await;
-        assert!(
-            refused.is_err(),
-            "that header is part of what snob sends, so the address is refused"
-        );
+        assert!(refused.is_err());
 
-        let db = snob_store::store::Store::open(&account).unwrap();
+        let app = test_app(&account, snob_core::Pk::new(42), "me");
         assert_eq!(
-            deliveries::state(db.conn(), id).unwrap().as_deref(),
-            Some("expired"),
-            "the address was refused, and the database still has to be tidied"
+            fixtures::delivery_state(&app, id).unwrap().as_deref(),
+            Some("expired")
         );
     }
 
-    /// `snob watch once` watches what the file says to watch.
-    ///
-    /// Both modes go through `watched_from`, so there is one answer to "which
-    /// accounts" rather than two that disagree. Typing the name instead is no
-    /// answer: `Watched::asking` carries no consent, and an unattended run
-    /// accepts only a recorded one.
-    ///
-    /// What this pins is that answer. That `once` asks for it rather than
-    /// building its own is not reachable from here — it would take an
-    /// integration test that opens a session and a keyring to drive the command
-    /// — so it is said in the doc-comment on `once` instead, where somebody
-    /// changing it will read it.
     #[test]
     fn once_watches_the_accounts_the_file_lists() {
         let file = WatchConfig {
             schema: 1,
             every: Some(std::time::Duration::from_secs(6 * 3600)),
             accounts: vec![
-                snob_store::config::AccountConfig::lists_of("self".to_string(), None, None),
-                snob_store::config::AccountConfig::lists_of(
+                AccountConfig::lists_of("self".to_string(), None, None),
+                AccountConfig::lists_of(
                     "friend".to_string(),
                     None,
-                    Some(snob_store::config::ConsentConfig {
+                    Some(ConsentConfig {
                         agreed_at: snob_core::Epoch::new(1_700_000_000),
                     }),
                 ),
@@ -278,18 +385,9 @@ mod tests {
 
         let watched = watched_from(None, Some(&file), None);
         let names: Vec<Option<&str>> = watched.iter().map(|w| w.name()).collect();
-        assert_eq!(
-            names,
-            vec![None, Some("friend")],
-            "the file's own account and the one it lists"
-        );
-        assert!(
-            watched.iter().all(|w| w.may_run_unattended()),
-            "the recorded consent is what makes the second one legal on a timer"
-        );
+        assert_eq!(names, vec![None, Some("friend")]);
+        assert!(watched.iter().all(|w| w.may_run_unattended()));
 
-        // And a name typed on the command line still picks up the answer on
-        // record, rather than discarding it and failing every unattended run.
         let typed = watched_from(Some("friend".to_string()), Some(&file), None);
         assert_eq!(typed.len(), 1);
         assert!(typed[0].may_run_unattended());

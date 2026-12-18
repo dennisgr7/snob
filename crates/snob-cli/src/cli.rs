@@ -1,6 +1,21 @@
+//! The command line as clap reads it: every command, flag and value, and the
+//! parsers that refuse a value before anything is asked or spent (exit 2).
+//!
+//! **The `///` on an argument is its help**, shown to people; what a reader
+//! of the code needs is in `//` beside it.
+
 use std::path::PathBuf;
 
 use clap::{Args, Parser, Subcommand, ValueEnum};
+use snob_core::doc::mcp::AgentKind;
+#[cfg(feature = "mcp")]
+pub use snob_mcp::args::{
+    ConfirmInChat, McpArgs, McpClient, McpCommand, McpConfigArgs, McpSettingsArgs,
+};
+#[cfg(feature = "mcp-http")]
+pub use snob_mcp::args::{
+    McpGrantsArgs, McpGrantsCommand, McpKeyCommand, McpKeyNewArgs, McpKeyShowArgs,
+};
 
 #[derive(Parser, Debug)]
 #[command(
@@ -9,15 +24,16 @@ use clap::{Args, Parser, Subcommand, ValueEnum};
     // the command is typed.
     bin_name = "snob",
     version,
-    about = "Instagram from the terminal",
-    long_about = "Instagram from the terminal.\n\n\
+    about = "snob's command line: Instagram from the terminal",
+    long_about = "snob's command line: Instagram from the terminal.\n\n\
                   Walks your followers and your following, crosses them, and answers who \
                   does not follow you back, who you never followed back, and who you and \
                   somebody else both know. It also shows and downloads the stories an \
                   account has up and the highlights it keeps.\n\n\
-                  It changes exactly two things and asks first about both: \"follow\" and \
-                  \"unfollow\", one account at a time. It never blocks, never removes a \
-                  follower, and never tells anybody you looked at their story.",
+                  It changes exactly three things and asks first about each: \"follow\" and \
+                  \"unfollow\", one account at a time, and \"like\" (or \"unlike\") on a \
+                  reel, one at a time. It never blocks, never removes a follower, never \
+                  comments, and never marks anything as seen.",
     after_help = EXAMPLES
 )]
 pub struct Cli {
@@ -49,41 +65,33 @@ pub struct Cli {
     pub max_wait: Option<std::time::Duration>,
 
     /// Stop, as Ctrl+C stops, when standard input reaches its end
-    // Hidden: plumbing for a parent that runs snob and cannot send it a
-    // signal, which on Windows is every parent (`snob mcp`, a script's
-    // timeout). `interrupt::stop_when_stdin_closes` says the rest.
+    // Hidden: plumbing for a parent that runs snob and cannot send it a signal,
+    // which on Windows is every parent (`snob mcp`, a script's timeout).
     #[arg(long, global = true, hide = true)]
     pub stop_when_stdin_closes: bool,
 
     /// Refuse to send anything for the account while another run given this
     /// flag does
-    // Hidden: plumbing for `snob mcp`, which gives it to every child that
-    // may reach Instagram, so an agent's parallel calls cannot walk one
-    // account from two processes at once. Not for people in this release:
-    // a command typed by hand does not take the lock, and nothing that is
-    // not an agent's should be refused as busy (`app::spend_alone`).
+    // Hidden: plumbing for `snob mcp`, which gives it to every child that may
+    // reach Instagram, so an agent's parallel calls cannot walk one account
+    // from two processes at once.
     #[arg(long, global = true, hide = true)]
     pub spend_alone: bool,
 
     /// Say how a walk goes as one JSON line on standard error per page and
     /// per wait, instead of drawing a bar
     // Hidden: plumbing for a job's supervisor (`jobs/supervise.rs`), which
-    // reads the walk's progress back from its log (`jobs::show`). Wins over
-    // `--no-progress`, which the walk's command line may carry
-    // (`progress::progress_json`).
+    // reads the walk's progress back from its log (`snob_engine::jobs::show`).
     #[arg(long, global = true, hide = true)]
     pub progress_json: bool,
 
     /// Store the session in a protected file instead of the system keyring.
     /// For environments without a desktop session.
-    // Ordered last, with `verbose`. Both are global, so without this they are
-    // propagated into every subcommand and land in the middle of its own
-    // options, splitting a list that reads in a deliberate order.
+    // Ordered last, with `verbose`.
     //
     // **Left out of `-h`** (`hide_short_help`), as `verbose` and the two TLS
     // flags are: they are in every command's help, and in `-h` they were a
-    // third of each one's options, none of them about the command. `--help`
-    // still lists them, and `-h` says it shows more.
+    // third of each one's options, none of them about the command.
     #[arg(long, global = true, display_order = 900, hide_short_help = true)]
     pub no_keyring: bool,
 
@@ -102,14 +110,8 @@ pub struct Cli {
     /// This trusts Mozilla's roots alone instead. Refused on Windows for
     /// ARM64, where it cannot be done, and never applied to the webhook.
     // Why each of those, in full: reqwest 0.13 made the platform verifier the
-    // default, and the trade between a managed machine and a middlebox is
-    // only the person running it can make. On Windows ARM64 the TLS backend
-    // is schannel, which has no way to express "these roots and no others",
-    // and a security flag that silently does nothing is worse than one that
-    // is not offered. A private CA in front of somebody's own webhook
-    // receiver is legitimate, and `snob_ig::http::plain` has no argument for
-    // this -- the same shape that stops the session reaching a webhook. That
-    // reasoning was the flag's help once, in every command's `--help`.
+    // default, and the trade between a managed machine and a middlebox is only
+    // the person running it can make.
     #[arg(long, global = true, display_order = 904, hide_short_help = true)]
     pub strict_roots: bool,
 
@@ -189,6 +191,26 @@ pub struct Cli {
 }
 
 impl Cli {
+    /// Refuses command-line flag combinations clap cannot check on its own:
+    /// `--account` beside a multi-account command, and `--remote` on a client
+    /// that cannot hold a remote key safely.
+    pub fn validate(&self) -> Result<(), clap::Error> {
+        self.refuse_a_named_account()?;
+        #[cfg(feature = "mcp")]
+        if let Command::Mcp(McpArgs {
+            command: Some(McpCommand::Config(config)),
+            ..
+        }) = &self.command
+            && let Some(why) = snob_mcp::config::remote_unsupported(config)
+        {
+            return Err(clap::Error::raw(
+                clap::error::ErrorKind::ArgumentConflict,
+                format!("--remote: {why}\n"),
+            ));
+        }
+        Ok(())
+    }
+
     /// Refuses `--account` beside `login --add` or `logout --all`, which are
     /// about no one account. Checked here rather than by clap, which does not
     /// see a global flag written before the command.
@@ -259,6 +281,28 @@ pub(crate) fn signing_secret(value: &str) -> Result<String, String> {
     Ok(value.to_string())
 }
 
+/// What `--sign-with` or `SNOB_SIGNING_KEY` gave: a key, or none for a value
+/// left empty, which is how a container or a unit says "no key" when the
+/// variable is written into its file whatever it holds. The reports then go
+/// out unsigned, as with neither.
+#[derive(Debug, Clone)]
+pub struct SigningKey(Option<String>);
+
+impl SigningKey {
+    pub fn secret(&self) -> Option<String> {
+        self.0.clone()
+    }
+}
+
+/// `--sign-with`'s parser: [`signing_secret`]'s floor for any key given, and
+/// none for an empty one.
+pub(crate) fn signing_key(value: &str) -> Result<SigningKey, String> {
+    if value.trim().is_empty() {
+        return Ok(SigningKey(None));
+    }
+    signing_secret(value).map(|key| SigningKey(Some(key)))
+}
+
 /// An account named on the command line, refused by clap (exit 2) when it
 /// cannot be a username (`snob_core::model::possible_username`), so the
 /// mistake is told before the consent question and before anything is spent.
@@ -276,7 +320,7 @@ pub(crate) fn username(value: &str) -> Result<String, String> {
 }
 
 /// The line of [`EXAMPLES`] that announces `SNOB_MCP_KEY`, in a build that
-/// reads it (`commands::mcp::key`, feature `mcp-http`) and in no other: a
+/// reads it (`snob_engine::agents::mcp_server::key`, feature `mcp-http`) and in no other: a
 /// build without the HTTP half has no key to read.
 #[cfg(feature = "mcp-http")]
 macro_rules! mcp_key_variable {
@@ -315,7 +359,7 @@ Examples:
   snob posts someone                  browse the posts on their grid
   snob posts someone 3 -d all         save every photo and video of the third
   snob reel https://www.instagram.com/reel/AbCdEfGhIjK/ -d all
-  snob unfollow someone               the one thing snob changes, after asking
+  snob unfollow someone               one of the three writes snob offers, after asking
   snob unfollowers --format csv -o unfollowers.csv
 
 A username may be written with or without a leading @. If you write the @, quote
@@ -352,7 +396,10 @@ Environment:
                     is wrong: kitty, iterm, sixel, or blocks
   SNOB_CSRFTOKEN, SNOB_SIGNING_KEY
                     the two secrets a command line would otherwise carry;
-                    see \"snob login --help\" and \"snob watch --help\"",
+                    see \"snob login --help\" and \"snob watch --help\"
+  SNOB_TELEMETRY    0 records nothing of how snob runs, whatever \"snob
+                    telemetry\" was told; DO_NOT_TRACK=1 does the same, and
+                    so does CI unless SNOB_TELEMETRY=1",
     mcp_key_variable!()
 );
 
@@ -368,19 +415,22 @@ macro_rules! mcp_after_help {
                       between two stored captures of one, profiles, posts, stories and \
                       highlights, with a small picture of each for an agent that asks to \
                       look; \
-                      with --allow-writes, follow and unfollow too; with --downloads-dir, \
+                      with --allow-writes, follow, unfollow and a reel's like too; with \
+                      --downloads-dir, \
                       saving a post's photos and videos into that directory, under names \
                       snob gives them. Each write, and walking \
                       another account's lists, runs only after a yes for that one call, \
                       asked in the client when it can show a form, or else put to you by the \
                       agent in the chat (--confirm-in-chat narrows what that may cover). \
                       snob cannot tell who gave the yes, so keep the writes on \"ask\" in the \
-                      client's permissions. Never login, purge or the monitor, and never \
-                      a file anywhere but in --downloads-dir. It acts as the active \
-                      account, or the one --account names; --any-account lets the agent see \
-                      the accounts signed in here and say which one a call acts as. It can \
-                      sign an account out of snob, after a yes that names it; signing in \
-                      stays yours.\n\n\
+                      client's permissions. Never login, an update or an import, and never \
+                      a file anywhere but in --downloads-dir. It lists the automations and, \
+                      after a yes, starts a run of one; setting one up stays yours. It acts \
+                      as the active account, or the one --account names; --any-account lets \
+                      the agent see the accounts signed in here, say which one a call acts \
+                      as, and, after a yes, change the active one, sign them all out or \
+                      delete what snob keeps. It can sign an account out of snob, after a \
+                      yes that names it; signing in stays yours.\n\n\
                       A call waits at most --max-wait for the request budget (five minutes \
                       when it is not given) and is refused past it; a list stopped that way \
                       continues next time. Calls that may reach Instagram run one at a time; \
@@ -397,8 +447,9 @@ macro_rules! mcp_after_help {
                       --max-wait when it is given.\n\n\
                       What runs on a yes is recorded in the account's database before its \
                       first request, and \"snob status --agents\" lists the last 24 hours. \
-                      Agents may make --max-writes-per-day follows and unfollows on the \
-                      account in any 24 hours (ten when not given, at most 99), attempts \
+                      Agents may make --max-writes-per-day writes (follows, unfollows and \
+                      likes) on the account in any 24 hours (ten when not given, at most \
+                      99), attempts \
                       counted; past that the call is refused and nothing is sent. What you \
                       type in a terminal is neither recorded nor counted.\n\n\
                       After upgrading snob, restart the server (reconnect it in the client): \
@@ -424,9 +475,12 @@ macro_rules! mcp_listen_help {
                       and the server does not start without one. A yes in the chat covers \
                       reading lists there and not the writes, unless --confirm-in-chat all; \
                       whoever holds the key can still confirm both in a form it answers. \
-                      --public-url names the https address the tunnel serves it at. TLS ends \
-                      at the tunnel, whose provider sees the key and every answer; put an \
-                      access layer in front where it offers one. \"snob mcp config <client> \
+                      --public-url names the https address the tunnel serves it at. Where the \
+                      tunnel's provider ends TLS (cloudflared, ngrok), it sees the key and every \
+                      answer; Tailscale Funnel ends it on this computer. A sign-in an agent \
+                      starts through it opens snob's window here; a link through the tunnel \
+                      only when the person chooses one in their client. Put an access layer in \
+                      front where the tunnel offers one. \"snob mcp config <client> \
                       --remote <URL>\" prints what a client needs to reach it there; the \
                       client reads the key from SNOB_MCP_TOKEN."
     };
@@ -448,7 +502,8 @@ pub enum Command {
                       current one without being migrated. With no section named, all of \
                       them; --budget, --cooldown, --session, --lists, --watch, --agents and \
                       --jobs narrow it to those. --agents is what agents were told yes to \
-                      through \"snob mcp\" in the last 24 hours: each follow, unfollow and walk \
+                      through \"snob mcp\" in the last 24 hours: each follow, unfollow, like \
+                      and walk \
                       of another account's lists, how the yes was given and through which \
                       client. --jobs is the walks an agent left running as jobs (\"snob \
                       jobs\").\n\n\
@@ -457,8 +512,9 @@ pub enum Command {
                       when it may send; 3 with no session; 0 otherwise.\n\n\
                       The budget counts what goes out now without a wait, which is the \
                       smaller of two buckets every request pays: the pace allows twenty-one \
-                      requests in a row, the day about two thousand. Writes go three in a \
-                      row and then one every fifteen minutes. Lists read at most 2,000 \
+                      requests in a row, the day about two thousand. Follows and unfollows go \
+                      three in a row and then one every fifteen minutes. Lists read at most \
+                      2,000 \
                       accounts in any 24 hours, 1,000 for a week after a push-back. In \
                       --json a moment something may happen again is rounded up to its \
                       second."
@@ -546,6 +602,20 @@ pub enum Command {
     )]
     Snapshots(SnapshotsArgs),
 
+    /// Every account whose lists are stored here, crossed as a scan
+    #[command(
+        after_help = "Reads only what is stored, and sends nothing to Instagram, so it \
+                      answers in a cooldown too. One row per account with a list read \
+                      whole here, yours first, then the newest: when its lists were read, \
+                      and when the two were read at one moment (a scan), how many \
+                      followers, following, friends, fans and accounts not following back \
+                      it had, with your own follows and unfollows since standing. What \
+                      moved is between that scan and the one before it, never a list read \
+                      alone, and a later walk of a list that stopped short is said beside \
+                      it. \"snob scan\" makes a scan of your account, or of another one."
+    )]
+    Scans(ScansArgs),
+
     /// Accounts you follow that do not follow you back, or another account's
     Unfollowers(ListArgs),
 
@@ -569,7 +639,8 @@ pub enum Command {
 
     /// Show the stories an account has up, and download them
     #[command(
-        after_help = "Listing and downloading a story does not tell the account you looked. \
+        after_help = "A video is saved at its best when ffmpeg is installed, as \"post\" says. \
+                      Listing and downloading a story does not tell the account you looked. \
                       snob has no way of doing that and a test keeps it that way."
     )]
     Stories(StoriesArgs),
@@ -595,8 +666,11 @@ pub enum Command {
                       next one as you scroll to it. --until <link> stops the listing at the \
                       first page that holds that post, for a reader that already has the posts \
                       from there on; give the newest few it has, since a pinned post never \
-                      stops it. Each page is one request, and opening a post \
-                      in the view is two more: the post and its comments, as the app asks them. \
+                      stops it. --tab reels, tagged or reposts reads that tab of the profile \
+                      instead, page by page as the grid; the grid already lists the reels \
+                      shared to it, and a profile that says it has no posts can still have \
+                      reels, reposts and tagged posts. Each page is one request, and opening a post \
+                      in the view is two more: its comments and the post, as the app asks them. \
                       Videos are saved at their best when ffmpeg is installed, as \"post\" says. \
                       Listing and downloading a post does not tell the account you looked."
     )]
@@ -609,7 +683,11 @@ pub enum Command {
                       it, or the code in it; only the code is read, and nothing else in the \
                       address is sent. Two requests read the post and its first page of \
                       comments, as the app opens one, from the page it opens on, which is never \
-                      loaded; each further page of comments is one more. A video is saved at \
+                      loaded; each further page of comments is one more. --replies N reads the \
+                      replies under the first N comments that have more than the page shows, \
+                      and --replies-of <id> those under a comment named by its id, one request \
+                      a thread, ten threads at most; Instagram often counts more replies than \
+                      it hands out, and snob says what it handed out. A video is saved at \
                       its best, usually 1080 wide, when ffmpeg is installed, which joins its \
                       picture and its sound into one MP4 without re-encoding (VP9, which \
                       QuickTime does not play); without it, or with --quality compat, as the \
@@ -620,16 +698,44 @@ pub enum Command {
 
     /// List the accounts that liked a post, as many as Instagram shows
     #[command(
-        after_help = "The link is read as \"post\" reads it: only the code. Two requests, as \
-                      the app makes them when a post opens and its \"others\" under the likes \
-                      is clicked: the post, then its likers. Instagram shows about a hundred \
-                      of them, the accounts you know first, and never the whole list; the \
-                      count says how many there are, unless the owner hid it. They are other \
+        after_help = "The link is read as \"post\" reads it: only the code. Two requests: the \
+                      post, then its likers, as the app asks for them when the \"others\" under \
+                      the likes is clicked; the page of comments the app reads with the post is \
+                      left out, since nothing here reads it. Where Instagram no longer serves \
+                      that query, its older read is asked once more: three requests in all. \
+                      Instagram shows about a hundred of them, the accounts you know first, \
+                      and never the whole list; the count says how many there are, unless the \
+                      owner hid it. Read through the browser, the default, an account does not \
+                      say whether it is private, and that column stays empty. They are other \
                       people's accounts, so snob asks first, as it asks before reading somebody \
                       else's followers; -y answers in advance. They count toward the accounts \
                       a day may read."
     )]
     Likers(LikersArgs),
+
+    /// Show the accounts you follow that have stories up, as your home page's tray orders them
+    #[command(
+        after_help = "Read off your home page as the browser opens it: nothing is sent when it \
+                      was opened in the last minute, one request otherwise. Those with a story \
+                      you have not seen come first, as Instagram orders them. Reading the tray \
+                      does not mark any story as seen. snob has no way of doing that and a test \
+                      keeps it that way."
+    )]
+    Tray(HomeArgs),
+
+    /// Show your home feed, its first page or more
+    #[command(
+        after_help = "The first page is read off your home page as the browser opens it: \
+                      nothing is sent when it was opened in the last minute, one request \
+                      otherwise. Each page after it is one request more, asked from that home \
+                      page as it asks them while you scroll, paced as a person scrolls. Ads \
+                      are left out and counted; a post Instagram suggests from an account you \
+                      do not follow is marked \"suggested\". --json hands out the cursor to \
+                      read on from (next), which --after takes while the browser is still on \
+                      that home page."
+    )]
+    #[command(name = "feed")]
+    HomeFeed(FeedArgs),
 
     /// Download a picture or a video from Instagram's CDN by its address
     #[command(
@@ -665,6 +771,28 @@ pub enum Command {
                       --csrftoken\" adds."
     )]
     Unfollow(FollowArgs),
+
+    /// Like a reel
+    #[command(
+        after_help = "One reel per run, named by its link (instagram.com/reel/<code>/) or its \
+                      code. A post's link is refused, and so is an item whose page says it \
+                      is not a reel: snob likes reels alone. The reel's own page is read \
+                      first, one request, then the like goes out from snob's browser, never \
+                      without one, and waits for no write budget, as a like pressed in the \
+                      app does; a cooldown refuses it. Its author is notified, as by any \
+                      like."
+    )]
+    Like(LikeArgs),
+
+    /// Take back your like of a reel
+    #[command(
+        after_help = "One reel per run, named by its link (instagram.com/reel/<code>/) or its \
+                      code. A post's link is refused, and so is an item whose page says it \
+                      is not a reel. The reel's own page is read first, one request, then \
+                      the undo goes out from snob's browser, never without one; a cooldown \
+                      refuses it."
+    )]
+    Unlike(LikeArgs),
 
     /// Track an account over time and report what changed
     #[command(
@@ -743,20 +871,292 @@ pub enum Command {
     )]
     Update(UpdateArgs),
 
+    /// What snob records of how it runs, on this computer only: see it, turn
+    /// it off, forget it
+    #[command(
+        args_conflicts_with_subcommands = true,
+        after_help = "snob keeps a record of how it runs: which commands and actions ran and \
+                      how they ended, how each request to Instagram went and the structure of \
+                      its answer, never a value in it. It is kept on this computer, thirty days \
+                      and at most 128 MiB, and is never sent anywhere. Nothing in it names an \
+                      account, a person, an address or a file.\n\n\
+                      With no subcommand, the same as \"status\". \"off\" records nothing more \
+                      and keeps what is there until it ages out or is forgotten; \"forget\" \
+                      removes it all and leaves the choice as it is. SNOB_TELEMETRY=0 or \
+                      DO_NOT_TRACK=1 record nothing, whatever was chosen here, and so does \
+                      CI or GITHUB_ACTIONS unless SNOB_TELEMETRY=1. \"export\" \
+                      writes it to a file you choose, for you to hand over if you want to."
+    )]
+    Telemetry(TelemetryArgs),
+
+    /// The development flags: whether this build offers what is still being
+    /// made
+    #[command(
+        args_conflicts_with_subcommands = true,
+        after_help = "A flag decides what snob offers of something still being made, and how \
+                      it is shown; never what it sends or how fast. A released snob is what \
+                      it ships: its flags are fixed, and a change is refused. A build for \
+                      development takes them from SNOB_FLAGS first (\"search,-other\": a name \
+                      turns its flag on, a leading - turns it off), then from what \"on\", \
+                      \"off\" and \"reset\" kept, then from what the build ships."
+    )]
+    Flags(FlagsArgs),
+
+    /// The desktop app's settings: how it looks, its language, the
+    /// notification area, starting with the system, diagnostic data
+    #[command(
+        after_help = "With no flag, shows them; each flag given changes that setting. They are \
+                      the app's own, kept by snob, so the app follows them, from its next start \
+                      for the theme and the language. On a computer where the app is not \
+                      installed they are shown as kept and none can be changed. \
+                      --start-with-system writes, or removes, the entry the system starts the \
+                      app with at your sign-in, and never one snob did not write."
+    )]
+    App(AppArgs),
+
     /// The process that runs the browsers for every command (`owner`).
     /// Started by the commands themselves; nobody types it.
-    #[command(name = crate::owner::COMMAND, hide = true)]
+    #[command(name = snob_engine::browser::owner::COMMAND, hide = true)]
     BrowserOwner,
 
     /// The updater's own processes (`update`): started by the commands;
     /// nobody types them.
-    #[command(name = crate::update::COMMAND, hide = true, subcommand)]
+    #[command(name = snob_engine::platform::update::COMMAND, hide = true, subcommand)]
     Updater(UpdaterCommand),
 
     /// A job's own processes (`jobs`): started by the commands and by
     /// `snob mcp`; nobody types them.
-    #[command(name = crate::jobs::start::COMMAND, hide = true, subcommand)]
+    #[command(name = snob_engine::jobs::COMMAND, hide = true, subcommand)]
     Job(JobCommand),
+}
+
+/// `snob flags`.
+#[derive(Args, Debug)]
+pub struct FlagsArgs {
+    #[command(subcommand)]
+    pub command: Option<FlagsCommand>,
+
+    #[command(flatten)]
+    pub output: StatusOutputArgs,
+}
+
+#[derive(Subcommand, Debug)]
+pub enum FlagsCommand {
+    /// Turn flags on
+    On(FlagsNamed),
+    /// Turn flags off
+    Off(FlagsNamed),
+    /// Back to what the build ships: these flags, or every one
+    Reset(FlagsReset),
+}
+
+#[derive(Args, Debug)]
+pub struct FlagsNamed {
+    /// The flags, by id
+    #[arg(required = true, value_name = "ID", value_parser = flag_id)]
+    pub ids: Vec<snob_core::flags::Flag>,
+
+    #[command(flatten)]
+    pub output: StatusOutputArgs,
+}
+
+#[derive(Args, Debug)]
+pub struct FlagsReset {
+    /// The flags, by id; every one when none is named
+    #[arg(value_name = "ID", value_parser = flag_id)]
+    pub ids: Vec<snob_core::flags::Flag>,
+
+    #[command(flatten)]
+    pub output: StatusOutputArgs,
+}
+
+/// A flag this build knows, by its id.
+fn flag_id(id: &str) -> Result<snob_core::flags::Flag, String> {
+    snob_core::flags::Flag::parse(id).ok_or_else(|| {
+        let known: Vec<&str> = snob_core::flags::Flag::ALL
+            .iter()
+            .map(|flag| flag.id())
+            .collect();
+        format!(
+            "this build has no flag of that id; it has: {}",
+            known.join(", ")
+        )
+    })
+}
+
+/// `snob app`: each flag given changes that setting.
+#[derive(Args, Debug)]
+pub struct AppArgs {
+    /// How the app looks: the system's theme, or one of the two whatever the
+    /// system says
+    #[arg(long, value_enum, value_name = "THEME")]
+    pub theme: Option<AppTheme>,
+
+    /// The language the app speaks, or "system" for the system's
+    #[arg(long, value_name = "TAG|system", value_parser = app_language)]
+    pub language: Option<AppLanguage>,
+
+    /// Whether closing the window leaves the app running in the notification
+    /// area, where the automations go on
+    #[arg(long, value_enum, value_name = "ON|OFF")]
+    pub keep_in_tray: Option<OnOff>,
+
+    /// Whether the app starts, hidden, at your sign-in
+    #[arg(long, value_enum, value_name = "ON|OFF")]
+    pub start_with_system: Option<OnOff>,
+
+    /// How much the diagnostic data you hand over from the app holds
+    #[arg(long, value_enum, value_name = "DEPTH")]
+    pub diagnostics: Option<ExportDepth>,
+
+    /// Whether the desktop app keeps what you look at to itself. On, as it
+    /// ships, nobody is told you saw their story; off, the app marks each
+    /// story of Home's tray it shows you as seen, as Instagram's app does.
+    /// It changes only what the desktop app sends: the command line and the
+    /// MCP server never mark anything as seen, whatever it says
+    #[arg(long, value_enum, value_name = "ON|OFF")]
+    pub incognito: Option<OnOff>,
+
+    #[command(flatten)]
+    pub output: StatusOutputArgs,
+}
+
+/// `snob app --theme`'s value.
+#[derive(ValueEnum, Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AppTheme {
+    System,
+    Light,
+    Dark,
+}
+
+impl From<AppTheme> for snob_core::doc::app::Theme {
+    fn from(theme: AppTheme) -> Self {
+        match theme {
+            AppTheme::System => Self::System,
+            AppTheme::Light => Self::Light,
+            AppTheme::Dark => Self::Dark,
+        }
+    }
+}
+
+/// `snob app --language`'s value: a tag the app speaks, or none for the
+/// system's.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AppLanguage(pub Option<String>);
+
+fn app_language(value: &str) -> Result<AppLanguage, String> {
+    if value == "system" {
+        return Ok(AppLanguage(None));
+    }
+    let tag = value.to_ascii_lowercase();
+    if snob_core::doc::app::LANGUAGES.contains(&tag.as_str()) {
+        return Ok(AppLanguage(Some(tag)));
+    }
+    Err(format!(
+        "the app speaks {}, or \"system\" for the system's language",
+        snob_core::doc::app::LANGUAGES.join(", ")
+    ))
+}
+
+/// On or off.
+#[derive(ValueEnum, Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OnOff {
+    On,
+    Off,
+}
+
+impl OnOff {
+    pub fn on(self) -> bool {
+        self == Self::On
+    }
+}
+
+/// `snob telemetry`.
+#[derive(Args, Debug)]
+pub struct TelemetryArgs {
+    #[command(subcommand)]
+    pub command: Option<TelemetryCommand>,
+
+    #[command(flatten)]
+    pub output: StatusOutputArgs,
+}
+
+#[derive(Subcommand, Debug)]
+pub enum TelemetryCommand {
+    /// Whether snob records, how much it keeps, and an export waiting to be
+    /// offered
+    Status(StatusOutputArgs),
+    /// The newest events recorded, oldest first
+    Show(TelemetryShowArgs),
+    /// Record again
+    On(StatusOutputArgs),
+    /// Record nothing more; what is kept stays until it ages out or is
+    /// forgotten
+    Off(StatusOutputArgs),
+    /// Remove everything recorded; whether snob records stays as it is
+    Forget(StatusOutputArgs),
+    /// Write what was recorded to a file you can hand over
+    #[command(
+        after_help = "Without -o, writes snob-telemetry-<date>-<depth>.json in the current \
+                      directory, never over a file that is there. \"stats\" holds counts \
+                      alone, with days for times; \"failures\" adds what led to each \
+                      failure, the Reels player's records and the structure of the answers \
+                      they name; \"full\" adds every event. None holds a name, an address, \
+                      a value of an answer or a file; read it before you hand it over. \
+                      --preview (or -o -) prints what it would write to standard output \
+                      instead, writing nothing."
+    )]
+    Export(TelemetryExportArgs),
+}
+
+#[derive(Args, Debug)]
+pub struct TelemetryExportArgs {
+    /// How much it holds
+    #[arg(long, value_enum, default_value_t = ExportDepth::Failures)]
+    pub depth: ExportDepth,
+
+    /// The file to write, which must not be there yet; "-" prints it to
+    /// standard output, as --preview does
+    #[arg(short = 'o', long, value_name = "FILE")]
+    pub output: Option<PathBuf>,
+
+    /// Print what the file would hold, byte for byte, and write nothing
+    #[arg(long, conflicts_with = "output")]
+    pub preview: bool,
+
+    #[command(flatten)]
+    pub json: StatusOutputArgs,
+}
+
+/// How much an export holds.
+#[derive(ValueEnum, Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ExportDepth {
+    /// Counts alone
+    Stats,
+    /// And what led to each failure
+    Failures,
+    /// And every event
+    Full,
+}
+
+impl From<ExportDepth> for snob_core::telemetry::Depth {
+    fn from(depth: ExportDepth) -> Self {
+        match depth {
+            ExportDepth::Stats => Self::Stats,
+            ExportDepth::Failures => Self::Failures,
+            ExportDepth::Full => Self::Full,
+        }
+    }
+}
+
+#[derive(Args, Debug)]
+pub struct TelemetryShowArgs {
+    /// How many of the newest events
+    #[arg(long, value_name = "N", default_value_t = 20)]
+    pub last: u32,
+
+    #[command(flatten)]
+    pub output: StatusOutputArgs,
 }
 
 /// `snob update`.
@@ -809,19 +1209,13 @@ pub struct UpdaterApplyArgs {
     pub exe: std::path::PathBuf,
 }
 
-/// `snob __job`: what starts, runs and reads a job (`jobs`).
+/// `snob __job`: what starts and runs a job (`jobs`).
 #[derive(Subcommand, Debug)]
 pub enum JobCommand {
     /// Start a list walk as a job, and answer with one JSON document
     Start(JobStartArgs),
     /// Run a job: the supervisor, started detached by `start`
     Run(JobRunArgs),
-    /// One job, and its result once it has one
-    Show(JobShowArgs),
-    /// The jobs not finished yet
-    List(JobListArgs),
-    /// Ask a job to stop
-    Cancel(JobCancelArgs),
 }
 
 #[derive(Args, Debug)]
@@ -995,8 +1389,16 @@ pub struct FetchArgs {
     pub url: String,
 
     /// Destination file; "-" for standard output
-    #[arg(short = 'o', long, value_name = "FILE")]
+    #[arg(short = 'o', long, value_name = "FILE", conflicts_with = "into")]
     pub output: Option<PathBuf>,
+
+    /// Save into this directory under the address's own name, never over a file there
+    #[arg(long, value_name = "DIR")]
+    pub into: Option<PathBuf>,
+
+    /// Say the file saved as JSON on standard output (with --into)
+    #[arg(long, requires = "into")]
+    pub json: bool,
 
     /// The User-Agent to send, instead of the account's or the browser's
     #[arg(long, value_name = "STRING")]
@@ -1041,38 +1443,7 @@ pub struct StatusArgs {
     pub output: StatusOutputArgs,
 }
 
-/// Which parts of `snob status` a run asked for.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct StatusSections {
-    pub session: bool,
-    pub budget: bool,
-    pub answers: bool,
-    pub cooldown: bool,
-    pub lists: bool,
-    pub watch: bool,
-    pub agents: bool,
-    pub jobs: bool,
-}
-
-impl StatusSections {
-    /// The JSON keys of the sections this run shows, in the order it shows
-    /// them.
-    pub fn names(&self) -> Vec<&'static str> {
-        [
-            (self.session, "session"),
-            (self.budget, "budget"),
-            (self.answers, "answers"),
-            (self.cooldown, "cooldown"),
-            (self.lists, "lists"),
-            (self.watch, "watch"),
-            (self.agents, "agents"),
-            (self.jobs, "jobs"),
-        ]
-        .into_iter()
-        .filter_map(|(shown, name)| shown.then_some(name))
-        .collect()
-    }
-}
+pub use snob_engine::accounts::status::Sections as StatusSections;
 
 impl StatusArgs {
     /// The sections named, or every one when none was.
@@ -1148,14 +1519,6 @@ pub struct LogoutArgs {
     /// a script written for it still runs.
     #[arg(long, hide = true)]
     pub purge_profile: bool,
-
-    // Hidden: plumbing for `snob mcp` (`snob_logout`). The run signs out the
-    // account named here and no other: it is refused, with nothing signed
-    // out, unless the account it resolved is this one. `logout` with no
-    // account resolved signs every account out, which a call that named one
-    // must never come to, whatever the registry holds by then.
-    #[arg(long, hide = true, value_name = "USER", conflicts_with = "all")]
-    pub only: Option<String>,
 }
 
 #[derive(Args, Debug)]
@@ -1209,13 +1572,14 @@ pub struct ListArgs {
     /// found. One job runs at a time per account. Asks first, as the walk
     /// would, for another account's lists
     // Refused beside every flag a job's command does not take
-    // (`jobs::argv::ALLOWED`), rather than leaving one out quietly: the job
-    // would walk with the default where somebody typed something else.
+    // (`snob_engine::jobs::line::ALLOWED`), rather than leaving one out
+    // quietly: the job would walk with the default where somebody typed
+    // something else.
     #[arg(
         long,
         conflicts_with_all = [
-            "dry_run", "format", "path", "interactive", "hide", "only", "no_verified",
-            "exclude_list", "max_age", "no_resume", "same_day", "confirmed_via",
+            "dry_run", "format", "path", "interactive", "no_verified",
+            "exclude_list", "no_resume", "confirmed_via",
         ]
     )]
     pub background: bool,
@@ -1240,6 +1604,9 @@ pub struct ScanArgs {
 
     #[command(flatten)]
     pub walk: WalkArgs,
+
+    #[command(flatten)]
+    pub agent: AgentArgs,
 }
 
 /// The list commands' way into the account browser. One definition, like
@@ -1329,16 +1696,13 @@ pub struct FilterArgs {
     /// Show only accounts with all of these attributes
     // Written out because the two combine in opposite ways: `--only
     // verified,private` reads as "the verified ones and the private ones" and
-    // returns neither — it means verified AND private. See `Filter::allows`
-    // for why that is the useful reading of `only`.
+    // returns neither — it means verified AND private.
     #[arg(long, value_delimiter = ',', value_name = "ATTR")]
     pub only: Vec<Attr>,
 
     /// Shorthand for --hide verified
     // Hidden rather than removed: it is the spelling the first release
-    // documented, so a script written against it still runs. It is kept out of
-    // the help because `--hide` is the general form and a second way to say
-    // one thing is the beginning of one per attribute.
+    // documented, so a script written against it still runs.
     #[arg(long, hide = true)]
     pub no_verified: bool,
 
@@ -1391,6 +1755,12 @@ pub struct SnapshotsArgs {
 }
 
 #[derive(Args, Debug)]
+pub struct ScansArgs {
+    #[command(flatten)]
+    pub output: OutputArgs,
+}
+
+#[derive(Args, Debug)]
 pub struct ChangesArgs {
     /// Account whose lists to compare. Defaults to your own.
     #[arg(value_parser = username)]
@@ -1423,7 +1793,7 @@ pub enum Since {
     /// How long before now.
     Ago(std::time::Duration),
     /// The start of a day, in the local zone.
-    Day(chrono::NaiveDate),
+    Day(jiff::civil::Date),
 }
 
 impl Since {
@@ -1432,12 +1802,17 @@ impl Since {
         match self {
             Self::Ago(ago) => now - ago,
             Self::Day(day) => {
-                use chrono::TimeZone;
-                let midnight = day.and_hms_opt(0, 0, 0).unwrap_or_default();
-                let at = chrono::Local
-                    .from_local_datetime(&midnight)
-                    .earliest()
-                    .map_or_else(|| midnight.and_utc().timestamp(), |t| t.timestamp());
+                let midnight = day.to_datetime(jiff::civil::Time::midnight());
+                let local = jiff::tz::TimeZone::system().to_ambiguous_timestamp(midnight);
+                let first = match local.offset() {
+                    jiff::tz::AmbiguousOffset::Gap { .. } => None,
+                    _ => local.earlier().ok(),
+                };
+                // A midnight the clocks jump over is UTC's.
+                let at = first.map_or_else(
+                    || day.duration_since(jiff::civil::date(1970, 1, 1)).as_secs(),
+                    |t| t.as_second(),
+                );
                 snob_core::Epoch::new(at)
             }
         }
@@ -1445,7 +1820,7 @@ impl Since {
 }
 
 fn since(text: &str) -> Result<Since, String> {
-    if let Ok(day) = chrono::NaiveDate::parse_from_str(text, "%Y-%m-%d") {
+    if let Ok(day) = jiff::civil::Date::strptime("%Y-%m-%d", text) {
         return Ok(Since::Day(day));
     }
     snob_core::duration::parse(text)
@@ -1502,17 +1877,15 @@ pub struct WalkArgs {
     pub refresh: bool,
 
     /// Answer from the last stored snapshot without touching the network
-    // `--cache` is the earlier name, kept as a hidden alias so a script
-    // written against it still runs, the same way `mutuals` and
-    // `--no-verified` are kept. `--offline` is the spelling that generalizes:
-    // `whoami` uses it too, for the one intention a script has — spend no
-    // network.
+    // `--cache` is the earlier name, kept as a hidden alias so a script written
+    // against it still runs, the same way `mutuals` and `--no-verified` are
+    // kept.
     #[arg(long, alias = "cache", conflicts_with = "refresh")]
     pub offline: bool,
 
     /// Maximum age of a reusable snapshot whose counter has not moved (30m,
     /// 6h, 2d)
-    // `engine::DEFAULT_MAX_AGE`, which a test below holds this string to.
+    // `actions::lists::DEFAULT_MAX_AGE`, which a test below holds this string to.
     #[arg(long, value_name = "DURATION", default_value = "24h", value_parser = duration)]
     pub max_age: std::time::Duration,
 
@@ -1533,10 +1906,8 @@ pub struct WalkArgs {
 
     /// Say what the walks would cost, against what today has left, and send
     /// nothing
-    // Refused beside every flag it would ignore: it asks nothing (`-y`),
-    // draws no bar, opens no view, and lists nobody to filter. `--limit` says
-    // the same on its own side, since `scan` has none. `--format` and `-o`
-    // stay, for the estimate's own two forms (`commands::dry_run`).
+    // Refused beside every flag it would ignore: it asks nothing (`-y`), draws
+    // no bar, opens no view, and lists nobody to filter.
     #[arg(
         long,
         conflicts_with_all = [
@@ -1561,7 +1932,7 @@ impl Default for WalkArgs {
         Self {
             refresh: false,
             offline: false,
-            max_age: crate::engine::DEFAULT_MAX_AGE,
+            max_age: snob_engine::actions::lists::DEFAULT_MAX_AGE,
             no_resume: false,
             max_pages: None,
             same_day: false,
@@ -1583,11 +1954,9 @@ fn duration(text: &str) -> Result<std::time::Duration, String> {
 }
 
 // The schedule's flags are judged here, each by the domain rule that would
-// refuse it later, so a mistake in one is a mistake on the command line:
-// exit 2 and clap's message, before the file is read or anything is
-// settled, as every other value typed wrong is. Whether the flags make a
-// schedule together (`--on` with neither `--at` nor `--every`) is still
-// `schedule_from`'s question, since clap judges values one at a time.
+// refuse it later, so a mistake in one is a mistake on the command line: exit 2
+// and clap's message, before the file is read or anything is settled, as every
+// other value typed wrong is.
 
 /// `--every`: a duration, and one the monitor may run at
 /// (`Schedule::every`: not twice inside its minimum gap, nor rarer than it
@@ -1611,6 +1980,20 @@ fn weekday(text: &str) -> Result<String, String> {
     snob_core::watch::schedule::Weekday::parse(text)
         .map(|_| text.to_string())
         .ok_or_else(|| format!("\"{text}\" is not a day (try mon, thu)"))
+}
+
+/// `--days`: a date or a weekday of the month, kept as typed.
+fn month_day(text: &str) -> Result<String, String> {
+    snob_core::watch::schedule::MonthDay::parse(text)
+        .map(|_| text.trim().to_string())
+        .ok_or_else(|| format!("\"{text}\" is not a day of the month (try 1, 15 or first mon)"))
+}
+
+/// `--months`: a month, kept as typed.
+fn month(text: &str) -> Result<String, String> {
+    snob_core::watch::schedule::parse_month(text)
+        .map(|_| text.trim().to_string())
+        .ok_or_else(|| format!("\"{text}\" is not a month (try jan, jul)"))
 }
 
 /// `--cron`: five fields that name at least one moment.
@@ -1656,6 +2039,26 @@ pub struct WatchRunArgs {
     )]
     pub on: Vec<String>,
 
+    /// Days of the month to run on: 1,15 or "first mon". Not with --on.
+    #[arg(
+        long,
+        value_delimiter = ',',
+        value_name = "DAYS",
+        conflicts_with_all = ["on", "cron"],
+        value_parser = month_day
+    )]
+    pub days: Vec<String>,
+
+    /// Months to run in: jan,jul. Defaults to every month.
+    #[arg(
+        long,
+        value_delimiter = ',',
+        value_name = "MONTHS",
+        conflicts_with = "cron",
+        value_parser = month
+    )]
+    pub months: Vec<String>,
+
     /// A five-field cron expression, for a schedule you already have written
     #[arg(long, value_name = "EXPR", conflicts_with = "at", value_parser = cron_expression)]
     pub cron: Option<String>,
@@ -1691,9 +2094,7 @@ pub struct WebhookArgs {
     pub webhook: Option<String>,
 
     /// Header to send with it, repeatable: --header "Authorization: Bearer x"
-    // A literal token here ends up in the shell history and in `ps`. The help
-    // says so rather than the code refusing it: this is the shape that works in
-    // a systemd unit, where the value comes from an environment file.
+    // A literal token here ends up in the shell history and in `ps`.
     #[arg(long, value_name = "NAME: VALUE")]
     pub header: Vec<String>,
 
@@ -1709,15 +2110,16 @@ pub struct WebhookArgs {
     /// Linux every local user can read it for as long as the run lasts; the
     /// SNOB_SIGNING_KEY environment variable is read instead when it is set,
     /// which is also the shape a systemd unit wants. "snob watch setup" puts
-    /// the key in the keyring, and then neither is needed.
+    /// the key in the keyring, and then neither is needed. Set empty, it is
+    /// no key: the reports go out unsigned.
     #[arg(
         long,
         value_name = "SECRET",
-        value_parser = signing_secret,
+        value_parser = signing_key,
         env = "SNOB_SIGNING_KEY",
         hide_env_values = true
     )]
-    pub sign_with: Option<String>,
+    pub sign_with: Option<SigningKey>,
 
     /// Send a report even when nothing changed, so something watching for
     /// silence can tell "nothing happened" from "it stopped running"
@@ -1728,15 +2130,15 @@ pub struct WebhookArgs {
     /// slack, discord, ntfy or text want it posted. The address in watch.toml
     /// takes its "format" from there.
     #[arg(long, value_name = "FORMAT", value_parser = webhook_format)]
-    pub webhook_format: Option<snob_store::config::WebhookFormat>,
+    pub webhook_format: Option<snob_engine::local::watch_config::WebhookFormat>,
 }
 
 /// One of the five words `format` under `[webhook]` takes, read as the file
 /// reads it so the two cannot disagree.
-fn webhook_format(text: &str) -> Result<snob_store::config::WebhookFormat, String> {
+fn webhook_format(text: &str) -> Result<snob_engine::local::watch_config::WebhookFormat, String> {
     #[derive(serde::Deserialize)]
     struct One {
-        format: snob_store::config::WebhookFormat,
+        format: snob_engine::local::watch_config::WebhookFormat,
     }
     serde_json::from_value::<One>(serde_json::json!({ "format": text }))
         .map(|one| one.format)
@@ -1831,24 +2233,130 @@ pub enum WatchCommand {
     )]
     Deliver(WatchDeliverArgs),
 
-    /// Print what to give a scheduler: systemd, cron, launchd or schtasks
+    /// Print, install or remove what runs the automations on a schedule:
+    /// systemd, cron, launchd or schtasks
     #[command(
-        after_help = "Prints and installs nothing. Every unit runs \"snob watch once \
-                      --when-due\" every 15 minutes, and the run decides whether the schedule \
-                      in watch.toml says it is due, so the schedule is kept in one place and \
-                      a run that is not due sends nothing.\n\n\
-                      With no argument, the unit for this system: systemd on Linux, launchd \
-                      on macOS, schtasks on Windows, which prints the PowerShell commands that \
-                      register a scheduled task, allowed to run on battery. The path printed is \
-                      one that survives an upgrade where the installer keeps one."
+        after_help = "Every unit runs \"snob watch once --when-due\" every 15 minutes, and the \
+                      run decides which automations are due, watch.toml's and the app's, so the \
+                      schedules are kept in one place and a run that is not due sends nothing. \
+                      An automation runs once at a time, so the app open beside a unit runs \
+                      nothing twice.\n\n\
+                      With no argument, it prints the unit for this system: systemd on Linux, \
+                      launchd on macOS, schtasks on Windows, which prints the PowerShell \
+                      commands that register a scheduled task, allowed to run on battery. The \
+                      path printed is one that survives an upgrade where the installer keeps \
+                      one.\n\n\
+                      --install puts that unit in place for you, as you, and starts it: a \
+                      systemd user timer, a launch agent, or a scheduled task. Installing again \
+                      updates it. --remove takes out what --install put there, and nothing it \
+                      did not. --status says whether it is installed and when a scheduler last \
+                      asked.\n\n\
+                      On a Linux server, a user timer runs with nobody logged in once lingering \
+                      is on (sudo loginctl enable-linger <user>), and there the keyring is \
+                      locked: sign in with \"snob login --no-keyring\". On a Mac nobody logs \
+                      in to, turn on automatic login for the user. On Windows the task runs \
+                      while you are signed in; with --signed-out it runs whether or not you \
+                      are, and Task Scheduler, not snob, asks for your Windows password."
     )]
     Unit(WatchUnitArgs),
+
+    /// Every automation: when it runs, what keeps it from running, when it
+    /// runs next, how its newest runs went, and whether one is still going
+    #[command(
+        after_help = "watch.toml's, named \"watch\", and each one made in the app. Reads what is \
+                      kept on this computer and sends nothing to Instagram."
+    )]
+    Automations(WatchAutomationsArgs),
+
+    /// Start a run of one automation now, apart from this command
+    #[command(
+        after_help = "The run is \"snob watch once --automation <ID>\", started in the \
+                      background as the account this command acts as, and it keeps every rule \
+                      a run by hand keeps: it reads only what the automation's steps lead to, \
+                      and nothing in a cooldown. What it found and how it went are in \"snob \
+                      watch automations\" once it ends, its errors in the automations' log.\n\n\
+                      An automation that cannot run is refused here, with nothing started."
+    )]
+    Start(WatchStartArgs),
+
+    /// What one automation kept of its runs: pictures, post media and the
+    /// accounts its steps found, the newest first
+    #[command(
+        after_help = "Each result is a file on this computer: the automation's own, under snob's \
+                      data directory, or one saved in a folder a step names. The library keeps \
+                      at most 500 MB of its own files, removing the oldest first, and never \
+                      removes a file of yours; one no longer there is listed as unavailable. \
+                      Reads what is kept on this computer and sends nothing to Instagram."
+    )]
+    Library(WatchLibraryArgs),
+}
+
+#[derive(Args, Debug)]
+pub struct WatchLibraryArgs {
+    /// The automation's id, as "snob watch automations" lists it
+    #[arg(value_parser = automation_id)]
+    pub id: String,
+
+    #[command(flatten)]
+    pub output: StatusOutputArgs,
+}
+
+#[derive(Args, Debug)]
+pub struct WatchAutomationsArgs {
+    #[command(flatten)]
+    pub output: StatusOutputArgs,
+}
+
+#[derive(Args, Debug)]
+pub struct WatchStartArgs {
+    /// The automation's id, as "snob watch automations" lists it ("watch" is
+    /// watch.toml)
+    #[arg(value_parser = automation_id)]
+    pub id: String,
+
+    #[command(flatten)]
+    pub output: StatusOutputArgs,
+}
+
+/// An automation's id, refused by clap (exit 2) when no automation could have
+/// it (1 to 40 of `[a-z0-9-]`, or `watch.toml`'s).
+pub(crate) fn automation_id(value: &str) -> Result<String, String> {
+    let valid = value == snob_core::automation::WATCH_TOML
+        || ((1..=40).contains(&value.len())
+            && value
+                .bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-'));
+    if valid {
+        Ok(value.to_string())
+    } else {
+        Err(format!(
+            "\"{}\" cannot be an automation's id: lowercase letters, digits and '-', at most 40",
+            snob_core::model::printable(value)
+        ))
+    }
 }
 
 #[derive(Args, Debug, Default)]
 pub struct WatchUnitArgs {
     /// Which scheduler. Defaults to this system's own
     pub kind: Option<UnitKind>,
+
+    /// Install the unit for this system's scheduler, as you, and start it
+    #[arg(long, conflicts_with_all = ["remove", "status"])]
+    pub install: bool,
+
+    /// Remove the unit --install put in place, and nothing else
+    #[arg(long, conflicts_with = "status")]
+    pub remove: bool,
+
+    /// Whether the unit is installed, and when a scheduler last asked
+    #[arg(long)]
+    pub status: bool,
+
+    /// Windows: run whether or not you are signed in; Task Scheduler asks for
+    /// your Windows password and keeps it
+    #[arg(long, requires = "install")]
+    pub signed_out: bool,
 }
 
 /// The schedulers `snob watch unit` prints for.
@@ -1858,19 +2366,6 @@ pub enum UnitKind {
     Cron,
     Launchd,
     Schtasks,
-}
-
-impl UnitKind {
-    /// The scheduler this system comes with.
-    pub fn of_this_platform() -> Self {
-        if cfg!(windows) {
-            Self::Schtasks
-        } else if cfg!(target_os = "macos") {
-            Self::Launchd
-        } else {
-            Self::Systemd
-        }
-    }
 }
 
 #[derive(Args, Debug, Default)]
@@ -1892,7 +2387,7 @@ pub struct WatchCheckArgs {
     pub no_webhook: bool,
 
     /// Sign the check's message with this secret, as a run given it signs
-    /// its reports. SNOB_SIGNING_KEY is read when it is set.
+    /// its reports. SNOB_SIGNING_KEY is read when it is set; empty, it is no key.
     // The same flag and variable as a run's (`WebhookArgs::sign_with`): a
     // check that ignored the variable a scheduled run signs with posted an
     // unsigned message and said "ok", so the one path a headless machine
@@ -1900,11 +2395,11 @@ pub struct WatchCheckArgs {
     #[arg(
         long,
         value_name = "SECRET",
-        value_parser = signing_secret,
+        value_parser = signing_key,
         env = "SNOB_SIGNING_KEY",
         hide_env_values = true
     )]
-    pub sign_with: Option<String>,
+    pub sign_with: Option<SigningKey>,
 }
 
 #[derive(Args, Debug)]
@@ -1936,20 +2431,23 @@ pub struct WatchOnceArgs {
     pub delivery: WebhookArgs,
 
     /// Account to watch. Defaults to your own.
-    // No -y here, and deliberately. Consent to enumerate somebody else's lists
-    // is a thing a person gives, and an unattended run that could be handed one
-    // on the command line is one whose consent came from whoever wrote the cron
-    // entry. Reading another account needs a terminal to ask at, or an
-    // `[[account]]` in `watch.toml` carrying the answer somebody gave once,
-    // which is the only thing an unattended run accepts.
+    // No -y here, and deliberately.
     #[arg(value_parser = username)]
     pub target: Option<String>,
 
-    /// Run only if the schedule in watch.toml says a run is due, and
-    /// otherwise exit 0 having sent nothing. For a timer that asks often:
-    /// "snob watch unit" prints one
+    /// Run only what is due: watch.toml when its schedule says so, and each
+    /// automation made in the app whose schedule says so; otherwise exit 0
+    /// having sent nothing. For a timer that asks often: "snob watch unit"
+    /// prints one
     #[arg(long)]
     pub when_due: bool,
+
+    /// Run the automation with this id, made in the app, instead of
+    /// watch.toml: its accounts, its filters and its own webhook. Every
+    /// trigger of it counts, a manual one too; with --when-due, only its
+    /// schedules do
+    #[arg(long, value_name = "ID", conflicts_with = "target")]
+    pub automation: Option<String>,
 
     #[command(flatten)]
     pub output: StatusOutputArgs,
@@ -1976,7 +2474,6 @@ pub struct ProfileArgs {
     // Not [`BrowseArgs`], deliberately: that group's conflicts name the ids
     // `format` and `path`, and this command's `-o` field is `output` — clap
     // refuses unknown ids, and `Cli::command().debug_assert()` holds it.
-    // The rule itself is shared through [`browse_decision`].
     /// Browse the profile with the arrow keys: Enter opens what is under the
     /// cursor. The default on a terminal; this forces it, and fails where no
     /// terminal can be drawn
@@ -2019,6 +2516,15 @@ pub struct PfpArgs {
     /// Download the picture and exit, even on a terminal
     #[arg(long, conflicts_with = "interactive")]
     pub no_interactive: bool,
+
+    /// Print what was fetched as one JSON document on standard output instead
+    /// of the picture: the account, whether it is the full-size picture, its
+    /// size in bytes and, with -o, the file's name. -o is then a directory,
+    /// made when it is not there, and the file is named after the account and
+    /// a digest of the picture (someone-<digest>), so a changed picture is a
+    /// new file and one already saved is not written again
+    #[arg(long, conflicts_with = "interactive")]
+    pub json: bool,
 }
 
 impl PfpArgs {
@@ -2027,7 +2533,9 @@ impl PfpArgs {
         browse_decision(
             self.interactive,
             self.no_interactive,
-            self.output.is_some(),
+            // The document is the printed form, as a destination is the
+            // downloaded one.
+            self.output.is_some() || self.json,
             attending,
         )
     }
@@ -2087,7 +2595,7 @@ fn download_selection(text: &str) -> Result<DownloadSelection, String> {
 /// What a media command does with its tray: download some of it, or take the
 /// terminal over and browse it.
 ///
-/// One definition, written for `stories` and for `highlights`, which AGENTS.md
+/// One definition, written for `stories` and for `highlights`, which docs/cli.md
 /// makes a command of its own with "a tray level and an items level" — so the
 /// second command takes this group instead of copying four flags and their
 /// conflicts.
@@ -2114,11 +2622,7 @@ pub struct MediaActionArgs {
     pub interactive: bool,
 
     /// Print the listing and exit, even on a terminal
-    // Long-only, like every flag since the short space was closed. It
-    // conflicts with `-i` alone: beside `-d`, `-o` or `--format` it is
-    // redundant rather than ignored -- each of those already prints -- and a
-    // script that says `--no-interactive` defensively should not break the
-    // day a download is added to it.
+    // Long-only, like every flag since the short space was closed.
     #[arg(long, conflicts_with = "interactive")]
     pub no_interactive: bool,
 
@@ -2149,12 +2653,12 @@ impl MediaActionArgs {
             .then_some(self.output.as_deref())
             .flatten()
             // `-o -` is standard output, where a listing goes anyway.
-            .filter(|path| !crate::output::is_stdout(path))
+            .filter(|path| !snob_engine::platform::files::is_stdout(path))
     }
 
     /// How many files `-d` names, at least, before the listing is read: the
     /// count of the numbers given, or `None` for `all` or no `-d`. What
-    /// `output::stdout_download_ahead` refuses `-o -` on before a request.
+    /// `snob_engine::platform::files::stdout_download_ahead` refuses `-o -` on before a request.
     pub fn files_named(&self) -> Option<usize> {
         match self.selection()? {
             DownloadSelection::These(numbers) => Some(numbers.len()),
@@ -2170,7 +2674,10 @@ impl MediaActionArgs {
         if self.selection().is_none() {
             return Ok(());
         }
-        crate::output::stdout_download_ahead(self.output.as_deref(), self.files_named())
+        snob_engine::platform::files::stdout_download_ahead(
+            self.output.as_deref(),
+            self.files_named(),
+        )
     }
 
     /// Whether this run takes the terminal over. The order is
@@ -2203,14 +2710,40 @@ pub struct MediaListArgs {
     /// Output format. Defaults to a table on a terminal and JSON in a pipe.
     #[arg(long, value_enum, conflicts_with_all = ["download", "all", "interactive"])]
     pub format: Option<StoryFormat>,
+}
 
-    /// Put a small picture of each thing listed in the JSON listing, in
-    /// base64
-    // Hidden: plumbing for `snob mcp`, which hands them to a model as
-    // images, so that an agent can look at what it lists
-    // (`media::small_pictures`). A video's is its cover.
-    #[arg(long, hide = true, conflicts_with_all = ["download", "all", "interactive"])]
-    pub small_pictures: bool,
+/// How a download of a tray's items is told, for a reader of the answer
+/// rather than of the directory: a script, and `snob mcp`, which runs a
+/// download for an agent this way.
+#[derive(Args, Debug)]
+pub struct SaveTellingArgs {
+    /// With -d, print what was saved as one JSON document on standard
+    /// output: each file's name, size and the item's id, what failed, and
+    /// where they are. -o is then a directory, made when it is not there, and
+    /// each file is named after its item's id (someone-story-<id>), which
+    /// keeps its name when the tray changes
+    #[arg(long, requires = "download")]
+    pub json: bool,
+
+    /// With --json, start no further file once this many bytes were fetched;
+    /// the answer lists what was left, and asking again saves it
+    #[arg(long, requires = "json", value_name = "BYTES")]
+    pub save_at_most: Option<u64>,
+
+    /// With --json, start no further file once the downloads have taken this
+    /// long (30s, 2m); a file already started is finished
+    #[arg(long, requires = "json", value_name = "DURATION", value_parser = duration)]
+    pub save_within: Option<std::time::Duration>,
+}
+
+impl SaveTellingArgs {
+    /// What the download stops at ([`snob_engine::actions::media::Bounds`]).
+    pub fn bounds(&self) -> snob_engine::actions::media::Bounds {
+        snob_engine::actions::media::Bounds {
+            bytes: self.save_at_most,
+            within: self.save_within,
+        }
+    }
 }
 
 #[derive(Args, Debug)]
@@ -2224,6 +2757,12 @@ pub struct StoriesArgs {
 
     #[command(flatten)]
     pub list: MediaListArgs,
+
+    #[command(flatten)]
+    pub tell: SaveTellingArgs,
+
+    #[command(flatten)]
+    pub video: VideoArgs,
 }
 
 #[derive(Args, Debug)]
@@ -2244,6 +2783,11 @@ pub struct HighlightsArgs {
 
     #[command(flatten)]
     pub list: MediaListArgs,
+
+    // `--json` needs a highlight's number: it tells what is saved of the
+    // items of one (`commands::highlights::run` refuses it otherwise).
+    #[command(flatten)]
+    pub tell: SaveTellingArgs,
 }
 
 #[derive(Args, Debug)]
@@ -2261,10 +2805,8 @@ pub struct PostsArgs {
 
     /// How many pages of twelve posts the listing reads, up to 40, one
     /// sitting. The view reads the next page as you reach it instead
-    // A count of pages rather than of posts: a page is what is asked for,
-    // one request each, and a person scrolling a grid decides how far in
-    // pages. Forty is the sitting a list walk rests after
-    // (`pace::PAGES_PER_SITTING`).
+    // A count of pages rather than of posts: a page is what is asked for, one
+    // request each, and a person scrolling a grid decides how far in pages.
     #[arg(
         long,
         value_name = "N",
@@ -2286,7 +2828,17 @@ pub struct PostsArgs {
         value_parser = post_link,
         conflicts_with = "interactive"
     )]
-    pub until: Vec<snob_ig::shortcode::Shortcode>,
+    pub until: Vec<snob_engine::foundations::shortcode::Shortcode>,
+
+    /// Which of the profile's tabs to read: its grid of posts, its reels,
+    /// the posts it is tagged in, or what it reposted. A tagged post or a
+    /// repost is its author's. A tab's posts carry no date, and looking
+    /// into one or saving it reads it again first, one request a post
+    // The three tabs are seeded queries by pk (`allowlist::Operation`'s
+    // `ProfileReels` and the rest), the first page from the profile and the
+    // next ones from the tab, after the app's navigation to it.
+    #[arg(long, value_enum, value_name = "TAB", default_value_t = PostsTab::Posts)]
+    pub tab: PostsTab,
 
     #[command(flatten)]
     pub action: MediaActionArgs,
@@ -2298,13 +2850,56 @@ pub struct PostsArgs {
     pub video: VideoArgs,
 }
 
+/// A tab of a profile, as `posts --tab` names it.
+#[derive(ValueEnum, Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PostsTab {
+    Posts,
+    Reels,
+    Tagged,
+    Reposts,
+}
+
+impl PostsTab {
+    /// The tab the client reads, `None` for the grid itself.
+    pub fn read(self) -> Option<snob_engine::foundations::ig::ProfileTab> {
+        use snob_engine::foundations::ig::ProfileTab;
+        match self {
+            Self::Posts => None,
+            Self::Reels => Some(ProfileTab::Reels),
+            Self::Tagged => Some(ProfileTab::Tagged),
+            Self::Reposts => Some(ProfileTab::Reposts),
+        }
+    }
+
+    /// How the JSON names it.
+    pub fn word(self) -> &'static str {
+        match self {
+            Self::Posts => "posts",
+            Self::Reels => "reels",
+            Self::Tagged => "tagged",
+            Self::Reposts => "reposts",
+        }
+    }
+}
+
 /// A post named on the command line by its link or its code, refused by
 /// clap (exit 2) when it is neither, before anything is asked of Instagram.
 /// **The value is not repeated in the refusal**: a link can carry the share
 /// token of whoever sent it.
-fn post_link(value: &str) -> Result<snob_ig::shortcode::Shortcode, String> {
-    snob_ig::shortcode::Shortcode::parse(value)
+fn post_link(value: &str) -> Result<snob_engine::foundations::shortcode::Shortcode, String> {
+    snob_engine::foundations::shortcode::Shortcode::parse(value)
         .map_err(|e| format!("{e}: give a post's or a reel's link, or the code in one"))
+}
+
+/// A comment named by its id, refused by clap (exit 2) when it is not one
+/// to twenty digits, before anything is asked of Instagram.
+fn comment_pk(value: &str) -> Result<snob_engine::foundations::shortcode::CommentPk, String> {
+    snob_engine::foundations::shortcode::CommentPk::parse(value).ok_or_else(|| {
+        format!(
+            "a comment's id is its digits, one to {}: the pk of a comment in the JSON",
+            snob_engine::foundations::shortcode::MOST_COMMENT_PK_DIGITS
+        )
+    })
 }
 
 #[derive(Args, Debug)]
@@ -2317,10 +2912,7 @@ pub struct PostArgs {
     /// fifteen comments each, the first page included. The view reads the
     /// next page as you reach it instead
     // A count of pages, as `posts --pages`: a page is what is asked for, one
-    // request each. Twenty is `posts::MOST_COMMENT_PAGES`, and each page after
-    // the first waits as the app's "load more" is clicked
-    // (`pace::COMMENT_STEP_MS`). A download reads the first page alone, as the
-    // app opens a post with it.
+    // request each.
     #[arg(
         long,
         value_name = "PAGES",
@@ -2329,33 +2921,31 @@ pub struct PostArgs {
     )]
     pub comments: Option<u32>,
 
-    /// With -d, print what was saved as one JSON document on standard
-    /// output: each file's name and size, what failed, and where they are.
-    /// -o is then a directory, made when it is not there
-    // For a caller that reads the answer rather than the directory: a
-    // script, and `snob mcp`, which runs a download for an agent this way
-    // (`posts::save_telling`). The files go in one after another.
-    #[arg(long, requires = "download")]
-    pub json: bool,
-
-    /// Start no further file once this many bytes were fetched
-    // Hidden: plumbing for `snob mcp`, which bounds what one call of an
-    // agent's may fetch (`commands::mcp::tools::SAVE_AT_MOST`). The files
-    // not started are said in the document, under `left`.
-    #[arg(long, hide = true, requires = "json", value_name = "BYTES")]
-    pub save_at_most: Option<u64>,
-
-    /// Start no further file once the downloads have taken this long
-    // Hidden: plumbing for `snob mcp`, as `--save-at-most`
-    // (`commands::mcp::tools::SAVE_WITHIN`).
+    /// Read the replies under the first N comments read that have replies
+    /// the page did not show, up to 10, one request each
+    // The first page of each thread alone (`posts::read_threads`): no capture
+    // shows a second.
     #[arg(
         long,
-        hide = true,
-        requires = "json",
-        value_name = "DURATION",
-        value_parser = duration
+        value_name = "N",
+        value_parser = clap::value_parser!(u32).range(1..=10),
+        conflicts_with_all = ["interactive", "download"]
     )]
-    pub save_within: Option<std::time::Duration>,
+    pub replies: Option<u32>,
+
+    /// Read the replies under this comment, by its id (the `pk` of a
+    /// comment in the JSON), whether or not it is among the comments read.
+    /// Repeatable; with --replies, ten threads in all
+    #[arg(
+        long,
+        value_name = "COMMENT_PK",
+        value_parser = comment_pk,
+        conflicts_with_all = ["interactive", "download"]
+    )]
+    pub replies_of: Vec<snob_engine::foundations::shortcode::CommentPk>,
+
+    #[command(flatten)]
+    pub tell: SaveTellingArgs,
 
     #[command(flatten)]
     pub action: MediaActionArgs,
@@ -2365,6 +2955,66 @@ pub struct PostArgs {
 
     #[command(flatten)]
     pub video: VideoArgs,
+}
+
+/// `snob tray`: which of its rings to show; the tray is read whole.
+#[derive(Args, Debug)]
+pub struct HomeArgs {
+    /// Only the accounts whose stories are in this state: unseen (something
+    /// new since you last looked) or seen
+    #[arg(long, value_enum, value_name = "STATE")]
+    pub state: Option<TrayState>,
+
+    /// Only the accounts whose username holds this text, any case
+    #[arg(long, value_name = "TEXT")]
+    pub name: Option<String>,
+
+    /// At most N accounts, the first in the tray's order
+    #[arg(long, value_name = "N", value_parser = clap::value_parser!(u64).range(1..))]
+    pub limit: Option<u64>,
+
+    #[command(flatten)]
+    pub output: StatusOutputArgs,
+}
+
+/// A ring's state, as `tray --state` names it.
+#[derive(ValueEnum, Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TrayState {
+    Unseen,
+    Seen,
+}
+
+impl TrayState {
+    pub fn read(self) -> snob_core::doc::home::SeenState {
+        match self {
+            Self::Unseen => snob_core::doc::home::SeenState::Unseen,
+            Self::Seen => snob_core::doc::home::SeenState::Seen,
+        }
+    }
+}
+
+/// `snob feed`: where the feed is read from, and how far.
+#[derive(Args, Debug)]
+pub struct FeedArgs {
+    /// How many pages the feed reads, up to 10: the first, or the one after
+    /// --after, and those after it. One when not given
+    // A count of pages, as `snob posts --pages`: each is one request, as far
+    // as a person scrolls the feed in one go (`actions::home`).
+    #[arg(long, value_name = "N", value_parser = clap::value_parser!(u32).range(1..=10))]
+    pub pages: Option<u32>,
+
+    /// Read on from the page after this cursor, the `next` a read before
+    /// handed out
+    #[arg(long, value_name = "CURSOR")]
+    pub after: Option<String>,
+
+    /// Leave out the posts Instagram suggests from accounts you do not
+    /// follow
+    #[arg(long)]
+    pub no_suggested: bool,
+
+    #[command(flatten)]
+    pub output: StatusOutputArgs,
 }
 
 #[derive(Args, Debug)]
@@ -2381,17 +3031,9 @@ pub struct LikersArgs {
 
     #[command(flatten)]
     pub agent: AgentArgs,
-
-    /// Send nothing and ask nothing: say what would refuse this read now
-    /// if an agent made it, or that nothing would
-    // Hidden: what `snob mcp` runs before it asks the person for a yes to a
-    // post's likers, so nobody says yes to a read that is then refused
-    // (`likers::check_ahead`), as `follow --check-ahead` is for a write.
-    #[arg(long, hide = true, conflicts_with = "confirmed_via")]
-    pub check_ahead: bool,
 }
 
-/// How a post's videos are saved.
+/// How a post's or a story's videos are saved.
 #[derive(Args, Debug, Default)]
 pub struct VideoArgs {
     /// best: the widest video Instagram has, usually 1080, joined with its
@@ -2414,14 +3056,16 @@ pub enum Quality {
     Compat,
 }
 
+impl From<Quality> for snob_engine::local::watch_config::VideoQuality {
+    fn from(quality: Quality) -> Self {
+        match quality {
+            Quality::Best => Self::Best,
+            Quality::Compat => Self::Compat,
+        }
+    }
+}
+
 #[derive(Args, Debug)]
-// What `--mcp-write-cap` needs beside it: a run on an agent's yes, which the
-// cap counts toward, or the check made before that yes is asked for.
-#[command(group(
-    clap::ArgGroup::new("vouched")
-        .args(["confirmed_via", "check_ahead"])
-        .multiple(true)
-))]
 pub struct FollowArgs {
     /// The one account to follow or unfollow
     #[arg(value_parser = username)]
@@ -2432,334 +3076,72 @@ pub struct FollowArgs {
 
     #[command(flatten)]
     pub output: StatusOutputArgs,
+}
+
+#[derive(Args, Debug)]
+pub struct LikeArgs {
+    /// The one reel: its link (instagram.com/reel/<code>/) or its code
+    #[arg(value_parser = reel, value_name = "REEL")]
+    pub target: String,
 
     #[command(flatten)]
-    pub agent: AgentArgs,
+    pub consent: ConsentArgs,
 
-    /// Refuse when this many writes confirmed through snob mcp were made
-    /// in the last 24 hours [default: 10]
-    // Hidden: plumbing for `snob mcp`, which passes its
-    // `--max-writes-per-day` here. Bounded by what the write bucket lets
-    // through in a day anyway, so no number given can promise more.
-    #[arg(
-        long,
-        hide = true,
-        requires = "vouched",
-        value_name = "N",
-        value_parser = clap::value_parser!(u32)
-            .range(1..=i64::from(snob_store::store::mcp_acts::MOST_WRITES_A_DAY))
-    )]
-    pub mcp_write_cap: Option<u32>,
+    #[command(flatten)]
+    pub output: StatusOutputArgs,
+}
 
-    /// Send nothing and ask nothing: say what would refuse this write now if
-    /// an agent made it, or that nothing would
-    // Hidden: what `snob mcp` runs before it asks the person for a yes to a
-    // write, so nobody says yes to one that is then refused
-    // (`follow::check_ahead`). With `--mcp-write-cap`, the cap it counts.
-    #[arg(long, hide = true, conflicts_with = "confirmed_via")]
-    pub check_ahead: bool,
+/// A reel's link or code, as its code: a post's link, a story's, or a code
+/// that is none is refused before anything is asked or sent
+/// (`snob_engine::actions::writes::like::reel_code`).
+fn reel(typed: &str) -> Result<String, String> {
+    snob_engine::actions::writes::like::reel_code(typed)
 }
 
 /// What a run of a command an agent was told yes to through `snob mcp`
-/// records about that yes (`snob_store::store::mcp_acts`), so that the person
+/// records about that yes (`snob_engine::agents::mcp_acts`), so that the person
 /// can see in `snob status` what was done in their name, and an agent's
 /// writes stay a few a day.
 ///
-/// **Hidden: plumbing for `snob mcp`**, which adds them to a child's command
+/// **Hidden: plumbing for `snob mcp`**, which adds them to a job's command
 /// line after the yes it obtained, and after what the yes is bound to was
-/// taken (`commands::mcp::tools::Plan::command_line`). A command a person
+/// taken (`snob_mcp::tools::Plan::start_line`). A command a person
 /// types records nothing and counts toward no cap.
 #[derive(Args, Debug, Clone, Default)]
 pub struct AgentArgs {
     /// How the yes this run is made on was given, through snob mcp
     // Only with `-y`: the yes the server obtained is the one `-y` gives in
     // advance, and a run that would still ask has nothing to record yet.
-    #[arg(long, value_enum, hide = true, requires = "yes", value_name = "HOW")]
+    #[arg(long, value_parser = confirmed_via, hide = true, requires = "yes", value_name = "HOW")]
     pub confirmed_via: Option<ConfirmedVia>,
 
     /// The client the yes came through, by its name and version
     #[arg(long, hide = true, requires = "confirmed_via", value_name = "CLIENT")]
     pub confirmed_for: Option<String>,
+
+    /// Which agent the yes came from, as the OAuth grant its call came in
+    /// under says
+    #[arg(long, value_parser = confirmed_agent, hide = true, requires = "confirmed_via", value_name = "AGENT")]
+    pub confirmed_agent: Option<AgentKind>,
 }
 
-/// How `snob mcp` obtained a yes (`commands::mcp`, `consent`).
-#[derive(ValueEnum, Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ConfirmedVia {
-    /// A form the client showed, answered in the call (2026-07-28 and later).
-    Form,
-    /// A form the client showed, asked with `elicitation/create` while the
-    /// call waited (the older revisions).
-    Elicitation,
-    /// A token the agent handed back after asking in the chat.
-    Chat,
+fn confirmed_agent(word: &str) -> Result<AgentKind, String> {
+    AgentKind::parse(word).ok_or_else(|| {
+        let words: Vec<&str> = AgentKind::ALL.into_iter().map(AgentKind::as_str).collect();
+        format!("one of {}", words.join(", "))
+    })
 }
 
-impl ConfirmedVia {
-    /// The token stored and printed, which is also the flag's value.
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Form => "form",
-            Self::Elicitation => "elicitation",
-            Self::Chat => "chat",
-        }
-    }
-}
+pub use snob_engine::agents::mcp_acts::Via as ConfirmedVia;
 
-/// `snob mcp`: serve, or print what a client needs to start it.
-#[cfg(feature = "mcp")]
-#[derive(Args, Debug)]
-#[command(args_conflicts_with_subcommands = true)]
-pub struct McpArgs {
-    #[command(subcommand)]
-    pub command: Option<McpCommand>,
-
-    /// Offer follow and unfollow as well, each only after a yes for that call,
-    /// asked in the client or by the agent in the chat
-    #[arg(long)]
-    pub allow_writes: bool,
-
-    /// What a yes the agent relays from the chat may confirm, for a client
-    /// that cannot show a form: none, reading other accounts' lists, or that
-    #[cfg_attr(
-        feature = "mcp-http",
-        doc = " and the writes too [default: all; lists with --listen]"
-    )]
-    #[cfg_attr(not(feature = "mcp-http"), doc = " and the writes too [default: all]")]
-    //
-    // An `Option` rather than a default value, so that whoever reads it can
-    // tell "not given" from "all": over HTTP the default is narrower
-    // (`commands::mcp::http`), and one value for both would hide that the
-    // choice was never made.
-    #[arg(long, value_enum, value_name = "WHAT")]
-    pub confirm_in_chat: Option<ConfirmInChat>,
-
-    /// Serve over HTTP on this address of this machine's loopback, such as
-    /// 127.0.0.1:8750, or on Linux and macOS on "socket", a socket in snob's
-    /// data directory only you can reach, for a tunnel of your own; clients
-    /// present the key "snob mcp key new" makes
-    #[cfg(feature = "mcp-http")]
-    #[arg(
-        long,
-        value_name = "ADDRESS",
-        value_parser = crate::commands::mcp::http::listen_at
-    )]
-    pub listen: Option<crate::commands::mcp::http::ListenAt>,
-
-    /// With --listen, the https address the tunnel serves this at, so that
-    /// requests addressed to it are taken
-    #[cfg(feature = "mcp-http")]
-    #[arg(
-        long,
-        requires = "listen",
-        value_name = "URL",
-        value_parser = crate::commands::mcp::http::public_url
-    )]
-    pub public_url: Option<url::Url>,
-
-    /// The follows and unfollows agents may make in any 24 hours on the
-    /// account, with --allow-writes [default: 10; at most 99, what the write
-    /// budget allows in a day anyway]
-    #[arg(
-        long,
-        requires = "allow_writes",
-        value_name = "N",
-        value_parser = clap::value_parser!(u32)
-            .range(1..=i64::from(snob_store::store::mcp_acts::MOST_WRITES_A_DAY))
-    )]
-    pub max_writes_per_day: Option<u32>,
-
-    /// Let the agent save posts' photos and videos into this directory,
-    /// which has to exist. The agent never chooses where a file goes or
-    /// what it is called, and nothing already there is written over
-    #[arg(long, value_name = "DIR", value_parser = downloads_dir)]
-    pub downloads_dir: Option<String>,
-
-    /// Let the agent see which accounts are signed in here and say, call by
-    /// call, which one it acts as. Without it the server acts as the active
-    /// account, or the one --account names, and no other
-    // Not with `--account`, which holds the server to one
-    // (`Cli::refuse_a_named_account`).
-    #[arg(long)]
-    pub any_account: bool,
-}
-
-/// `snob mcp --downloads-dir`: a directory that is there, as its absolute
-/// path, refused by clap (exit 2) otherwise. **It has to exist**: one made
-/// from a mistyped path would be files nobody finds, and making directories
-/// is not something a server started in the background should do. In UTF-8,
-/// since it becomes an argument of every download's command line
-/// (`commands::mcp::tools::download`).
-#[cfg(feature = "mcp")]
-fn downloads_dir(value: &str) -> Result<String, String> {
-    let path = std::path::Path::new(value);
-    if !path.is_dir() {
-        return Err("that is not a directory that exists; make it first".into());
-    }
-    let absolute = std::path::absolute(path).map_err(|e| e.to_string())?;
-    absolute
-        .to_str()
-        .map(str::to_string)
-        .ok_or_else(|| "its path is not valid UTF-8".to_string())
-}
-
-/// What `snob mcp` takes a yes in the chat for (`commands::mcp`, `consent`).
-#[cfg(feature = "mcp")]
-#[derive(ValueEnum, Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ConfirmInChat {
-    /// Nothing: a call that needs a yes needs a client that can show a form.
-    None,
-    /// Walking another account's lists, and not the writes.
-    Lists,
-    /// The walks and the writes.
-    All,
-}
-
-#[cfg(feature = "mcp")]
-#[derive(Subcommand, Debug)]
-pub enum McpCommand {
-    /// Print what to add to a client's configuration to start this server,
-    /// or to reach one already serving over HTTP
-    #[command(
-        after_help = "Printed, never written: the snippet goes to standard output, and \
-                      where it goes to standard error.\n\n\
-                      --remote <URL> configures the client to reach a \"snob mcp --listen\" \
-                      already running, at the https address your tunnel serves it at (or \
-                      http on this machine's loopback, for ssh -L), instead of starting one. \
-                      The snippet holds no key and starts nothing: the client sends the key \
-                      from SNOB_MCP_TOKEN in its own environment, which you set to what \
-                      \"snob mcp key show --reveal\" prints on the server's machine. Never \
-                      set SNOB_MCP_KEY for a client: that is the server's, and it replaces \
-                      the key of any snob started where it is set. The server's flags \
-                      (--allow-writes, --confirm-in-chat, --max-writes-per-day) go on its own \
-                      command line, and are refused here with --remote. Claude Desktop and \
-                      claude.ai take a remote server as a custom connector in their \
-                      settings, so for them only the address is printed."
-    )]
-    Config(McpConfigArgs),
-
-    /// Keep the key a client presents to reach this server over the
-    /// network, in the system keyring
-    #[command(
-        subcommand,
-        after_help = "One key, kept in the system keyring under its own entry, whatever \
-                      --no-keyring says: there is no file form. On a machine with no keyring \
-                      (a server, a container), set SNOB_MCP_KEY in the server's environment \
-                      instead, to a key \"snob mcp key new\" printed; it wins over the \
-                      keyring wherever it is set, so set it only where the server runs. \
-                      Only a key in snob's own form is taken: snob_mcp_ and 43 characters, \
-                      256 random bits.\n\n\
-                      The key is printed only to a terminal, unless --print says otherwise, \
-                      so that a program running this does not keep it in what it reads. \
-                      \"snob mcp key new --force\" replaces it, and every client given the \
-                      old one stops working; \"snob mcp key revoke\" removes it. A server \
-                      already running keeps the key it started with until it is restarted. \
-                      \"snob purge\" removes it too."
-    )]
-    #[cfg(feature = "mcp-http")]
-    Key(McpKeyCommand),
-}
-
-/// `snob mcp key` (`commands::mcp::key`).
-#[cfg(feature = "mcp-http")]
-#[derive(Subcommand, Debug)]
-pub enum McpKeyCommand {
-    /// Make a key, keep it in the system keyring, and print it this once
-    New(McpKeyNewArgs),
-    /// Say where the key is read from, and its fingerprint
-    Show(McpKeyShowArgs),
-    /// Remove the key from the system keyring
-    Revoke,
-}
-
-#[cfg(feature = "mcp-http")]
-#[derive(Args, Debug)]
-pub struct McpKeyNewArgs {
-    /// Replace the key there is; every client given it stops working
-    #[arg(long)]
-    pub force: bool,
-
-    /// Print the key even when standard output is not a terminal
-    #[arg(long)]
-    pub print: bool,
-
-    /// Make a key for SNOB_MCP_KEY: printed, kept nowhere, and the system
-    /// keyring left as it is
-    #[arg(long, conflicts_with = "force")]
-    pub env: bool,
-}
-
-#[cfg(feature = "mcp-http")]
-#[derive(Args, Debug)]
-pub struct McpKeyShowArgs {
-    /// Print the key itself, on a terminal
-    #[arg(long)]
-    pub reveal: bool,
-
-    /// With --reveal, print it even when standard output is not a terminal
-    #[arg(long, requires = "reveal")]
-    pub print: bool,
-}
-
-#[cfg(feature = "mcp")]
-#[derive(Args, Debug)]
-pub struct McpConfigArgs {
-    /// The client that will start it
-    #[arg(value_enum)]
-    pub client: McpClient,
-
-    /// Start it with --allow-writes
-    #[arg(long)]
-    pub allow_writes: bool,
-
-    /// Start it with --confirm-in-chat
-    #[arg(long, value_enum, value_name = "WHAT")]
-    pub confirm_in_chat: Option<ConfirmInChat>,
-
-    /// Reach a server already serving over HTTP at this address rather
-    /// than start one; the client sends the key from SNOB_MCP_TOKEN
-    //
-    // The server's flags describe a process this does not start, so they
-    // are refused rather than printed somewhere they do nothing.
-    #[arg(
-        long,
-        value_name = "URL",
-        value_parser = crate::commands::mcp::config::RemoteUrl,
-        conflicts_with_all = [
-            "allow_writes",
-            "confirm_in_chat",
-            "max_writes_per_day",
-            "downloads_dir"
-        ]
-    )]
-    pub remote: Option<url::Url>,
-
-    /// Start it with --downloads-dir
-    #[arg(long, value_name = "DIR", value_parser = downloads_dir)]
-    pub downloads_dir: Option<String>,
-
-    /// Start it with --any-account
-    #[arg(long, conflicts_with = "remote")]
-    pub any_account: bool,
-
-    /// Start it with --max-writes-per-day
-    #[arg(
-        long,
-        requires = "allow_writes",
-        value_name = "N",
-        value_parser = clap::value_parser!(u32)
-            .range(1..=i64::from(snob_store::store::mcp_acts::MOST_WRITES_A_DAY))
-    )]
-    pub max_writes_per_day: Option<u32>,
-}
-
-#[cfg(feature = "mcp")]
-#[derive(ValueEnum, Clone, Copy, Debug, PartialEq, Eq)]
-pub enum McpClient {
-    ClaudeCode,
-    ClaudeDesktop,
-    Codex,
-    Cursor,
-    Vscode,
+fn confirmed_via(word: &str) -> Result<ConfirmedVia, String> {
+    ConfirmedVia::parse(word).ok_or_else(|| {
+        let words: Vec<&str> = ConfirmedVia::ALL
+            .into_iter()
+            .map(ConfirmedVia::as_str)
+            .collect();
+        format!("one of {}", words.join(", "))
+    })
 }
 
 #[derive(ValueEnum, Clone, Copy, Debug, PartialEq, Eq)]
@@ -2948,22 +3330,6 @@ mod tests {
         assert!(duration("six hours").is_err());
     }
 
-    /// The cap on an agent's writes means something only on a run an agent
-    /// was told yes to, or on the check made before that yes is asked for,
-    /// and the check is never a run on a yes.
-    #[test]
-    fn the_write_cap_needs_an_agents_yes_or_the_check_ahead() {
-        let parses = |extra: &[&str]| {
-            let line = ["snob", "follow", "someone", "-y", "--json"];
-            Cli::try_parse_from(line.iter().chain(extra)).is_ok()
-        };
-        assert!(parses(&["--confirmed-via=chat", "--mcp-write-cap=3"]));
-        assert!(parses(&["--check-ahead", "--mcp-write-cap=3"]));
-        assert!(parses(&["--check-ahead"]));
-        assert!(!parses(&["--mcp-write-cap=3"]));
-        assert!(!parses(&["--check-ahead", "--confirmed-via=chat"]));
-    }
-
     #[test]
     fn offline_and_refresh_are_mutually_exclusive() {
         let result = Cli::try_parse_from(["snob", "followers", "--offline", "--refresh"]);
@@ -3135,8 +3501,14 @@ mod tests {
         let Command::Followers(args) = cli.command else {
             panic!("followers");
         };
-        assert_eq!(args.walk.max_age, crate::engine::DEFAULT_MAX_AGE);
-        assert_eq!(WalkArgs::default().max_age, crate::engine::DEFAULT_MAX_AGE);
+        assert_eq!(
+            args.walk.max_age,
+            snob_engine::actions::lists::DEFAULT_MAX_AGE
+        );
+        assert_eq!(
+            WalkArgs::default().max_age,
+            snob_engine::actions::lists::DEFAULT_MAX_AGE
+        );
     }
 
     /// `--cache` is the earlier spelling; a script written against it still
@@ -3232,9 +3604,20 @@ mod tests {
     /// Four of them have no flag whose help would mention them: three belong to
     /// the crates behind the styling (`console`, `supports-hyperlinks`) and one
     /// to `main::init_tracing`. This pins
-    /// the list. `SNOB_IGNORE_COOLDOWN` is deliberately absent -- its own
-    /// doc-comment in `rate_budget` says why it is not advertised -- and the
-    /// assertion holds that down too.
+    /// the list. `SNOB_IGNORE_COOLDOWN` and `SNOB_NO_PARENT_WATCH` are
+    /// deliberately absent -- the first's doc-comment in `rate_budget` and the
+    /// second's in `platform::system::parent` say why they are not advertised
+    /// -- and the assertions hold that down too, in every help there is.
+    /// An empty key is none, a short one the floor's refusal.
+    #[test]
+    fn an_empty_signing_key_is_no_key() {
+        assert!(signing_key("").unwrap().secret().is_none());
+        assert!(signing_key("   ").unwrap().secret().is_none());
+        assert!(signing_key("short").is_err());
+        let key = "a-shared-secret-of-at-least-32-characters";
+        assert_eq!(signing_key(key).unwrap().secret().as_deref(), Some(key));
+    }
+
     #[test]
     fn the_environment_variables_are_announced_together() {
         for name in [
@@ -3259,10 +3642,87 @@ mod tests {
             cfg!(feature = "mcp-http"),
             "SNOB_MCP_KEY is announced only where it is read"
         );
-        assert!(
-            !EXAMPLES.contains("SNOB_IGNORE_COOLDOWN"),
-            "the escape hatch is deliberately not advertised"
-        );
+        for hidden in HIDDEN_VARIABLES {
+            assert!(
+                !EXAMPLES.contains(hidden),
+                "{hidden} is deliberately not advertised"
+            );
+            for (command, help) in every_help() {
+                assert!(
+                    !help.contains(hidden),
+                    "{hidden} is deliberately not advertised, and `{command} --help` tells of it"
+                );
+            }
+        }
+    }
+
+    /// The environment variables that stay out of every help: the escape hatch
+    /// of the pace, and the switch of the watch over a driving program.
+    const HIDDEN_VARIABLES: [&str; 2] = ["SNOB_IGNORE_COOLDOWN", "SNOB_NO_PARENT_WATCH"];
+
+    /// The long help of the program and of every command that is not hidden, at
+    /// any depth, as `(command line, help)`.
+    fn every_help() -> Vec<(String, String)> {
+        fn walk(command: &mut clap::Command, said: &str, into: &mut Vec<(String, String)>) {
+            into.push((said.to_string(), command.render_long_help().to_string()));
+            let names: Vec<String> = command
+                .get_subcommands()
+                .filter(|sub| !sub.is_hide_set())
+                .map(|sub| sub.get_name().to_string())
+                .collect();
+            for name in names {
+                if let Some(sub) = command.find_subcommand_mut(&name) {
+                    walk(sub, &format!("{said} {name}"), into);
+                }
+            }
+        }
+        let mut cli = Cli::command();
+        cli.build();
+        let mut helps = Vec::new();
+        walk(&mut cli, "snob", &mut helps);
+        helps
+    }
+
+    /// Every command that starts with two underscores is a worker the program
+    /// starts itself (`__job`, `__update`, the browsers' owner): hidden from every
+    /// help, because nobody types one, and a help that listed one would invite it.
+    #[test]
+    fn the_hidden_workers_are_in_no_help() {
+        fn workers(command: &clap::Command, into: &mut Vec<(String, bool)>) {
+            for sub in command.get_subcommands() {
+                if sub.get_name().starts_with("__") {
+                    into.push((sub.get_name().to_string(), sub.is_hide_set()));
+                }
+                workers(sub, into);
+            }
+        }
+        let mut cli = Cli::command();
+        cli.build();
+        let mut found = Vec::new();
+        workers(&cli, &mut found);
+        let known = [
+            snob_engine::browser::owner::COMMAND,
+            snob_engine::platform::update::COMMAND,
+            snob_engine::jobs::COMMAND,
+        ];
+        for name in known {
+            assert!(name.starts_with("__"), "{name}");
+            assert!(
+                found.iter().any(|(worker, _)| worker == name),
+                "{name} is not a command"
+            );
+        }
+        for (name, hidden) in &found {
+            assert!(hidden, "{name} is a worker and is not hidden from the help");
+        }
+        for (command, help) in every_help() {
+            for (name, _) in &found {
+                assert!(
+                    !help.contains(name.as_str()),
+                    "`{command} --help` lists the worker {name}"
+                );
+            }
+        }
     }
 
     /// The account `use` takes is its own argument, and the global flag
@@ -3459,7 +3919,7 @@ mod tests {
     }
 
     /// The `highlights` positionals: an account, then a number naming one
-    /// entry of its tray -- AGENTS.md's "a tray level and an items level".
+    /// entry of its tray -- docs/cli.md's "a tray level and an items level".
     /// With the number, `-d`, `-o`, `-i` act on the items exactly as `stories`
     /// has them; without it `-d` takes whole entries.
     #[test]
@@ -3533,6 +3993,18 @@ mod tests {
         assert!(!plain.strict_roots);
     }
 
+    /// A date is read as it always was: one or two digits of month and day,
+    /// nothing after it, and only a day the calendar has.
+    #[test]
+    fn a_since_date_is_read_with_or_without_its_zeros() {
+        let day = jiff::civil::date(2026, 1, 5);
+        assert_eq!(since("2026-01-05"), Ok(Since::Day(day)));
+        assert_eq!(since("2026-1-5"), Ok(Since::Day(day)));
+        for wrong in ["2026-01-05x", "2026-13-01", "2026-02-30", "02026-01-05"] {
+            assert!(since(wrong).is_err(), "{wrong}");
+        }
+    }
+
     #[test]
     fn changes_takes_a_date_or_a_duration_and_not_both_ways_of_choosing() {
         let Command::Changes(by_day) =
@@ -3574,5 +4046,41 @@ mod tests {
         }
         assert!(Cli::try_parse_from(["snob", "watch", "--every", "6h", "--at", "09:00"]).is_ok());
         assert!(Cli::try_parse_from(["snob", "watch", "--on", "mon,thu", "--at", "9:00"]).is_ok());
+        for line in [
+            ["snob", "watch", "--days", "32"],
+            ["snob", "watch", "--days", "fifth mon"],
+            ["snob", "watch", "--months", "smarch"],
+        ] {
+            let refused = Cli::try_parse_from(line).expect_err("refused at the parser");
+            assert_eq!(refused.exit_code(), 2, "{line:?}");
+        }
+    }
+
+    #[test]
+    fn days_conflict_with_on_and_cron_on_the_command_line() {
+        for line in [
+            ["snob", "watch", "--days", "1", "--on", "mon"],
+            ["snob", "watch", "--days", "1", "--cron", "0 9 * * *"],
+            ["snob", "watch", "--months", "jan", "--cron", "0 9 * * *"],
+        ] {
+            let refused = Cli::try_parse_from(line).expect_err("refused at the parser");
+            assert_eq!(refused.exit_code(), 2, "{line:?}");
+        }
+        let parsed = Cli::try_parse_from([
+            "snob",
+            "watch",
+            "--days",
+            "1,first mon",
+            "--months",
+            "jan,jul",
+            "--at",
+            "09:00",
+        ])
+        .expect("days, months and times together");
+        let Command::Watch(watch) = parsed.command else {
+            panic!("not a watch");
+        };
+        assert_eq!(watch.run.days, ["1", "first mon"]);
+        assert_eq!(watch.run.months, ["jan", "jul"]);
     }
 }

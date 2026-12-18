@@ -1,8 +1,4 @@
 //! Markdown tables.
-//!
-//! A format for people rather than for parsers: same columns as the terminal
-//! table, with the usernames as links so they stay clickable once the file is
-//! pasted somewhere.
 
 use snob_core::model::User;
 
@@ -12,19 +8,20 @@ use super::table;
 pub(crate) fn table(users: &[User]) -> String {
     let mut out = String::new();
     out.push_str(&row(&table::HEADER.map(String::from)));
-    out.push_str(&row(&["---".into(), "---".into(), "---".into()]));
+    out.push_str(&row(&table::HEADER.map(|_| "---".to_string())));
     for user in users {
         out.push_str(&row(&[
             link(user),
             escape(&user.safe_full_name().unwrap_or_default()),
             table::attributes(user),
+            table::standing(user).to_string(),
         ]));
     }
     out
 }
 
-fn row(cells: &[String; 3]) -> String {
-    format!("| {} | {} | {} |\n", cells[0], cells[1], cells[2])
+fn row(cells: &[String; table::HEADER.len()]) -> String {
+    format!("| {} |\n", cells.join(" | "))
 }
 
 /// The summary: a heading naming the account, the people you both know when
@@ -60,27 +57,17 @@ fn link(user: &User) -> String {
 /// Escapes what would otherwise break the table or the link around it, or be
 /// read as HTML.
 ///
-/// The backslash goes first: doing it after the pipe would escape the escape
-/// and leave the pipe bare. A newline cannot live in a cell at all, so it
-/// becomes a space.
-///
-/// **`<`, `>` and `&` become entities**, because CommonMark passes inline
-/// HTML through and the renderers people open these files in (GitHub, VS
-/// Code's preview, Obsidian) draw it: a display name of
-/// `<img src="https://somewhere.test/t.png">` fetched that picture from
-/// whoever named it, telling them when the file was opened and from where,
-/// and an `<a href>` put a link in the row as though this file had written
-/// it. The `&` goes first, so the entities written here are not escaped again,
-/// and is escaped at all because an entity a name spells out (`&#8238;`) would
-/// otherwise be drawn as the character `printable` took away. Entities rather
-/// than backslashes: every renderer reads an entity, and not every one takes
-/// a backslash before `<`.
+/// **`<`, `>` and `&` become entities**, because CommonMark passes inline HTML
+/// through and the renderers people open these files in (GitHub, VS Code's
+/// preview, Obsidian) draw it: a display name of `<img
+/// src="https://somewhere.test/t.png">` fetched that picture from whoever named
+/// it, telling them when the file was opened and from where, and an `<a href>`
+/// put a link in the row as though this file had written it.
 ///
 /// The brackets are here because every string this escapes is then wrapped in
 /// `[…]` by [`link`], and a `]` in a name ends that label early — so a username
 /// of `x](http://evil.test)` produced a second, working link to somewhere else,
-/// sitting in the row as though this file had put it there. The destination is
-/// a separate problem with a separate answer: `User::profile_url` encodes.
+/// sitting in the row as though this file had put it there.
 pub(crate) fn escape(text: &str) -> String {
     text.replace('\\', "\\\\")
         .replace('&', "&amp;")
@@ -106,6 +93,9 @@ mod tests {
             is_private: None,
             is_verified: Some(true),
             pfp_url: None,
+            pfp_anonymous: None,
+            you_follow: None,
+            you_requested: None,
         }
     }
 
@@ -113,7 +103,7 @@ mod tests {
     fn a_username_is_a_link_to_the_profile() {
         let out = table(&[user()]);
         assert!(
-            out.contains("| [one](https://www.instagram.com/one/) | One Person | verified |"),
+            out.contains("| [one](https://www.instagram.com/one/) | One Person | verified |  |"),
             "{out}"
         );
     }
@@ -152,8 +142,8 @@ mod tests {
         assert_eq!(
             lines,
             vec![
-                "| Username | Full name | Attributes |",
-                "| --- | --- | --- |"
+                "| Username | Full name | Attributes | With you |",
+                "| --- | --- | --- | --- |"
             ]
         );
     }
@@ -167,7 +157,7 @@ mod tests {
         let out = table(&[awkward]);
         let row = out.lines().nth(2).unwrap();
         assert!(row.contains("a\\|b"), "{row}");
-        assert_eq!(row.matches(" | ").count(), 2, "{row}");
+        assert_eq!(row.matches(" | ").count(), 3, "{row}");
     }
 
     /// The backslash has to be doubled before the pipe is escaped, or the
@@ -180,6 +170,22 @@ mod tests {
         };
         let out = table(&[awkward]);
         assert!(out.contains("a\\\\\\|b"), "{out}");
+    }
+
+    #[test]
+    fn a_row_says_how_you_stand_in_the_fourth_cell() {
+        let out = table(&[User {
+            you_follow: Some(true),
+            you_requested: Some(false),
+            ..user()
+        }]);
+        assert!(
+            out.lines()
+                .nth(2)
+                .unwrap()
+                .ends_with("| verified | you follow them |"),
+            "{out}"
+        );
     }
 
     #[test]
