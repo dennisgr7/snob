@@ -190,7 +190,8 @@ struct Told {
 
 /// Aggregates the refusals the log is told about: the first of a reason is
 /// written at once, and then one line per reason every `REFUSAL_LOG_EVERY`
-/// with how many there were in between.
+/// with how many there were in between. Which of those lines is a warning is
+/// [`warns_of`]'s to say.
 #[derive(Default)]
 struct RefusalLog {
     told: HashMap<String, Told>,
@@ -200,6 +201,38 @@ struct RefusalLog {
 struct Said {
     /// Refusals this line stands for.
     refused: u64,
+}
+
+/// The reasons this process has warned of already. A refusal is what the
+/// guard is for, so its reason is a warning once, where whoever reads the
+/// log finds one they did not expect, and every count after it is detail: of
+/// the 69 warnings in the log of one evening with the app, 68 were these
+/// counts.
+#[derive(Default)]
+struct Warned(HashSet<String>);
+
+impl Warned {
+    /// Whether `reason` is new: past [`REFUSAL_REASONS`] of them, the rest
+    /// are new once, together.
+    fn first(&mut self, reason: &str) -> bool {
+        if self.0.contains(reason) {
+            return false;
+        }
+        if self.0.len() < REFUSAL_REASONS {
+            return self.0.insert(reason.to_string());
+        }
+        self.0.insert("other reasons".to_string())
+    }
+}
+
+static WARNED: Mutex<Option<Warned>> = Mutex::new(None);
+
+/// Whether the log is warned of `reason`: once for as long as the process
+/// runs, however many browsers it opens.
+fn warns_of(reason: &str) -> bool {
+    crate::platform::system::sync::lock(&WARNED)
+        .get_or_insert_with(Warned::default)
+        .first(reason)
 }
 
 impl RefusalLog {
@@ -768,10 +801,10 @@ impl Shared {
                 let said = self.lock().refusals.note(&why, std::time::Instant::now());
                 if let Some(said) = said {
                     let times = said.refused;
-                    if why == Paused::VIDEO {
-                        tracing::debug!(request = %why, times, "refused a call the page's app would have sent");
-                    } else {
+                    if why != Paused::VIDEO && warns_of(&why) {
                         tracing::warn!(request = %why, times, "refused a call the page's app would have sent");
+                    } else {
+                        tracing::debug!(request = %why, times, "refused a call the page's app would have sent");
                     }
                 }
             }
@@ -892,6 +925,23 @@ mod tests {
         assert!(log.note("video", later).is_none());
         // Another reason has its own first line.
         assert_eq!(log.note("POST /x", later).map(|s| s.refused), Some(1));
+    }
+
+    /// A reason is a warning the first time, and never again; past the most
+    /// kept apart, the rest warn once between them.
+    #[test]
+    fn a_reason_warns_once() {
+        let mut warned = Warned::default();
+        assert!(warned.first("POST /x"));
+        assert!(!warned.first("POST /x"));
+        assert!(warned.first("POST /y"));
+        for n in 2..REFUSAL_REASONS {
+            assert!(warned.first(&format!("POST /{n}")));
+        }
+        assert!(warned.first("one more"));
+        assert!(!warned.first("and another"));
+        assert!(!warned.first("POST /y"));
+        assert!(warned.0.len() <= REFUSAL_REASONS + 1);
     }
 
     #[test]

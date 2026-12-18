@@ -192,8 +192,8 @@ const HOLDS: [(&str, usize, &str); 36] = [
     ),
     (
         "crates/snob-engine/src/browser/cdp/connection.rs",
-        4,
-        "the protocol's sessions and targets, by their ids, and the refusals told, by reason",
+        5,
+        "the protocol's sessions and targets, by their ids, and the refusals told and warned of, by reason",
     ),
     (
         "crates/snob-engine/src/browser/headless/listen.rs",

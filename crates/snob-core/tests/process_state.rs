@@ -21,6 +21,11 @@ const CRATES: [&str; 2] = ["crates/snob-engine/src/", "crates/snob-ig/src/"];
 /// name, and why it is the process's.
 const PROCESS_STATE: &[(&str, &str, &str)] = &[
     (
+        "crates/snob-engine/src/browser/cdp/connection.rs",
+        "WARNED",
+        "the reasons for a refusal the log was warned of, so each warns once a process however many browsers it opens; read for the level of a log line alone",
+    ),
+    (
         "crates/snob-engine/src/browser/headless/identity.rs",
         "PROBES",
         "numbers each probe's profile, so two probes at once never share one",
