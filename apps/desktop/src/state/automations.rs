@@ -707,6 +707,41 @@ pub fn fitting(content: Option<(f32, f32, f32, f32)>, size: (f32, f32), scale: f
     }
 }
 
+/// `canvas` moved the least that shows the step at `at` whole, with a
+/// margin, in what the panel and the bars leave of a view `size` big, as
+/// [`fitting`] measures it: as it is when the step shows already. A step
+/// larger than that room shows from its start.
+pub fn showing(canvas: Canvas, at: (i32, i32), size: (f32, f32), scale: f32) -> Canvas {
+    let reserve = panel_reserve(size.0, scale);
+    let bars = BAR_RESERVE * scale;
+    let margin = FIT_MARGIN * canvas.zoom;
+    let (left, top) = canvas.on_screen((at.0 as f32, at.1 as f32));
+    let (right, bottom) = canvas.on_screen((at.0 as f32 + NODE_W, at.1 as f32 + NODE_H));
+    let by = |low: f32, high: f32, from: f32, to: f32| {
+        if low < from {
+            from - low
+        } else if high > to {
+            (to - high).max(from - low)
+        } else {
+            0.0
+        }
+    };
+    canvas.panned((
+        by(
+            left - margin,
+            right + margin,
+            -size.0 / 2.0,
+            size.0 / 2.0 - reserve,
+        ),
+        by(
+            top - margin,
+            bottom + margin,
+            -size.1 / 2.0 + bars,
+            size.1 / 2.0 - bars,
+        ),
+    ))
+}
+
 /// The side of a cell of the grid behind the introduction, in logical
 /// pixels.
 pub const CELL: f32 = 44.0;
@@ -1287,6 +1322,47 @@ mod tests {
             "with or without accents"
         );
         assert!(names("weekly").is_empty());
+    }
+
+    /// The first step of an empty automation is put a column and a half
+    /// left of the canvas's middle, past the edge of a window of the least
+    /// width: the canvas moves just enough to show it, and not at all for a
+    /// step that shows already.
+    #[test]
+    fn a_step_put_out_of_sight_is_brought_in_by_the_least_move() {
+        let size = (780.0, 560.0);
+        let room = (
+            -size.0 / 2.0,
+            size.0 / 2.0 - panel_reserve(size.0, 1.0),
+            -size.1 / 2.0 + BAR_RESERVE,
+            size.1 / 2.0 - BAR_RESERVE,
+        );
+        let whole = |canvas: Canvas, at: (i32, i32)| {
+            let (left, top) = canvas.on_screen((at.0 as f32, at.1 as f32));
+            let (right, bottom) = canvas.on_screen((at.0 as f32 + NODE_W, at.1 as f32 + NODE_H));
+            left >= room.0 && right <= room.1 && top >= room.2 && bottom <= room.3
+        };
+        let empty = fitting(None, size, 1.0);
+        let first = crate::state::editing::suggested_place(
+            &Automation::new("a1", "Daily"),
+            StepStage::Trigger,
+        );
+        assert!(!whole(empty, first), "the first step showed already");
+        let shown = showing(empty, first, size, 1.0);
+        assert!(whole(shown, first), "{shown:?}");
+        assert_eq!(shown.zoom(), empty.zoom());
+        assert_eq!(
+            shown.pan().1,
+            empty.pan().1,
+            "moved where it did not need to"
+        );
+        assert_eq!(showing(shown, first, size, 1.0), shown);
+
+        // Past the other edge, and zoomed.
+        let far = (2_000, 900);
+        let zoomed = shown.zoomed_to(0.5, (0.0, 0.0));
+        assert!(!whole(zoomed, far));
+        assert!(whole(showing(zoomed, far, size, 1.0), far));
     }
 
     #[test]

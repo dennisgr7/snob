@@ -262,6 +262,30 @@ async fn the_page_lists_what_was_kept_and_says_a_run_waits_for_snob(cx: &mut Tes
     );
 }
 
+/// The first step of an automation that holds none is put left of the
+/// canvas's middle, past the edge of a window this wide: the canvas moves
+/// to show it whole.
+#[gpui_kit::test]
+async fn the_first_step_added_is_shown_whole(cx: &mut TestAppContext) {
+    let backend = scripted(vec![Automation::new("a1", "Empty")]);
+    let app = in_editor(cx, backend.clone()).await;
+    // With no step yet, the panel is on the ways to start one.
+    click(&app, cx, ("trigger-schedule", 0usize));
+    settle(&app, cx);
+    assert_eq!(backend.automations()[0].nodes.len(), 1);
+    app.in_window(cx, |window, _| {
+        let canvas = window.find("editor-canvas").bounds();
+        let step = window.find(("node", 1usize)).bounds();
+        assert!(
+            step.left() >= canvas.left()
+                && step.right() <= canvas.right()
+                && step.top() >= canvas.top()
+                && step.bottom() <= canvas.bottom(),
+            "the step at {step:?} is cut by the canvas at {canvas:?}"
+        );
+    });
+}
+
 #[gpui_kit::test]
 async fn a_step_added_is_kept_at_once_and_undo_takes_it_back(cx: &mut TestAppContext) {
     let backend = scripted(vec![daily()]);

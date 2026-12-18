@@ -930,6 +930,26 @@ impl AutomationsPage {
         self.editor.fitted = true;
     }
 
+    /// Brings a step just put at `at` into sight, gliding: the canvas fitted
+    /// again when it is still as it was fitted, and otherwise moved the
+    /// least that shows the step. **A step is never put where it cannot be
+    /// seen**: the first of an empty automation goes a column and a half
+    /// left of the middle, past the edge of a narrow window.
+    pub(crate) fn show_a_step_put(&mut self, at: (i32, i32), cx: &mut Context<Self>) {
+        if self.editor.fitted {
+            self.fit_the_canvas(true, cx);
+            return;
+        }
+        let bounds = self.editor.bounds.get();
+        let size = (f32::from(bounds.size.width), f32::from(bounds.size.height));
+        if size.0 <= 0.0 || size.1 <= 0.0 {
+            return;
+        }
+        let scale = Look::now(cx).settings.text_scale();
+        let shown = |canvas, _| crate::state::automations::showing(canvas, at, size, scale);
+        self.place_the_canvas(shown, true, cx);
+    }
+
     /// Fits the canvas again when it is still as it was fitted: what a
     /// first drawing and a window that changed size ask for.
     pub(crate) fn fit_the_canvas_if_untouched(&mut self, cx: &mut Context<Self>) {

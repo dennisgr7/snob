@@ -684,6 +684,7 @@ impl AutomationsPage {
         }
         act!(cx, self.backend(), AppAction::AutomationInsert);
         self.keep_the_copy(cx);
+        self.show_a_step_put(at, cx);
         cx.notify();
     }
 }
