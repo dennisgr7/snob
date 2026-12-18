@@ -3,7 +3,8 @@
 //! engine handed out, a list served from what was stored and how its rows
 //! stood when it was walked, the names the account already knows, and a
 //! list's row pictures from the CDN, and a story viewer's one request a
-//! reel, its files of a visit and what is left of them when it closes.
+//! reel, its files of a visit and what is left of them when it closes, and
+//! a post of the feed downloaded as `snob post -d` downloads it.
 //!
 //! **Every request leaves from a tab with no browser behind it**
 //! (`snob_fake_ig::tab`), as a profile's posts are only read from a page:
@@ -1875,4 +1876,77 @@ fn a_story_viewer_reads_a_reel_in_one_request_and_leaves_no_file_when_it_closes(
         viewer_scratch(&sandbox).is_empty(),
         "closing removes every file"
     );
+}
+
+/// A post of the feed's download is `snob post -d`'s: the post read by its
+/// code, the pair of reads the post viewer sends, its files fetched into the
+/// folder under a download's names, and a second press finds them there,
+/// reading the post again and fetching no file. As an account no longer in
+/// use it is refused, nothing sent.
+#[test]
+fn a_feed_posts_download_keeps_its_files_once_under_a_downloads_names() {
+    use snob_desktop::backend::feed::{FeedBackend, FeedUnread, PostKept, SavedAll};
+
+    let Some((_alone, root, _sandbox, engine)) = signed_in_as_me("feed-keep") else {
+        return;
+    };
+    let me = Pk::new(world::ME);
+    let downloads = root.path().join("Downloads");
+    let pk = world::post_pk(world::SOMEONE, 0);
+    let code = world::code_of(pk);
+    let keep = |viewer: Pk| {
+        engine
+            .keep_feed_post(code.clone(), downloads.clone(), viewer)
+            .blocking_recv()
+            .expect("the engine answers")
+    };
+
+    let reads = fake().world.post_reads().len();
+    assert_eq!(
+        keep(me),
+        Ok(PostKept::Several(SavedAll {
+            saved: 2,
+            already: 0,
+            failed: 0,
+        }))
+    );
+    assert_eq!(
+        fake().world.post_reads()[reads..],
+        [
+            format!("/api/v1/media/{pk}/comments/"),
+            format!("/api/v1/media/{pk}/info/"),
+        ]
+    );
+    let mut files: Vec<String> = std::fs::read_dir(&downloads)
+        .unwrap()
+        .flatten()
+        .map(|entry| entry.file_name().to_string_lossy().into_owned())
+        .collect();
+    files.sort();
+    assert_eq!(
+        files,
+        [
+            format!("someone-{code}-1.jpg"),
+            format!("someone-{code}-2.mp4")
+        ]
+    );
+
+    let before = requests();
+    assert_eq!(
+        keep(me),
+        Ok(PostKept::Several(SavedAll {
+            saved: 0,
+            already: 2,
+            failed: 0,
+        }))
+    );
+    assert_eq!(
+        requests(),
+        before + 2,
+        "the post read again, no file fetched"
+    );
+
+    let before = requests();
+    assert_eq!(keep(Pk::new(world::SOMEONE)), Err(FeedUnread::NoSession));
+    assert_eq!(requests(), before, "nothing sent");
 }

@@ -11,7 +11,8 @@
 //! again each time Home is shown. **A like, a save or a repost goes out only
 //! from a press of its heart, its bookmark or its repost**, one at a time a
 //! post ([`HeartState`]), a repost once the person said yes to its question,
-//! and nothing here marks a story as seen: a story pressed opens the story
+//! a post's files are read only from a press of its download, and nothing
+//! here marks a story as seen: a story pressed opens the story
 //! viewer, which may with Incognito off (`seen_here` colors its ring after),
 //! a post its viewer. **The bookmark and the repost know only this run's
 //! presses**: no read says whether a post is saved or reposted, so both start
@@ -31,7 +32,7 @@ use tokio::sync::watch;
 
 use super::Shell;
 use super::post::Opening;
-use crate::backend::feed::{FeedPost, FeedUnread, Saved, TrayEntry};
+use crate::backend::feed::{FeedPost, FeedUnread, PostKept, Saved, TrayEntry};
 use crate::backend::stories::Open;
 use crate::backend::{Backend, Cursor, Profile, TileKind};
 use crate::state::flow::Named;
@@ -796,19 +797,20 @@ impl HomeFeed {
     }
 
     /// Keeps the files of the post `code` in `folder`, the system's
-    /// downloads.
+    /// downloads: **only on a person's press**, one at a time a post, and
+    /// what failed is said and not asked again. Whether it was asked.
     pub(crate) fn keep(
         &mut self,
         code: String,
         folder: std::path::PathBuf,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) {
+    ) -> bool {
         let Some(viewer) = self.of else {
-            return;
+            return false;
         };
-        if self.keeping.contains(&code) {
-            return;
+        if self.keeping.contains(&code) || self.paused(crate::ui::now::of(cx)) {
+            return false;
         }
         self.keeping.insert(code.clone());
         cx.notify();
@@ -820,14 +822,32 @@ impl HomeFeed {
             this.update(cx, |this, cx| {
                 this.keeping.remove(&code);
                 cx.notify();
+                if this.of != Some(viewer) {
+                    return;
+                }
                 let look = Look::now(cx).clone();
+                let count = |count: usize| count.to_string();
                 let said = match saved {
-                    Ok(Saved::Saved { name }) => look.tr_with("stories-saved", &[("name", &name)]),
-                    Ok(Saved::AlreadySaved { .. }) => look.tr("home-already-saved"),
-                    Err(FeedUnread::NotYet) => look.tr("home-save-not-yet"),
+                    Ok(PostKept::One(Saved::Saved { name })) => {
+                        look.tr_with("stories-saved", &[("name", &name)])
+                    }
+                    Ok(PostKept::One(Saved::AlreadySaved { .. })) => look.tr("home-already-saved"),
+                    Ok(PostKept::Several(all)) if all.failed > 0 => look.tr_with(
+                        "stories-saved-some",
+                        &[
+                            ("saved", &count(all.saved + all.already)),
+                            ("failed", &count(all.failed)),
+                        ],
+                    ),
+                    Ok(PostKept::Several(all)) => look.tr_with(
+                        "stories-saved-all",
+                        &[("saved", &count(all.saved + all.already))],
+                    ),
                     Err(FeedUnread::Paused(until)) => {
+                        this.paused_until = until;
                         unread_words(&FeedUnread::Paused(until), &look)
                     }
+                    Err(FeedUnread::NoSession) => look.tr("profile-no-session"),
                     Err(_) => look.tr("stories-save-failed"),
                 };
                 this.shell
@@ -837,6 +857,7 @@ impl HomeFeed {
             .ok();
         })
         .detach();
+        true
     }
 }
 
@@ -908,8 +929,13 @@ impl Shell {
             self.announce(look.tr("reels-no-downloads"), cx);
             return;
         };
-        self.home
-            .update(cx, |home, cx| home.keep(code, folder, window, cx));
+        if self
+            .home
+            .update(cx, |home, cx| home.keep(code, folder, window, cx))
+        {
+            let look = Look::now(cx).clone();
+            self.announce(look.tr("home-post-saving"), cx);
+        }
     }
 
     /// Let go of the tray and the feed: nobody is signed in, or another

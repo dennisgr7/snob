@@ -10,7 +10,7 @@ use snob_engine::api::CancelToken;
 use tokio::sync::watch;
 
 use super::{Asked, Script, Scripted};
-use crate::backend::feed::{FeedBackend, FeedPage, FeedUnread, Saved, Tray, invented};
+use crate::backend::feed::{FeedBackend, FeedPage, FeedUnread, PostKept, Saved, Tray, invented};
 use crate::backend::{Answer, Cursor};
 
 /// What a script says of Home's feed.
@@ -28,6 +28,8 @@ pub(super) struct FeedScript {
     pub(super) save_refused: Option<FeedUnread>,
     /// Why a repost is refused, when it is.
     pub(super) repost_refused: Option<FeedUnread>,
+    /// What a post's files kept come to, when not its one file saved.
+    pub(super) kept: Option<Result<PostKept, FeedUnread>>,
     /// The posts liked now, by their codes.
     pub(super) liked: Vec<String>,
     /// The posts saved now, by their codes.
@@ -74,6 +76,12 @@ impl Script<'_> {
     /// From now on a repost of the feed is refused so.
     pub fn feed_reposts_refused(&mut self, why: FeedUnread) -> &mut Self {
         self.0.feed.repost_refused = Some(why);
+        self
+    }
+
+    /// From now on a post's files kept come to `kept`.
+    pub fn feed_posts_kept(&mut self, kept: Result<PostKept, FeedUnread>) -> &mut Self {
+        self.0.feed.kept = Some(kept);
         self
     }
 }
@@ -185,22 +193,20 @@ impl FeedBackend for Scripted {
         })
     }
 
-    fn keeps_feed_posts(&self) -> bool {
-        true
-    }
-
     fn keep_feed_post(
         &self,
         code: String,
         _folder: PathBuf,
         viewer: Pk,
-    ) -> Answer<Result<Saved, FeedUnread>> {
+    ) -> Answer<Result<PostKept, FeedUnread>> {
         self.answer(Asked::KeepFeedPost(code.clone()), move |state| {
             if state.viewer() != viewer {
                 return Err(FeedUnread::NoSession);
             }
-            Ok(Saved::Saved {
-                name: format!("{code}.jpg"),
+            state.feed.kept.clone().unwrap_or_else(|| {
+                Ok(PostKept::One(Saved::Saved {
+                    name: format!("{code}.jpg"),
+                }))
             })
         })
     }

@@ -95,8 +95,12 @@ whether or not it is enabled.
   would hold longer than half a minute goes back at once, saying when the next can go. **The bookmark and the repost know only this run's
   presses**: no read says whether a post is saved or reposted, so both start unpressed
   whatever was done before.
-  **A post offers no download**: the app keeps no post's files ("What it does not
-  offer").
+- **A post's download keeps its files in the system's downloads as `snob post -d` does**
+  (`api::media::DownloadPost`), on a press of it alone: the post read by its code, each
+  item under the name a download gives it and never over a file there, so a press again
+  finds them and fetches none. It says it began, then what was kept and how many could not
+  be; nothing is asked again. A pause leaves it unavailable with the others. The post
+  viewer offers none.
 - **The last scan's card names nobody**: it says how many came and went, as Home did, with
   no faces. **No line of AI agents or downloads today**: the app reads neither; the
   settings' MCP section lists the clients set up.
@@ -369,8 +373,6 @@ with what the app shows instead:
 - **No post's likers, and no like or comment on a post**: the viewer says who liked it as
   far as the post's own line does ("Liked by"); `snob likers` and `snob_post_likers` read
   the likers.
-- **No post's files kept**: `snob post -d` saves a post's, `snob posts -d` a tab's, and
-  `snob_post_download` one post's.
 - **No reply to a story, and no reaction but a like**: the viewer opens the stories and highlights of the
   profile shown, and from Home's tray those of the account pressed. `snob stories` reads
   the tray.

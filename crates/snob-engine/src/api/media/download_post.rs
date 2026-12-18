@@ -1,4 +1,5 @@
-//! `post -d`, `snob_post_download`: a post's items saved into a
+//! `post -d`, `snob_post_download`, the download of a post of the app's
+//! Home: a post's items saved into a
 //! directory, a named file, or standard output, and told as one document
 //! (`doc::saved::Saved`), **kept whatever became of the files**
 //! (`Carry::Partial`). Each file under `<owner>-<code>[-<n>]`, never over
@@ -43,10 +44,7 @@ impl UseCase for DownloadPost {
         fronts: Fronts {
             cli: Offer::Yes,
             mcp: Offer::Yes,
-            app: Offer::No(
-                "the app's post viewer shows a post's items and keeps none of them: `snob post \
-                 -d` saves them",
-            ),
+            app: Offer::Yes,
         },
     };
     type Request = Request;

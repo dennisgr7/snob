@@ -4,8 +4,9 @@
 //! its Stop; how to make the first scan; and the stories tray and the feed
 //! beside the summary, or the summary alone while they cannot be read.
 //! **What was asked of the backend**: the scans and the job going, read
-//! from files, the tray and the feed's pages, no list, and a like or a save
-//! only from a press of its heart or its bookmark, one in flight at a time.
+//! from files, the tray and the feed's pages, no list, a like or a save
+//! only from a press of its heart or its bookmark, one in flight at a time,
+//! and a post's files only from a press of its download.
 
 #![cfg(feature = "testing")]
 
@@ -13,7 +14,7 @@ use crate::common::{App, open};
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{PlatformInput, ScrollDelta, ScrollEvent, TestAppContext, point, px, size};
 use snob_core::{Epoch, Pk};
-use snob_desktop::backend::feed::FeedUnread;
+use snob_desktop::backend::feed::{FeedUnread, PostKept, SavedAll};
 use snob_desktop::backend::scripted::{Asked, Scripted, account};
 use snob_desktop::backend::{Account, ScanProgress, ScanRow, Tally};
 use snob_desktop::state::flow::{Named, Screen};
@@ -626,6 +627,101 @@ async fn a_refused_like_or_save_goes_back(cx: &mut TestAppContext) {
     );
 }
 
+/// The posts whose files were asked to be kept, by their codes.
+fn keeps_asked(backend: &Scripted) -> Vec<String> {
+    backend
+        .asked()
+        .into_iter()
+        .filter_map(|asked| match asked {
+            Asked::KeepFeedPost(code) => Some(code),
+            _ => None,
+        })
+        .collect()
+}
+
+/// A post offers its download, which keeps its files only when pressed, once
+/// however often it is pressed while they come, and says what was kept.
+#[gpui_kit::test]
+async fn a_posts_download_keeps_its_files_only_when_pressed(cx: &mut TestAppContext) {
+    let backend = me();
+    backend.script(|script| {
+        script.feed(None);
+    });
+    let app = feed_at(cx, backend.clone(), 1400., 1600.).await;
+    assert_eq!(label_of(&app, cx, "home-post-save"), "Save to Downloads");
+    assert!(keeps_asked(&backend).is_empty(), "nothing is kept unasked");
+
+    backend.hold();
+    press_on(&app, cx, "home-post-save");
+    app.until(cx, |_, cx| {
+        app.shell.read(cx).announced == "Saving the post…"
+    })
+    .await;
+    assert_eq!(
+        app.in_window(cx, |window, _| window
+            .find(("home-post-save", 0usize))
+            .disabled()),
+        Some(true),
+        "held back while its files come"
+    );
+    press_on(&app, cx, "home-post-save");
+    backend.release();
+    app.until(cx, |_, cx| {
+        app.shell.read(cx).announced == "Saved as FeedPost00.jpg"
+    })
+    .await;
+    cx.run_until_parked();
+    assert_eq!(keeps_asked(&backend), ["FeedPost00"]);
+    assert_ne!(
+        app.in_window(cx, |window, _| window
+            .find(("home-post-save", 0usize))
+            .disabled()),
+        Some(true),
+        "offered again once they came"
+    );
+    assert_eq!(presses_asked(&backend), (vec![], vec![]), "nothing else");
+}
+
+/// A download that failed is said, in the app's words, and never asked
+/// again; one that kept some of a post's files says how many were not.
+#[gpui_kit::test]
+async fn a_download_that_failed_is_said_and_not_asked_again(cx: &mut TestAppContext) {
+    let backend = me();
+    backend.script(|script| {
+        script
+            .feed(None)
+            .feed_posts_kept(Err(FeedUnread::Failed("7K2Q-KEEP".into())));
+    });
+    let app = feed_at(cx, backend.clone(), 1400., 1600.).await;
+
+    press_on(&app, cx, "home-post-save");
+    app.until(cx, |_, cx| {
+        app.shell.read(cx).announced == "Could not save it."
+    })
+    .await;
+    cx.run_until_parked();
+    assert_eq!(keeps_asked(&backend), ["FeedPost00"], "asked once");
+
+    backend.script(|script| {
+        script.feed_posts_kept(Ok(PostKept::Several(SavedAll {
+            saved: 2,
+            already: 0,
+            failed: 1,
+        })));
+    });
+    press_on(&app, cx, "home-post-save");
+    app.until(cx, |_, cx| {
+        app.shell.read(cx).announced == "2 saved, 1 could not be saved"
+    })
+    .await;
+    cx.run_until_parked();
+    assert_eq!(
+        keeps_asked(&backend),
+        ["FeedPost00", "FeedPost00"],
+        "a press asks once, and nothing is retried"
+    );
+}
+
 /// The reposts asked of the backend, each wanted or taken back.
 fn reposts_asked(backend: &Scripted) -> Vec<bool> {
     backend
@@ -710,14 +806,20 @@ async fn a_pause_leaves_the_heart_and_the_bookmark_unavailable(cx: &mut TestAppC
         label_of(&app, cx, "home-post-bookmark"),
         "Save unavailable while paused"
     );
+    assert_eq!(
+        label_of(&app, cx, "home-post-save"),
+        "Download unavailable while paused"
+    );
     press_on(&app, cx, "home-post-like");
     press_on(&app, cx, "home-post-bookmark");
+    press_on(&app, cx, "home-post-save");
     cx.run_until_parked();
     assert_eq!(
         presses_asked(&backend),
         (vec![true], vec![]),
         "nothing is sent while paused"
     );
+    assert!(keeps_asked(&backend).is_empty(), "nothing is read either");
 }
 
 #[gpui_kit::test]

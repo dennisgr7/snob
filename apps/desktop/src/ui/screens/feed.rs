@@ -53,7 +53,6 @@ pub(super) fn column(
     window: &mut Window,
     cx: &mut Context<Shell>,
 ) -> ObservedElement<Stateful<Div>> {
-    let keeps = shell.backend().keeps_feed_posts();
     let (tray, feed, failed_more, reading_more, resting_until, presses, keeping, ended) = {
         let home = shell.home.read(cx);
         (
@@ -154,7 +153,7 @@ pub(super) fn column(
                         .copied()
                         .unwrap_or_default(),
                     paused: presses.paused,
-                    keeping: keeps.then(|| keeping.contains(&post.tile.code)),
+                    keeping: keeping.contains(&post.tile.code),
                 };
                 list = list.child(card(shell, at, post, pressed, &focus, now, look, cx));
             }
@@ -283,15 +282,15 @@ struct Presses {
 }
 
 /// What a card's buttons show: its heart, its bookmark, its repost,
-/// whether Instagram asked for a pause, and whether its copy is being kept,
-/// none where the app keeps no post's files and so offers no download.
+/// whether Instagram asked for a pause, and whether its files are being
+/// kept.
 #[derive(Clone, Copy)]
 struct Pressed {
     heart: HeartState,
     bookmark: HeartState,
     repost: HeartState,
     paused: bool,
-    keeping: Option<bool>,
+    keeping: bool,
 }
 
 /// One post of the feed.
@@ -517,21 +516,23 @@ fn card(
     .on_click(cx.listener(move |shell, _, window, cx| {
         shell.press_feed_post(FeedPress::Repost, code.clone(), window, cx);
     }));
-    let save = pressed.keeping.map(|keeping| {
-        let code = post.tile.code.clone();
-        action(
-            ("home-post-save", at),
-            look.tr("home-post-save"),
-            &who,
-            assets::DOWNLOAD,
-            palette.text,
-            !keeping,
-            look,
-        )
-        .on_click(cx.listener(move |shell, _, window, cx| {
-            shell.keep_feed_post(code.clone(), window, cx);
-        }))
-    });
+    let code = post.tile.code.clone();
+    let save = action(
+        ("home-post-save", at),
+        look.tr(if pressed.paused {
+            "home-post-save-paused"
+        } else {
+            "home-post-save"
+        }),
+        &who,
+        assets::DOWNLOAD,
+        palette.text,
+        !pressed.keeping && !pressed.paused,
+        look,
+    )
+    .on_click(cx.listener(move |shell, _, window, cx| {
+        shell.keep_feed_post(code.clone(), window, cx);
+    }));
     let likes = if post.likes_hidden {
         Some(look.tr("post-likes-hidden"))
     } else {
@@ -568,7 +569,7 @@ fn card(
                 .child(comments)
                 .child(repost)
                 .child(bookmark)
-                .children(save)
+                .child(save)
                 .children(likes.map(|likes| {
                     div()
                         .ml_auto()

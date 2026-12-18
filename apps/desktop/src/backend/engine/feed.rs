@@ -15,9 +15,11 @@
 //! code spells: the engine sends them for a post its home feed served and
 //! refuses any other. A repost the write bucket would hold is refused at
 //! once, and said as when it could go ([`FeedUnread::Later`]).
-//! **No post's files kept from the app** (`api::media::DownloadPost`, not
-//! offered to it): no post offers its download, and asking for one answers
-//! [`FeedUnread::NotYet`] at once, sending nothing.
+//! A post's files are kept as `snob post -d` keeps them
+//! (`api::media::DownloadPost`), on a person's press alone: the post read
+//! once by its code and its items fetched into the downloads, each under
+//! the name a download gives it and never over a file there. A file that
+//! failed is said and never asked again.
 //!
 //! A test build told `--feed-fixtures` answers the invented tray and feed of
 //! `feed::invented` instead, their pictures drawn once into the data
@@ -27,10 +29,12 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use snob_core::doc::home::{HomeFeed, StoriesTray};
+use snob_core::doc::saved::Report;
 use snob_core::doc::writes::{PostVerb, PostWritten};
 use snob_core::model::post::Post;
 use snob_core::{Epoch, Pk};
 use snob_engine::actions::fetch::To;
+use snob_engine::actions::media;
 use snob_engine::api::{self, Call, CancelToken, Who, Yes};
 use snob_engine::foundations::host;
 use snob_engine::local::paths::AppPaths;
@@ -39,7 +43,9 @@ use tokio::sync::watch;
 
 use super::profile::rest_ends;
 use super::{EngineBackend, said_as};
-use crate::backend::feed::{FeedBackend, FeedPage, FeedPost, FeedUnread, Saved, Tray, TrayEntry};
+use crate::backend::feed::{
+    FeedBackend, FeedPage, FeedPost, FeedUnread, PostKept, Saved, SavedAll, Tray, TrayEntry,
+};
 use crate::backend::{Answer, Cursor, Tile, TileKind, Unread, answered};
 use crate::state::flow::Named;
 
@@ -399,16 +405,138 @@ impl FeedBackend for EngineBackend {
         self.write_feed_post(code, verb, viewer)
     }
 
-    fn keeps_feed_posts(&self) -> bool {
-        false
-    }
-
     fn keep_feed_post(
         &self,
-        _code: String,
-        _folder: PathBuf,
-        _viewer: Pk,
-    ) -> Answer<Result<Saved, FeedUnread>> {
-        answered(Err(FeedUnread::NotYet))
+        code: String,
+        folder: PathBuf,
+        viewer: Pk,
+    ) -> Answer<Result<PostKept, FeedUnread>> {
+        // The invented feed's posts are no one's: nothing is sent.
+        #[cfg(feature = "testing")]
+        if self.feed_fixtures {
+            return answered(Ok(PostKept::One(Saved::Saved {
+                name: format!("{code}.jpg"),
+            })));
+        }
+        let (engine, paths) = (self.engine.clone(), self.paths.clone());
+        self.runtime.run(move || async move {
+            let viewer = super::acting_as(&paths, viewer).ok_or(FeedUnread::NoSession)?;
+            let request = api::media::download_post::Request {
+                link: code,
+                items: media::Selection::All,
+                videos: media::VideosAsked::default(),
+                into: folder,
+                bounds: media::Bounds::default(),
+                mode: media::SaveMode::Directory,
+            };
+            let saved = engine
+                .run::<api::media::DownloadPost>(Call::quiet(Who::Pk(viewer)), request)
+                .await
+                .map_err(|failure| unread_of(&paths, viewer, &failure))?;
+            for failed in &saved.report.failed {
+                tracing::info!(item = failed.item, why = %failed.why, "a post's file was not kept");
+            }
+            kept_of(&saved.report).ok_or(FeedUnread::Failed(String::new()))
+        })
+    }
+}
+
+/// What a download of a post's files came to, told to Home: none when no
+/// file is there.
+fn kept_of(report: &Report) -> Option<PostKept> {
+    let not_kept = report.failed.len() + report.left.len();
+    match report.saved.as_slice() {
+        [] => None,
+        [one] if not_kept == 0 => {
+            let name = one.file.clone().unwrap_or_default();
+            Some(PostKept::One(if one.already {
+                Saved::AlreadySaved { name }
+            } else {
+                Saved::Saved { name }
+            }))
+        }
+        files => {
+            let already = files.iter().filter(|file| file.already).count();
+            Some(PostKept::Several(SavedAll {
+                saved: files.len() - already,
+                already,
+                failed: not_kept,
+            }))
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use snob_core::doc::saved::{FailedFile, SavedFile};
+
+    use super::*;
+
+    fn file(item: usize, name: &str, already: bool) -> SavedFile {
+        SavedFile {
+            item,
+            pk: None,
+            kind: None,
+            file: Some(name.into()),
+            bytes: 1,
+            already,
+            note: None,
+        }
+    }
+
+    fn report(saved: Vec<SavedFile>, failed: usize) -> Report {
+        Report {
+            directory: String::new(),
+            saved,
+            failed: (1..=failed)
+                .map(|item| FailedFile {
+                    item,
+                    why: "refused".into(),
+                })
+                .collect(),
+            left: Vec::new(),
+            bytes: 0,
+        }
+    }
+
+    /// A post's one file is named; a carousel's files are counted, those
+    /// that failed apart; none kept is a failure.
+    #[test]
+    fn a_posts_files_kept_are_told_as_home_says_them() {
+        assert_eq!(
+            kept_of(&report(vec![file(1, "me-ABC.jpg", false)], 0)),
+            Some(PostKept::One(Saved::Saved {
+                name: "me-ABC.jpg".into()
+            }))
+        );
+        assert_eq!(
+            kept_of(&report(vec![file(1, "me-ABC.jpg", true)], 0)),
+            Some(PostKept::One(Saved::AlreadySaved {
+                name: "me-ABC.jpg".into()
+            }))
+        );
+        assert_eq!(
+            kept_of(&report(
+                vec![
+                    file(1, "me-ABC-1.jpg", false),
+                    file(2, "me-ABC-2.mp4", true)
+                ],
+                0
+            )),
+            Some(PostKept::Several(SavedAll {
+                saved: 1,
+                already: 1,
+                failed: 0,
+            }))
+        );
+        assert_eq!(
+            kept_of(&report(vec![file(1, "me-ABC-1.jpg", false)], 2)),
+            Some(PostKept::Several(SavedAll {
+                saved: 1,
+                already: 0,
+                failed: 2,
+            }))
+        );
+        assert_eq!(kept_of(&report(Vec::new(), 3)), None);
     }
 }

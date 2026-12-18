@@ -4,10 +4,11 @@
 //! bookmark) and a copy kept.
 //!
 //! The engine's backend reads both, the feed's pages after the first each
-//! from the cursor the page before handed out, and sends a like and a save
-//! as `api::writes::{LikePost, SavePost}`; a copy kept answers
-//! [`FeedUnread::NotYet`]. The scripted backend, and a test build told
-//! `--feed-fixtures`, answer the invented ones of [`invented`].
+//! from the cursor the page before handed out, sends a like and a save as
+//! `api::writes::{LikePost, SavePost}`, and keeps a post's files as
+//! `snob post -d` does (`api::media::DownloadPost`). The scripted backend,
+//! and a test build told `--feed-fixtures`, answer the invented ones of
+//! [`invented`].
 //!
 //! **Nothing here marks a story as seen** (only the story viewer may, with
 //! Incognito off: `stories::Stories::looked_at`), and a like, a save or a repost is
@@ -25,6 +26,7 @@ use snob_engine::api::CancelToken;
 use tokio::sync::watch;
 
 pub use super::reels::Saved;
+pub use super::stories::SavedAll;
 use super::{Answer, Cursor, Tile};
 use crate::state::flow::Named;
 
@@ -83,6 +85,15 @@ pub struct FeedPage {
     /// Where the page after it is read from; none past the feed's end or
     /// past the most pages a visit reads.
     pub next: Option<Cursor>,
+}
+
+/// What became of a post's files kept.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PostKept {
+    /// Its one file, saved now or found there by an earlier download.
+    One(Saved),
+    /// Its files, when it had more than one or not all of them were saved.
+    Several(SavedAll),
 }
 
 /// Why something of the feed was not read or done.
@@ -153,16 +164,14 @@ pub trait FeedBackend: Send + Sync + 'static {
         viewer: Pk,
     ) -> Answer<Result<bool, FeedUnread>>;
 
-    /// Whether [`Self::keep_feed_post`] keeps anything: a post offers its
-    /// download only then.
-    fn keeps_feed_posts(&self) -> bool;
-
     /// Keeps the files of the post `code` of the feed in `folder`, the
-    /// system's downloads, as `snob post -d` does, never over a file.
+    /// system's downloads, as `snob post -d` does, never over a file: **only
+    /// on a person's press**, one read of the post and its files, none of
+    /// them asked again when one fails.
     fn keep_feed_post(
         &self,
         code: String,
         folder: PathBuf,
         viewer: Pk,
-    ) -> Answer<Result<Saved, FeedUnread>>;
+    ) -> Answer<Result<PostKept, FeedUnread>>;
 }
