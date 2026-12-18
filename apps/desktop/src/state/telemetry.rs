@@ -134,9 +134,16 @@ pub fn played(played: &Played) -> recorded::Event {
     }
 }
 
-/// What troubled the player, when `event` says something did.
-pub fn trouble(event: &PlayerEvent) -> Option<PlayerProblem> {
+/// What troubled the player, when `event` says something did, with the item
+/// `shown` now.
+///
+/// **A video that failed after the person left it troubled nobody**: the
+/// files of what is left behind are let go, and a player that reaches one of
+/// them late finds no file where it was. That is the person moving on faster
+/// than the player, not a video that could not be decoded.
+pub fn trouble(event: &PlayerEvent, shown: Option<u64>) -> Option<PlayerProblem> {
     match event {
+        PlayerEvent::Failed { reel, .. } if Some(*reel) != shown => None,
         PlayerEvent::AudioFailed => Some(PlayerProblem::AudioFailed),
         PlayerEvent::AudioReopened { .. } => Some(PlayerProblem::AudioReopened),
         PlayerEvent::Silent => Some(PlayerProblem::AudioSilent),
@@ -365,6 +372,21 @@ fn first_number(name: &str) -> Option<u16> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_video_left_behind_that_fails_is_no_trouble() {
+        let failed = PlayerEvent::Failed {
+            reel: 7,
+            message: "7.mp4 is not a file on this machine".into(),
+        };
+        assert_eq!(trouble(&failed, Some(7)), Some(PlayerProblem::DecodeFailed));
+        assert_eq!(trouble(&failed, Some(8)), None);
+        assert_eq!(trouble(&failed, None), None);
+        assert_eq!(
+            trouble(&PlayerEvent::AudioFailed, Some(8)),
+            Some(PlayerProblem::AudioFailed)
+        );
+    }
 
     /// The app's sources, but this file, each read whole.
     fn sources() -> Vec<(std::path::PathBuf, String)> {

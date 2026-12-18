@@ -661,7 +661,8 @@ impl ReelsPage {
         if !self.alive || self.visit != visit {
             return false;
         }
-        if let Some(what) = crate::state::telemetry::trouble(&event)
+        let shown = self.state.current_id().map(|id| id.0);
+        if let Some(what) = crate::state::telemetry::trouble(&event, shown)
             && self.troubles < TROUBLES_A_VISIT
         {
             self.troubles += 1;
@@ -701,11 +702,13 @@ impl ReelsPage {
                 }
             }
             PlayerEvent::Failed { reel, message } => {
-                tracing::warn!(reel, %message, "reel player failed");
                 let id = ReelId(reel);
-                if self.state.current_id() == Some(id) {
-                    self.record(ReelEvent::Failed);
+                if self.state.current_id() != Some(id) {
+                    tracing::debug!(reel, %message, "a reel left behind was not played");
+                    return true;
                 }
+                tracing::warn!(reel, %message, "reel player failed");
+                self.record(ReelEvent::Failed);
                 self.state.on_player_failed(id);
                 let said = Look::now(cx).tr("reels-failed");
                 self.announce_on_shell(said, cx);

@@ -777,7 +777,8 @@ impl StoriesPage {
         if !self.alive || self.visit != visit {
             return false;
         }
-        if let Some(what) = crate::state::telemetry::trouble(&event)
+        let shown = self.state.item_id().map(|id| id.0);
+        if let Some(what) = crate::state::telemetry::trouble(&event, shown)
             && self.troubles < TROUBLES_A_VISIT
         {
             self.troubles += 1;
@@ -819,6 +820,10 @@ impl StoriesPage {
                 }
             }
             PlayerEvent::Failed { reel, message } => {
+                if self.state.item_id() != Some(StoryId(reel)) {
+                    tracing::debug!(reel, %message, "a story left behind was not played");
+                    return true;
+                }
                 tracing::warn!(reel, %message, "a story's video failed");
                 self.state.on_player_failed(StoryId(reel));
                 let said = Look::now(cx).tr("stories-item-failed");

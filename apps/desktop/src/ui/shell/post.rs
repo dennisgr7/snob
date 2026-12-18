@@ -694,7 +694,8 @@ impl PostPage {
         if !self.alive || self.visit != visit {
             return false;
         }
-        if let Some(what) = crate::state::telemetry::trouble(&event)
+        let shown = self.state.item_id().map(|id| id.0);
+        if let Some(what) = crate::state::telemetry::trouble(&event, shown)
             && self.troubles < TROUBLES_A_VISIT
         {
             self.troubles += 1;
@@ -725,6 +726,10 @@ impl PostPage {
                 crate::ui::frames::present(window, previous, cx);
             }
             PlayerEvent::Failed { reel, message } => {
+                if self.state.item_id() != Some(ItemId(reel)) {
+                    tracing::debug!(reel, %message, "a video left behind was not played");
+                    return true;
+                }
                 tracing::warn!(reel, %message, "a post's video failed");
                 self.state.on_player_failed(ItemId(reel));
                 if self.state.media == Media::Failed {
