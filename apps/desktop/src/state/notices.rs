@@ -20,15 +20,31 @@ use snob_core::doc::automations::{Going, Kept, KeptKind, Library};
 use snob_engine::automation::AutomationRun as Run;
 use snob_engine::automation::automations::Next;
 
-/// How often the runs are looked at while none goes. Every look reads the
-/// automations' files and a row each of one database, nothing else, so it
-/// costs the app at rest next to nothing; ten seconds is how late a run's
-/// start may be told.
+/// How often the runs are looked at while none goes and the app does not
+/// rest. Every look reads the automations' files and a row each of one
+/// database, nothing else; ten seconds is how late a run's start may be
+/// told to somebody at the app.
 pub const LOOKS_EVERY: Duration = Duration::from_secs(10);
 
 /// How often while one goes: as often as a run writes down how far it is
 /// (`snob_engine::automations::going::SAID_EVERY`).
 pub const LOOKS_EVERY_GOING: Duration = Duration::from_secs(2);
+
+/// How often while none goes and the app rests, or has no window: nobody is
+/// there to be told ten seconds sooner, and a run's notification says when
+/// it began. A minute is chosen, not measured; a look took 17 ms (measured
+/// December 2026, three automations).
+pub const LOOKS_EVERY_AT_REST: Duration = Duration::from_secs(60);
+
+/// How long until the next look, a run `going` or not and the app `resting`
+/// or not.
+pub fn looks_in(going: bool, resting: bool) -> Duration {
+    match (going, resting) {
+        (true, _) => LOOKS_EVERY_GOING,
+        (false, false) => LOOKS_EVERY,
+        (false, true) => LOOKS_EVERY_AT_REST,
+    }
+}
 
 /// How long after the app starts the first look waits: until the window is
 /// up, so what the start says does not come before the app itself.
@@ -235,6 +251,17 @@ pub fn quieted(quiet: &mut Vec<String>, automation: &str, on: bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A run going is looked at as often as it says how far it is, whoever
+    /// looks; with none going, the app at rest looks the least often.
+    #[test]
+    fn the_app_at_rest_looks_less_often_unless_a_run_goes() {
+        assert_eq!(looks_in(true, false), LOOKS_EVERY_GOING);
+        assert_eq!(looks_in(true, true), LOOKS_EVERY_GOING);
+        assert_eq!(looks_in(false, false), LOOKS_EVERY);
+        assert_eq!(looks_in(false, true), LOOKS_EVERY_AT_REST);
+        assert!(LOOKS_EVERY_AT_REST > LOOKS_EVERY);
+    }
 
     fn run(id: i64, automation: &str) -> Run {
         Run {

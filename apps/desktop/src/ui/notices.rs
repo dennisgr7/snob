@@ -69,6 +69,7 @@ pub fn follow_runs(
     system: Rc<dyn System>,
     backend: Arc<dyn Backend>,
     looking: Rc<dyn Fn(&mut App) -> bool>,
+    resting: Rc<dyn Fn(&mut App) -> bool>,
     cx: &mut App,
 ) -> Telling {
     let going: Rc<RefCell<HashSet<String>>> = Rc::default();
@@ -86,12 +87,12 @@ pub fn follow_runs(
         let mut said_open = Duration::ZERO;
         let mut first = true;
         loop {
-            let automations = backend.automations().await.unwrap_or_default();
-            let mut newest = Vec::with_capacity(automations.len());
-            for automation in &automations {
-                let runs = backend.automation_runs(automation.id.clone()).await;
-                let run = runs.ok().and_then(|runs| runs.into_iter().next());
+            let looked = backend.runs_looked_at().await.unwrap_or_default();
+            let mut automations = Vec::with_capacity(looked.len());
+            let mut newest = Vec::with_capacity(looked.len());
+            for (automation, run) in looked {
                 newest.push((automation.id.clone(), run));
+                automations.push(automation);
             }
             let quiet = backend.quiet_automations().await.unwrap_or_default();
 
@@ -194,11 +195,7 @@ pub fn follow_runs(
                 }
             }
 
-            let wait = if follows.any_going() {
-                notices::LOOKS_EVERY_GOING
-            } else {
-                notices::LOOKS_EVERY
-            };
+            let wait = notices::looks_in(follows.any_going(), cx.update(|cx| resting(cx)));
             cx.background_executor().timer(wait).await;
             said_open += wait;
             if said_open >= SAYS_IT_IS_OPEN_EVERY {

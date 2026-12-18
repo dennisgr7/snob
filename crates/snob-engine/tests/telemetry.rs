@@ -1,6 +1,6 @@
 //! What an engine records of its use (docs/engine.md, "Telemetry"), as a
-//! host sees it: a process begun, each use case with what it came to, the
-//! process ended, and nothing left once a purge took the data directory.
+//! host sees it: a process begun, each use case with what it came to but a
+//! look that answered, the process ended, and nothing left once a purge took the data directory.
 //!
 //! **One test function**: the recorder is the process's, begun by the first
 //! open, and nextest runs each test in a process of its own. Where the
@@ -52,6 +52,21 @@ async fn an_engine_records_its_use_cases_and_what_failed() {
         )
         .await
         .expect_err("nobody by that name is signed in here");
+    // A look a host takes on a clock: one that answers is recorded nowhere,
+    // and one that fails is.
+    engine
+        .look::<Storage>(Call::quiet(Who::Nobody), storage::Request::Measure)
+        .await
+        .expect("measuring needs no account");
+    engine
+        .look::<UseAccount>(
+            Call::quiet(Who::Nobody),
+            use_account::Request {
+                target: "someone".into(),
+            },
+        )
+        .await
+        .expect_err("nobody by that name is signed in here");
     telemetry::finish(Outcome::Ok);
     // Leaving waits at most half a second for the write; a slow runner's
     // first write, which makes the file, takes longer.
@@ -73,6 +88,10 @@ async fn an_engine_records_its_use_cases_and_what_failed() {
             case: Case::UseAccount,
             outcome,
             reason,
+            ..
+        },
+        Event::UseCase {
+            case: Case::UseAccount,
             ..
         },
         Event::Ended {

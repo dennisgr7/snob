@@ -91,6 +91,7 @@ pub enum Asked {
     RemoveAutomation(String),
     NewAutomationId,
     AutomationRuns(String),
+    RunsLookedAt,
     AutomationLibrary(String),
     RunAutomation(String),
     ScanCost(Pk),

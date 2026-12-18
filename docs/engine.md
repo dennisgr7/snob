@@ -23,6 +23,9 @@
 
 - **Every `Document` is serialized through `snob_core::doc::json`**, so its keys sort the
   same way each time.
+- **A look a host takes on a clock of its own goes through `Engine::look`**, which runs
+  the use case as `Engine::run` does and records one that answered nowhere: nobody did
+  anything. One that failed is recorded as any other.
 
 ## Adding an action
 

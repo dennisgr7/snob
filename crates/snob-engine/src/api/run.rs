@@ -101,6 +101,28 @@ impl Engine {
         call: Call,
         request: U::Request,
     ) -> Result<U::Out, Failure> {
+        self.ran::<U>(call, request, true).await
+    }
+
+    /// Runs one use case as [`Self::run`] does, **for a look a host takes on
+    /// a clock of its own**: one that answered is recorded nowhere, since
+    /// nobody did anything. The app's look at the automations' runs every ten
+    /// seconds was 1,069 of the 3,404 events it recorded in an hour (measured
+    /// December 2026). One that failed is recorded as any other.
+    pub async fn look<U: UseCase>(
+        &self,
+        call: Call,
+        request: U::Request,
+    ) -> Result<U::Out, Failure> {
+        self.ran::<U>(call, request, false).await
+    }
+
+    async fn ran<U: UseCase>(
+        &self,
+        call: Call,
+        request: U::Request,
+        recorded_when_answered: bool,
+    ) -> Result<U::Out, Failure> {
         let notices = Arc::clone(&call.front.notices);
         let agent = call.by == By::Agent;
         let started = std::time::Instant::now();
@@ -116,14 +138,16 @@ impl Engine {
                     outcome = out.outcome().as_str(),
                     "ran"
                 );
-                crate::telemetry::use_case(
-                    U::SPEC.name,
-                    agent,
-                    out.outcome(),
-                    out.reason(),
-                    None,
-                    took,
-                );
+                if recorded_when_answered {
+                    crate::telemetry::use_case(
+                        U::SPEC.name,
+                        agent,
+                        out.outcome(),
+                        out.reason(),
+                        None,
+                        took,
+                    );
+                }
             }
             Err(failure) => {
                 tracing::debug!(

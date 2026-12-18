@@ -86,7 +86,7 @@ fn started(mut command: Command, pipe: Option<usize>) -> io::Result<(Child, Opti
     // snob's own, under a message of its own: a program that is not snob
     // takes no sandbox flags, which the harness holds every snob to.
     #[cfg(feature = "testing")]
-    tracing::info!(
+    tracing::debug!(
         program = %command.get_program().to_string_lossy(),
         args = ?command.get_args().map(|arg| arg.to_string_lossy()).collect::<Vec<_>>(),
         "started a program"

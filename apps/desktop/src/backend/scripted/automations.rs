@@ -103,6 +103,22 @@ impl AutomationsBackend for Scripted {
         self.answer(Asked::Automations, |state| state.automations.clone())
     }
 
+    fn runs_looked_at(&self) -> Answer<Vec<(Automation, Option<Run>)>> {
+        self.answer(Asked::RunsLookedAt, |state| {
+            state
+                .automations
+                .iter()
+                .map(|automation| {
+                    let newest = state
+                        .runs
+                        .iter()
+                        .find(|run| run.automation == automation.id);
+                    (automation.clone(), newest.cloned())
+                })
+                .collect()
+        })
+    }
+
     fn automation_problems(&self, automation: Automation) -> Answer<Vec<Problem>> {
         let kept = self.state().automations.clone();
         answered(problems_among(&automation, &kept))

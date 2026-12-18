@@ -188,6 +188,42 @@ impl AutomationsBackend for EngineBackend {
         })
     }
 
+    fn runs_looked_at(&self) -> Answer<Vec<(Automation, Option<Run>)>> {
+        let engine = self.engine.clone();
+        self.runtime.run(move || async move {
+            let call = || Call::quiet(Who::Nobody);
+            let listed = match engine
+                .look::<api::automations::AutomationsList>(
+                    call(),
+                    api::automations::list::Request {},
+                )
+                .await
+            {
+                Ok(listed) => listed.kept,
+                Err(refused) => {
+                    tracing::debug!(why = %refused.doc.message, "the runs were not looked at");
+                    return Vec::new();
+                }
+            };
+            let mut newest = Vec::with_capacity(listed.len());
+            for automation in listed {
+                let id = automation.id.clone();
+                let runs = engine
+                    .look::<api::automations::AutomationInspect>(
+                        call(),
+                        Inspect::Runs { id, limit: 1 },
+                    )
+                    .await;
+                let run = match runs {
+                    Ok(Inspected::Runs { runs, .. }) => runs.into_iter().next(),
+                    _ => None,
+                };
+                newest.push((automation, run));
+            }
+            newest
+        })
+    }
+
     /// `watch library`'s use case: files alone, nothing sent.
     fn automation_library(&self, id: String) -> Answer<Option<Library>> {
         let (engine, paths) = (self.engine.clone(), self.paths.clone());

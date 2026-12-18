@@ -124,8 +124,10 @@ the start what failed or was left waiting while the app was closed.
   What a system cannot show is left out, and where no bar is drawn the words say how far
   the run is. GNOME Shell and Plasma show a run going once and its end in its place.
 - **A run is another process's**, so the app looks at the runs every 10 s, every 2 s
-  while one goes, and a run says how far its list is in `shared.db` (docs/engine.md,
-  "Automations"). Only a run that reads a list fills a bar; `watch.toml`'s says nothing
+  while one goes and every minute while it rests or has no window
+  (`state::notices::looks_in`), and a run says how far its list is in `shared.db`
+  (docs/engine.md, "Automations"). A look is nobody's act and is recorded as none
+  (`Engine::look`). Only a run that reads a list fills a bar; `watch.toml`'s says nothing
   of how far it is.
 - **Nothing is told of what the person is looking at**: the automations' screen in the
   window in front.
@@ -492,6 +494,8 @@ At rest the app asks for no frame and holds about 85 MiB.
 
 - **Every three seconds it reads one file's time** (`mcp-oauth.json`, for a client
   asking) and nothing else unless that time changed: no frame, no database.
+- **Every minute it looks at the automations' runs**, their files and a row each of
+  `shared.db`, to tell of one that began or ended ("Notifications").
 
 - **GPUI wakes every window on each refresh on Windows** (its `VSyncProvider` thread),
   minimized or not: on a 164 Hz display a release build spends 0.9 to 1.2% of one

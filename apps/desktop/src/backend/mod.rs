@@ -497,6 +497,11 @@ pub trait AutomationsBackend: Send + Sync + 'static {
     /// The newest runs of the automation `id`, the newest first.
     fn automation_runs(&self, id: String) -> Answer<Vec<Run>>;
 
+    /// Every automation with its newest run: **what the app reads on a clock
+    /// to tell of the runs** (`ui::notices`), which is nobody's act and is
+    /// recorded as none.
+    fn runs_looked_at(&self) -> Answer<Vec<(Automation, Option<Run>)>>;
+
     /// What the automation `id` kept of its runs, the newest first; none
     /// when it cannot be read.
     fn automation_library(&self, id: String) -> Answer<Option<Library>>;

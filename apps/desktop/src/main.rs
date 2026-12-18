@@ -473,9 +473,9 @@ fn main() -> anyhow::Result<()> {
         // at, and for a notification pressed.
         let shown: Rc<RefCell<Option<Shown>>> = Rc::default();
         let telling = {
-            let shown = Rc::clone(&shown);
+            let seen = Rc::clone(&shown);
             let looking = Rc::new(move |cx: &mut gpui_kit::App| {
-                let Some((window, shell)) = shown.borrow().clone() else {
+                let Some((window, shell)) = seen.borrow().clone() else {
                     return false;
                 };
                 window
@@ -486,7 +486,17 @@ fn main() -> anyhow::Result<()> {
                     })
                     .unwrap_or(false)
             });
-            ui::notices::follow_runs(Rc::clone(&system), backend.clone(), looking, cx)
+            // No window is the app beside the clock, which rests.
+            let resting = {
+                let shown = Rc::clone(&shown);
+                Rc::new(move |cx: &mut gpui_kit::App| {
+                    shown
+                        .borrow()
+                        .as_ref()
+                        .is_none_or(|(_, shell)| shell.read(cx).is_resting())
+                })
+            };
+            ui::notices::follow_runs(Rc::clone(&system), backend.clone(), looking, resting, cx)
         };
         let pressed = native.as_ref().map(|native| native.pressed());
         let (reveals, says) = (
