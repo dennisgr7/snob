@@ -1,6 +1,6 @@
 //! Document state copied from the app (`AppCalls`) and request building (`Context`).
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 
 use snob_core::Pk;
 use snob_core::secret::Secret;
@@ -26,7 +26,7 @@ use super::{
 /// **The counter is the app's, and the app does not see snob's**: a built
 /// call takes the number after the highest the app has sent, and the app's
 /// next call sends that number again. Whether a `__req` sent twice draws
-/// anything is not known.
+/// anything is not known (docs/instagram.md, "Open questions").
 #[derive(Debug, Clone, Default)]
 pub struct AppCalls {
     relay: Option<RelayCopy>,
@@ -45,6 +45,10 @@ pub struct AppCalls {
     mutations: u32,
     /// The first `__req` snob took on this document.
     first_taken: Option<u32>,
+    /// Every `__req` snob took on this document that the app has not sent
+    /// since, and how many of them it has.
+    taken: BTreeSet<u32>,
+    repeated: u32,
     /// Whether the app has sent a call that names its route (`__crn`). Its
     /// queries right after a cold document name none.
     route_named: bool,
@@ -110,11 +114,15 @@ impl AppCalls {
                 .map(|(_, v)| v.as_str())
         };
         if let Some(req) = field("__req").and_then(|r| u32::from_str_radix(r, 36).ok()) {
-            if self
-                .first_taken
-                .is_some_and(|first| (first..self.next_req).contains(&req))
-            {
-                tracing::debug!(req = %base36(req), "the app sent a __req snob had sent on this document");
+            if self.taken.remove(&req) {
+                self.repeated += 1;
+                // Every call of snob's draws one: the first of a document is
+                // worth a line, the rest are counted.
+                if self.repeated == 1 {
+                    tracing::debug!(req = %base36(req), "the app sent a __req snob had sent on this document");
+                } else {
+                    tracing::trace!(req = %base36(req), repeated = self.repeated, "the app sent a __req snob had sent on this document");
+                }
             }
             self.next_req = self.next_req.max(req.saturating_add(1));
         }
@@ -281,6 +289,7 @@ impl AppCalls {
     fn next_req(&mut self) -> String {
         let req = self.next_req.max(1);
         self.first_taken.get_or_insert(req);
+        self.taken.insert(req);
         self.next_req = req.saturating_add(1);
         base36(req)
     }
@@ -1160,6 +1169,24 @@ mod tests {
         assert_eq!(next(&mut context), "11");
         let routes = context.bulk_route_definitions(&["/a/"], "/").unwrap();
         assert_eq!(routes.field("__req"), Some("12"));
+    }
+
+    /// Only a number snob took counts as sent twice, and once: the app's own
+    /// numbers between snob's are its own.
+    #[test]
+    fn a_number_is_repeated_when_snob_took_it_and_the_app_sends_it() {
+        let mut app = AppCalls::default();
+        app.saw("/api/graphql", "__req=3");
+        assert_eq!(app.next_req(), "4");
+        app.saw("/api/graphql", "__req=4");
+        assert_eq!(app.repeated, 1);
+        app.saw("/api/graphql", "__req=5");
+        app.saw("/api/graphql", "__req=4");
+        assert_eq!(app.repeated, 1, "the app's 5, and a 4 already counted");
+        assert_eq!(app.next_req(), "6");
+        app.saw("/api/graphql", "__req=7");
+        assert_eq!(app.repeated, 1, "past snob's 6 without sending it");
+        assert_eq!(app.taken, BTreeSet::from([6]));
     }
 
     #[test]

@@ -250,6 +250,11 @@ and one comparison of the REST and Relay tokens' hashes.
 - the paths and thresholds the listener counts as push-back
   (`headless/listen.rs`): no capture has drawn one;
 - whether Instagram varies on `Sec-Fetch-*` (`client/headers.rs`);
+- what a `__req` sent twice on one document draws (`web::AppCalls`): the app's counter
+  does not see the numbers snob takes, so its next call sends snob's last again, after
+  every call of snob's. The log says the first of each document at `debug` and the rest
+  at `trace`; a capture of the real app beside snob's calls would say whether anything
+  answers differently;
 - what a call without `X-FB-Entry-Nonce` draws (`web::AppCalls`): every Relay
   and route call of 2026-11-21 carried its document's, and none went
   without it;
