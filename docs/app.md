@@ -401,11 +401,11 @@ with what the app shows instead:
 
 ## Its tests
 
-- **A hidden run on Windows cannot see** a window that never shows, the window's material
-  (Mica Alt), the cost of presenting one, the system's own activation, minimizing and
-  maximizing, Snap Layouts, or the login window of `start-browser`, which no scenario
-  opens. `--window shown` runs them, and the nightly job runs `quick` shown once on
-  Windows.
+- **A hidden run on Windows cannot see** a window that never shows, an input indicator
+  shown at no size, the window's material (Mica Alt), the cost of presenting one, the
+  system's own activation, minimizing and maximizing, Snap Layouts, or the login window
+  of `start-browser`, which no scenario opens. `--window shown` runs them, and the
+  nightly job runs `quick` shown once on Windows.
 - **A filter word** narrows the `visual` and `accessibility` suites as it narrows `behavior`:
   `cargo harness visual post-comments` pictures that screen's seven looks, and the walk
   still reaches every screen up to the last one named, as a whole run does. A screen with a

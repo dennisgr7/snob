@@ -10,7 +10,9 @@
 //! did not hear it. What it cannot tell is whose a window was when it was
 //! shown and destroyed within the moment it takes to ask, nor a foreground
 //! taken and given back within that moment: a foreground event counts
-//! when the window is the foreground as it is heard.
+//! when the window is the foreground as it is heard. The input indicator
+//! Windows shows at no size in any process is not counted
+//! ([`nothing_to_see`]); its taking the foreground would be.
 //! **Windows only**: elsewhere it watches nothing.
 
 /// The watch, running until [`Watch::stop`].
@@ -50,6 +52,18 @@ impl Watch {
     }
 }
 
+/// The input indicator Windows makes in a process of its own accord
+/// (`InputSwitch.dll`): shown, and of no size, so nothing a person sees.
+#[cfg(any(windows, test))]
+const INDICATOR: [&str; 2] = ["UAC_InputIndicatorOverlayWnd", "UAC Input Indicator"];
+
+/// Whether a window shown is nothing a person sees: the input indicator, of
+/// no size. One that grows is seen by the next look at the desktop.
+#[cfg(any(windows, test))]
+fn nothing_to_see(class: &str, width: i32, height: i32) -> bool {
+    INDICATOR.contains(&class) && (width <= 0 || height <= 0)
+}
+
 #[cfg(windows)]
 mod desktop {
     use std::collections::{HashMap, HashSet};
@@ -77,6 +91,8 @@ mod desktop {
         SW_SHOWNOACTIVATE, ShowWindow, WINEVENT_OUTOFCONTEXT, WM_QUIT, WS_EX_NOACTIVATE,
         WS_EX_TOOLWINDOW, WS_POPUP,
     };
+
+    use super::nothing_to_see;
 
     /// How often the desktop is looked at besides what is heard.
     const EVERY: Duration = Duration::from_millis(100);
@@ -326,12 +342,17 @@ mod desktop {
         if named.is_none() && JOB.load(Ordering::SeqCst) != 0 && !probe {
             return;
         }
+        let foreground = event == EVENT_SYSTEM_FOREGROUND;
+        let window = Window::read(hwnd);
+        if !foreground && window.nothing_to_see() {
+            return;
+        }
         let heard = Heard {
-            foreground: event == EVENT_SYSTEM_FOREGROUND,
+            foreground,
             hwnd,
             pid,
             named,
-            about: described(hwnd),
+            about: window.described(),
         };
         if let Some(said) = HEARD
             .lock()
@@ -447,7 +468,10 @@ mod desktop {
                 let probe = PROBE.load(Ordering::SeqCst);
                 for hwnd in visible_windows().into_iter().filter(|&hwnd| hwnd != probe) {
                     if let Some(name) = ours.named(pid_of(hwnd)) {
-                        say(false, hwnd, name, &described(hwnd));
+                        let window = Window::read(hwnd);
+                        if !window.nothing_to_see() {
+                            say(false, hwnd, name, &window.described());
+                        }
                     }
                 }
                 // SAFETY: it takes nothing and only answers.
@@ -456,7 +480,7 @@ mod desktop {
                     && front != probe
                     && let Some(name) = ours.named(pid_of(front))
                 {
-                    say(true, front, name, &described(front));
+                    say(true, front, name, &Window::read(front).described());
                 }
             }
         }
@@ -497,31 +521,83 @@ mod desktop {
     }
 
     /// A window as a person would tell it: its title, its class and where
-    /// it is.
-    fn described(hwnd: isize) -> String {
-        let hwnd = hwnd as HWND;
-        let (mut title, mut class) = ([0u16; 256], [0u16; 256]);
-        let mut at = RECT::default();
-        // SAFETY: each buffer is this frame's and as long as the count said;
-        // a handle gone makes the calls fail and leaves them empty.
-        let (titled, classed) = unsafe {
-            GetWindowRect(hwnd, &mut at);
-            (
-                GetWindowTextW(hwnd, title.as_mut_ptr(), title.len() as i32),
-                GetClassNameW(hwnd, class.as_mut_ptr(), class.len() as i32),
+    /// it is, read once.
+    struct Window {
+        title: String,
+        class: String,
+        at: RECT,
+    }
+
+    impl Window {
+        fn read(hwnd: isize) -> Self {
+            let hwnd = hwnd as HWND;
+            let (mut title, mut class) = ([0u16; 256], [0u16; 256]);
+            let mut at = RECT::default();
+            // SAFETY: each buffer is this frame's and as long as the count
+            // said; a handle gone makes the calls fail and leaves them empty.
+            let (titled, classed) = unsafe {
+                GetWindowRect(hwnd, &mut at);
+                (
+                    GetWindowTextW(hwnd, title.as_mut_ptr(), title.len() as i32),
+                    GetClassNameW(hwnd, class.as_mut_ptr(), class.len() as i32),
+                )
+            };
+            let text = |buffer: &[u16], length: i32| {
+                String::from_utf16_lossy(&buffer[..usize::try_from(length).unwrap_or(0)])
+            };
+            Self {
+                title: text(&title, titled),
+                class: text(&class, classed),
+                at,
+            }
+        }
+
+        fn width(&self) -> i32 {
+            self.at.right - self.at.left
+        }
+
+        fn height(&self) -> i32 {
+            self.at.bottom - self.at.top
+        }
+
+        fn nothing_to_see(&self) -> bool {
+            nothing_to_see(&self.class, self.width(), self.height())
+        }
+
+        fn described(&self) -> String {
+            format!(
+                "a window \"{}\" ({}) at {},{} of {} by {}",
+                self.title,
+                self.class,
+                self.at.left,
+                self.at.top,
+                self.width(),
+                self.height()
             )
-        };
-        let text = |buffer: &[u16], length: i32| {
-            String::from_utf16_lossy(&buffer[..usize::try_from(length).unwrap_or(0)])
-        };
-        format!(
-            "a window \"{}\" ({}) at {},{} of {} by {}",
-            text(&title, titled),
-            text(&class, classed),
-            at.left,
-            at.top,
-            at.right - at.left,
-            at.bottom - at.top
-        )
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_input_indicator_at_no_size_is_nothing_to_see() {
+        for class in INDICATOR {
+            assert!(nothing_to_see(class, 0, 0), "{class}");
+        }
+    }
+
+    #[test]
+    fn the_input_indicator_with_a_size_is_seen() {
+        for class in INDICATOR {
+            assert!(!nothing_to_see(class, 16, 16), "{class}");
+        }
+    }
+
+    #[test]
+    fn any_other_window_at_no_size_is_seen() {
+        assert!(!nothing_to_see("Zed::Window", 0, 0));
     }
 }
