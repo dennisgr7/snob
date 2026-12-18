@@ -1274,16 +1274,16 @@ pub fn stepper<V: 'static>(
 
 /// The loading ring: a thin arc in the accent that turns for as long as it
 /// is drawn. **It turns under "reduce motion" too**: it says something is
-/// going on, which is not decoration. **Drawn [`pace::RING`] apart**, not at
-/// every refresh: it is the whole screen that is drawn again for it.
+/// going on, which is not decoration. **A frame at each refresh of the
+/// display it is on**, at that display's rate and not one of its own.
 ///
 /// **Drawn as a path at its angle on every frame**, not a drawing turned:
 /// a turned drawing is resampled from its upright pixels, softer at some
 /// angles than at others and with its edges sharpened as text's are, which
 /// reads as a ring that shimmers rather than one that turns.
-pub fn ring(size: f32, look: &Look, window: &mut Window, cx: &App) -> AnyElement {
+pub fn ring(size: f32, look: &Look, window: &mut Window) -> AnyElement {
     static STARTED: OnceLock<Instant> = OnceLock::new();
-    crate::ui::frames::ask_in(crate::state::pace::RING, window, cx);
+    crate::ui::frames::spin(window);
     let turned = turn_at(STARTED.get_or_init(Instant::now).elapsed());
     let ink = color(look.palette.accent);
     canvas(

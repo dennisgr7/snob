@@ -1420,7 +1420,7 @@ fn counters(
         // details' to say.
         ScanButton::Going(phase) => {
             let mark = if phase.turns() {
-                parts::ring(14., look, window, cx)
+                parts::ring(14., look, window)
             } else {
                 icon(assets::PAUSED, 14.)
                     .text_color(color(palette.secondary))
@@ -1967,7 +1967,7 @@ fn tab_content(
             .flex()
             .justify_center()
             .pt(sp(STATUS_PAD))
-            .child(parts::ring(26., look, window, cx))
+            .child(parts::ring(26., look, window))
             .into_any_element(),
         (_, Some(TabRead::Failed(Unread::Failed(_))), _) => failed(
             status(
@@ -2600,7 +2600,7 @@ fn ending(
             .flex()
             .justify_center()
             .pt(sp(18.))
-            .child(parts::ring(22., look, window, cx))
+            .child(parts::ring(22., look, window))
             .into_any_element(),
         // Words that stay still, so the app may rest through a rest.
         Ending::Resting(until) => status(

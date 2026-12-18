@@ -73,7 +73,7 @@ pub fn render(
     };
 
     let listed = !panel.comments.is_empty() && !panel.disabled;
-    let body = body_content(page_entity, panel, current_now, look, window, cx);
+    let body = body_content(page_entity, panel, current_now, look, window);
     // The reel's own words, whole, before what was said of it.
     let about = page
         .state
@@ -266,7 +266,6 @@ fn body_content(
     current_now: snob_core::Epoch,
     look: &Look,
     window: &mut Window,
-    cx: &App,
 ) -> Div {
     let palette = look.palette;
     if panel.loading && panel.comments.is_empty() {
@@ -277,7 +276,7 @@ fn body_content(
             .flex_col()
             .items_center()
             .gap(sp(10.))
-            .child(parts::ring(22.0, look, window, cx))
+            .child(parts::ring(22.0, look, window))
             .child(
                 div()
                     .text_size(sp(13.))
@@ -341,7 +340,7 @@ fn body_content(
                 .py(sp(8.))
                 .flex()
                 .justify_center()
-                .child(parts::ring(18.0, look, window, cx)),
+                .child(parts::ring(18.0, look, window)),
         );
     }
     list

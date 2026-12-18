@@ -1,9 +1,9 @@
-//! Every frame a view asks for, asked here ([`ask`], [`pace`], [`ask_in`]
+//! Every frame a view asks for, asked here ([`ask`], [`spin`], [`pace`]
 //! and [`present`]), so the shell can tell the meter (`state::frames`) a frame
 //! something moving asked for from one a pointer, a key or an answer drew.
 //! **Nothing else in the app calls `request_animation_frame`**: a test reads
-//! the sources. Decoration that moves slowly and the loading ring are paced
-//! (`state::pace`): a frame every few refreshes, not one each.
+//! the sources. Decoration that moves slowly is paced (`state::pace`): a
+//! frame every few refreshes, not one each.
 
 use std::cell::RefCell;
 use std::sync::Arc;
@@ -24,8 +24,8 @@ thread_local! {
 thread_local! {
     /// The paced frames each window was sent, by id.
     static SENT: RefCell<Vec<(u64, u64)>> = const { RefCell::new(Vec::new()) };
-    /// How many of each window's refreshes were looked at for what never
-    /// rests ([`pace`], [`ask_in`]). By id.
+    /// How many of each window's frames came for what never rests: a turn
+    /// of [`spin`], or a refresh looked at for [`pace`]. By id.
     static UNRESTING: RefCell<Vec<(u64, u64)>> = const { RefCell::new(Vec::new()) };
     /// The video frames each window was given to show ([`present`]), by id.
     static PRESENTED: RefCell<Vec<(u64, u64)>> = const { RefCell::new(Vec::new()) };
@@ -35,6 +35,20 @@ thread_local! {
 pub fn ask(window: &Window) {
     note(window.window_handle().window_id().as_u64());
     window.request_animation_frame();
+}
+
+/// Asks for `window`'s next frame for what turns for as long as it is
+/// drawn, as the loading ring: a test waiting for the window to rest
+/// counts these apart ([`unresting`]), since they never stop.
+pub fn spin(window: &Window) {
+    let id = window.window_handle().window_id().as_u64();
+    note(id);
+    let view = window.current_view();
+    window.on_next_frame(move |_, cx| {
+        #[cfg(feature = "testing")]
+        counted(&UNRESTING, id);
+        cx.notify(view);
+    });
 }
 
 /// Asks for a frame of `window` about [`pace::PACED`] from now, while
@@ -87,7 +101,7 @@ pub fn paced(window: &Window) -> u64 {
 }
 
 /// How many of `window`'s next-frame callbacks so far were for what never
-/// rests: a refresh looked at for [`pace`] or [`ask_in`].
+/// rests: a [`spin`], or a refresh looked at for [`pace`].
 #[cfg(feature = "testing")]
 pub fn unresting(window: &Window) -> u64 {
     count_of(&UNRESTING, window.window_handle().window_id().as_u64())

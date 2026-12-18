@@ -268,9 +268,7 @@ pub fn render(
         ReelsPhase::PausedUntil(until) => paused_until(until, &look, cx),
         ReelsPhase::NoSession => no_session(&look),
         ReelsPhase::End => end_of_feed(&page_entity, &look),
-        ReelsPhase::Checking | ReelsPhase::Loading => {
-            loading_stage(col_w, col_h, &look, window, cx)
-        }
+        ReelsPhase::Checking | ReelsPhase::Loading => loading_stage(col_w, col_h, &look, window),
         ReelsPhase::Showing(reel_status) => {
             let show_edge_next = !matches!(reel_status, ReelStatus::Failed { .. });
             showing_stage(
@@ -523,7 +521,7 @@ fn showing_stage(
                                 .rounded(px(shape::CARD_RADIUS))
                                 .bg(color_at(VIDEO_SURFACE, 0.6))
                         })
-                        .child(parts::ring(28.0, look, window, cx))
+                        .child(parts::ring(28.0, look, window))
                         .child(
                             div()
                                 .text_size(sp(14.))
@@ -609,7 +607,7 @@ fn showing_stage(
                         }),
                 );
             } else {
-                video_box = video_box.child(parts::ring(28.0, look, window, cx));
+                video_box = video_box.child(parts::ring(28.0, look, window));
             }
 
             // Big play glyph centered when paused.
@@ -1283,13 +1281,7 @@ fn round_control_ink(
     }
 }
 
-fn loading_stage(
-    col_w: f32,
-    col_h: f32,
-    look: &Look,
-    window: &mut Window,
-    cx: &gpui_kit::App,
-) -> AnyElement {
+fn loading_stage(col_w: f32, col_h: f32, look: &Look, window: &mut Window) -> AnyElement {
     let palette = look.palette;
     div()
         .id("reels-video")
@@ -1305,7 +1297,7 @@ fn loading_stage(
         .items_center()
         .justify_center()
         .gap(sp(12.))
-        .child(parts::ring(28.0, look, window, cx))
+        .child(parts::ring(28.0, look, window))
         .child(
             div()
                 .text_size(sp(14.))

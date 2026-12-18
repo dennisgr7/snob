@@ -29,9 +29,7 @@ pub fn updating(
     };
     let screen = column(phase).child(parts::title(&shell.title, look.tr(title), &look));
     match at {
-        Updating::Checking | Updating::Restarting => {
-            screen.child(parts::ring(28., &look, window, cx))
-        }
+        Updating::Checking | Updating::Restarting => screen.child(parts::ring(28., &look, window)),
         Updating::Downloading(percent) => {
             let said = match percent {
                 Some(percent) => {
@@ -103,7 +101,7 @@ pub fn browser(
             div()
                 .py(sp(6.))
                 .min_h(px(shape::MIN_TARGET))
-                .child(parts::ring(28., &look, window, cx)),
+                .child(parts::ring(28., &look, window)),
         )
         .child(
             parts::button("cancel", look.tr("cancel"), Kind::Secondary, true, &look).on_click(

@@ -630,7 +630,7 @@ fn shown_card(
             .items_center()
             .justify_center()
             .gap(sp(12.))
-            .child(parts::ring(28.0, look, window, cx))
+            .child(parts::ring(28.0, look, window))
             .child(
                 div()
                     .text_size(sp(14.))
