@@ -12,6 +12,16 @@
 //! - A crashed tab fails the calls waiting on it at once.
 //! - A message past the ceiling fails the one call it answered.
 //!
+//! **A worker the browser stops is not a tab that crashed**, though the
+//! browser says both with `Inspector.targetCrashed`: its sessions stay, and
+//! when it starts again (`Inspector.targetReloadedAfterCrash`) it waits to be
+//! let go on each of them, as at its attach. Measured on Chrome 158 on
+//! Windows, December 2026, with a service worker stopped and woken by a
+//! fetch: taken for gone, the worker never ran again and the page's fetch
+//! through it timed out; let go, it answered, its paused requests came on the
+//! same sessions, and it still named the user agent it was given at its
+//! attach, so it is given nothing again.
+//!
 //! **An observer hears each event before the next message is read**
 //! ([`Connection::observe`]), where a subscriber hears it whenever its task
 //! runs: what the guard's verdict on a paused request depends on, a push-back
@@ -499,14 +509,12 @@ impl Shared {
             }
             "Inspector.targetCrashed" => {
                 if let Some(crashed) = &event.session {
-                    tracing::debug!("a tab crashed");
-                    crate::telemetry::record(snob_core::telemetry::Event::Browser {
-                        what: snob_core::telemetry::BrowserEvent::TabLost,
-                        browser: None,
-                        major: None,
-                        ms: None,
-                    });
-                    self.gone(crashed);
+                    self.crashed(crashed);
+                }
+            }
+            "Inspector.targetReloadedAfterCrash" => {
+                if let Some(back) = &event.session {
+                    self.started_again(back);
                 }
             }
             "Fetch.requestPaused" => self.answer_paused(event.session.as_deref(), &event.params),
@@ -548,6 +556,40 @@ impl Shared {
                 }
             }
         }
+    }
+
+    /// What kind of target `session` is attached to, when the browser said.
+    fn kind_of(&self, session: &str) -> Option<String> {
+        let state = self.lock();
+        let target = state.target_of.get(session)?;
+        Some(state.targets.get(target)?.kind.clone())
+    }
+
+    /// The browser said the target of `session` crashed: a tab is lost, and
+    /// a worker is only stopped (the module's header).
+    fn crashed(&self, session: &str) {
+        if self.kind_of(session).is_some_and(|kind| is_a_worker(&kind)) {
+            tracing::debug!("a worker stopped");
+            return;
+        }
+        tracing::debug!("a tab crashed");
+        crate::telemetry::record(snob_core::telemetry::Event::Browser {
+            what: snob_core::telemetry::BrowserEvent::TabLost,
+            browser: None,
+            major: None,
+            ms: None,
+        });
+        self.gone(session);
+    }
+
+    /// A stopped worker runs again, and waits on `session` as it did at its
+    /// attach: each of its sessions lets it go (the module's header).
+    fn started_again(&self, session: &str) {
+        if !self.kind_of(session).is_some_and(|kind| is_a_worker(&kind)) {
+            return;
+        }
+        tracing::debug!("a worker started again");
+        self.fire(Some(session), "Runtime.runIfWaitingForDebugger", json!({}));
     }
 
     /// Fails every call on a session the browser has let go of, and every
@@ -662,7 +704,7 @@ impl Shared {
     fn dress(&self, session: &str, kind: &str, plan: OnAttach) {
         let commands = match kind {
             "page" | "iframe" => plan.page,
-            kind if kind.ends_with("worker") => plan.worker,
+            kind if is_a_worker(kind) => plan.worker,
             _ => Vec::new(),
         };
         for (method, params) in commands {
@@ -815,6 +857,12 @@ async fn dispatch(shared: Weak<Shared>, mut frames: mpsc::Receiver<Frame>) {
     if let Some(shared) = shared.upgrade() {
         shared.close("the browser closed its end of the pipe");
     }
+}
+
+/// Whether a target of this kind is a worker: one of the page's, a shared
+/// one, or the service worker the site registers.
+fn is_a_worker(kind: &str) -> bool {
+    kind.ends_with("worker")
 }
 
 /// The `id` at the start of a message, read off its first bytes.
@@ -1035,6 +1083,73 @@ mod tests {
             browser.quiet().await,
             "nothing was written for a session that is gone"
         );
+    }
+
+    /// A worker the browser stops is said to have crashed and has not: a
+    /// command on its session is still written, and when it starts again it
+    /// is let go on each of its sessions, and given nothing else.
+    #[tokio::test]
+    async fn a_stopped_worker_is_not_a_lost_tab_and_is_let_go_again() {
+        let (connection, mut browser) = connected();
+        connection.set_on_attach(OnAttach {
+            page: Vec::new(),
+            worker: vec![("Network.setUserAgentOverride", json!({ "userAgent": "UA" }))],
+        });
+        browser.say(attach("S1", "sw", "service_worker")).await;
+        for _ in 0..3 {
+            let _ = browser.sent().await;
+        }
+        browser.say(attach("S2", "sw", "service_worker")).await;
+        let _ = browser.sent().await;
+
+        for session in ["S1", "S2"] {
+            browser
+                .say(json!({ "method": "Inspector.targetCrashed", "sessionId": session, "params": {} }))
+                .await;
+        }
+        assert!(browser.quiet().await);
+        connection.fire(Some("S1"), "Still.there", json!({}));
+        assert_eq!(browser.sent().await["method"], "Still.there");
+
+        for session in ["S2", "S1"] {
+            browser
+                .say(json!({
+                    "method": "Inspector.targetReloadedAfterCrash",
+                    "sessionId": session,
+                    "params": {},
+                }))
+                .await;
+            let only = browser.sent().await;
+            assert_eq!(only["method"], "Runtime.runIfWaitingForDebugger");
+            assert_eq!(only["sessionId"], session);
+        }
+        assert!(browser.quiet().await);
+    }
+
+    /// A page said to have started again after a crash is not let go: it was
+    /// lost, and the tab is opened again by whoever needs it.
+    #[tokio::test]
+    async fn a_crashed_page_that_reloads_is_given_nothing() {
+        let (_connection, mut browser) = connected();
+        browser
+            .say(json!({
+                "method": "Target.attachedToTarget",
+                "params": {
+                    "sessionId": "P",
+                    "targetInfo": { "targetId": "tab", "type": "page" },
+                    "waitingForDebugger": false,
+                },
+            }))
+            .await;
+        for method in [
+            "Inspector.targetCrashed",
+            "Inspector.targetReloadedAfterCrash",
+        ] {
+            browser
+                .say(json!({ "method": method, "sessionId": "P", "params": {} }))
+                .await;
+        }
+        assert!(browser.quiet().await);
     }
 
     /// Chromium's `-32001` is a session it no longer knows: that call and the
