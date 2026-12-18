@@ -287,6 +287,40 @@ fn feed_pages_asked(backend: &Scripted) -> Vec<u32> {
         .collect()
 }
 
+/// **A post's picture is of its card's shape whatever its file measures**:
+/// as wide as the card and, for a post of 1080 by 1350, five fourths as
+/// tall, not as tall as the file has pixels.
+#[gpui_kit::test]
+async fn a_posts_picture_is_of_its_cards_shape_whatever_its_file_measures(cx: &mut TestAppContext) {
+    the_day_of_the_scan(cx);
+    let dir = tempfile::tempdir().unwrap();
+    snob_desktop::backend::feed::invented::draw(dir.path()).unwrap();
+    let backend = me();
+    backend.script(|script| {
+        script.feed(Some(dir.path().to_path_buf()));
+    });
+    let app = open(cx, backend.clone());
+    app.until_screen(cx, |screen| *screen == Screen::Home).await;
+    app.until(cx, |window, _| {
+        window.try_find(("home-post-picture", 0usize)).is_some()
+    })
+    .await;
+    cx.run_until_parked();
+
+    let (card, picture) = app.in_window(cx, |window, _| {
+        (
+            window.find(("home-post", 0usize)).bounds(),
+            window.find(("home-post-picture", 0usize)).bounds(),
+        )
+    });
+    assert_eq!(picture.size.width, card.size.width);
+    let tall = picture.size.width * (1350. / 1080.);
+    assert!(
+        (picture.size.height - tall).abs() <= gpui_kit::px(1.),
+        "{picture:?} is not four wide for five tall"
+    );
+}
+
 #[gpui_kit::test]
 async fn home_shows_the_stories_not_seen_first_and_the_feed_beside_its_summary(
     cx: &mut TestAppContext,

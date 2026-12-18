@@ -361,11 +361,21 @@ fn card(
             .into_any_element()
     };
     let picture = match &post.tile.thumb {
-        Some(path) => img(path.clone())
+        // In a place of the card's shape: an image given a width alone is as
+        // tall as its file, four screens for a picture of 4096 pixels.
+        Some(path) => div()
             .w_full()
             .aspect_ratio(shape)
-            .object_fit(ObjectFit::Cover)
-            .with_fallback(placeholder)
+            .overflow_hidden()
+            .child(
+                img(path.clone())
+                    .size_full()
+                    .aspect_ratio(shape)
+                    .object_fit(ObjectFit::Cover)
+                    .with_fallback(placeholder)
+                    .id(("home-post-picture", at))
+                    .test_support(),
+            )
             .into_any_element(),
         None => placeholder(),
     };
