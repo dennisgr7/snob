@@ -131,6 +131,18 @@ pub struct EngineBackend {
     feed_fixtures: bool,
 }
 
+/// The kinds of scratch directory this process keeps: Home's pictures, and
+/// what the post viewer, the Reels section and the stories viewer play.
+const SCRATCH: [&str; 4] = ["home", "posts", "reels", "viewer"];
+
+/// Where this process keeps its scratch files of `kind`, one of [`SCRATCH`].
+fn scratch_dir(paths: &AppPaths, kind: &str) -> std::path::PathBuf {
+    debug_assert!(SCRATCH.contains(&kind));
+    paths
+        .stories_root()
+        .join(format!("{kind}-{}", std::process::id()))
+}
+
 impl EngineBackend {
     /// Changes what the app remembers between runs (`Prefs`): a small file
     /// replaced off the window's thread, and nobody waits for it.
@@ -149,6 +161,15 @@ impl EngineBackend {
         about: String,
     ) -> Self {
         let (paths, secrets) = (engine.paths().clone(), engine.secrets().clone());
+        // What a run that was killed left of its scratch files: nothing else
+        // removes them, and a process id is used again.
+        let left = paths.stories_root();
+        runtime.handle().spawn_blocking(move || {
+            snob_engine::local::fs_security::sweep_old_scratch(
+                &left,
+                snob_engine::platform::files::ABANDONED_AFTER,
+            );
+        });
         let reels = Arc::new(reels::EngineReels::new(
             Arc::clone(&runtime),
             engine.clone(),

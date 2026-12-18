@@ -362,9 +362,7 @@ pub(super) struct EnginePosts {
 impl EnginePosts {
     pub(super) fn new(runtime: Arc<Runtime>, engine: snob_engine::Engine) -> Self {
         let paths = engine.paths().clone();
-        let scratch = paths
-            .stories_root()
-            .join(format!("posts-{}", std::process::id()));
+        let scratch = super::scratch_dir(&paths, "posts");
         Self {
             runtime,
             engine,

@@ -162,9 +162,7 @@ pub(super) struct EngineReels {
 impl EngineReels {
     pub(super) fn new(runtime: Arc<Runtime>, engine: snob_engine::Engine) -> Self {
         let paths = engine.paths().clone();
-        let scratch_dir = paths
-            .stories_root()
-            .join(format!("reels-{}", std::process::id()));
+        let scratch_dir = super::scratch_dir(&paths, "reels");
         Self {
             runtime,
             engine,

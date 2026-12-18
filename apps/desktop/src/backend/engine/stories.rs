@@ -294,9 +294,7 @@ pub(super) struct EngineStories {
 impl EngineStories {
     pub(super) fn new(runtime: Arc<Runtime>, engine: snob_engine::Engine) -> Self {
         let paths = engine.paths().clone();
-        let scratch = paths
-            .stories_root()
-            .join(format!("viewer-{}", std::process::id()));
+        let scratch = super::scratch_dir(&paths, "viewer");
         Self {
             runtime,
             engine,

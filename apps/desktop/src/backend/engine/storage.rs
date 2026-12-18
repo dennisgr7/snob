@@ -287,11 +287,18 @@ impl StorageBackend for EngineBackend {
             Arc::clone(&self.runtime),
             Arc::clone(&self.shutdown),
         );
+        let paths = self.paths.clone();
         self.runtime.run(move || async move {
             let _ = shutdown
                 .get_or_init(|| async move {
                     engine.close().await;
-                    let written = runtime.handle().spawn_blocking(|| {
+                    let written = runtime.handle().spawn_blocking(move || {
+                        // A screen left open as the app quits never lets go
+                        // of its scratch files itself; one a decoder still
+                        // holds is swept by a later start.
+                        for kind in super::SCRATCH {
+                            let _ = std::fs::remove_dir_all(super::scratch_dir(&paths, kind));
+                        }
                         snob_engine::telemetry::record(snob_core::telemetry::Event::Window {
                             what: snob_core::telemetry::WindowEvent::Closed,
                         });

@@ -164,9 +164,7 @@ fn picture_of(post: &Post) -> Option<&str> {
 
 /// Where the pictures of the feed's posts are kept while the app runs.
 fn scratch(paths: &AppPaths) -> PathBuf {
-    paths
-        .stories_root()
-        .join(format!("home-{}", std::process::id()))
+    super::scratch_dir(paths, "home")
 }
 
 /// The picture of the post `code` at `address`, fetched into `dir` once.
