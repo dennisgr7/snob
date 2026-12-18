@@ -7,6 +7,11 @@
 //! fetch goes through `snob_engine::reels` on the account's `Acting`. Leaving
 //! the section, signing out or switching accounts cancels in-flight work and
 //! clears every scratch file (`Fetcher::clear`).
+//!
+//! **Reels' files come one at a time, the reel shown first**
+//! (`fetch::Turns`, told the reel made current): a reel prepared and passed
+//! by keeps its place behind it, and one left so far behind that its files
+//! are no longer kept is not fetched when its turn comes.
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -46,6 +51,9 @@ struct Visit {
     shown: HashMap<u64, ShownReel>,
     chosen: HashMap<u64, fetch::Chosen>,
     comments: HashMap<u64, Comments>,
+    /// The reels whose files are kept, the one made current and those
+    /// around it; `None` before one is.
+    nearest: Option<Vec<u64>>,
     scratch_dir: PathBuf,
     cancel: CancelToken,
 }
@@ -59,6 +67,7 @@ impl Visit {
             shown: HashMap::new(),
             chosen: HashMap::new(),
             comments: HashMap::new(),
+            nearest: None,
             scratch_dir,
             cancel: CancelToken::default(),
         }
@@ -76,6 +85,14 @@ impl Visit {
         self.shown.clear();
         self.chosen.clear();
         self.comments.clear();
+        self.nearest = None;
+    }
+
+    /// Whether the files of the reel `id` are kept as the viewer stands.
+    fn keeps(&self, id: u64) -> bool {
+        self.nearest
+            .as_ref()
+            .is_none_or(|nearest| nearest.contains(&id))
     }
 
     /// A heart for the reel `id` as this visit holds it, Instagram having
@@ -135,6 +152,8 @@ pub(super) struct EngineReels {
     /// One fetcher per visit era, serialized across concurrent `prepare` and
     /// `keep_only` calls so a second fetch never drops the first's scratch files.
     fetcher: Arc<tokio::sync::Mutex<Option<(u64, fetch::Fetcher)>>>,
+    /// Whose file the fetcher takes next.
+    turns: Arc<fetch::Turns>,
     sources: Sources,
     #[cfg(feature = "testing")]
     still_reels: bool,
@@ -153,6 +172,7 @@ impl EngineReels {
             visit: Arc::new(Mutex::new(Visit::new(scratch_dir))),
             hearts: Arc::new(Mutex::new(HashMap::new())),
             fetcher: Arc::new(tokio::sync::Mutex::new(None)),
+            turns: Arc::new(fetch::Turns::default()),
             sources: Arc::new(Mutex::new(HashMap::new())),
             #[cfg(feature = "testing")]
             still_reels: false,
@@ -382,6 +402,7 @@ impl Reels for EngineReels {
             let (era, cancel, want, scratch_dir) = {
                 let mut v = lock(&this.visit);
                 v.reset();
+                this.turns.show(None);
                 lock(&this.sources).clear();
                 this.let_go_of_hearts();
                 let want = v.feed.start();
@@ -438,6 +459,8 @@ impl Reels for EngineReels {
             let kept_ids: Vec<u64> = nearest.iter().map(|pk| pk.get()).collect();
             v.chosen.retain(|id, _| kept_ids.contains(id));
             lock(&self.sources).retain(|id, _| kept_ids.contains(id));
+            v.nearest = Some(kept_ids);
+            self.turns.show(Some(at));
             (v.era, v.viewer, v.cancel.clone(), nearest, want)
         };
         // Apart from the page: the fetcher is held through each download, so
@@ -478,6 +501,7 @@ impl Reels for EngineReels {
         if let Some(ready) = self.already_prepared(at, column) {
             return crate::backend::answered(Ok(ready));
         }
+        let ticket = self.turns.ticket();
         let this = self.clone();
         self.runtime.run(move || async move {
             let (era, viewer, cancel, reel, prev_chosen, from_addr) = {
@@ -535,18 +559,24 @@ impl Reels for EngineReels {
                     .ok_or_else(|| ReelsError::Failed(log::failed(&anyhow!("no video tracks"))))?,
             };
 
-            // Serialize downloads through the single per-visit fetcher so two
-            // concurrent `prepare` calls never create a second Fetcher whose
-            // drop would wipe the first reel's scratch files.
-            let fetched = {
-                let mut guard = this.fetcher.lock().await;
+            // One file at a time through the single per-visit fetcher, in
+            // its turn: a second Fetcher's drop would wipe the first's
+            // scratch files.
+            let (mut video, mut audio) = (None, None);
+            let mut turn: Option<fetch::Turn> = None;
+            for part in chosen.parts() {
+                let held = match turn.take() {
+                    Some(turn) => turn.again().await,
+                    None => this.turns.turn(at, ticket).await,
+                };
                 let scratch_dir = {
                     let v = lock(&this.visit);
-                    if v.era != era {
+                    if v.era != era || !v.keeps(id.get()) {
                         return Err(ReelsError::Failed(String::new()));
                     }
                     v.scratch_dir.clone()
                 };
+                let mut guard = this.fetcher.lock().await;
                 let same_era = guard.as_ref().is_some_and(|(f_era, _)| *f_era == era);
                 if !same_era {
                     if let Some((_, mut old)) = guard.take() {
@@ -557,7 +587,7 @@ impl Reels for EngineReels {
                     *guard = Some((era, created));
                 }
                 let (_, fetcher) = guard.as_mut().expect("fetcher initialized for era");
-                let fetched = fetcher.fetch(&app, &reel, &chosen).await;
+                let fetched = fetcher.part(&app, &reel, &chosen, part).await;
                 let still_same = lock(&this.visit).era == era;
                 if !still_same {
                     if let Some((_, mut old)) = guard.take() {
@@ -566,9 +596,22 @@ impl Reels for EngineReels {
                     let _ = std::fs::remove_dir_all(&scratch_dir);
                     return Err(ReelsError::Failed(String::new()));
                 }
-                fetched
+                let path = fetched.map_err(|err| from_anyhow(&this.paths, viewer, err))?;
+                match part {
+                    fetch::Part::Video => video = Some(path),
+                    fetch::Part::Audio => audio = Some(path),
+                }
+                drop(guard);
+                turn = Some(held);
+            }
+            drop(turn);
+            // A file removed meanwhile, its reel having been left behind.
+            let files = match video {
+                Some(video) if video.is_file() && audio.as_ref().is_none_or(|a| a.is_file()) => {
+                    fetch::Files { video, audio }
+                }
+                _ => return Err(ReelsError::Failed(String::new())),
             };
-            let files = fetched.map_err(|err| from_anyhow(&this.paths, viewer, err))?;
 
             let has_audio = files.audio.is_some();
             let width = chosen
@@ -632,7 +675,8 @@ impl Reels for EngineReels {
 
             {
                 let mut v = lock(&this.visit);
-                if v.era != era {
+                // Left behind while its files came: the next trim removes them.
+                if v.era != era || !v.keeps(id.get()) {
                     return Err(ReelsError::Failed(String::new()));
                 }
                 v.chosen.insert(id.get(), chosen);
@@ -917,6 +961,7 @@ impl Reels for EngineReels {
         let (era, scratch_dir) = {
             let mut v = lock(&self.visit);
             v.reset();
+            self.turns.show(None);
             (v.era, v.scratch_dir.clone())
         };
         lock(&self.sources).clear();

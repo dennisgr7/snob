@@ -15,6 +15,13 @@
 //! - **Each file is preceded by the person's pace**
 //!   (`Pacer::clear_for_the_person`): the CDN client has no pacer, and this
 //!   is what stops the bytes in a cooldown or after a cancel.
+//! - **One file at a time, the reel shown first** ([`Turns`]): when a file
+//!   is done, the next goes to the reel on screen, then the one after it,
+//!   then the one before, then the others in the order they were asked
+//!   for. Nothing asked is dropped for a reel passed by, and a reel's rank
+//!   is read when its turn is given, not when it was asked. The unit is the
+//!   file, not the reel: the sound of a reel passed by never holds the
+//!   video of the one shown behind it.
 //! - **Addresses older than [`REFRESH_AFTER`] are read again** before a
 //!   file is fetched ([`refreshed`], `media_info` asked of the reels tab).
 //! - **The files of the [`KEPT`] nearest reels are kept** as the viewer
@@ -25,6 +32,7 @@
 //! video address the page would load (`guard::video_patterns`).
 
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::{Context, Result, anyhow};
@@ -35,6 +43,7 @@ use snob_ig::shortcode::MediaPk;
 
 use super::reel::Reel;
 use crate::actions::posts::MAX_POST_BYTES;
+use crate::platform::system::sync::lock;
 use crate::session::app::Acting;
 
 /// How old a reel's addresses may be before they are read again: the
@@ -163,6 +172,169 @@ pub struct Files {
     pub audio: Option<PathBuf>,
 }
 
+/// One of a reel's files.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Part {
+    Video,
+    Audio,
+}
+
+impl Chosen {
+    /// The files these tracks are, the video's first.
+    pub fn parts(&self) -> Vec<Part> {
+        let mut parts = vec![Part::Video];
+        if self.audio.is_some() {
+            parts.push(Part::Audio);
+        }
+        parts
+    }
+}
+
+/// Where a file stands in the line ([`Turns::ticket`]): the order it was
+/// asked for in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Ticket(u64);
+
+/// Who fetches the next file of a visit's reels: **one file at a time**,
+/// the reel shown first, then the one after it, then the one before, then
+/// the rest by their [`Ticket`]. A reel is named by its place in the feed.
+#[derive(Default)]
+pub struct Turns {
+    line: std::sync::Mutex<Line>,
+}
+
+#[derive(Default)]
+struct Line {
+    shown: Option<usize>,
+    /// A [`Turn`] is out.
+    busy: bool,
+    asked: u64,
+    waiting: Vec<Waiting>,
+}
+
+struct Waiting {
+    at: usize,
+    ticket: Ticket,
+    given: tokio::sync::oneshot::Sender<Turn>,
+}
+
+/// How soon the reel at `at` goes when `shown` is on screen, the lower the
+/// sooner.
+fn rank(at: usize, shown: Option<usize>) -> u8 {
+    match shown {
+        Some(shown) if at == shown => 0,
+        Some(shown) if at == shown + 1 => 1,
+        Some(shown) if at + 1 == shown => 2,
+        _ => 3,
+    }
+}
+
+impl Turns {
+    /// A place in the line, taken when the reel's files are asked for.
+    pub fn ticket(&self) -> Ticket {
+        let mut line = lock(&self.line);
+        line.asked += 1;
+        Ticket(line.asked)
+    }
+
+    /// The reel at `at` is the one on screen; `None` when none is.
+    pub fn show(&self, at: Option<usize>) {
+        lock(&self.line).shown = at;
+    }
+
+    /// The turn of the reel at `at`, holding `ticket`: at once when no file
+    /// is being fetched, else when its rank comes up.
+    pub async fn turn(self: &Arc<Self>, at: usize, ticket: Ticket) -> Turn {
+        let given = {
+            let mut line = lock(&self.line);
+            if !line.busy {
+                line.busy = true;
+                return Turn {
+                    turns: Some(Arc::clone(self)),
+                    at,
+                    ticket,
+                };
+            }
+            let (given, taken) = tokio::sync::oneshot::channel();
+            line.waiting.push(Waiting { at, ticket, given });
+            taken
+        };
+        Self::taken(given).await
+    }
+
+    async fn taken(taken: tokio::sync::oneshot::Receiver<Turn>) -> Turn {
+        // Each waiting one is handed a turn or dropped with the line, which
+        // outlives every caller holding it.
+        taken.await.expect("a waiting turn is handed one")
+    }
+
+    /// Gives the turn to the waiting one ranked first, while `shown` is on
+    /// screen; frees it when none waits.
+    fn hand_over(self: &Arc<Self>) {
+        let mut line = lock(&self.line);
+        loop {
+            let shown = line.shown;
+            let Some(first) = line
+                .waiting
+                .iter()
+                .enumerate()
+                .min_by_key(|(_, waiting)| (rank(waiting.at, shown), waiting.ticket))
+                .map(|(index, _)| index)
+            else {
+                line.busy = false;
+                return;
+            };
+            let waiting = line.waiting.swap_remove(first);
+            let turn = Turn {
+                turns: Some(Arc::clone(self)),
+                at: waiting.at,
+                ticket: waiting.ticket,
+            };
+            // One that stopped waiting is passed over.
+            match waiting.given.send(turn) {
+                Ok(()) => return,
+                Err(mut unwanted) => unwanted.turns = None,
+            }
+        }
+    }
+
+    #[cfg(test)]
+    fn waiting(&self) -> usize {
+        lock(&self.line).waiting.len()
+    }
+}
+
+/// The right to fetch one file; dropping it hands the turn over.
+pub struct Turn {
+    turns: Option<Arc<Turns>>,
+    at: usize,
+    ticket: Ticket,
+}
+
+impl Turn {
+    /// A turn for the same reel's next file, by the same ticket: given back
+    /// and waited for again, so a reel ranked before it goes first.
+    pub async fn again(mut self) -> Turn {
+        let turns = self.turns.take().expect("a turn held");
+        let (given, taken) = tokio::sync::oneshot::channel();
+        lock(&turns.line).waiting.push(Waiting {
+            at: self.at,
+            ticket: self.ticket,
+            given,
+        });
+        turns.hand_over();
+        Turns::taken(taken).await
+    }
+}
+
+impl Drop for Turn {
+    fn drop(&mut self) {
+        if let Some(turns) = self.turns.take() {
+            turns.hand_over();
+        }
+    }
+}
+
 /// The reels' files of one session, fetched into its scratch directory and
 /// removed as the viewer leaves them.
 pub struct Fetcher {
@@ -201,21 +373,40 @@ impl Fetcher {
     /// `chosen`'s files of `reel`, each fetched whole unless it is on disk
     /// already, each after the person's pace has said nothing stops it.
     pub async fn fetch(&mut self, app: &Acting, reel: &Reel, chosen: &Chosen) -> Result<Files> {
-        let pk = reel.pk();
-        let video_name = format!(
-            "{pk}-video-{}x{}.mp4",
-            chosen.video.width.unwrap_or(0),
-            chosen.video.height.unwrap_or(0)
-        );
-        let video = self.file(app, pk, &video_name, &chosen.video).await?;
-        let audio = match &chosen.audio {
-            Some(track) => Some(
-                self.file(app, pk, &format!("{pk}-audio.mp4"), track)
-                    .await?,
-            ),
+        let video = self.part(app, reel, chosen, Part::Video).await?;
+        let audio = match chosen.audio {
+            Some(_) => Some(self.part(app, reel, chosen, Part::Audio).await?),
             None => None,
         };
         Ok(Files { video, audio })
+    }
+
+    /// One of `chosen`'s files of `reel`, as [`Self::fetch`] fetches each.
+    pub async fn part(
+        &mut self,
+        app: &Acting,
+        reel: &Reel,
+        chosen: &Chosen,
+        part: Part,
+    ) -> Result<PathBuf> {
+        let pk = reel.pk();
+        match part {
+            Part::Video => {
+                let name = format!(
+                    "{pk}-video-{}x{}.mp4",
+                    chosen.video.width.unwrap_or(0),
+                    chosen.video.height.unwrap_or(0)
+                );
+                self.file(app, pk, &name, &chosen.video).await
+            }
+            Part::Audio => {
+                let track = chosen
+                    .audio
+                    .as_ref()
+                    .ok_or_else(|| anyhow!("this reel has no sound track"))?;
+                self.file(app, pk, &format!("{pk}-audio.mp4"), track).await
+            }
+        }
     }
 
     async fn file(
@@ -624,5 +815,214 @@ mod tests {
         assert_eq!(on_disk(), 2 * KEPT);
         fetcher.clear();
         assert_eq!(on_disk(), 0);
+    }
+
+    /// The line as the person moves: each reel held at its turn until the
+    /// test lets go of it, `given` saying in which order turns came.
+    struct Held {
+        turns: Arc<Turns>,
+        given: Arc<std::sync::Mutex<Vec<usize>>>,
+        done: std::collections::HashMap<usize, tokio::sync::oneshot::Sender<()>>,
+    }
+
+    impl Held {
+        fn new(turns: &Arc<Turns>) -> Self {
+            Self {
+                turns: Arc::clone(turns),
+                given: Arc::default(),
+                done: std::collections::HashMap::new(),
+            }
+        }
+
+        fn ask(&mut self, at: usize) {
+            let ticket = self.turns.ticket();
+            let (turns, given) = (Arc::clone(&self.turns), Arc::clone(&self.given));
+            let (done, until) = tokio::sync::oneshot::channel();
+            self.done.insert(at, done);
+            tokio::spawn(async move {
+                let turn = turns.turn(at, ticket).await;
+                lock(&given).push(at);
+                let _ = until.await;
+                drop(turn);
+            });
+        }
+
+        async fn given(&self, count: usize) -> Vec<usize> {
+            let started = Instant::now();
+            while lock(&self.given).len() < count {
+                assert!(started.elapsed() < Duration::from_secs(5), "no turn came");
+                tokio::task::yield_now().await;
+            }
+            lock(&self.given).clone()
+        }
+
+        fn let_go(&mut self, at: usize) {
+            let _ = self.done.remove(&at).unwrap().send(());
+        }
+    }
+
+    /// With files of several reels waiting, the reel shown goes next, then
+    /// the one after it, then the one before, then the rest in the order
+    /// asked; each by where the person is when the turn is given, not when
+    /// it was asked.
+    #[tokio::test]
+    async fn the_reel_shown_goes_first_then_its_neighbors_then_the_rest_in_order() {
+        let turns = Arc::new(Turns::default());
+        let first = turns.turn(9, turns.ticket()).await;
+        let mut held = Held::new(&turns);
+        for at in [10, 11, 12, 13, 14] {
+            held.ask(at);
+        }
+        while turns.waiting() < 5 {
+            tokio::task::yield_now().await;
+        }
+        turns.show(Some(12));
+        drop(first);
+        assert_eq!(held.given(1).await, [12]);
+        // Back to reel 10 while reel 12's file comes.
+        turns.show(Some(10));
+        held.let_go(12);
+        assert_eq!(held.given(2).await, [12, 10]);
+        held.let_go(10);
+        assert_eq!(held.given(3).await, [12, 10, 11]);
+        held.let_go(11);
+        assert_eq!(held.given(4).await, [12, 10, 11, 13], "the rest in order");
+        held.let_go(13);
+        assert_eq!(held.given(5).await, [12, 10, 11, 13, 14]);
+        held.let_go(14);
+    }
+
+    /// One that stopped waiting is passed over, and the line goes on.
+    #[tokio::test]
+    async fn a_reel_no_longer_waiting_does_not_hold_the_line() {
+        let turns = Arc::new(Turns::default());
+        let first = turns.turn(1, turns.ticket()).await;
+        let ticket = turns.ticket();
+        let waiting = {
+            let turns = Arc::clone(&turns);
+            tokio::spawn(async move { drop(turns.turn(2, ticket).await) })
+        };
+        while turns.waiting() < 1 {
+            tokio::task::yield_now().await;
+        }
+        waiting.abort();
+        let _ = waiting.await;
+        drop(first);
+        let next = tokio::time::timeout(Duration::from_secs(5), turns.turn(3, turns.ticket()));
+        assert!(next.await.is_ok(), "the line stalled");
+        assert_eq!(turns.waiting(), 0);
+    }
+
+    /// Reels asked for while one's video comes are fetched a file at a
+    /// time, the reel made current last first, then the rest by closeness,
+    /// every file once: the sound of the reel that came first waits behind
+    /// the video of the one shown.
+    #[tokio::test]
+    async fn the_files_of_the_reel_shown_come_before_those_of_reels_passed_by() {
+        use wiremock::{Mock, Request, ResponseTemplate};
+
+        let server = wiremock::MockServer::start().await;
+        let asked = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+        let first_video = reel(9, &server.uri());
+        let first_video = tracks(&first_video, size(270, 480)).unwrap().video.url;
+        let slow = first_video.trim_start_matches(&server.uri()).to_string();
+        let counted = Arc::clone(&asked);
+        Mock::given(wiremock::matchers::method("GET"))
+            .respond_with(move |request: &Request| {
+                let path = request.url.path().to_string();
+                lock(&counted).push(path.clone());
+                let answer =
+                    ResponseTemplate::new(200).set_body_raw(b"bytes".to_vec(), "video/mp4");
+                if path == slow {
+                    answer.set_delay(Duration::from_millis(500))
+                } else {
+                    answer
+                }
+            })
+            .mount(&server)
+            .await;
+        let tmp = tempfile::tempdir().unwrap();
+        let app = std::rc::Rc::new(app(false));
+        let fetcher = Arc::new(tokio::sync::Mutex::new(fetcher(
+            &server,
+            tmp.path().join("reels"),
+        )));
+        let turns = Arc::new(Turns::default());
+        let holding = Arc::new(AtomicUsize::new(0));
+        let prepare = |at: usize| {
+            let ticket = turns.ticket();
+            let (app, fetcher, turns, holding) = (
+                std::rc::Rc::clone(&app),
+                Arc::clone(&fetcher),
+                Arc::clone(&turns),
+                Arc::clone(&holding),
+            );
+            let reel = reel(at, &server.uri());
+            tokio::task::spawn_local(async move {
+                let chosen = tracks(&reel, size(270, 480)).unwrap();
+                let mut turn: Option<Turn> = None;
+                for part in chosen.parts() {
+                    let held = match turn.take() {
+                        Some(turn) => turn.again().await,
+                        None => turns.turn(at, ticket).await,
+                    };
+                    assert_eq!(holding.fetch_add(1, Ordering::SeqCst), 0, "two at once");
+                    let fetched = fetcher.lock().await.part(&app, &reel, &chosen, part).await;
+                    holding.fetch_sub(1, Ordering::SeqCst);
+                    fetched.unwrap();
+                    turn = Some(held);
+                }
+            })
+        };
+
+        // `Acting` is not shared across threads: the prepares take turns on one.
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                turns.show(Some(9));
+                let mut prepares = vec![prepare(9)];
+                let started = Instant::now();
+                while lock(&asked).is_empty() {
+                    assert!(
+                        started.elapsed() < Duration::from_secs(5),
+                        "nothing fetched"
+                    );
+                    tokio::task::yield_now().await;
+                }
+                for at in 10..=13 {
+                    prepares.push(prepare(at));
+                }
+                while turns.waiting() < 4 {
+                    tokio::task::yield_now().await;
+                }
+                turns.show(Some(12));
+                for prepare in prepares {
+                    prepare.await.unwrap();
+                }
+            })
+            .await;
+
+        let file = |n: usize, part: &str| {
+            let pk = snob_fake_ig::clips::reel_pk(n);
+            match part {
+                "audio" => format!("/media/reel-{pk}-audio.mp4"),
+                _ => format!("/media/reel-{pk}-v480.mp4"),
+            }
+        };
+        let order: Vec<String> = [
+            (9, "video"),
+            (12, "video"),
+            (12, "audio"),
+            (13, "video"),
+            (13, "audio"),
+            (11, "video"),
+            (11, "audio"),
+            (9, "audio"),
+            (10, "video"),
+            (10, "audio"),
+        ]
+        .into_iter()
+        .map(|(n, part)| file(n, part))
+        .collect();
+        assert_eq!(*lock(&asked), order, "nothing dropped, nothing twice");
     }
 }
