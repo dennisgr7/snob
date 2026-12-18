@@ -1,7 +1,7 @@
 import { test, expect } from '@playwright/test';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { FEATURES, INSTALL } from '@/lib/content';
+import { FEATURES, INSTALL, ROADMAP } from '@/lib/content';
 import { SITE } from '@/lib/site';
 import { plainLine } from '@/lib/terminal';
 
@@ -48,6 +48,25 @@ test('llms.txt points at the twin', async ({ request }) => {
   const index = await response.text();
   expect(index).toMatch(new RegExp(`^# ${SITE.name}`));
   expect(index).toContain(`${SITE.url}/index.md`);
+  expect(index).toContain(`${SITE.url}/roadmap.md`);
+});
+
+test('the roadmap has a Markdown twin with every goal the page shows', async ({ request, page }) => {
+  const response = await request.get('/roadmap.md');
+  expect(response.status()).toBe(200);
+  expect(response.headers()['content-type']).toContain('text/markdown');
+  const markdown = await response.text();
+
+  await page.goto('/roadmap/');
+  await expect(page.locator('link[rel="alternate"][type="text/markdown"]')).toHaveAttribute('href', `${SITE.url}/roadmap.md`);
+  const html = (await page.locator('main').textContent()) ?? '';
+  for (const goal of [ROADMAP.big, ROADMAP.next]) {
+    for (const text of [goal.name, goal.description, ...(goal.parts ?? []).flatMap((p) => [p.name, p.description])]) {
+      expect(markdown).toContain(text);
+      expect(html).toContain(text);
+    }
+  }
+  expect(markdown).toContain(`HTML version: ${SITE.url}/roadmap/`);
 });
 
 test('the head tells search, previews and agents what the page is', async ({ page }) => {
@@ -83,10 +102,11 @@ test('the JSON-LD describes the tool at the released version', async ({ page }) 
   expect(graph.some((node) => node['@type'] === 'WebSite')).toBe(true);
 });
 
-test('robots.txt and the sitemap list the home page and nothing else', async ({ request }) => {
+test('robots.txt and the sitemap list the home page and the roadmap, and nothing else', async ({ request }) => {
   const robots = await (await request.get('/robots.txt')).text();
   expect(robots).toContain(`Sitemap: ${SITE.url}/sitemap-index.xml`);
   const sitemap = await (await request.get('/sitemap-0.xml')).text();
-  expect(sitemap.match(/<loc>/g)).toHaveLength(1);
+  expect(sitemap.match(/<loc>/g)).toHaveLength(2);
   expect(sitemap).toContain(`<loc>${SITE.url}/</loc>`);
+  expect(sitemap).toContain(`<loc>${SITE.url}/roadmap/</loc>`);
 });

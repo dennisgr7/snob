@@ -1,0 +1,66 @@
+---
+import BaseLayout from '@/layouts/BaseLayout.astro';
+import Cursor from '@/components/Cursor.astro';
+import Points from '@/components/Points.astro';
+import { ROADMAP } from '@/lib/content';
+import { SITE } from '@/lib/site';
+
+/**
+ * What comes next. Every word is `ROADMAP`'s: each goal carries a chip that
+ * says where it stands, and the page ends on what is installable today, so a
+ * plan is never taken for a release.
+ */
+const { next, big } = ROADMAP;
+const chip = 'inline-block rounded-control border border-accent px-2 py-0.5 font-mono text-xs font-normal whitespace-nowrap text-accent';
+---
+
+<BaseLayout title={ROADMAP.pageTitle} description={ROADMAP.description} markdownTwin="/roadmap.md" ogImage="/og.png">
+  <section aria-labelledby="roadmap-title" class="mx-auto max-w-page px-4 pt-10 pb-12 sm:px-6 md:pt-20 md:pb-16">
+    <h1 id="roadmap-title" class="font-mono text-hero font-bold">
+      {ROADMAP.title} <span class="whitespace-nowrap"><span class="text-accent">{ROADMAP.accent}</span><Cursor /></span>
+    </h1>
+    <p class="mt-6 max-w-[62ch] text-lg text-muted">{ROADMAP.lead}</p>
+  </section>
+
+  <div class="mx-auto max-w-page space-y-8 px-4 pb-16 sm:px-6 md:pb-28">
+    <article id={big.id} aria-labelledby={`${big.id}-title`} class="scroll-mt-8 rounded-card border border-accent bg-surface p-5 sm:p-8">
+      <p class="font-mono text-xs tracking-wide text-muted uppercase">{ROADMAP.bigLabel}</p>
+      <h2 id={`${big.id}-title`} class="mt-3 font-mono text-h2 font-bold">
+        {big.name} <span class={`${chip} ml-1 align-middle`}>{big.stage}</span>
+      </h2>
+      <p class="mt-4 max-w-[62ch] text-muted">{big.description}</p>
+      <ul class="mt-8 grid gap-4 md:grid-cols-3">
+        {
+          big.parts?.map((part, index) => (
+            <li class="rounded-card border border-line bg-bg p-4">
+              <p class="font-mono text-xs text-accent">{String(index + 1).padStart(2, '0')}</p>
+              <h3 class="mt-2 font-mono text-sm font-bold">{part.name}</h3>
+              <p class="mt-2 text-sm text-muted">{part.description}</p>
+            </li>
+          ))
+        }
+      </ul>
+    </article>
+
+    <article id={next.id} aria-labelledby={`${next.id}-title`} class="scroll-mt-8 rounded-card border border-line bg-surface p-5 sm:p-8">
+      <h2 id={`${next.id}-title`} class="font-mono text-lg font-bold">
+        {next.name} <span class={`${chip} ml-1 align-middle`}>{next.stage}</span>
+      </h2>
+      <p class="mt-3 max-w-[62ch] text-muted">{next.description}</p>
+    </article>
+
+    <div class="pt-8">
+      <h2 class="font-mono text-sm font-bold">{ROADMAP.also.title}</h2>
+      <Points points={ROADMAP.also.points} class="mt-4" />
+    </div>
+
+    <div class="space-y-3 border-t border-line pt-8 text-sm text-muted">
+      <p class="max-w-[70ch] border-l-2 border-accent pl-4">
+        {ROADMAP.today} <a href="/#install">{ROADMAP.todayLink}</a>
+      </p>
+      <p>
+        {ROADMAP.ideas} <a href={`${SITE.repository}/issues`}>{ROADMAP.ideasLink}</a><span aria-hidden="true"> ↗</span>
+      </p>
+    </div>
+  </div>
+</BaseLayout>

@@ -8,6 +8,9 @@ import { VERSION } from './version.ts';
  * promise what the README does not: the commands and their wording come from
  * it and from `--help`.
  *
+ * The roadmap (`ROADMAP`) is the one place that speaks of what is not built:
+ * it says so on every item, and names no date.
+ *
  * **What is released is the command line**, with the MCP server, the monitor
  * and the webhooks in it. The desktop app is in no release: `APP` says how
  * far it goes, and nothing here offers it for download.
@@ -171,6 +174,9 @@ export const STAR = {
   line: 'Useful to you? A star on GitHub helps other people find it.',
   link: 'Star it on GitHub',
 } as const;
+
+/** The bar's way to the roadmap, beside the Star link. */
+export const ROADMAP_LINK = { href: '/roadmap/', label: 'Roadmap' } as const;
 
 /** The bar on top: the tools that have a section, and the install. */
 export const NAV = {
@@ -547,8 +553,75 @@ export const INSTALL_SECTION = {
     'Every way below installs the command line, which carries the MCP server and the monitor. The app is in no release yet, so there is nothing of it to download.',
 } as const;
 
+/** A goal on the roadmap, and the parts of it worth naming. */
+export interface Goal {
+  /** The anchor of its card. */
+  id: string;
+  /** Where it stands, said in the chip beside the name. */
+  stage: string;
+  name: string;
+  description: string;
+  parts?: readonly { name: string; description: string }[];
+}
+
+/**
+ * What comes next, beyond what is released. Plans, not promises: each item is
+ * marked as such, none carries a date, and the page says what to install today.
+ */
+export const ROADMAP = {
+  title: 'Where snob',
+  accent: 'goes next.',
+  lead: 'What is being built after the command line, in plain words. These are plans, not releases: nothing below has a date, and none of it is in what you can install today.',
+  pageTitle: `Roadmap · ${SITE.name}`,
+  description: `What comes next for ${SITE.name}: a smart search in the desktop app, and a native Android app with its own MCP server.`,
+  next: {
+    id: 'smart-search',
+    stage: 'next',
+    name: 'A smart search in the desktop app',
+    description:
+      'One search box for everything the app knows: accounts, the lists and how they cross, profiles, posts, stories and saved media, found by what you mean and not only by the exact name.',
+  } as Goal,
+  big: {
+    id: 'android',
+    stage: 'the big one',
+    name: 'snob for Android',
+    description:
+      'The same client in your pocket: signed in as you, on the same engine and the same light pace toward Instagram, with the tools that come with it.',
+    parts: [
+      {
+        name: 'Native',
+        description: 'An Android app of its own, not a web page in a frame and not a port of the desktop window.',
+      },
+      {
+        name: 'Every screen',
+        description: 'Laid out for phones, tablets, foldables and everything in between, in either orientation, folded or open.',
+      },
+      {
+        name: 'Its own MCP server',
+        description: 'An MCP server built into the app, so an AI agent can reach the same tools on the phone, under the same yes.',
+      },
+    ],
+  } as Goal,
+  bigLabel: 'The big goal',
+  /** Said of the desktop app, as `APP.description` already does. */
+  also: {
+    title: 'Also on the way',
+    points: [
+      {
+        term: 'The app’s screens',
+        means: 'the desktop app shows what the tools already do: lists, profiles, stories and the monitor',
+      },
+    ] as readonly Point[],
+  },
+  today: 'What you can install today is the command line, with the MCP server, the monitor and the webhooks in it.',
+  todayLink: 'Install it',
+  ideas: 'Something you would like to see here?',
+  ideasLink: 'Open an issue on GitHub',
+} as const;
+
 /** What llms.txt says of each link it lists. */
 export const LLMS = {
   home: 'what snob is, what its command line, its MCP server and its monitor do, how it behaves, and how to install it.',
+  roadmap: 'what comes next: a smart search in the desktop app and a native Android app with its own MCP server.',
   repository: 'source code, releases and the README.',
 } as const;

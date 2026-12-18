@@ -20,6 +20,7 @@ ${HERO.lead} Commands: ${commands}.
 ## Pages
 
 - [Home](${at('/index.md')}): ${LLMS.home}
+- [Roadmap](${at('/roadmap.md')}): ${LLMS.roadmap}
 
 ## Source
 

@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test';
+import { ROADMAP, ROADMAP_LINK, STAR } from '@/lib/content';
 import { MISSING } from './routes';
 
 test('the home page answers with its basic structure', async ({ page }) => {
@@ -25,3 +26,25 @@ test('the design system is not for search', async ({ page, request }) => {
   expect(sitemap).not.toContain('/design-system');
   expect(sitemap).not.toContain('/404');
 });
+
+for (const viewport of [
+  { width: 1280, height: 800 },
+  { width: 375, height: 740 },
+]) {
+  test(`the bar's Roadmap control, beside Star, opens the roadmap at ${viewport.width}px`, async ({ page }) => {
+    await page.setViewportSize(viewport);
+    await page.goto('/');
+    const nav = page.getByRole('navigation');
+    const roadmap = nav.getByRole('link', { name: ROADMAP_LINK.label, exact: true });
+    await expect(roadmap).toBeVisible();
+    await expect(nav.getByRole('link', { name: new RegExp(STAR.label) })).toBeVisible();
+    await roadmap.click();
+    await expect(page).toHaveURL(/\/roadmap\/$/);
+    await expect(page.locator('h1')).toHaveCount(1);
+    await expect(page.locator('h1')).toContainText(ROADMAP.title);
+    await expect(nav.getByRole('link', { name: ROADMAP_LINK.label, exact: true })).toHaveAttribute('aria-current', 'page');
+    await expect(page.locator('meta[name="robots"]')).toHaveAttribute('content', /^index, follow/);
+    const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+    expect(overflow).toBe(0);
+  });
+}
