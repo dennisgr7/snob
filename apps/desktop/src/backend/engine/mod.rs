@@ -501,6 +501,11 @@ fn unread(paths: &AppPaths, viewer: Pk, error: &anyhow::Error) -> Unread {
 /// [`unread`] of the engine's reading of `error`, by its kind and reason. A
 /// pause with no end in the failure itself (a push-back just answered) ends
 /// when the account's budget says.
+///
+/// **A read the person stopped is not a failure**: leaving a screen stops
+/// what it was reading, and that is neither an error in the log nor one
+/// recorded, so it carries no code, as every other stopped read does. A wait
+/// past the limit ends the same way (`Outcome::Interrupted`) and is still one.
 fn said_as(paths: &AppPaths, viewer: Pk, doc: &ErrorDoc, error: &anyhow::Error) -> Unread {
     match (doc.code, doc.reason) {
         // A name that now answers to another account is nobody by that name,
@@ -511,6 +516,10 @@ fn said_as(paths: &AppPaths, viewer: Pk, doc: &ErrorDoc, error: &anyhow::Error) 
         (Outcome::NoSession, _) => Unread::NoSession,
         (Outcome::RateLimited | Outcome::Challenge, _) => {
             Unread::Paused(doc.cooldown_until.or_else(|| paused(paths, viewer)))
+        }
+        (Outcome::Interrupted, reason) if reason != Some(Reason::BudgetWait) => {
+            tracing::debug!("a read was stopped before it answered");
+            Unread::Failed(String::new())
         }
         _ => Unread::Failed(log::failed(error)),
     }
@@ -606,6 +615,31 @@ mod tests {
             said(&paths, IgError::Challenge { url: None }),
             Unread::Paused(None)
         );
+    }
+
+    /// A read stopped by the person leaving is said with no code, which is
+    /// what nothing logged as a failure carries; a wait past its limit ends
+    /// the same way and is logged under one.
+    #[test]
+    fn a_read_the_person_stopped_is_not_logged_as_a_failure() {
+        let (_root, paths) = paths();
+        assert_eq!(
+            said(&paths, IgError::Canceled),
+            Unread::Failed(String::new())
+        );
+        let stopped = Failure::interrupted();
+        assert_eq!(
+            said_as(&paths, ME, &stopped.doc, stopped.error()),
+            Unread::Failed(String::new())
+        );
+        let waited = IgError::WaitTooLong {
+            wait: Duration::from_secs(9),
+            limit: Duration::from_secs(1),
+        };
+        let Unread::Failed(code) = said(&paths, waited) else {
+            panic!("a wait past the limit is a failure");
+        };
+        assert!(!code.is_empty());
     }
 
     /// The engine refuses a pk no longer in the registry as `Engine::resolve`
