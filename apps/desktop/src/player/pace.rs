@@ -1,6 +1,7 @@
 //! Pacing thread for the Reels player: owns the active and pre-started pairs
 //! (the next reel's, and the one before's so a step back plays at once, both
-//! started only once a reel has settled as the one played), paces frames on the audio clock (or wall clock when no audio device
+//! started only once a reel has settled as the one played, and neither once
+//! the reel it was asked beside is left), paces frames on the audio clock (or wall clock when no audio device
 //! exists, or the one there asks for no sound) using a high-resolution
 //! waitable timer (never `cx.background_executor().timer`), loops on one
 //! clock with `LOOP_LEAD` 2.5 s, swaps resize streams only after the new
@@ -472,6 +473,29 @@ struct SpawnWant {
     req: OpenRequest,
 }
 
+/// The reels the pacer still wants pairs of, read by the spawner as each
+/// want's turn comes: one asked for a reel left meanwhile is not started.
+/// Stepping through reels, a pair of the one before a reel left was started
+/// 389 ms after that reel was left, its want already queued (December 2026).
+#[derive(Clone, Copy, Default)]
+struct Wanted {
+    current: Option<u64>,
+    next: Option<u64>,
+    behind: Option<u64>,
+}
+
+impl Wanted {
+    fn wants(&self, kind: SpawnKind, reel: u64) -> bool {
+        let reel = Some(reel);
+        reel == self.current
+            || match kind {
+                SpawnKind::Next => reel == self.next,
+                SpawnKind::Behind => reel == self.behind,
+                SpawnKind::Loop => false,
+            }
+    }
+}
+
 enum ReapItem {
     Pair(Pair),
     Video(VideoReader),
@@ -584,6 +608,7 @@ struct Pacer {
     tally: Option<Tally>,
 
     want_tx: Option<Sender<SpawnWant>>,
+    wanted: Arc<std::sync::Mutex<Wanted>>,
     spawned: Receiver<(SpawnKind, u64, anyhow::Result<Pair>)>,
     reap: Option<Sender<ReapItem>>,
     spawner: Option<std::thread::JoinHandle<()>>,
@@ -600,8 +625,10 @@ impl Pacer {
     ) -> Self {
         let (want_tx, want_rx) = channel::<SpawnWant>();
         let (done_tx, spawned) = channel::<(SpawnKind, u64, anyhow::Result<Pair>)>();
+        let wanted = Arc::new(std::sync::Mutex::new(Wanted::default()));
         let spawner = {
             let opener = Arc::clone(&opener);
+            let wanted = Arc::clone(&wanted);
             std::thread::Builder::new()
                 .name("player-spawner".into())
                 .spawn(move || {
@@ -618,7 +645,11 @@ impl Pacer {
                             latest[slot(more.kind)] = Some(more);
                         }
                         for want in latest.into_iter().flatten() {
-                            let res = Pair::start_keeping(&*opener, want.req, true);
+                            let res = if lock(&wanted).wants(want.kind, want.req.reel) {
+                                Pair::start_keeping(&*opener, want.req, true)
+                            } else {
+                                Err(anyhow::anyhow!("no longer wanted"))
+                            };
                             if done_tx.send((want.kind, want.req.reel, res)).is_err() {
                                 return;
                             }
@@ -683,6 +714,7 @@ impl Pacer {
             wall: WallClock::reset(0.0),
             tally: None,
             want_tx: Some(want_tx),
+            wanted,
             spawned,
             reap: Some(reap),
             spawner,
@@ -690,6 +722,16 @@ impl Pacer {
         };
         pacer.open_audio_stream();
         pacer
+    }
+
+    /// Tells the spawner which reels are still wanted: before each want is
+    /// sent, and whenever the reels beside the one playing change.
+    fn publish_wanted(&self) {
+        *lock(&self.wanted) = Wanted {
+            current: self.current_reel,
+            next: self.next_reel,
+            behind: self.behind_reel,
+        };
     }
 
     fn send_reap(&self, item: ReapItem) {
@@ -982,6 +1024,7 @@ impl Pacer {
             Command::Stop => self.stop(),
             Command::Play { .. } | Command::Shutdown(_) => {}
         }
+        self.publish_wanted();
     }
 
     /// Whether the reel playing plays again at its end. Told not to, the
@@ -1116,6 +1159,7 @@ impl Pacer {
         self.close(Ended::Closed);
         self.current_reel = Some(reel);
         self.next_reel = next;
+        self.publish_wanted();
         self.neighbors_at = None;
         self.released = None;
         self.loop_no = 0;
@@ -1286,6 +1330,7 @@ impl Pacer {
             when: self.ahead(),
             sound: self.current_rate(),
         };
+        self.publish_wanted();
         if let Some(want_tx) = &self.want_tx {
             let _ = want_tx.send(SpawnWant {
                 kind: SpawnKind::Next,
@@ -1318,6 +1363,7 @@ impl Pacer {
             when: When::Now,
             sound: self.current_rate(),
         };
+        self.publish_wanted();
         if let Some(want_tx) = &self.want_tx {
             let _ = want_tx.send(SpawnWant {
                 kind: SpawnKind::Behind,
@@ -1340,6 +1386,7 @@ impl Pacer {
             when: self.ahead(),
             sound: self.current_rate(),
         };
+        self.publish_wanted();
         if let Some(want_tx) = &self.want_tx {
             let _ = want_tx.send(SpawnWant {
                 kind: SpawnKind::Loop,
@@ -2501,6 +2548,8 @@ mod tests {
     struct Decoders {
         ahead_works: bool,
         now_works: bool,
+        /// How long a pair started ahead takes to open.
+        ahead_takes: Duration,
         asked: std::sync::Mutex<Vec<(u64, When)>>,
     }
 
@@ -2509,6 +2558,16 @@ mod tests {
             Arc::new(Self {
                 ahead_works,
                 now_works,
+                ahead_takes: Duration::ZERO,
+                asked: std::sync::Mutex::new(Vec::new()),
+            })
+        }
+
+        fn slow_ahead(takes: Duration) -> Arc<Self> {
+            Arc::new(Self {
+                ahead_works: true,
+                now_works: true,
+                ahead_takes: takes,
                 asked: std::sync::Mutex::new(Vec::new()),
             })
         }
@@ -2521,6 +2580,9 @@ mod tests {
 
         fn open_pair(&self, req: OpenRequest) -> anyhow::Result<OpenedPair> {
             lock(&self.asked).push((req.reel, req.when));
+            if req.when == When::Ahead {
+                std::thread::sleep(self.ahead_takes);
+            }
             let works = match req.when {
                 When::Ahead => self.ahead_works,
                 When::Now => self.now_works,
@@ -2683,6 +2745,51 @@ mod tests {
         assert!(
             asked.len() <= 6,
             "four plays at most and two beside: {asked:?}"
+        );
+    }
+
+    /// A reel left while the one after it is being started ahead has the
+    /// one before it, asked for with it, never started.
+    #[test]
+    fn the_reel_before_one_left_is_not_started_once_its_turn_comes() {
+        let decoders = Decoders::slow_ahead(Duration::from_millis(400));
+        let (events, mut shown) = tokio::sync::mpsc::unbounded_channel();
+        let cmds = spawn(
+            Config {
+                column: (16, 16),
+                ..Config::default()
+            },
+            Arc::clone(&decoders) as Arc<dyn MediaOpener>,
+            Arc::new(SimulatedAudio::unavailable()),
+            events,
+        );
+        cmds.send(Command::Play {
+            reel: 5,
+            next: Some(6),
+        })
+        .unwrap();
+        cmds.send(Command::Behind(Some(4))).unwrap();
+        wait_for(&mut shown, Duration::from_secs(3), frame_of(5)).expect("reel 5 plays");
+        // Settled: reel 6 is being started ahead, reel 4 asked for after it.
+        let ahead = Instant::now() + Duration::from_secs(3);
+        while !lock(&decoders.asked).contains(&(6, When::Ahead)) {
+            assert!(Instant::now() < ahead, "reel 6 was never started ahead");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        cmds.send(Command::Play {
+            reel: 7,
+            next: Some(8),
+        })
+        .unwrap();
+        cmds.send(Command::Behind(Some(6))).unwrap();
+        wait_for(&mut shown, Duration::from_secs(3), frame_of(7)).expect("reel 7 plays");
+        std::thread::sleep(Duration::from_millis(600));
+        stop(&cmds);
+
+        let asked = lock(&decoders.asked).clone();
+        assert!(
+            !asked.iter().any(|(reel, _)| *reel == 4),
+            "the reel before one left was started: {asked:?}"
         );
     }
 
