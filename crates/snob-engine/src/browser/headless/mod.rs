@@ -577,6 +577,21 @@ impl Headless {
     /// it: whatever handed it over, the owner's socket included, it is held to
     /// the allowlist by the process that would send it.
     pub(crate) async fn ask_as(&self, session: &Session, call: Call) -> Result<Told, PageError> {
+        self.ask_unless(session, call, &AtomicBool::new(false))
+            .await
+    }
+
+    /// [`Self::ask_as`] for a request whose asker may stop waiting, which
+    /// `left` then says: **one not sent yet is not sent**, no browser is
+    /// started for it, and the account's next request does not wait behind
+    /// it. One already sent is answered as any other; nothing reads the
+    /// answer.
+    pub(crate) async fn ask_unless(
+        &self,
+        session: &Session,
+        call: Call,
+        left: &AtomicBool,
+    ) -> Result<Told, PageError> {
         if let Some(what) = snob_ig::allowlist::refused_ask(&call.ask) {
             tracing::error!(request = %what, "refused a call snob may not send");
             return Err(PageError::NotAllowed(what));
@@ -592,7 +607,7 @@ impl Headless {
             Ask::Viewer => live.viewer_tab(&origin),
             _ => call.ask.tab(),
         };
-        self.on_ready_tab(session, &origin, pick, async |live, _| {
+        self.on_ready_tab(session, &origin, pick, left, async |live, _| {
             let told = answer_on(live, session, &call).await;
             // Whatever failed once a push-back was heard, the push-back is
             // the answer.
@@ -616,6 +631,7 @@ impl Headless {
         session: &Session,
         origin: &str,
         tab: impl Fn(&Live) -> Tab,
+        left: &AtomicBool,
         step: impl AsyncFnOnce(&mut Live, i64) -> Result<T, PageError>,
     ) -> Result<T, PageError> {
         let account = self.account(session.ds_user_id);
@@ -627,6 +643,10 @@ impl Headless {
         }
         let mut starts = 0;
         let ready = loop {
+            // Its turn came, or a browser started, after its asker left.
+            if left.load(Ordering::SeqCst) {
+                return Err(nobody_waits());
+            }
             if crate::browser::owner::signed_out(&self.paths, session) {
                 tracing::debug!(
                     account = %session.ds_user_id,
@@ -680,6 +700,8 @@ impl Headless {
             }
         };
         let result = match ready {
+            // The tab stays where it was made ready, for the next request.
+            Ok(_) if left.load(Ordering::SeqCst) => Err(nobody_waits()),
             Ok(world) => {
                 let live = slot.as_mut().expect("the tab was made ready above");
                 step(live, world).await
@@ -909,6 +931,13 @@ impl Headless {
             tracing::warn!(%account, error = %said, next, "the browser could not be started");
         }
     }
+}
+
+/// What a request not sent because its asker left ends as. Nothing reads it:
+/// the asker is gone.
+fn nobody_waits() -> PageError {
+    tracing::debug!("a request nobody waits for any more was not sent");
+    PageError::NotReady("nobody waits for the answer any more".into())
 }
 
 /// A failure of the browser, or of driving it, as the page reports one.

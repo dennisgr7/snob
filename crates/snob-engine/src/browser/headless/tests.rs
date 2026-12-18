@@ -181,6 +181,60 @@ async fn a_request_to_another_site_starts_no_browser() {
     );
 }
 
+/// A request whose asker left before its turn starts no browser and sends
+/// nothing. Nothing here reaches a browser, so none is needed.
+#[tokio::test]
+async fn a_request_its_asker_left_starts_no_browser() {
+    let server = site(None).await;
+    let root = tempfile::tempdir().unwrap();
+    let headless = Headless::new(never_signed_out(root.path()));
+    let session = made("42%3Aleft%3A1", 1_000);
+
+    let sent = headless
+        .ask_unless(&session, answer(&server), &AtomicBool::new(true))
+        .await;
+    assert!(matches!(sent, Err(PageError::NotReady(_))), "{sent:?}");
+    assert!(headless.account(Pk::new(42)).live.lock().await.is_none());
+    assert_eq!(loads(&server).await + asked(&server).await, 0);
+}
+
+/// A read waiting for the account's browser behind another, whose asker
+/// leaves meanwhile, is not sent when its turn comes, and the browser is
+/// left as it was for the next.
+#[tokio::test]
+async fn a_read_its_asker_left_while_it_waited_is_not_sent() {
+    let arrived = Arc::new(AtomicBool::new(false));
+    let server = refusing(AnsweredSlowly(Arc::clone(&arrived)), "").await;
+    let tmp = tempfile::tempdir().unwrap();
+    let headless = Headless::new(never_signed_out(tmp.path()));
+    let session = made("42%3Awaited%3A1", 1_000);
+
+    if !started(&headless, &session, answer(&server)).await {
+        return;
+    }
+    arrived.store(false, Ordering::SeqCst);
+    let left = AtomicBool::new(false);
+    let (first, second) = tokio::join!(headless.ask_as(&session, answer(&server)), async {
+        while !arrived.load(Ordering::SeqCst) {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        tokio::join!(
+            headless.ask_unless(&session, answer(&server), &left),
+            async { left.store(true, Ordering::SeqCst) }
+        )
+        .0
+    });
+    first.expect("the request in flight is answered");
+    assert!(matches!(second, Err(PageError::NotReady(_))), "{second:?}");
+    assert_eq!(asked(&server).await, 2, "the read given up was sent");
+    headless
+        .ask_as(&session, answer(&server))
+        .await
+        .expect("the browser answers the next request");
+    assert_eq!(loads(&server).await, 1, "the page was loaded again");
+    headless.release(None).await;
+}
+
 /// A session its account was signed out of is refused by the browsers'
 /// holder itself, before a browser is started for it: a request that
 /// passed the command's own look as `logout` began, and waited for the

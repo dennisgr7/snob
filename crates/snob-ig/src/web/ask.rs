@@ -133,6 +133,13 @@ impl Ask {
         }
     }
 
+    /// Whether it changes something at Instagram: **one handed to a browser is
+    /// sent whoever stops waiting for its answer**, where a read given up is
+    /// not.
+    pub fn writes(&self) -> bool {
+        matches!(self, Self::Write { .. } | Self::StorySeen(_))
+    }
+
     /// Which tab asks it: the Reels section's calls, a reel's like and its
     /// undo, and a reel's document the reels tab; who the document was
     /// served to, what the home document preloads, the home document

@@ -554,9 +554,18 @@ impl Remote {
         };
         let patience = Duration::from_millis(call.timeout_ms) + ALLOWANCE;
         let session = Box::new(session.clone());
+        let given_up = if call.ask.writes() {
+            GivenUp::Silently
+        } else {
+            GivenUp::Said
+        };
         let call = Box::new(call);
         let said = link
-            .call(move |id| ipc::ToOwner::Ask { id, session, call }, patience)
+            .call_or_give_up(
+                move |id| ipc::ToOwner::Ask { id, session, call },
+                patience,
+                given_up,
+            )
             .await;
         match owner_said(said)? {
             ipc::FromOwner::Told { told, .. } => told.map(|told| *told),
@@ -719,6 +728,8 @@ struct Link {
     tasks: [tokio::task::JoinHandle<()>; 2],
     /// The owner's process, where it can be waited for.
     owner: Option<socket::Owner>,
+    /// Whether the owner is of this build, and reads all this one says.
+    ours: bool,
 }
 
 impl Drop for Link {
@@ -743,13 +754,30 @@ impl Drop for Dies {
     }
 }
 
+/// Whether the owner is told that a request's caller stopped waiting.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum GivenUp {
+    /// A read: the owner does not send one it has not sent yet, and the
+    /// account's next request does not wait behind it.
+    Said,
+    Silently,
+}
+
 /// Forgets a request whose caller stopped waiting, so its late answer is
-/// dropped rather than kept.
-struct Forget<'a>(&'a Pending, u64);
+/// dropped rather than kept, and says so to the owner when `given_up` asks.
+struct Forget<'a> {
+    link: &'a Link,
+    id: u64,
+    given_up: GivenUp,
+}
 
 impl Drop for Forget<'_> {
     fn drop(&mut self) {
-        lock(self.0).remove(&self.1);
+        // Still there: no answer came, and the link did not die.
+        let unanswered = lock(&self.link.pending).remove(&self.id).is_some();
+        if unanswered && self.given_up == GivenUp::Said && self.link.ours {
+            self.link.tell(&ipc::ToOwner::GaveUp { id: self.id });
+        }
     }
 }
 
@@ -770,12 +798,12 @@ impl Link {
                                 "the owner of the browsers was running already; the browsers log there, at the level of the command that started it"
                             );
                         }
-                        return Ok(Self::over(stream, heard));
+                        return Ok(Self::over(stream, heard, true));
                     }
                     // Asked already, and still taking commands for a moment.
                     Ok(Handshake::Theirs { .. }) if retired => {}
                     Ok(Handshake::Theirs { stream, .. }) if start.is_none() => {
-                        return Ok(Self::over(stream, heard));
+                        return Ok(Self::over(stream, heard, false));
                     }
                     Ok(Handshake::Theirs {
                         mut stream,
@@ -837,7 +865,7 @@ impl Link {
         }
     }
 
-    fn over(stream: socket::Stream, heard: Heard) -> Self {
+    fn over(stream: socket::Stream, heard: Heard, ours: bool) -> Self {
         let owner = socket::owner_of(&stream);
         let (mut from, mut to) = tokio::io::split(stream);
         let pending: Pending = Arc::default();
@@ -890,6 +918,7 @@ impl Link {
             alive,
             tasks: [writer, reader],
             owner,
+            ours,
         }
     }
 
@@ -910,10 +939,26 @@ impl Link {
         make: impl FnOnce(u64) -> ipc::ToOwner,
         patience: Duration,
     ) -> Result<ipc::FromOwner> {
+        self.call_or_give_up(make, patience, GivenUp::Silently)
+            .await
+    }
+
+    /// [`Self::call`], the owner told as `given_up` says when the caller stops
+    /// waiting before the answer: dropped, or out of `patience`.
+    async fn call_or_give_up(
+        &self,
+        make: impl FnOnce(u64) -> ipc::ToOwner,
+        patience: Duration,
+        given_up: GivenUp,
+    ) -> Result<ipc::FromOwner> {
         let id = self.next.fetch_add(1, Ordering::Relaxed);
         let (answered, answer) = oneshot::channel();
         lock(&self.pending).insert(id, answered);
-        let _forget = Forget(&self.pending, id);
+        let _forget = Forget {
+            link: self,
+            id,
+            given_up,
+        };
         if !self.alive() {
             bail!("the connection to it is closed");
         }
@@ -1247,6 +1292,104 @@ mod tests {
         );
         eprintln!("{why}; skipping");
         true
+    }
+
+    /// A read its command stopped waiting for, while another held the
+    /// account's browser, is never sent by the owner: the command's next read
+    /// is the next the site hears.
+    #[tokio::test]
+    async fn a_read_the_command_gave_up_is_not_sent_by_the_owner() {
+        use snob_ig::web::Ask;
+        use wiremock::matchers::{method, path};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+
+        if no_browser_here() {
+            return;
+        }
+        const READ: &str = "/api/v1/friendships/42/following/";
+        let site = MockServer::start().await;
+        let document = r#"<!doctype html><title>site</title><script type="application/json">{"define":[["PolarisViewer",[],{"data":{"id":"42","username":"me","fbid":"17841400000000042"},"id":"42"},1508]]}</script>"#;
+        Mock::given(method("GET"))
+            .and(path("/"))
+            .respond_with(ResponseTemplate::new(200).set_body_raw(document, "text/html"))
+            .mount(&site)
+            .await;
+        let slow = Duration::from_millis(1_500);
+        Mock::given(method("GET"))
+            .and(path(READ))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_string("{}")
+                    .set_delay(slow),
+            )
+            .mount(&site)
+            .await;
+        let read = || Call {
+            ask: Ask::Rest {
+                read: snob_ig::allowlist::Rest::Following(Pk::new(42)),
+                query: Vec::new(),
+            },
+            origin: site.uri(),
+            referrer: "/".to_string(),
+            claim: "0".to_string(),
+            cap: 1024 * 1024,
+            timeout_ms: 20_000,
+        };
+        let session = Session::from_sessionid(
+            "42%3Agaveup%3A1",
+            "Mozilla/5.0 (X11; Linux x86_64) Chrome/141.0.0.0",
+            snob_core::session::SessionOrigin::Paste,
+        )
+        .unwrap();
+        let root = tempfile::tempdir().unwrap();
+        let paths = AppPaths::rooted_at(root.path());
+        paths
+            .account(Pk::new(42))
+            .admit_session(session.created_at)
+            .unwrap();
+        let owner = tokio::spawn({
+            let paths = paths.clone();
+            let engine = crate::browser::headless::Headless::apart(&paths);
+            async move { server::run_on(&paths, Linger::for_a_sandbox(), ipc::build(), engine).await }
+        });
+        let remote = Remote::new(paths.clone(), Some(vec![OsString::from("--list")]));
+        match remote.ask_as(&session, read()).await {
+            Err(PageError::Browser(e)) => {
+                assert!(
+                    !crate::platform::system::env::flag("SNOB_TEST_REQUIRE_BROWSER"),
+                    "the browser would not start: {e}"
+                );
+                eprintln!("the browser found here will not start ({e}); skipping");
+                remote.leave().await;
+                return;
+            }
+            told => drop(told.unwrap()),
+        }
+
+        let (first, given_up) = tokio::join!(remote.ask_as(&session, read()), async {
+            // Asked while the first is with the site, and left before it is
+            // answered.
+            tokio::time::sleep(slow / 5).await;
+            tokio::time::timeout(slow / 5, remote.ask_as(&session, read())).await
+        });
+        first.unwrap();
+        assert!(given_up.is_err(), "the second read was answered");
+        remote.ask_as(&session, read()).await.unwrap();
+        let reads = site
+            .received_requests()
+            .await
+            .unwrap_or_default()
+            .iter()
+            .filter(|r| r.url.path() == READ)
+            .count();
+        assert_eq!(reads, 3, "the read given up reached the site");
+
+        remote.leave().await;
+        tokio::time::timeout(Duration::from_secs(30), owner)
+            .await
+            .expect("the owner leaves with its last command")
+            .unwrap()
+            .unwrap();
     }
 
     /// An intent crosses to the owner and is answered from its browser, and

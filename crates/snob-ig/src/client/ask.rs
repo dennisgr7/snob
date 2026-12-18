@@ -46,7 +46,7 @@ impl IgClient {
         if let Some(cause) = page.heard() {
             return Err(cause.into());
         }
-        let write = matches!(ask, Ask::Write { .. } | Ask::StorySeen(_));
+        let write = ask.writes();
         let signed_out = matches!(ask, Ask::SignedOut { .. });
         // Before anything is paid, as `post` refuses.
         if write && !self.can_write() {

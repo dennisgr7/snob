@@ -11,6 +11,11 @@
 //! account's browser once it holds it (`headless::Headless`), so a command that
 //! slipped a request in as `logout` began starts no browser on the profile
 //! going.
+//!
+//! **A read whose command stopped waiting for it is not sent**, when it had
+//! not been yet (`ToOwner::GaveUp`, or the command gone): a section the person
+//! left asks Instagram for nothing more, and the account's next request does
+//! not wait behind it. A write handed over is sent whoever waits.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -325,6 +330,28 @@ where
     state.changed.notify_one();
 }
 
+/// The reads of one command still to answer, each with whether the command
+/// stopped waiting for it. **All of them once the command is gone**: nobody
+/// is left to hear the answers.
+#[derive(Default)]
+struct Reads(Arc<std::sync::Mutex<HashMap<u64, Arc<AtomicBool>>>>);
+
+impl Reads {
+    fn given_up(&self, id: u64) {
+        if let Some(left) = lock(&self.0).get(&id) {
+            left.store(true, Ordering::SeqCst);
+        }
+    }
+}
+
+impl Drop for Reads {
+    fn drop(&mut self) {
+        for left in lock(&self.0).values() {
+            left.store(true, Ordering::SeqCst);
+        }
+    }
+}
+
 async fn serve_commands<R: AsyncRead + Unpin>(
     from: &mut R,
     outgoing: &mpsc::UnboundedSender<FromOwner>,
@@ -334,6 +361,7 @@ async fn serve_commands<R: AsyncRead + Unpin>(
     used: &mut HashSet<Pk>,
     attended: &mut bool,
 ) {
+    let reads = Reads::default();
     loop {
         let message = match ipc::read::<ToOwner>(from).await {
             Ok(Some(message)) => message,
@@ -352,12 +380,24 @@ async fn serve_commands<R: AsyncRead + Unpin>(
                     continue;
                 }
                 uses(engine, state, used, session.ds_user_id, *attended);
+                let left = Arc::new(AtomicBool::new(false));
+                // A write handed over is sent, whoever stops waiting for it.
+                let read = !call.ask.writes();
+                if read {
+                    lock(&reads.0).insert(id, Arc::clone(&left));
+                }
                 let (engine, outgoing) = (Arc::clone(engine), outgoing.clone());
+                let waiting = Arc::clone(&reads.0);
                 tokio::spawn(async move {
-                    let told = engine.ask_as(&session, *call).await.map(Box::new);
+                    let told = engine.ask_unless(&session, *call, &left).await;
+                    if read {
+                        lock(&waiting).remove(&id);
+                    }
+                    let told = told.map(Box::new);
                     let _ = outgoing.send(FromOwner::Told { id, told });
                 });
             }
+            ToOwner::GaveUp { id } => reads.given_up(id),
             ToOwner::Cookies { id, pk, handed } => {
                 let (engine, outgoing) = (Arc::clone(engine), outgoing.clone());
                 tokio::spawn(async move {

@@ -77,6 +77,10 @@ pub(super) enum ToOwner {
         session: Box<Session>,
         call: Box<Call>,
     },
+    /// The command stopped waiting for the answer to its `Ask` `id`: a read
+    /// not sent yet is not sent. Said only to an owner of the command's own
+    /// build, which an older one would not read.
+    GaveUp { id: u64 },
     /// What the account's browser holds now, for the command to write back:
     /// only while it holds the session `handed` names, the one the command
     /// sent as.
@@ -238,6 +242,16 @@ mod tests {
             SessionOrigin::Paste,
         )
         .expect("a valid session")
+    }
+
+    #[tokio::test]
+    async fn a_request_given_up_is_named_by_its_id() {
+        let bytes = frame(&ToOwner::GaveUp { id: 7 }).unwrap();
+        let mut reader = &bytes[..];
+        assert!(matches!(
+            read::<ToOwner>(&mut reader).await.unwrap(),
+            Some(ToOwner::GaveUp { id: 7 })
+        ));
     }
 
     #[tokio::test]
