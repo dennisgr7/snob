@@ -33,6 +33,18 @@ pub const CHANNELS: u16 = 2;
 /// Linux and macOS, software until measured.
 const HARDWARE: Option<&str> = if cfg!(windows) { Some("dxva2") } else { None };
 
+/// How many threads a video's decoder is given, in hardware and in software,
+/// and its filters one: left to itself ffmpeg takes a thread a processor for
+/// each, and every decoding thread keeps frames of its own. Measured on a
+/// 16-thread Windows PC with ffmpeg 9.0, December 2026, a 1080x1920 H.264
+/// video at 30 fps decoded to 608x1080, private memory and share of one
+/// processor: DXVA2 288 MB and 16.4% left to itself, 174 MB and 6.1% so;
+/// software 122 MB and 17.4% left to itself, 71 MB and 12.1% so (720x1280 to
+/// 344x610: 163 MB to 111, and 68 to 42). A reel on screen keeps three such
+/// decoders. Two threads in hardware, where one would do, for a decoder that
+/// falls back to software.
+const THREADS: (&str, &str) = ("2", "4");
+
 /// A frame rate as a Representation's `frameRate` says it: `30` or
 /// `30000/1001`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -340,9 +352,16 @@ fn video_args(
     };
     let mut args = Vec::new();
     first(&mut args);
+    args.extend(["-filter_threads".into(), "1".into()]);
     if let Some(hardware) = hardware {
         args.extend(["-hwaccel".into(), hardware.into()]);
     }
+    let threads = if hardware.is_some() {
+        THREADS.0
+    } else {
+        THREADS.1
+    };
+    args.extend(["-threads".into(), threads.into()]);
     if let Some(at) = time_of(source.rate, from) {
         args.extend(["-ss".into(), at.into()]);
     }
@@ -478,11 +497,20 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let source = source(dir.path());
         let (now, _) = video_args(&source, 0, (540, 960), When::Now).unwrap();
-        assert!(!strings(&now).iter().any(|a| a == "-hwaccel"));
+        let now = strings(&now);
+        assert!(!now.iter().any(|a| a == "-hwaccel"));
+        // The decoder's threads are an option of the input, its filters' one
+        // of the whole run.
+        assert!(now.windows(2).any(|w| w == ["-threads", "4"]));
+        assert!(before(&now, "-threads", "-i"), "{now:?}");
+        assert!(now.windows(2).any(|w| w == ["-filter_threads", "1"]));
         let (ahead, picture) = video_args(&source, 0, (540, 960), When::Ahead).unwrap();
         let ahead = strings(&ahead);
         assert!(!ahead.iter().any(|a| a == "auto"));
+        assert!(ahead.windows(2).any(|w| w == ["-filter_threads", "1"]));
+        assert!(before(&ahead, "-threads", "-i"), "{ahead:?}");
         if cfg!(windows) {
+            assert!(ahead.windows(2).any(|w| w == ["-threads", "2"]));
             assert!(ahead.windows(2).any(|w| w == ["-hwaccel", "dxva2"]));
             assert_eq!(picture.layout, Layout::Nv12);
             assert!(ahead.windows(2).any(|w| w == ["-pix_fmt", "nv12"]));

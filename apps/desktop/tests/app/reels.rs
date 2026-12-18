@@ -1028,6 +1028,10 @@ async fn a_reel_stepped_back_to_shows_at_once_and_starts_warm(cx: &mut TestAppCo
     app.press(cx, "j");
     wait_for_reel_author(&app, cx, "@creator_1").await;
     wait_for_play_reports(&app, cx, 2).await;
+    // The reels beside one are started once it has settled.
+    let settled = std::time::Instant::now() + snob_desktop::player::pace::NEIGHBORS_AFTER * 3;
+    app.until(cx, |_, _| std::time::Instant::now() >= settled)
+        .await;
 
     // Its streams not opened yet, the reel before is still drawn at once,
     // with no loading state.

@@ -1,6 +1,6 @@
 //! Pacing thread for the Reels player: owns the active and pre-started pairs
-//! (the next reel's, and the one before's so a step back plays at once),
-//! paces frames on the audio clock (or wall clock when no audio device
+//! (the next reel's, and the one before's so a step back plays at once, both
+//! started only once a reel has settled as the one played), paces frames on the audio clock (or wall clock when no audio device
 //! exists, or the one there asks for no sound) using a high-resolution
 //! waitable timer (never `cx.background_executor().timer`), loops on one
 //! clock with `LOOP_LEAD` 2.5 s, swaps resize streams only after the new
@@ -44,6 +44,16 @@ pub const RESIZE_SETTLE: Duration = Duration::from_millis(500);
 /// Lead ahead of the current clock where a resize's new video stream begins,
 /// so its first frame lands close to when it finishes decoding.
 const RESIZE_LEAD: f64 = 0.15;
+
+/// How long a reel has to have been the one played, with no other asked for,
+/// before the reels beside it are started ahead. Stepping through several, a
+/// key held or pressed again and again, each step started four processes for
+/// two reels about to be left behind, one after another behind the start
+/// lock, and the reel stopped at waited for them: 0.97 to 1.08 s to its first
+/// frame against 0.23 s cold, the app past one whole processor meanwhile
+/// (bursts of eight steps 150 ms apart on Windows, December 2026). Longer
+/// than a key repeats, shorter than a person looks at a reel before the next.
+pub const NEIGHBORS_AFTER: Duration = Duration::from_millis(300);
 
 /// How long the player holds paused streams before letting go of frames and
 /// processes.
@@ -546,6 +556,9 @@ struct Pacer {
     behind_reel: Option<u64>,
     behind_pair: Option<Pair>,
     behind_asked: Option<u64>,
+    /// When the reels beside the one playing are started ahead
+    /// ([`NEIGHBORS_AFTER`]); `None` once they were asked for.
+    neighbors_at: Option<Instant>,
     loop_wanted: bool,
     /// Whether a reel plays again at its end ([`Command::SetLoops`]).
     loops: bool,
@@ -653,6 +666,7 @@ impl Pacer {
             behind_reel: None,
             behind_pair: None,
             behind_asked: None,
+            neighbors_at: None,
             loop_wanted: false,
             loops: config.loops,
             ended: false,
@@ -862,6 +876,11 @@ impl Pacer {
                     other => self.handle_command(other),
                 }
             }
+            // Not on a turn that played a reel: another may be asked for
+            // already, behind the time this one took to start.
+            if last_play.is_none() {
+                self.start_neighbors_once_settled();
+            }
 
             if self.current_reel.is_none() {
                 match self.cmds.recv_timeout(Duration::from_millis(50)) {
@@ -922,14 +941,18 @@ impl Pacer {
         match cmd {
             Command::Prestart(next) => {
                 self.next_reel = next;
-                self.want_next();
+                if self.neighbors_at.is_none() {
+                    self.want_next();
+                }
             }
             Command::Behind(behind) => {
                 self.behind_reel = behind;
                 if let Some(pair) = self.behind_pair.take_if(|p| Some(p.reel) != behind) {
                     self.send_reap(ReapItem::Pair(pair));
                 }
-                self.want_behind();
+                if self.neighbors_at.is_none() {
+                    self.want_behind();
+                }
             }
             Command::SetPaused(paused) => self.set_paused(paused),
             Command::SetMuted(muted) => {
@@ -1054,6 +1077,7 @@ impl Pacer {
         self.behind_reel = None;
         self.next_asked = None;
         self.behind_asked = None;
+        self.neighbors_at = None;
         self.released = None;
         self.pending = None;
         self.ended = false;
@@ -1092,6 +1116,7 @@ impl Pacer {
         self.close(Ended::Closed);
         self.current_reel = Some(reel);
         self.next_reel = next;
+        self.neighbors_at = None;
         self.released = None;
         self.loop_no = 0;
         self.cancel_resize();
@@ -1201,8 +1226,7 @@ impl Pacer {
         self.make_current(pair);
         let underruns = self.sink.as_ref().map_or(0, |sink| sink.underruns());
         self.tally = Some(Tally::new(reel, kind, asked, self.muted, underruns));
-        self.want_next();
-        self.want_behind();
+        self.neighbors_at = Some(Instant::now() + NEIGHBORS_AFTER);
         let _ = self.events.send(PlayerEvent::State {
             paused: self.paused,
             muted: self.muted,
@@ -1230,6 +1254,16 @@ impl Pacer {
         self.shown_any = false;
         self.loop_wanted = true;
         self.ended = false;
+    }
+
+    /// Starts the reels beside the one playing ahead, once it has been the
+    /// one played for [`NEIGHBORS_AFTER`].
+    fn start_neighbors_once_settled(&mut self) {
+        if self.neighbors_at.is_some_and(|at| Instant::now() >= at) {
+            self.neighbors_at = None;
+            self.want_next();
+            self.want_behind();
+        }
     }
 
     fn want_next(&mut self) {
@@ -1274,11 +1308,14 @@ impl Pacer {
             return;
         }
         self.behind_asked = Some(behind);
+        // In software, which keeps less than half of what the hardware
+        // decoder does (`snob_engine::ffmpeg::play`, its threads): it waits
+        // on a step back that mostly never comes.
         let req = OpenRequest {
             reel: behind,
             from: 0,
             decode: self.decode_for(behind),
-            when: self.ahead(),
+            when: When::Now,
             sound: self.current_rate(),
         };
         if let Some(want_tx) = &self.want_tx {
@@ -2593,6 +2630,59 @@ mod tests {
                 .iter()
                 .any(|(reel, when)| *reel > 3 && *when == When::Ahead),
             "a pair was started ahead on the decoder that gave nothing: {asked:?}"
+        );
+    }
+
+    /// Stepping through reels starts none of those beside the ones passed
+    /// by; the ones beside the reel stopped at start once it has settled,
+    /// the one behind in software.
+    #[test]
+    fn the_reels_beside_one_passed_by_are_not_started() {
+        let decoders = Decoders::new(true, true);
+        let (events, mut shown) = tokio::sync::mpsc::unbounded_channel();
+        let cmds = spawn(
+            Config {
+                column: (16, 16),
+                ..Config::default()
+            },
+            Arc::clone(&decoders) as Arc<dyn MediaOpener>,
+            Arc::new(SimulatedAudio::unavailable()),
+            events,
+        );
+        // As the view steps: the reel, the one after it, the one before.
+        for reel in 1..=4u64 {
+            let next = Some(reel + 1);
+            cmds.send(Command::Play { reel, next }).unwrap();
+            cmds.send(Command::Behind((reel > 1).then(|| reel - 1)))
+                .unwrap();
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        wait_for(&mut shown, Duration::from_secs(3), frame_of(4)).expect("reel 4 plays");
+        let settled = Instant::now() + Duration::from_secs(3);
+        let beside = |asked: &[(u64, When)]| {
+            asked.contains(&(5, When::Ahead))
+                && asked.iter().filter(|(reel, _)| *reel == 3).count() > 1
+        };
+        while !beside(&lock(&decoders.asked)) {
+            assert!(
+                Instant::now() < settled,
+                "the reels beside reel 4 were never started: {:?}",
+                lock(&decoders.asked)
+            );
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        stop(&cmds);
+
+        let asked = lock(&decoders.asked).clone();
+        assert!(
+            !asked
+                .iter()
+                .any(|(reel, when)| *reel < 5 && *when == When::Ahead),
+            "a reel passed by had the one after it started, or the one behind is in hardware: {asked:?}"
+        );
+        assert!(
+            asked.len() <= 6,
+            "four plays at most and two beside: {asked:?}"
         );
     }
 
