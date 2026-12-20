@@ -1,0 +1,21 @@
+name: An idea
+description: Something snob could do, or do better. English or Spanish.
+labels: [idea]
+body:
+  - type: textarea
+    id: need
+    attributes:
+      label: What you would like to do
+      description: The need, in your words, before any solution. Puedes escribir en español. # i18n-allow
+    validations:
+      required: true
+  - type: textarea
+    id: how
+    attributes:
+      label: How it could work
+      description: Optional. Where it would live (the app, the command line, the MCP server) and what it would show.
+  - type: textarea
+    id: instagram
+    attributes:
+      label: What it would send to Instagram
+      description: Optional. snob stays light toward Instagram, so an idea that reads a lot or writes is weighed carefully.

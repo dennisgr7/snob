@@ -1,0 +1,127 @@
+# The tests that write to or delete from the credential store (Windows
+# Credential Manager, macOS Keychain, Linux Secret Service over D-Bus), one at a
+# time: it is one service per machine, and an in-process mutex (`keyring_lock`
+# in `store/secrets.rs`, `LOCK` in `tests/layout.rs`) cannot serialize separate
+# processes. Every sandboxed run also reads it (`store/secrets.rs` tries the keyring
+# first), so readers still meet writers: the `ci` profile retries those.
+[test-groups.keyring]
+max-threads = 1
+
+[profile.default]
+# Run the whole suite so one run reports every failure.
+fail-fast = false
+# Headless browser tests take 50 to 90 s under parallel load; warn at 60 s and
+# kill a hung browser after 5 minutes (5 * 60 s).
+slow-timeout = { period = "60s", terminate-after = 5 }
+
+[[profile.default.overrides]]
+filter = """
+  (package(snob-engine) & (
+    binary(login)
+    | binary(layout)
+    | test(store::secrets::tests)
+    | test(=store::layout::tests::a_keyring_session_moved_without_a_database_is_found_again)
+    | test(session::app::tests)
+    | test(=accounts::purge::tests::a_plan_with_no_session_and_no_directories_removes_nothing)
+    | test(=api::mcp::key_change::tests::a_key_is_made_replaced_and_revoked_in_the_keyring)
+    | test(=automation::monitor::run::tests::a_run_with_no_session_still_settles_the_queue)
+    | test(=browser::headless::tests::two_accounts_rotating_in_one_run_each_keep_their_own)
+    | test(=browser::headless::write_back::tests::each_account_keeps_what_its_own_browser_rotated)
+  ))
+  | (package(snob-cli) & (
+    binary(purge)
+    | test(=commands::watch::setup::tests::each_webhook_secret_is_stored_under_the_kind_that_says_what_it_is_for)
+    | test(commands::common::tests)
+    | test(=commands::watch::once::tests::a_webhook_the_run_refuses_still_lets_the_queue_settle)
+    | (binary(web) & (
+      test(=watch_check_reads_each_account_by_its_profile)
+      | test(=watch_check_reads_the_own_account_as_its_profile_opens)
+    ))
+    | (binary(watch_tick) & (
+      test(=watch_check_spends_nothing_during_a_cooldown)
+      | test(=check_stops_asking_once_an_account_earns_a_cooldown)
+      | test(=a_cooldown_does_not_downgrade_a_missing_consent)
+      | test(=a_session_with_no_stored_username_is_resolved_rather_than_waved_through)
+      | test(=checking_twice_spends_twice)
+    ))
+    | (binary(headless) & (
+      test(=logout_deletes_the_accounts_profile_or_every_one)
+      | test(=another_accounts_login_logout_or_purge_leaves_this_ones_browser)
+      | test(=a_walk_running_when_its_account_is_logged_out_of_sends_nothing_more)
+    ))
+    | (binary(sandbox) & (
+      test(=a_sandbox_run_keeps_its_session_in_the_sandbox)
+      | test(=the_whole_tool_end_to_end)
+      | test(=logout_removes_every_browser_profile)
+      | test(=an_old_layout_moves_under_its_account)
+      | test(=logging_one_account_out_leaves_the_other)
+      | test(=a_logout_with_no_account_resolved_takes_every_session)
+      | test(=a_login_with_none_active_adds_its_account)
+      | test(=purging_one_account_leaves_the_other)
+      | test(=an_agent_signs_an_account_out_only_after_a_yes_that_names_it)
+      | test(=purge_lists_then_stops_running_jobs_before_removing_everything)
+      | test(=a_jobs_directory_that_cannot_be_made_keeps_no_session)
+      | test(=a_login_is_for_the_account_named_or_for_a_new_one)
+      | test(=logout_stops_running_jobs)
+      | test(=mcp_key_revoke_warns_when_the_environment_holds_the_key)
+    ))
+    | (binary(parity) & (
+      test(=sign_out::a_sign_out_is_said_alike_on_both_fronts)
+      | test(=sign_out::a_purge_ends_alike_on_both_fronts)
+    ))
+  ))
+"""
+test-group = "keyring"
+
+# The report `tools/ci/flaky.sh` reads to say which tests passed only on a
+# retry.
+[profile.ci.junit]
+path = "junit.xml"
+
+# Never retried, whichever binary holds them, and first because the first
+# override that sets a value is the one used: these assert that snob sent
+# nothing more once Instagram pushed back or the run was stopped. A request
+# that goes out one run in three is the failure itself, and a retry would
+# pass it.
+[[profile.ci.overrides]]
+filter = "test(/push_back|stops_the_run|sends_nothing/)"
+retries = 0
+
+# Retried only where a flake comes from outside the code, a browser or the
+# credential store, and shows as FLAKY. A property test draws a new seed on a
+# retry, so a retry there would turn a found panic green.
+[[profile.ci.overrides]]
+filter = "binary(headless) | binary(web) | binary(browser_pipe) | binary(sandbox) | binary(parity) | binary(watch_tick) | (package(snob-engine) & (test(/^browser::(headless|owner)::/) | test(store::secrets::tests)))"
+retries = 2
+
+# The `ci` profile in two halves, for the Linux container (tools/ci/ci.sh):
+# browser_pipe's tests open the login window, which is never headless, so
+# they alone are given a display there, and every other test runs with none,
+# as on CI's Linux runner. A filterset passed on the command line narrows
+# either half (nextest intersects it with the default filter).
+[profile.ci-no-display]
+inherits = "ci"
+default-filter = "not binary(browser_pipe)"
+
+[profile.ci-display]
+inherits = "ci"
+default-filter = "binary(browser_pipe)"
+
+# Quick local loop skipping the browser-driven tests; run the default profile
+# before opening a pull request. Quiet where nothing is wrong: a line for each
+# test that fails, is slow or flaky, their output once at the end, and the
+# summary (a green workspace run went from 412 KB of output to 0.6 KB).
+[profile.agent]
+status-level = "slow"
+final-status-level = "flaky"
+failure-output = "final"
+default-filter = """
+  not (
+    binary(headless)
+    | binary(browser_pipe)
+    | (package(snob-engine) & (
+      test(/^browser::headless::tests::[^:]+$/)
+      | test(=browser::owner::tests::an_intent_is_answered_through_the_owner_and_without_one)
+    ))
+  )
+"""

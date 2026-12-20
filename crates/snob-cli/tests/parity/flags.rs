@@ -1,0 +1,66 @@
+use serde_json::Value;
+use snob_core::doc::flags::{Done, Flags};
+use snob_core::flags::{Build, Env, Stored, resolve};
+
+use crate::client::{McpClient, fake_instagram, json, snob, snob_with, stderr, stdout};
+
+fn expected(stored: &Stored, env: &Env, done: Done) -> Value {
+    snob_core::doc::Document::to_json(&Flags::of(&resolve(Build::Development, stored, env), done))
+}
+
+fn kept(root: &std::path::Path) -> Stored {
+    let file = snob_engine::local::paths::AppPaths::rooted_at(root)
+        .config_dir()
+        .join("flags.json");
+    serde_json::from_slice(&std::fs::read(file).expect("flags.json is there")).unwrap()
+}
+
+#[tokio::test]
+async fn the_command_answers_the_flags_document_and_the_server_the_same() {
+    let tmp = tempfile::tempdir().unwrap();
+    let ok = |out: &std::process::Output| {
+        assert!(out.status.success(), "{}{}", stdout(out), stderr(out));
+        json(out)
+    };
+
+    let listed = ok(&snob(tmp.path(), None, &["flags", "--json"]));
+    let nothing = Stored::default();
+    assert_eq!(listed, expected(&nothing, &Env::default(), Done::Shown));
+    assert_eq!(listed["fixed"], false, "a test build's flags change");
+
+    let unknown = snob(tmp.path(), None, &["flags", "on", "no-such-flag"]);
+    assert_eq!(unknown.status.code(), Some(2), "{}", stderr(&unknown));
+    assert!(stderr(&unknown).contains("search"), "{}", stderr(&unknown));
+
+    let on = ok(&snob(
+        tmp.path(),
+        None,
+        &["flags", "on", "search", "--json"],
+    ));
+    let stored = kept(tmp.path());
+    assert_eq!(stored.get(snob_core::flags::Flag::Search), Some(true));
+    assert_eq!(on, expected(&stored, &Env::default(), Done::TurnedOn));
+
+    let told = ok(&snob_with(
+        tmp.path(),
+        None,
+        &[("SNOB_FLAGS", "-search,unknown")],
+        &["flags", "--json"],
+    ));
+    let env = snob_core::flags::parse_env("-search,unknown");
+    assert_eq!(told, expected(&stored, &env, Done::Shown));
+    assert_eq!(told["flags"][0]["from"], "environment");
+
+    let reset = ok(&snob(tmp.path(), None, &["flags", "reset", "--json"]));
+    assert_eq!(kept(tmp.path()), nothing);
+    assert_eq!(reset, expected(&nothing, &Env::default(), Done::Reset));
+
+    let instagram = fake_instagram(1, 1).await;
+    let mut client = McpClient::start(tmp.path(), &instagram, &[]).await;
+    let told = client.call("snob_config", serde_json::json!({})).await;
+    assert_eq!(
+        told["structuredContent"]["flags"],
+        expected(&nothing, &Env::default(), Done::Shown),
+        "{told}"
+    );
+}

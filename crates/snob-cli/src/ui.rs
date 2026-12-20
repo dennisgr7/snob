@@ -1,0 +1,403 @@
+use std::io::{BufRead, IsTerminal, Write};
+
+use anyhow::{Context, Result, bail};
+use zeroize::Zeroizing;
+
+const SECRET_CAPACITY: usize = 256;
+
+const VISIBLE_TAIL_CHARS: usize = 4;
+const MAX_ASTERISKS: usize = 40;
+
+pub fn prompt_secret(prompt: &str) -> Result<Zeroizing<String>> {
+    let term = console::Term::stderr();
+
+    if !can_mask(
+        std::io::stdin().is_terminal(),
+        term.features().is_attended(),
+    ) {
+        let mut line = Zeroizing::new(String::with_capacity(SECRET_CAPACITY));
+        std::io::stdin()
+            .lock()
+            .read_line(&mut line)
+            .context("could not read input")?;
+        return Ok(line);
+    }
+
+    let mut buffer = Zeroizing::new(String::with_capacity(SECRET_CAPACITY));
+
+    let prompt = spaced(prompt);
+    let prompt = prompt.as_ref();
+    term.write_str(prompt)
+        .context("could not write to the terminal")?;
+
+    loop {
+        match term.read_key().context("could not read input")? {
+            console::Key::Char(c) => buffer.push(c),
+            console::Key::Backspace => {
+                buffer.pop();
+            }
+            console::Key::Enter => break,
+            console::Key::Escape | console::Key::CtrlC => {
+                term.write_line("")?;
+                bail!("input canceled");
+            }
+            _ => continue,
+        }
+
+        term.clear_line()?;
+        term.write_str(&format!("{prompt}{}", mask(&buffer)))?;
+    }
+
+    term.write_line("")?;
+    Ok(buffer)
+}
+
+fn spaced(prompt: &str) -> std::borrow::Cow<'_, str> {
+    if prompt.is_empty() || prompt.ends_with(char::is_whitespace) {
+        std::borrow::Cow::Borrowed(prompt)
+    } else {
+        std::borrow::Cow::Owned(format!("{prompt} "))
+    }
+}
+
+fn can_mask(stdin_is_terminal: bool, stderr_is_attended: bool) -> bool {
+    stdin_is_terminal && stderr_is_attended
+}
+
+fn mask(value: &str) -> String {
+    let total = value.chars().count();
+    if total == 0 {
+        return String::new();
+    }
+
+    if total <= VISIBLE_TAIL_CHARS {
+        return format!("{} ({total})", "*".repeat(total));
+    }
+
+    let hidden = (total - VISIBLE_TAIL_CHARS).min(MAX_ASTERISKS);
+    let tail: String = value.chars().skip(total - VISIBLE_TAIL_CHARS).collect();
+    format!("{}{tail} ({total})", "*".repeat(hidden))
+}
+
+pub fn can_be_asked() -> bool {
+    std::io::stdin().is_terminal()
+}
+
+pub fn can_show_a_menu() -> bool {
+    std::io::stdin().is_terminal() && std::io::stderr().is_terminal()
+}
+
+pub fn a_human_would_watch_the_listing_scroll_by() -> bool {
+    can_show_a_menu() && std::io::stdout().is_terminal()
+}
+
+pub fn prompt_line(prompt: &str) -> Result<String> {
+    eprint!("{}", spaced(prompt));
+    std::io::stderr().flush().ok();
+    let mut line = String::new();
+    std::io::stdin()
+        .lock()
+        .read_line(&mut line)
+        .context("could not read input")?;
+    if line.is_empty() {
+        bail!("nothing arrived on standard input");
+    }
+    Ok(line.trim().to_string())
+}
+
+pub async fn confirm_off_thread(
+    progress: &std::sync::Arc<dyn snob_engine::foundations::host::Progress>,
+    question: String,
+    default: bool,
+) -> Result<bool> {
+    let progress = std::sync::Arc::clone(progress);
+    tokio::task::spawn_blocking(move || progress.while_paused(|| confirm(&question, default)))
+        .await
+        .context("the question could not be asked")?
+}
+
+pub fn confirm(question: &str, default: bool) -> Result<bool> {
+    if !can_be_asked() {
+        return Ok(default);
+    }
+    let suffix = if default { "[Y/n]" } else { "[y/N]" };
+    let answer = prompt_line(&format!("{question} {suffix} "))?;
+    Ok(match answer.trim().to_lowercase().as_str() {
+        "" => default,
+        "y" | "yes" => true,
+        _ => false,
+    })
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LoginMethod {
+    Paste,
+    Browser,
+    Remote,
+}
+
+pub fn login_methods(
+    seat: &snob_engine::platform::system::seat::Seat,
+) -> Vec<(LoginMethod, &'static str)> {
+    use snob_engine::platform::system::seat::Window;
+    const REMOTE: &str = "Log in from the browser of the computer you are at, over SSH";
+    const REMOTE_FIRST: &str =
+        "Log in from the browser of the computer you are at, over SSH  (recommended)";
+    const PASTE: &str = "Paste the sessionid from the developer tools";
+    match seat.window {
+        Window::Seen => vec![
+            (
+                LoginMethod::Browser,
+                "Open a browser and log in there  (recommended)",
+            ),
+            (LoginMethod::Paste, PASTE),
+            (LoginMethod::Remote, REMOTE),
+        ],
+        Window::Elsewhere => vec![
+            (LoginMethod::Remote, REMOTE_FIRST),
+            (LoginMethod::Paste, PASTE),
+            (
+                LoginMethod::Browser,
+                "Open a browser on this machine's own screen",
+            ),
+        ],
+        Window::Nowhere => vec![
+            (LoginMethod::Remote, REMOTE_FIRST),
+            (LoginMethod::Paste, PASTE),
+        ],
+    }
+}
+
+pub fn choose_login_method(
+    seat: &snob_engine::platform::system::seat::Seat,
+) -> Result<Option<LoginMethod>> {
+    let methods = login_methods(seat);
+    let labels: Vec<&str> = methods.iter().map(|(_, label)| *label).collect();
+    let chosen = menu::choose("How do you want to log in?", &labels)?;
+    Ok(chosen.and_then(|i| methods.get(i).map(|(method, _)| *method)))
+}
+
+pub fn restore_terminal() {
+    use crossterm::cursor::Show;
+    use crossterm::event::{DisableBracketedPaste, DisableFocusChange};
+    use crossterm::terminal::{EndSynchronizedUpdate, LeaveAlternateScreen};
+    if let Some(forget) = graphics::on_the_way_out() {
+        use std::io::Write;
+        let _ = std::io::stderr().write_all(forget);
+    }
+    let _ = crossterm::execute!(
+        std::io::stderr(),
+        EndSynchronizedUpdate,
+        DisableFocusChange,
+        DisableBracketedPaste,
+        LeaveAlternateScreen,
+        Show
+    );
+    let _ = crossterm::terminal::disable_raw_mode();
+    notify::progress(notify::Progress::Clear);
+}
+
+pub fn warn(message: &str) {
+    eprintln!("warning: {message}");
+}
+
+macro_rules! say {
+    () => {
+        ::snob_engine::platform::files::say_line(format_args!(""))
+    };
+    ($($arg:tt)*) => {
+        ::snob_engine::platform::files::say_line(format_args!($($arg)*))
+    };
+}
+pub(crate) use say;
+
+pub fn info(message: &str) {
+    eprintln!("{message}");
+}
+
+pub fn paste_instructions() {
+    eprintln!(
+        "\n\
+         To get your session without snob ever touching your password:\n\
+        \n\
+         1. Open https://www.instagram.com in your browser and make sure you\n\
+            are logged in.\n\
+         2. Open the developer tools (F12) and go to the \"Application\" tab\n\
+            (\"Storage\" in Firefox). Your browser may show these tab names\n\
+            translated.\n\
+         3. Under \"Cookies\" -> \"https://www.instagram.com\", find\n\
+            \"sessionid\" and copy ONLY its value, by double-clicking it.\n\
+        \n\
+         There is no need to touch the \"Console\" tab.\n"
+    );
+}
+
+pub fn looks_like_console_dump(text: &str) -> bool {
+    const LANGUAGE_INDEPENDENT_NEEDLES: [&str; 4] =
+        ["selfxss", ".js:", "net::ERR_", "chrome-extension://"];
+    LANGUAGE_INDEPENDENT_NEEDLES
+        .iter()
+        .any(|n| text.contains(n))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{can_be_asked, can_mask, can_show_a_menu, looks_like_console_dump, mask};
+
+    #[test]
+    fn the_login_menu_follows_the_seat() {
+        use super::{LoginMethod, login_methods};
+        use snob_engine::platform::system::seat::{Seat, Window};
+        let at = |window| Seat { ssh: None, window };
+        let order = |window| -> Vec<LoginMethod> {
+            login_methods(&at(window))
+                .into_iter()
+                .map(|(m, _)| m)
+                .collect()
+        };
+        assert_eq!(
+            order(Window::Seen),
+            [
+                LoginMethod::Browser,
+                LoginMethod::Paste,
+                LoginMethod::Remote
+            ]
+        );
+        assert_eq!(
+            order(Window::Elsewhere),
+            [
+                LoginMethod::Remote,
+                LoginMethod::Paste,
+                LoginMethod::Browser
+            ]
+        );
+        assert_eq!(
+            order(Window::Nowhere),
+            [LoginMethod::Remote, LoginMethod::Paste]
+        );
+        for window in [Window::Seen, Window::Elsewhere, Window::Nowhere] {
+            let methods = login_methods(&at(window));
+            let recommended: Vec<_> = methods
+                .iter()
+                .filter(|(_, label)| label.contains("recommended"))
+                .collect();
+            assert_eq!(recommended, [&methods[0]], "{window:?}");
+            for (_, label) in &methods {
+                assert!(
+                    2 + console::measure_text_width(label) <= 80,
+                    "{label:?} is cut on an 80-column terminal"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn masking_needs_the_stream_it_draws_on_as_well() {
+        assert!(can_mask(true, true));
+        assert!(
+            !can_mask(true, false),
+            "stderr redirected: the case that spun"
+        );
+        assert!(!can_mask(false, true), "the value is arriving from a pipe");
+        assert!(!can_mask(false, false));
+    }
+
+    #[test]
+    fn reading_a_key_from_a_stream_that_is_not_a_terminal_answers_at_once() {
+        let term = console::Term::stderr();
+        if term.features().is_attended() {
+            return;
+        }
+
+        assert!(
+            matches!(term.read_key(), Ok(console::Key::Unknown)),
+            "the arm the loop `continue`s on, answered instantly"
+        );
+        assert!(!can_mask(true, term.features().is_attended()));
+    }
+
+    #[test]
+    fn a_menu_asks_about_the_stream_it_draws_on() {
+        assert!(!can_show_a_menu() || can_be_asked());
+    }
+
+    #[test]
+    fn the_answer_is_not_typed_against_the_question() {
+        use super::spaced;
+        assert_eq!(
+            spaced("How often? (for example 6h)"),
+            "How often? (for example 6h) "
+        );
+        assert_eq!(spaced("User-Agent: "), "User-Agent: ");
+        assert_eq!(spaced("Replace it? [y/N] "), "Replace it? [y/N] ");
+        assert_eq!(spaced(""), "");
+    }
+
+    #[test]
+    fn nothing_is_drawn_when_nothing_is_typed() {
+        assert_eq!(mask(""), "");
+    }
+
+    #[test]
+    fn a_short_value_is_not_revealed() {
+        assert_eq!(mask("abcd"), "**** (4)");
+        assert_eq!(mask("ab"), "** (2)");
+    }
+
+    #[test]
+    fn the_last_four_and_the_total_are_visible() {
+        assert_eq!(mask("1234567890"), "******7890 (10)");
+    }
+
+    #[test]
+    fn a_long_value_does_not_overflow_the_line() {
+        let sessionid = "7".repeat(200);
+        let drawn = mask(&sessionid);
+        assert!(
+            drawn.chars().count() < 60,
+            "the line is {} characters: {drawn}",
+            drawn.chars().count()
+        );
+        assert!(drawn.ends_with("(200)"));
+    }
+
+    #[test]
+    fn the_total_shows_whether_the_paste_arrived_whole() {
+        let real = "71234567890%3AAbCdEfGhIjKl%3A20%3AAYc123";
+        assert!(mask(real).ends_with(&format!("({})", real.len())));
+    }
+
+    #[test]
+    fn a_console_dump_is_recognized_by_its_stack_frames() {
+        assert!(looks_like_console_dump("send @ AHcO4pgUb.js:634"));
+        assert!(looks_like_console_dump(
+            "Failed to load resource: net::ERR_BLOCKED_BY_CLIENT"
+        ));
+        assert!(looks_like_console_dump(
+            "see https://www.facebook.com/selfxss"
+        ));
+    }
+
+    #[test]
+    fn a_real_user_agent_is_not_flagged() {
+        let ua = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 \
+                  (KHTML, like Gecko) Chrome/151.0.0.0 Safari/537.36";
+        assert!(!looks_like_console_dump(ua));
+    }
+}
+
+pub mod accounts;
+pub mod browser;
+pub mod graphics;
+pub mod help;
+pub mod highlights;
+pub mod menu;
+pub mod notify;
+pub mod people;
+pub mod pfp;
+pub mod posts;
+pub mod preview;
+pub mod profile;
+pub mod stories;
+pub mod theme;
+pub mod tui;

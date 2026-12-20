@@ -1,0 +1,8 @@
+---
+source: crates/snob-core/src/doc/saved.rs
+expression: "serde_json::to_string_pretty(&highlight_not_shown().to_json()).unwrap()"
+---
+{
+  "highlights": null,
+  "username": "someone"
+}

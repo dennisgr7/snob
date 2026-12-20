@@ -1,0 +1,44 @@
+---
+import BaseLayout from '@/layouts/BaseLayout.astro';
+import InstallTabs from '@/components/InstallTabs.astro';
+import Points from '@/components/Points.astro';
+import Section from '@/components/Section.astro';
+import Systems from '@/components/Systems.astro';
+import { ARM, DOCS, DOWNLOAD } from '@/lib/content';
+
+const facts = [DOWNLOAD.editions, DOWNLOAD.needs, DOWNLOAD.after];
+---
+
+<BaseLayout title={DOWNLOAD.pageTitle} description={DOWNLOAD.description} markdownTwin="/download.md" ogImage="/og.png" tint="blue">
+  <div class="bg-tint-blue">
+    <div class="mx-auto max-w-page px-4 pt-10 pb-20 sm:px-6 md:pt-16 md:pb-24">
+      <h1 class="text-hero font-bold">{DOWNLOAD.title} <span class="text-accent">{DOWNLOAD.accent}</span></h1>
+      <p class="mt-5 max-w-[58ch] text-lg text-muted">{DOWNLOAD.lead}</p>
+      <div class="mt-14">
+        <Systems />
+      </div>
+      <p class="mt-8 max-w-[80ch] text-sm text-muted">
+        <span class="mr-2 font-mono font-bold text-text">{ARM.label}</span>
+        {ARM.text}
+      </p>
+    </div>
+  </div>
+
+  <div class="mx-auto grid max-w-page gap-10 px-4 py-20 sm:px-6 md:grid-cols-3">
+    {
+      facts.map((fact) => (
+        <section>
+          <h2 class="font-mono text-sm font-bold">{fact.title}</h2>
+          <Points points={fact.points} class="mt-4" />
+        </section>
+      ))
+    }
+  </div>
+
+  <Section id={DOWNLOAD.ways.id} title={DOWNLOAD.ways.title} accent={DOWNLOAD.ways.accent} lead={DOWNLOAD.ways.lead} tint="cream">
+    <InstallTabs />
+    <p class="mt-10 font-mono text-sm">
+      <a href={DOCS.install.href}>{DOCS.install.text}</a><span aria-hidden="true" class="text-muted"> ↗</span>
+    </p>
+  </Section>
+</BaseLayout>

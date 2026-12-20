@@ -1,0 +1,52 @@
+/target/
+/fuzz/target/
+/fuzz/corpus/
+/fuzz/artifacts/
+/mutants.out*/
+*.snap.new
+/lcov.info
+**/*.rs.bk
+*.pdb
+
+# Local data and secrets
+*.db
+*.db-shm
+*.db-wal
+*.sqlite
+.env
+session.json
+exports/
+
+# Working notes kept beside the docs, never committed. `docs/` itself is
+# tracked: AGENTS.md is its index.
+/docs/mcp-plan*.md
+/docs/posts-capture-analysis*.md
+
+# Agent and editor scratch
+.claude/
+
+# What tools/capture/record.js writes: a log that still carries real
+# usernames after the secrets are redacted. It is never committed.
+/tools/capture/out/
+
+# Output the tool itself produces, if it lands in the repo root.
+#
+# All six extensions `output.rs` can write. `.json` is the one that matters:
+# `snob followers -o out.json` from here leaves a file full of real names, and
+# `tests/common/mod.rs` skips `exports/` for exactly that reason. Root-anchored, so the tracked
+# `bucket/snob.json` is untouched; the negations are for the four documents
+# that live at the root and are meant to be tracked.
+/*.xlsx
+/*.csv
+/*.jpg
+/*.png
+/*.json
+/*.ndjson
+/*.jsonl
+/*.md
+!/README.md
+!/AGENTS.md
+!/CLAUDE.md
+!/CREDITS.md
+!/CONTRIBUTING.md
+!/SECURITY.md

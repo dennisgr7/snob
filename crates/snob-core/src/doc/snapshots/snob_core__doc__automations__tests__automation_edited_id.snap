@@ -1,0 +1,8 @@
+---
+source: crates/snob-core/src/doc/automations.rs
+expression: "serde_json::to_string_pretty(&edited.to_json()).unwrap()"
+---
+{
+  "done": "id",
+  "id": "abcd5678"
+}

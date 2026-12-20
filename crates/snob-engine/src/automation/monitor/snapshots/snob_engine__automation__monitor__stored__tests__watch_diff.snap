@@ -1,0 +1,106 @@
+---
+source: crates/snob-engine/src/automation/monitor/stored.rs
+expression: "serde_json::to_string_pretty(&body).unwrap()"
+---
+{
+  "account": {
+    "is_self": true,
+    "pk": 42,
+    "username": "me"
+  },
+  "counts": {
+    "followers_gained": 2,
+    "followers_lost": 1,
+    "following_gained": 0,
+    "following_lost": 0,
+    "posts_new": 0,
+    "renamed": 1,
+    "total": 4
+  },
+  "event": "watch.changes",
+  "events": {
+    "followers_gained": [
+      {
+        "full_name": "Full arrived",
+        "is_private": false,
+        "is_verified": true,
+        "pk": 1,
+        "profile_url": "https://www.instagram.com/arrived/",
+        "username": "arrived",
+        "you_follow": true,
+        "you_requested": false
+      },
+      {
+        "full_name": "Full also_arrived",
+        "is_private": false,
+        "is_verified": true,
+        "pk": 3,
+        "profile_url": "https://www.instagram.com/also_arrived/",
+        "username": "also_arrived",
+        "you_follow": true,
+        "you_requested": false
+      }
+    ],
+    "followers_lost": [
+      {
+        "full_name": "Full left",
+        "is_private": false,
+        "is_verified": true,
+        "pk": 2,
+        "profile_url": "https://www.instagram.com/left/",
+        "username": "left",
+        "you_follow": true,
+        "you_requested": false
+      }
+    ],
+    "following_gained": [],
+    "following_lost": [],
+    "posts_new": [],
+    "renamed": [
+      {
+        "changed_at": 1500,
+        "changed_at_iso": "1970-01-01T00:25:00Z",
+        "from": "before",
+        "pk": 7,
+        "to": "after"
+      }
+    ]
+  },
+  "lists": {
+    "followers": {
+      "basis": "compared",
+      "count": 4,
+      "since": 1000,
+      "since_iso": "1970-01-01T00:16:40Z",
+      "until": 2000,
+      "until_iso": "1970-01-01T00:33:20Z"
+    },
+    "following": null
+  },
+  "posts": null,
+  "run": {
+    "at": 1700000000,
+    "at_iso": "2023-11-14T22:13:20Z",
+    "began_at": null,
+    "began_at_iso": null,
+    "due_at": null,
+    "due_at_iso": null,
+    "ended_at": null,
+    "ended_at_iso": null,
+    "late": null,
+    "late_by": null,
+    "lists": [],
+    "looked": false,
+    "posts": null,
+    "requests": 0,
+    "tool": {
+      "name": "snob",
+      "version": "0.0.0"
+    }
+  },
+  "schema": 2,
+  "viewer": {
+    "pk": 42,
+    "username": "me"
+  }
+}

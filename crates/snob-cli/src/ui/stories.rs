@@ -1,0 +1,808 @@
+use std::io::Write as _;
+use std::path::PathBuf;
+
+use anyhow::{Context, Result};
+use crossterm::event::KeyCode;
+use ratatui::Frame;
+use ratatui::layout::{Constraint, Layout, Rect};
+use ratatui::text::Line;
+use ratatui::widgets::{Cell, Row, TableState};
+use snob_core::model::printable;
+use snob_core::outcome::Outcome;
+use snob_engine::actions::media::{
+    self, Kind, Stories, Story, Videos, bytes_of, default_name, extension_of, left_of, posted_of,
+};
+use snob_engine::foundations::sentences;
+use snob_engine::local::paths::AppPaths;
+use snob_engine::local::secrets::SecretStore;
+use snob_engine::platform::files;
+use snob_engine::session::app::{Acting, Viewer};
+
+use crate::ui::accounts::{self, Browsed, Picked};
+use crate::ui::browser::busy::Busy;
+use crate::ui::browser::input::{self, Action, page};
+use crate::ui::browser::scratch::Scratch;
+use crate::ui::help;
+use crate::ui::preview;
+use crate::ui::theme::Role;
+use crate::ui::tui;
+
+pub async fn browse(
+    app: &Acting,
+    stories: &Stories,
+    paths: &AppPaths,
+    secrets: &SecretStore,
+    mut note: String,
+) -> Result<Browsed> {
+    let viewer = app.viewer();
+    let scratch = Scratch::open(paths)?;
+
+    let mut tui =
+        tui::claim_fullscreen("--no-interactive prints the listing; --download saves without one")?;
+
+    let colors = tui::colors_enabled();
+    let mut selected = 0usize;
+    let mut list = TableState::default();
+    let mut opened: Vec<Option<PathBuf>> = vec![None; stories.items.len()];
+    let mut receipts: Vec<String> = Vec::new();
+    let mut page_rows = 1usize;
+    let mut switch_to: Option<Viewer> = None;
+    let pictures = preview::Gallery::draws();
+    let mut gallery = preview::Gallery::new();
+
+    let outcome: Result<Outcome> = async {
+        loop {
+            list.select(Some(selected));
+            tui.terminal.draw(|frame| {
+                draw(
+                    frame,
+                    stories,
+                    viewer,
+                    &mut list,
+                    &note,
+                    colors,
+                    (pictures, &gallery),
+                    &mut page_rows,
+                );
+            })?;
+
+            gallery.want(
+                stories
+                    .items
+                    .get(selected)
+                    .and_then(|item| item.thumb.as_deref())
+                    .filter(|_| pictures && room_for_a_picture(&tui, STORY)),
+            );
+            let read = gallery
+                .read(|address| Box::pin(app.download_preview(&address)))
+                .await
+                .map_err(input::unreadable)?;
+            let Some(action) = input::bound(read) else {
+                continue;
+            };
+            note.clear();
+
+            match action {
+                Action::Up => selected = selected.saturating_sub(1),
+                Action::Down => selected = (selected + 1).min(stories.items.len() - 1),
+                Action::PageUp => selected = selected.saturating_sub(page(page_rows)),
+                Action::PageDown => {
+                    selected = (selected + page(page_rows)).min(stories.items.len() - 1);
+                }
+                Action::First => selected = 0,
+                Action::Last => selected = stories.items.len() - 1,
+                Action::Open => {
+                    let busy = Busy::begin(
+                        &mut tui,
+                        format!("Opening story {}...", selected + 1),
+                        |frame| {
+                            draw(
+                                frame,
+                                stories,
+                                viewer,
+                                &mut list,
+                                &note,
+                                colors,
+                                (pictures, &gallery),
+                                &mut page_rows,
+                            );
+                        },
+                    )?;
+                    let (result, stopped) = busy
+                        .run(
+                            &mut tui,
+                            app.cancel(),
+                            open(
+                                app,
+                                &stories.username,
+                                &stories.items,
+                                selected,
+                                &scratch,
+                                &mut opened,
+                            ),
+                        )
+                        .await;
+                    note = tui::opened_note(result);
+                    if let Some(code) = stopped.leave() {
+                        break Ok(code);
+                    }
+                }
+                Action::Download => {
+                    let busy = Busy::begin(
+                        &mut tui,
+                        format!("Saving story {}...", selected + 1),
+                        |frame| {
+                            draw(
+                                frame,
+                                stories,
+                                viewer,
+                                &mut list,
+                                &note,
+                                colors,
+                                (pictures, &gallery),
+                                &mut page_rows,
+                            );
+                        },
+                    )?;
+                    let (result, stopped) = busy
+                        .run(
+                            &mut tui,
+                            app.cancel(),
+                            keep(
+                                app,
+                                &stories.username,
+                                &stories.items,
+                                selected,
+                                &opened,
+                                &Videos::for_the_view(),
+                            ),
+                        )
+                        .await;
+                    note = tui::kept_note(result, &mut receipts);
+                    if let Some(code) = stopped.leave() {
+                        break Ok(code);
+                    }
+                }
+                Action::Back => {}
+                Action::Redraw => tui.terminal.clear()?,
+                Action::Quit => break Ok(Outcome::Ok),
+                Action::Interrupt => break Ok(Outcome::Interrupted),
+                Action::Accounts => {
+                    let picked = accounts::pick(&mut tui, secrets, paths, viewer, |frame| {
+                        draw(
+                            frame,
+                            stories,
+                            viewer,
+                            &mut list,
+                            &note,
+                            colors,
+                            (pictures, &gallery),
+                            &mut page_rows,
+                        );
+                    })
+                    .await?;
+                    match picked {
+                        Picked::Stay => {}
+                        Picked::Switch(to) => {
+                            switch_to = Some(to);
+                            break Ok(Outcome::Ok);
+                        }
+                        Picked::Leave(code) => break Ok(code),
+                    }
+                }
+                Action::Web => {
+                    note = tui::web_note(&tui::page_of(&stories.username), &mut receipts);
+                }
+                Action::Help => {
+                    help::show(&mut tui, "Stories", &preview::with_key(KEYS), |frame| {
+                        draw(
+                            frame,
+                            stories,
+                            viewer,
+                            &mut list,
+                            &note,
+                            colors,
+                            (pictures, &gallery),
+                            &mut page_rows,
+                        );
+                    })?;
+                }
+                Action::Preview => {
+                    if let Some(why) = preview::refused(Some(stories.items[selected].kind)) {
+                        note = why;
+                        continue;
+                    }
+                    let busy = Busy::begin(
+                        &mut tui,
+                        format!("Fetching story {}...", selected + 1),
+                        |frame| {
+                            draw(
+                                frame,
+                                stories,
+                                viewer,
+                                &mut list,
+                                &note,
+                                colors,
+                                (pictures, &gallery),
+                                &mut page_rows,
+                            );
+                        },
+                    )?;
+                    let (file, stopped) = busy
+                        .run(
+                            &mut tui,
+                            app.cancel(),
+                            fetched(
+                                app,
+                                &stories.username,
+                                &stories.items,
+                                selected,
+                                &scratch,
+                                &mut opened,
+                            ),
+                        )
+                        .await;
+                    if let Some(code) = stopped.leave() {
+                        break Ok(code);
+                    }
+                    note = preview::show_file(&mut tui, file, |frame| {
+                        draw(
+                            frame,
+                            stories,
+                            viewer,
+                            &mut list,
+                            &note,
+                            colors,
+                            (pictures, &gallery),
+                            &mut page_rows,
+                        );
+                    })?;
+                }
+                Action::None => {}
+            }
+        }
+    }
+    .await;
+
+    drop(tui);
+    tui::print_receipts(&receipts);
+    outcome.map(|code| Browsed::of(code, switch_to))
+}
+
+const KEYS: &[help::Key] = &[
+    help::MOVE,
+    help::PAGE,
+    help::ENDS,
+    OPEN_KEY,
+    SAVE_KEY,
+    help::ACCOUNT,
+    help::WEB,
+    help::REDRAW,
+    help::QUIT,
+    help::STOP,
+];
+
+pub(crate) const OPEN_KEY: help::Key =
+    help::key("enter → l", "open in the system viewer", KeyCode::Enter);
+pub(crate) const SAVE_KEY: help::Key = help::key("d", "save a copy here", KeyCode::Char('d'));
+
+pub(crate) const FOLDER_KEYS: &[help::Key] = &[
+    help::MOVE,
+    help::PAGE,
+    help::ENDS,
+    OPEN_KEY,
+    SAVE_KEY,
+    help::BACK,
+    help::ACCOUNT,
+    help::WEB,
+    help::REDRAW,
+    help::QUIT,
+    help::STOP,
+];
+
+#[expect(clippy::too_many_arguments, reason = "one frame's worth of state")]
+fn draw(
+    frame: &mut Frame<'_>,
+    stories: &Stories,
+    viewer: &Viewer,
+    list: &mut TableState,
+    note: &str,
+    colors: bool,
+    (pictures, gallery): (bool, &preview::Gallery<'_>),
+    page_rows: &mut usize,
+) {
+    let selected = list.selected().unwrap_or(0);
+    draw_items_view(
+        frame,
+        format!(
+            "Stories · @{} · {} up",
+            printable(&stories.username),
+            stories.items.len()
+        ),
+        "↑↓ move · enter open · d save · a account · ? keys · q quit",
+        &stories.items,
+        true,
+        viewer,
+        list,
+        note,
+        colors,
+        beside(pictures, &stories.items, selected, gallery),
+        page_rows,
+    );
+}
+
+pub(crate) const FOLDER_HINT: &str =
+    "↑↓ move · enter open · d save · ← back · a account · ? keys · q quit";
+
+#[expect(clippy::too_many_arguments, reason = "one frame's worth of state")]
+pub(crate) fn draw_items_view(
+    frame: &mut Frame<'_>,
+    title: String,
+    hint: &str,
+    items: &[Story],
+    with_left: bool,
+    viewer: &Viewer,
+    list: &mut TableState,
+    note: &str,
+    colors: bool,
+    beside: preview::Beside<'_>,
+    page_rows: &mut usize,
+) {
+    let total = items.len();
+    let selected = list.selected().unwrap_or(0);
+    let area = frame.area();
+
+    let mut block = tui::view_block(title, colors, tui::list_padding(area));
+    let whole = block.inner(area);
+    let (inner, picture) = match picture_beside(whole, STORY).filter(|_| beside.on) {
+        Some((list, picture)) => (list, Some(picture)),
+        None => (whole, None),
+    };
+    let viewport = (inner.height as usize).saturating_sub(1).max(1);
+    *page_rows = viewport;
+    let fits = total <= viewport;
+    block = tui::top_right(
+        block,
+        (!fits).then(|| tui::position_line(selected, total, colors)),
+        tui::viewer_line(viewer, colors),
+    );
+    block = block.title_bottom(tui::footer(note, hint, colors));
+    frame.render_widget(block, area);
+
+    *list.offset_mut() = tui::scrolled_offset(list.offset(), selected, total, viewport, 2);
+    let header: &[&str] = if with_left {
+        &["", "kind", "posted", "left", "mentions"]
+    } else {
+        &["", "kind", "taken", "mentions"]
+    };
+    let rows = items.iter().enumerate().map(|(index, story)| {
+        let (when, left) = if with_left {
+            (posted_of(story), Some(left_of(story)))
+        } else {
+            (sentences::dated(story.taken_at), None)
+        };
+        item_row(
+            index,
+            story.kind.label(),
+            when,
+            left,
+            &story.mentions,
+            colors,
+        )
+    });
+    frame.render_stateful_widget(
+        tui::list_table(rows, story_widths(items, with_left))
+            .header(tui::header_row(header, colors)),
+        inner,
+        list,
+    );
+    if !fits {
+        tui::scrollbar(frame, area, total, selected, viewport as u16);
+    }
+    if let Some(picture) = picture {
+        beside.draw_in(frame, picture, colors);
+    }
+}
+
+const ITEMS_MIN_W: u16 = 50;
+
+const PICTURE_MIN_W: u16 = 16;
+
+pub(crate) const STORY: (u16, u16) = (9, 16);
+
+pub(crate) fn picture_beside(inner: Rect, (wide, tall): (u16, u16)) -> Option<(Rect, Rect)> {
+    let wide = (inner.height * 2 * wide / tall).min(inner.width.saturating_sub(ITEMS_MIN_W + 2));
+    if wide < PICTURE_MIN_W {
+        return None;
+    }
+    let [list, _, picture] = Layout::horizontal([
+        Constraint::Fill(1),
+        Constraint::Length(2),
+        Constraint::Length(wide),
+    ])
+    .areas(inner);
+    Some((list, picture))
+}
+
+fn has_room_for_a_picture(area: Rect, shape: (u16, u16)) -> bool {
+    let inner = tui::view_block(String::new(), false, tui::list_padding(area)).inner(area);
+    picture_beside(inner, shape).is_some()
+}
+
+pub(crate) fn room_for_a_picture(tui: &tui::Tui, shape: (u16, u16)) -> bool {
+    tui.terminal
+        .size()
+        .is_ok_and(|size| has_room_for_a_picture(Rect::new(0, 0, size.width, size.height), shape))
+}
+
+pub(crate) fn beside<'a>(
+    on: bool,
+    items: &[Story],
+    selected: usize,
+    gallery: &'a preview::Gallery<'_>,
+) -> preview::Beside<'a> {
+    let item = items.get(selected);
+    preview::Beside {
+        on,
+        picture: item
+            .and_then(|item| item.thumb.as_deref())
+            .and_then(|address| gallery.get(address)),
+        cover: item.is_some_and(|item| item.kind == Kind::Video),
+    }
+}
+
+fn story_widths(items: &[Story], with_left: bool) -> Vec<Constraint> {
+    let kind = items
+        .iter()
+        .map(|s| s.kind.label().len())
+        .max()
+        .unwrap_or(5) as u16;
+    let when = if with_left {
+        (items.iter().map(|s| posted_of(s).len()).max().unwrap_or(6) as u16).max(6)
+    } else {
+        items
+            .iter()
+            .map(|s| sentences::dated(s.taken_at).len())
+            .max()
+            .unwrap_or(6)
+            .max(5) as u16
+    };
+    let mut widths = vec![
+        Constraint::Length(number_width(items.len())),
+        Constraint::Length(kind.max(4)),
+        Constraint::Length(when),
+    ];
+    if with_left {
+        let left = items.iter().map(|s| left_of(s).len()).max().unwrap_or(4) as u16;
+        widths.push(Constraint::Length(left.max(4)));
+    }
+    widths.push(Constraint::Fill(1));
+    widths
+}
+
+pub(crate) fn number_width(total: usize) -> u16 {
+    let digits = total.max(1).ilog10() as u16 + 1;
+    (digits + 1).max(3)
+}
+
+fn item_row(
+    index: usize,
+    kind: &str,
+    posted: String,
+    left: Option<String>,
+    mentions: &[String],
+    colors: bool,
+) -> Row<'static> {
+    let dim = tui::paint(colors, tui::DIM);
+    let number = Line::from(format!("{}.", index + 1)).right_aligned();
+    let mut cells = vec![
+        Cell::from(number.style(dim)),
+        Cell::from(kind.to_string()),
+        Cell::from(posted),
+    ];
+    if let Some(left) = left {
+        cells.push(Cell::from(left).style(dim));
+    }
+    if !mentions.is_empty() {
+        let joined = mentions
+            .iter()
+            .map(|m| format!("@{m}"))
+            .collect::<Vec<_>>()
+            .join(" ");
+        cells.push(Cell::from(joined).style(tui::paint(colors, Role::Info.style())));
+    }
+    Row::new(cells)
+}
+
+pub(crate) async fn open(
+    app: &Acting,
+    stem_base: &str,
+    items: &[Story],
+    index: usize,
+    scratch: &Scratch,
+    cache: &mut [Option<PathBuf>],
+) -> Result<PathBuf> {
+    let path = fetched(app, stem_base, items, index, scratch, cache).await?;
+    opener::open(&path).context("the system viewer would not start")?;
+    Ok(path)
+}
+
+pub(crate) async fn fetched(
+    app: &Acting,
+    stem_base: &str,
+    items: &[Story],
+    index: usize,
+    scratch: &Scratch,
+    cache: &mut [Option<PathBuf>],
+) -> Result<PathBuf> {
+    if let Some(existing) = cache[index].clone()
+        && existing.is_file()
+    {
+        return Ok(existing);
+    }
+
+    let bytes = bytes_of(app, &items[index]).await?;
+    let name = default_name(scratch.dir(), stem_base, index + 1, extension_of(&bytes))?;
+    let path = scratch.dir().join(name);
+    files::create_new(&path)?
+        .write_all(&bytes)
+        .with_context(|| format!("could not write {}", path.display()))?;
+    cache[index] = Some(path.clone());
+    Ok(path)
+}
+
+pub(crate) async fn keep(
+    app: &Acting,
+    stem_base: &str,
+    items: &[Story],
+    index: usize,
+    cache: &[Option<PathBuf>],
+    videos: &Videos,
+) -> Result<(PathBuf, Option<String>)> {
+    let seen = cache.get(index).cloned().flatten();
+    media::keep_story(
+        app,
+        stem_base,
+        items,
+        index,
+        seen.as_deref(),
+        videos,
+        std::path::Path::new("."),
+    )
+    .await
+}
+
+#[cfg(test)]
+mod tests {
+    use ratatui::Terminal;
+    use ratatui::backend::TestBackend;
+    use snob_core::Epoch;
+
+    use super::*;
+
+    fn story(mentions: &[&str]) -> Story {
+        Story {
+            pk: "1".into(),
+            kind: Kind::Photo,
+            taken_at: Epoch::new(1_700_000_000),
+            expiring_at: None,
+            url: None,
+            mentions: mentions.iter().map(|m| (*m).to_string()).collect(),
+            thumb: None,
+            best: None,
+            viewed: Default::default(),
+        }
+    }
+
+    fn listing(count: usize) -> Stories {
+        Stories {
+            username: "someone".into(),
+            items: (0..count).map(|_| story(&[])).collect(),
+        }
+    }
+
+    fn rendered(
+        stories: &Stories,
+        selected: usize,
+        note: &str,
+        colors: bool,
+        size: (u16, u16),
+    ) -> (Terminal<TestBackend>, usize) {
+        let mut terminal = Terminal::new(TestBackend::new(size.0, size.1)).unwrap();
+        let mut list = TableState::default();
+        list.select(Some(selected));
+        let mut page_rows = 0usize;
+        terminal
+            .draw(|frame| {
+                draw(
+                    frame,
+                    stories,
+                    &tui::me(),
+                    &mut list,
+                    note,
+                    colors,
+                    (false, &preview::Gallery::new()),
+                    &mut page_rows,
+                );
+            })
+            .unwrap();
+        (terminal, page_rows)
+    }
+
+    #[test]
+    fn the_frame_says_whose_stories_and_how_to_drive_them() {
+        let (terminal, page_rows) = rendered(&listing(3), 0, "", false, (50, 10));
+        assert!(tui::row_text(&terminal, 0).contains("Stories · @someone · 3 up"));
+        assert!(tui::row_text(&terminal, 0).ends_with(" as @me ╮"));
+        let header = tui::row_text(&terminal, 2);
+        assert!(header.contains("kind"), "{header}");
+        assert!(header.contains("posted"), "{header}");
+        let first = tui::row_text(&terminal, 3);
+        assert!(first.contains("1."), "{first}");
+        assert!(first.contains("photo"), "{first}");
+        assert!(tui::row_text(&terminal, 9).contains("enter open"));
+        assert_eq!(page_rows, 6);
+    }
+
+    #[test]
+    fn a_note_takes_the_hints_place() {
+        let (terminal, _) = rendered(&listing(3), 0, "Saved ./someone-1.jpg", false, (50, 10));
+        let bottom = tui::row_text(&terminal, 9);
+        assert!(bottom.contains("Saved ./someone-1.jpg"));
+        assert!(!bottom.contains("enter open"));
+    }
+
+    #[test]
+    fn the_position_appears_only_when_the_list_overflows() {
+        let (overflowing, _) = rendered(&listing(20), 4, "", false, (50, 8));
+        assert!(tui::row_text(&overflowing, 0).contains("5/20"));
+        let (fitting, _) = rendered(&listing(3), 0, "", false, (50, 10));
+        assert!(!tui::row_text(&fitting, 0).contains("1/3"));
+    }
+
+    #[test]
+    fn the_selected_row_is_reverse_video_when_styling_is_on() {
+        let (terminal, _) = rendered(&listing(3), 1, "", true, (50, 10));
+        let buffer = terminal.backend().buffer();
+        assert!(
+            buffer[(4, 4)]
+                .modifier
+                .contains(ratatui::style::Modifier::REVERSED)
+        );
+        assert!(
+            !buffer[(4, 3)]
+                .modifier
+                .contains(ratatui::style::Modifier::REVERSED)
+        );
+    }
+
+    #[test]
+    fn a_mention_rides_on_its_story_row() {
+        let stories = Stories {
+            username: "someone".into(),
+            items: vec![story(&["ana", "bob"])],
+        };
+        let (terminal, _) = rendered(&stories, 0, "", false, (60, 6));
+        assert!(tui::row_text(&terminal, 2).contains("@ana @bob"));
+    }
+
+    #[test]
+    fn the_number_column_fits_the_last_number() {
+        assert_eq!(number_width(0), 3);
+        assert_eq!(number_width(9), 3);
+        assert_eq!(number_width(99), 3);
+        assert_eq!(number_width(100), 4);
+        assert_eq!(number_width(1000), 5);
+        let (terminal, _) = rendered(&listing(100), 99, "", false, (50, 10));
+        let screen: String = (0..10).map(|y| tui::row_text(&terminal, y)).collect();
+        assert!(screen.contains("100."), "{screen}");
+    }
+
+    #[test]
+    fn the_columns_are_measured_from_the_items() {
+        let widths = story_widths(&listing(2).items, true);
+        assert_eq!(widths.len(), 5);
+        assert_eq!(widths[1], Constraint::Length(5), "photo is five columns");
+        let without = story_widths(&listing(2).items, false);
+        assert_eq!(without.len(), 4, "no left column for highlight items");
+        let taken = listing(2).items[0].taken_at;
+        assert_eq!(
+            without[2],
+            Constraint::Length(sentences::dated(taken).len().max(5) as u16),
+            "a kept story's date is measured as `snob_engine::foundations::sentences::dated` writes it"
+        );
+    }
+
+    #[test]
+    fn every_key_the_help_names_does_something() {
+        for key in KEYS.iter().chain(FOLDER_KEYS) {
+            assert_ne!(input::action_of(key.press), Action::None, "{}", key.keys);
+        }
+    }
+
+    #[test]
+    fn a_list_makes_room_for_a_picture_of_its_shape() {
+        let (list, picture) = picture_beside(Rect::new(1, 1, 118, 30), STORY).unwrap();
+        assert_eq!((picture.width, picture.height), (33, 30));
+        assert_eq!(list.width, 118 - 2 - 33);
+        assert_eq!(picture.x, 1 + 118 - 33);
+        let (_, cover) = picture_beside(Rect::new(0, 0, 200, 30), (1, 1)).unwrap();
+        assert_eq!(cover.width, 60);
+        let (list, picture) = picture_beside(Rect::new(0, 0, 76, 30), STORY).unwrap();
+        assert_eq!((list.width, picture.width), (50, 24));
+        assert!(picture_beside(Rect::new(0, 0, 60, 30), STORY).is_none());
+        assert!(picture_beside(Rect::new(0, 0, 120, 10), STORY).is_none());
+        assert!(has_room_for_a_picture(Rect::new(0, 0, 120, 30), STORY));
+        assert!(!has_room_for_a_picture(Rect::new(0, 0, 60, 30), STORY));
+    }
+
+    #[test]
+    fn the_item_under_the_cursor_is_drawn_beside_the_list() {
+        let picture = preview::Pixels::plain(360, 640, (20, 30, 200));
+        let mut stories = listing(3);
+        stories.items[1].kind = Kind::Video;
+        let draw = |selected: usize, beside: preview::Beside<'_>| {
+            let mut terminal = Terminal::new(TestBackend::new(120, 30)).unwrap();
+            let mut list = TableState::default();
+            list.select(Some(selected));
+            let mut page_rows = 0usize;
+            terminal
+                .draw(|frame| {
+                    draw_items_view(
+                        frame,
+                        "Stories".to_string(),
+                        "hint",
+                        &stories.items,
+                        true,
+                        &tui::me(),
+                        &mut list,
+                        "",
+                        true,
+                        beside,
+                        &mut page_rows,
+                    );
+                })
+                .unwrap();
+            let height = terminal.backend().buffer().area.height;
+            (0..height)
+                .map(|y| tui::row_text(&terminal, y) + "\n")
+                .collect::<String>()
+        };
+        let shown = preview::Beside {
+            on: true,
+            picture: Some(&picture),
+            cover: false,
+        };
+        let photo = draw(0, shown);
+        assert!(photo.matches('▀').count() > 100, "{photo}");
+        assert!(!photo.contains("the video's cover"), "{photo}");
+        let row = photo.lines().find(|line| line.contains('▀')).unwrap();
+        assert!(row.chars().position(|c| c == '▀').unwrap() > 60, "{photo}");
+
+        let video = draw(
+            1,
+            preview::Beside {
+                cover: true,
+                ..shown
+            },
+        );
+        assert!(video.contains("the video's cover"), "{video}");
+
+        let waiting = draw(
+            0,
+            preview::Beside {
+                picture: None,
+                ..shown
+            },
+        );
+        assert_eq!(waiting.matches('▀').count(), 0, "{waiting}");
+        let plain = draw(0, preview::Beside::default());
+        assert_eq!(plain.matches('▀').count(), 0, "{plain}");
+
+        let gallery = preview::Gallery::new();
+        let asked = beside(true, &stories.items, 1, &gallery);
+        assert!(asked.on && asked.cover && asked.picture.is_none());
+        assert!(!beside(true, &stories.items, 0, &gallery).cover);
+        assert!(!beside(true, &stories.items, 9, &gallery).cover);
+    }
+}

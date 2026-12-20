@@ -1,0 +1,32 @@
+---
+import { TINTS, type Tint } from '@/lib/tints';
+
+interface Props {
+  id: string;
+  title: string;
+  accent?: string;
+  lead?: string;
+  eyebrow?: string;
+  tint?: Tint;
+  ink?: boolean;
+}
+
+const { id, title, accent, lead, eyebrow, tint, ink = false } = Astro.props;
+---
+
+<section
+  id={id}
+  aria-labelledby={`${id}-title`}
+  class:list={['scroll-mt-8 py-20 md:py-28', tint && TINTS[tint], ink && 'band-ink']}
+>
+  <div class="mx-auto max-w-page px-4 sm:px-6">
+    {eyebrow && <p class="mb-5 font-mono text-xs tracking-[0.2em] text-accent uppercase">{eyebrow}</p>}
+    <h2 id={`${id}-title`} class="max-w-[20ch] text-h2 font-bold">
+      {title}{accent && <span class="text-accent"> {accent}</span>}
+    </h2>
+    {lead && <p class="mt-5 max-w-[58ch] text-lg text-muted">{lead}</p>}
+    <div class="mt-12">
+      <slot />
+    </div>
+  </div>
+</section>

@@ -1,0 +1,166 @@
+[package]
+name = "snob-engine"
+description = "What snob does, without its command line: walks, the browser it sends from, the monitor, jobs, downloads and updates"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[features]
+# The seam that points the engine at a fake Instagram and a fake GitHub
+# (`headless`, `update`), for the command line's `testing` feature, which is
+# what turns it on. Off by default: a release build has none of it.
+testing = ["snob-ig/testing"]
+# What other crates' tests seed and read the databases with, and the apps
+# and clients they build by hand (`fixtures`, every `*_for_test`): a cooldown
+# lifted, a run recorded, a client pointed at a mock server. Apart from
+# `testing` because the command line's unit tests reach for them in the
+# build that runs snob as it ships, with no seam; turned on only from the
+# `[dev-dependencies]` of the crates whose tests use them, so no build of a
+# front has any of it.
+fixtures = ["snob-ig/fixtures"]
+# One populated value of every document (`snob_core::doc::samples`), passed
+# down for a crate whose tests reach the documents through the engine.
+samples = ["snob-core/samples"]
+
+[dependencies]
+# Domain models, sets, schedules and pure `watch.toml` parsing.
+snob-core = { workspace = true, features = ["watch-config"] }
+# Instagram web client, request pacing and CDP page protocol.
+snob-ig.workspace = true
+# Platform user/config/data directory conventions (`AppPaths`).
+directories.workspace = true
+# Platform credential store interface (Credential Manager, Keychain, Secret Service).
+keyring-core.workspace = true
+# Per-account and shared SQLite databases (`store::db`).
+rusqlite.workspace = true
+# Forward-only SQL schema migration runner (`store::db::migrations`).
+rusqlite_migration.workspace = true
+# `net` and `io-util` for the loopback page `headless::identity` serves for
+# one question and for the owner's socket and named pipe (`local_socket`);
+# both were already compiled in through reqwest. `sync` for the
+# channels `cdp::connection`'s dispatcher answers callers on -- also already
+# compiled in, through hyper, and named here because this crate uses it
+# directly.
+tokio = { workspace = true, features = ["net", "io-util", "sync"] }
+anyhow.workspace = true
+# Typed storage, layout, path, secret and config errors (`store/`).
+thiserror.workspace = true
+# Reading `accounts.toml` (`store::registry`).
+toml.workspace = true
+serde_json.workspace = true
+# Already in the tree through snob-core, so this costs no extra compilation.
+# Used for one derive: the envelope `cdp::reply_to` reads the message id off
+# without building the whole document.
+serde.workspace = true
+# The zone the monitor's calendar is read in, and the moments the engine
+# writes down for a person or a log.
+jiff.workspace = true
+tracing.workspace = true
+# The filter every program logs through and the layer that writes an app's
+# log to files (`log.rs`); already compiled in for the command line, which
+# takes the same filter.
+tracing-subscriber.workspace = true
+# So a message to or from the owner of the browsers, which may carry the
+# session, does not sit in freed memory once it is sent (`owner::ipc`).
+zeroize.workspace = true
+# Already in the tree through snob-ig, where it jitters the pace between
+# requests. Used here to pick the loopback port a relayed login listens on
+# where no socket can be forwarded (`relay`). Not a security decision, so the
+# fast generator is the right one.
+fastrand.workspace = true
+# The monitor's webhook address is parsed and inspected before anything is
+# posted to it, and `Url::host()` is what tells an IPv6 loopback from a domain
+# -- the string form keeps the brackets the syntax requires, so `[::1]` does
+# not parse as an address. The tests also point the client at a mock server
+# with it.
+url.workspace = true
+# Already in the tree through snob-core, where it signs the monitor's
+# webhook. Here it checks a downloaded release against its `SHA256SUMS`
+# (`update::github`), as the install scripts do.
+sha2.workspace = true
+# DPAPI session sealing (`store::secrets`) and paused form decoding
+# (`browser::headless::guard`).
+base64.workspace = true
+
+# Launching the browser with the debugging protocol on a pipe. Windows needs the
+# handle-inheritance blob and the job object; Unix needs `dup2`. Neither is
+# reachable through `std::process::Command`, and the reasoning is in
+# `src/platform/system/pipe.rs`. The two ffmpeg of a reel played need on Windows a
+# job each, joined while they are suspended, whose thread is found and resumed
+# through ToolHelp, and a pipe one frame large (`CreatePipe`): the features
+# `JobObjects`, `Diagnostics_ToolHelp`, `Threading` and `Pipes` the workspace
+# already names; on Unix, `F_SETPIPE_SZ` and `killpg` (`src/platform/system/child.rs`).
+# Also DPAPI session sealing (`store::secrets`), directory DACLs (`store::fs_security`),
+# `GetDiskFreeSpaceExW` (`store::disk`), and the native Windows keyring backend.
+# `RtlGetVersion` and `GlobalMemoryStatusEx`, the system's version and its
+# memory for what snob records of the machine (`platform::system::machine`):
+# `Wdk_System_SystemServices` declares the first, and both name types of
+# `Win32_System_SystemInformation`. A native crash's record
+# (`platform::system::crash`): `SetUnhandledExceptionFilter` needs
+# `Diagnostics_Debug` and `Kernel` (its `EXCEPTION_POINTERS`), the image's size
+# `ProcessStatus` (`K32GetModuleInformation`), and `WriteFile` `IO`. No crate
+# is added. "Notify me" (`automation::automations::notify`): `Shell_NotifyIconW`
+# needs `Win32_UI_Shell`. Starting the desktop app with the system
+# (`platform::system::autostart`): the `Run` value, `Win32_System_Registry`.
+[target.'cfg(windows)'.dependencies]
+windows-sys = { workspace = true, features = ["Wdk_System_SystemServices", "Win32_System_Diagnostics_Debug", "Win32_System_IO", "Win32_System_Kernel", "Win32_System_ProcessStatus", "Win32_System_Registry", "Win32_System_SystemInformation", "Win32_UI_Shell"] }
+# Native Windows Credential Manager store.
+windows-native-keyring-store.workspace = true
+
+[target.'cfg(target_os = "macos")'.dependencies]
+# Native macOS Keychain store.
+apple-native-keyring-store.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+libc.workspace = true
+
+# Asking logind to hold off idle sleep while a walk reads (`src/platform/system/power/`)
+# and Secret Service keyring storage on Linux/BSD.
+[target.'cfg(all(unix, not(target_os = "macos")))'.dependencies]
+zbus-secret-service-keyring-store.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+zbus.workspace = true
+
+[dev-dependencies]
+# A client pointed at a mock server, paying nothing, for the tests here.
+snob-ig = { workspace = true, features = ["fixtures"] }
+# This crate's own fixtures, for its integration tests (`tests/layout.rs`):
+# `cfg(test)` is not set in the library they link, and without this a run of
+# this crate's tests alone would not build them.
+snob-engine = { path = ".", features = ["fixtures"] }
+# The clock stopped and moved by hand, for the relay's timeouts; already a
+# dependency, as in snob-ig's tests.
+tokio = { workspace = true, features = ["test-util"] }
+wiremock.workspace = true
+tempfile.workspace = true
+# The documents' own samples, which an engine value's sample is held to
+# (`actions::profile`).
+snob-core = { workspace = true, features = ["watch-config", "samples"] }
+# Snapshots of the documents an engine value prints (`actions::profile`),
+# pinned beside the value as snob-core pins its own.
+insta.workspace = true
+# The fake Instagram a login is checked against (`tests/login.rs`).
+snob-fake-ig.workspace = true
+# What every test build asks of its dependencies, so this crate's tests and
+# the workspace's build them once.
+snob-test-features.workspace = true
+# Property tests for the tab's guard, which reads the forms a page posts.
+proptest.workspace = true
+
+# `tests/browser_pipe.rs` runs each test on a desktop of its own, which nobody
+# sees, and hears every window shown on the person's
+# (`tests/browser_pipe/desktop.rs`).
+[target.'cfg(windows)'.dev-dependencies]
+windows-sys = { workspace = true, features = ["Win32_System_StationsAndDesktops", "Win32_UI_Accessibility"] }
+
+# The owner's reading of exported telemetry (`cargo xtask telemetry`); its
+# tests run with the crate's.
+[[example]]
+name = "telemetry-summary"
+test = true
+
+[lints]
+workspace = true

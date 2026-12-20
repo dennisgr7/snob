@@ -1,0 +1,65 @@
+---
+source: crates/snob-engine/src/actions/history.rs
+expression: "serde_json::to_string_pretty(&scans.to_json()).unwrap()"
+---
+[
+  {
+    "account": {
+      "pk": 42,
+      "username": "me"
+    },
+    "changes": {
+      "followers": {
+        "gained": 2,
+        "lost": 1
+      },
+      "following": {
+        "gained": 1,
+        "lost": 0
+      }
+    },
+    "counts": {
+      "fans": 1084,
+      "followers": 1204,
+      "following": 380,
+      "friends": 120,
+      "unfollowers": 260
+    },
+    "crossed_at": 1773576400,
+    "followers": {
+      "count": 1204,
+      "taken_at": 1773576000
+    },
+    "following": {
+      "count": 380,
+      "taken_at": 1773576300
+    },
+    "one_moment": true,
+    "own": true,
+    "unfinished": [
+      {
+        "limited": true,
+        "list": "following",
+        "stopped_by": "truncated",
+        "taken_at": 1773660600
+      }
+    ]
+  },
+  {
+    "account": {
+      "pk": 9001,
+      "username": "someone"
+    },
+    "changes": null,
+    "counts": null,
+    "crossed_at": null,
+    "followers": {
+      "count": 9870,
+      "taken_at": 1773400000
+    },
+    "following": null,
+    "one_moment": false,
+    "own": false,
+    "unfinished": []
+  }
+]

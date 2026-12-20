@@ -1,0 +1,78 @@
+name: Something does not work
+description: A bug in the app, the command line, the MCP server or the monitor. English or Spanish.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: "Thank you for reporting it. Gracias por avisar: puedes escribir en español." # i18n-allow
+  - type: markdown
+    attributes:
+      value: |
+        **Never paste your `sessionid`, a password or an MCP key here.** Hide the usernames in screenshots if they are not yours.
+  - type: dropdown
+    id: part
+    attributes:
+      label: Where
+      options:
+        - The desktop app
+        - The command line (snob)
+        - The MCP server (snob mcp)
+        - Automations and webhooks (snob watch)
+        - Installing or updating
+        - The website
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, what you expected, and what happened instead.
+      placeholder: |
+        1. I ran `snob unfollowers`
+        2. I expected the list
+        3. It stopped with "..."
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: "`snob --version`, or the app's Settings › About."
+      placeholder: snob 1.0.0
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: System
+      placeholder: Windows 11 ARM64 / macOS 15 / Ubuntu 24.04 x86_64
+    validations:
+      required: true
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: Diagnostic data
+      description: |
+        This is what lets us find the cause. It names no account, person, address or file, and you can read it before you send it.
+
+        - **App**: Settings › Diagnostic data › Export…
+        - **Command line**: `snob telemetry export` (add `--preview` to read it first)
+
+        Drag the file here.
+    validations:
+      required: true
+  - type: textarea
+    id: output
+    attributes:
+      label: Output or error
+      description: The command's output, or the error the app showed. A screenshot helps for the app.
+      render: text
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Checks
+      options:
+        - label: I am on the latest release, or I said above why not.
+          required: true
+        - label: Nothing above contains a sessionid, a password or a key.
+          required: true

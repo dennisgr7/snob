@@ -1,0 +1,20 @@
+---
+source: crates/snob-core/src/doc/writes.rs
+expression: "serde_json::to_string_pretty(&followed.to_json()).unwrap()"
+---
+{
+  "action": "follow",
+  "changed": true,
+  "following": false,
+  "outcome": "requested",
+  "requested": true,
+  "target": {
+    "is_private": true,
+    "pk": 9001,
+    "username": "stranger"
+  },
+  "viewer": {
+    "pk": 7,
+    "username": "someone"
+  }
+}

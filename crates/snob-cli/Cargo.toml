@@ -1,0 +1,182 @@
+[package]
+name = "snob-cli"
+description = "Native Instagram client for the desktop, with a command line, an MCP server for AI agents, automations and webhooks"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "snob"
+path = "src/main.rs"
+
+# A build that can be driven end to end without Instagram.
+#
+# Off by default: `cargo build --release` produces a binary with neither the
+# flags nor the code behind them. `cargo test --features testing` is what turns
+# them on, and `crates/snob-cli/tests/sandbox.rs` is what they are for.
+[features]
+default = ["xlsx", "mcp", "mcp-http", "preview"]
+# The `.xlsx` export and the `zip` crate behind it. On by default, and the
+# released binary carries it; what the feature buys is that somebody building
+# from source can leave it out -- `rust_xlsxwriter` and `zopfli` are the
+# largest single feature cost in the tree, ~498 KiB for one of five formats,
+# and six crates that nothing else here pulls in.
+xlsx = ["dep:rust_xlsxwriter"]
+# `snob mcp`, the stdio server an agent's client starts (`snob_mcp`). On by
+# default, so the released binary has it;
+# `--no-default-features` leaves out the server, `rmcp` and what it brings.
+mcp = ["dep:snob-mcp"]
+# `snob mcp --listen`: the same server over HTTP on loopback, behind the
+# key `snob mcp key` keeps, for a tunnel the person runs (`snob-mcp`'s
+# `http` feature). On by default; a feature of its own so that a build that
+# wants the server only as a program its client starts can leave out the
+# HTTP half, hyper's server and what rmcp needs to speak Streamable HTTP. Its
+# cost is measured in docs/engine.md, under "Costs worth knowing".
+mcp-http = ["mcp", "snob-mcp/http"]
+# Pictures drawn in the terminal, in half blocks (`ui::preview`, and the
+# exception it is to "Stories are handed to the system viewer" in
+# docs/cli.md): the one under the cursor on `p`, and a small one beside the
+# text of the posts browser and on the profile card. On by default, so the
+# released binary has it; a feature of its own because it is the one that
+# decodes another person's bytes, behind a decoder nothing else needs, and
+# a build that wants neither leaves both out with `--no-default-features`.
+# Its cost is measured in docs/engine.md, under "Costs worth knowing".
+preview = ["dep:zune-jpeg"]
+testing = ["snob-engine/testing"]
+
+[dependencies]
+snob-core.workspace = true
+# Everything the commands do that is not the command line: the walks, the
+# browser, the owner, jobs, downloads, updates, secrets, paths (`snob_engine`).
+snob-engine.workspace = true
+snob-mcp = { workspace = true, optional = true }
+clap.workspace = true
+# `sync` for the channels the commands and views answer on; already compiled
+# in through the engine.
+tokio = { workspace = true, features = ["sync"] }
+anyhow.workspace = true
+serde_json.workspace = true
+# Already in the tree through snob-core, so this costs no extra compilation.
+# Used for one derive in `cli`.
+serde.workspace = true
+console.workspace = true
+# Keys for the interactive views, and the terminal modes around them (raw mode,
+# alternate screen, bracketed paste). Reading stays here rather than in ratatui
+# because ratatui only writes; the reasoning is on `ui::browser::input`. Costs
+# no new crate here -- comfy-table already compiles it; see the workspace
+# manifest.
+crossterm.workspace = true
+# The interactive views' renderer: browsers and the profile card fullscreen,
+# the menu inline. The feature choices are on the workspace manifest.
+ratatui.workspace = true
+opener.workspace = true
+indicatif.workspace = true
+supports-hyperlinks.workspace = true
+# `custom_styling` is what makes the width calculation look past the escape
+# sequences an OSC 8 link puts around a username.
+comfy-table = { workspace = true, features = ["custom_styling"] }
+csv.workspace = true
+rust_xlsxwriter = { workspace = true, optional = true }
+zune-jpeg = { workspace = true, optional = true }
+# The day `--since` names, and where it starts in the machine's zone.
+jiff.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+# So a typed sessionid does not sit in freed memory after the prompt that read
+# it.
+zeroize.workspace = true
+# The monitor's webhook address as `watch setup` takes it, and the mock
+# servers the tests point clients at, are parsed as URLs, which is what tells
+# an IPv6 loopback from a domain.
+url.workspace = true
+# Already in the tree through snob-engine. A picture drawn in the terminal's
+# own pixels goes out in base64 (`ui::graphics`).
+base64.workspace = true
+
+[dev-dependencies]
+# What the tests seed and read the databases with, and the apps and clients
+# they build by hand (`snob_engine::fixtures`, the `*_for_test`): in the
+# tests' builds alone.
+snob-engine = { workspace = true, features = ["fixtures", "samples"] }
+# One populated value of every document (`snob_core::doc::samples`), for the
+# tests that hold this front's output to the contract.
+snob-core = { workspace = true, features = ["samples"] }
+# The sockets the tests stand in for an owner and a page with
+# (`tests/headless.rs`, `tests/sandbox.rs`); already compiled in through the
+# engine. `test-util` uses nothing here: it is what the workspace's build
+# turns on (snob-engine's tests), so `-p snob-cli` builds tokio, and all
+# above it, as `--workspace` does instead of a second time.
+tokio = { workspace = true, features = ["net", "io-util", "test-util"] }
+wiremock.workspace = true
+# The fake Instagram, and a tab on it with no browser (`tests/common`).
+snob-fake-ig.workspace = true
+# What every test build asks of its dependencies, so this crate's tests and
+# the workspace's build them once.
+snob-test-features.workspace = true
+# The requests a test sends itself, to a mock server or the fake. Already in
+# the tree through snob-engine.
+reqwest.workspace = true
+tempfile.workspace = true
+# Snapshots of the CLI, status, watch and error JSON contracts.
+insta.workspace = true
+# Only so the test for `--tls-extra-root` can check its predicate against a real
+# certificate as well as against rejections: one that refuses everything also
+# passes a test made only of rejections. Pure data, so it builds on every target
+# including the one where narrowing is refused.
+webpki-root-certs.workspace = true
+
+# What `tests/sandbox.rs` signals a child with and sums a fake release with,
+# on Unix only. Both are already in the tree through the engine.
+[target.'cfg(unix)'.dev-dependencies]
+libc.workspace = true
+sha2.workspace = true
+
+# Enough for `apt install ./snob-*.deb` to work and `apt remove snob` to undo
+# it. A signed apt repository would be the other half, and it needs a GPG key
+# that only the maintainer can hold, so the loose package is what can be built
+# without one. The maintainer address is the GitHub noreply one on purpose.
+[package.metadata.deb]
+name = "snob"
+maintainer = "dennisgr7 <70021856+dennisgr7@users.noreply.github.com>"
+section = "utils"
+priority = "optional"
+# The system's trust store is what the updater verifies GitHub against: without
+# it, on a minimal Debian, `snob update` fails with "No CA certificates were
+# loaded from the system".
+depends = "$auto, ca-certificates"
+# Recommended rather than required: every request is sent from one of these
+# (`headless`), but `SNOB_NO_BROWSER=1` runs without, and a hard dependency
+# would pull a browser onto a server whose owner chose that. Debian's and
+# Ubuntu's Chromium names first, then the vendors' own repositories.
+recommends = "chromium | chromium-browser | google-chrome-stable | microsoft-edge-stable | brave-browser"
+# Suggested, not recommended: apt installs Recommends by default, and ffmpeg
+# is a large tree for one thing it does here, joining a post's best video
+# and its sound (`snob_engine::ffmpeg`); without it a video is saved as the
+# app's 720-wide file, and snob says how to get it.
+suggests = "ffmpeg"
+# **This paragraph makes a claim other places make**: `packaging/render.sh`
+# renders it into the winget manifest, `README.md` says it in prose,
+# `web/src/lib/content.ts` and `web/src/pages/design-system.astro` put it on the
+# site, and `--help` (`crates/snob-cli/src/cli.rs`) says it to the person at the
+# terminal (docs/instagram.md, "Hard lines"). There is no generator over them,
+# so if one of them moves, all of them move.
+extended-description = """
+Walks an Instagram account's followers and following, crosses them, and reports \
+who does not follow you back, who you never followed back, and who you and \
+somebody else both know. Almost all of it reads: it changes exactly five things, \
+one at a time and on a person's act: following an account, unfollowing one, \
+liking a reel, a post of the home feed or a story of the home tray, or taking \
+the like back, saving a post or taking the save back, and reposting a post or \
+taking the repost back. It never blocks, never removes a follower and never \
+comments. Only the desktop app marks anything as seen: a reel its Reels \
+section shows and, with Incognito off, a story of Home's tray its viewer \
+shows; the command line and the MCP server never do."""
+assets = [
+    ["target/release/snob", "usr/bin/", "755"],
+    ["../../README.md", "usr/share/doc/snob/README.md", "644"],
+]
+
+[lints]
+workspace = true

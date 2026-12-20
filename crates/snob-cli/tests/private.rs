@@ -1,0 +1,184 @@
+use std::path::Path;
+
+use snob_core::Pk;
+use snob_core::model::ListKind;
+use wiremock::matchers::{method, path};
+use wiremock::{Mock, MockServer, ResponseTemplate};
+
+use snob_cli::cli::ListArgs;
+use snob_engine::actions::lists::{self as engine, ListOutcome};
+
+mod common;
+use common::requests;
+
+fn args() -> ListArgs {
+    common::args_for("@ghost")
+}
+
+async fn mount_profile(server: &MockServer, user: &str) {
+    Mock::given(method("GET"))
+        .and(path("/api/v1/users/web_profile_info/"))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_string(format!(r#"{{"data":{{"user":{user}}}}}"#)),
+        )
+        .mount(server)
+        .await;
+}
+
+async fn mount_list(server: &MockServer, pk: Pk) {
+    Mock::given(method("GET"))
+        .and(path(format!("/api/v1/friendships/{pk}/followers/")))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_string(r#"{"users":[{"pk":1,"username":"u1"}]}"#),
+        )
+        .mount(server)
+        .await;
+}
+
+async fn execute_with(
+    server: &MockServer,
+    root: &Path,
+    args: &ListArgs,
+) -> anyhow::Result<(Vec<snob_core::model::User>, ListOutcome)> {
+    let mut app = common::app(server, root);
+    engine::list(
+        &mut app,
+        &engine::ListQuery::from(args),
+        ListKind::Followers,
+    )
+    .await
+}
+
+async fn execute(
+    server: &MockServer,
+) -> anyhow::Result<(Vec<snob_core::model::User>, ListOutcome)> {
+    let tmp = tempfile::tempdir().unwrap();
+    execute_with(server, tmp.path(), &args()).await
+}
+
+#[tokio::test]
+async fn a_private_account_you_do_not_follow_fails_before_any_walk() {
+    let server = MockServer::start().await;
+    mount_profile(
+        &server,
+        r#"{"id":99,"username":"ghost","is_private":true,"followed_by_viewer":false}"#,
+    )
+    .await;
+
+    let error = execute(&server).await.unwrap_err().to_string();
+    assert!(
+        error.contains("private account you do not follow"),
+        "{error}"
+    );
+    assert_eq!(
+        requests(&server).await,
+        1,
+        "nothing beyond the profile lookup may be spent"
+    );
+}
+
+#[tokio::test]
+async fn a_pending_request_gets_its_own_message() {
+    let server = MockServer::start().await;
+    mount_profile(
+        &server,
+        r#"{"id":99,"username":"ghost","is_private":true,"followed_by_viewer":false,"requested_by_viewer":true}"#,
+    )
+    .await;
+
+    let error = execute(&server).await.unwrap_err().to_string();
+    assert!(
+        error.contains("follow request has not been accepted"),
+        "{error}"
+    );
+}
+
+#[tokio::test]
+async fn an_unknown_relationship_does_not_block() {
+    let server = MockServer::start().await;
+    mount_profile(
+        &server,
+        r#"{"id":99,"username":"ghost","is_private":true,
+            "edge_followed_by":{"count":1},"edge_follow":{"count":1}}"#,
+    )
+    .await;
+    mount_list(&server, Pk::new(99)).await;
+
+    let (found, _) = execute(&server).await.unwrap();
+    assert_eq!(found.len(), 1);
+}
+
+#[tokio::test]
+async fn a_private_account_you_follow_is_walked() {
+    let server = MockServer::start().await;
+    mount_profile(
+        &server,
+        r#"{"id":99,"username":"ghost","is_private":true,"followed_by_viewer":true,
+            "edge_followed_by":{"count":1},"edge_follow":{"count":1}}"#,
+    )
+    .await;
+    mount_list(&server, Pk::new(99)).await;
+
+    let (found, _) = execute(&server).await.unwrap();
+    assert_eq!(found.len(), 1);
+}
+
+#[tokio::test]
+async fn with_cache_the_stored_snapshot_is_still_served() {
+    let tmp = tempfile::tempdir().unwrap();
+
+    let public = MockServer::start().await;
+    mount_profile(
+        &public,
+        r#"{"id":99,"username":"ghost","edge_followed_by":{"count":1},"edge_follow":{"count":1}}"#,
+    )
+    .await;
+    mount_list(&public, Pk::new(99)).await;
+    execute_with(&public, tmp.path(), &args()).await.unwrap();
+
+    let private = MockServer::start().await;
+    mount_profile(
+        &private,
+        r#"{"id":99,"username":"ghost","is_private":true,"followed_by_viewer":false}"#,
+    )
+    .await;
+    let mut cached = args();
+    cached.walk.offline = true;
+    let (found, outcome) = execute_with(&private, tmp.path(), &cached).await.unwrap();
+    assert_eq!(found.len(), 1);
+    assert_eq!(outcome.requests, 0);
+}
+
+#[tokio::test]
+async fn your_own_account_is_never_blocked() {
+    let server = MockServer::start().await;
+    mount_profile(
+        &server,
+        r#"{"id":42,"username":"ghost","is_private":true,"followed_by_viewer":false,
+            "edge_followed_by":{"count":1},"edge_follow":{"count":1}}"#,
+    )
+    .await;
+    mount_list(&server, Pk::new(42)).await;
+
+    let (found, _) = execute(&server).await.unwrap();
+    assert_eq!(found.len(), 1);
+}
+
+#[tokio::test]
+async fn the_refusal_names_a_hostile_account_without_obeying_it() {
+    let server = MockServer::start().await;
+    mount_profile(
+        &server,
+        r#"{"id":99,"username":"gh\u001b[2K\u001b[Aost","is_private":true,
+            "followed_by_viewer":false}"#,
+    )
+    .await;
+
+    let error = execute(&server)
+        .await
+        .expect_err("a private account you do not follow is refused");
+    let printed = format!("{error:#}");
+
+    assert!(!printed.contains('\x1b'), "{printed:?}");
+    assert!(printed.contains("private"), "{printed}");
+}

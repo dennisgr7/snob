@@ -1,0 +1,144 @@
+---
+source: crates/snob-core/src/doc/posts.rs
+expression: json
+---
+{
+  "comments": [
+    {
+      "author": "commenter",
+      "author_pk": "1",
+      "created_at": 1790510450,
+      "edited": false,
+      "likes": 7,
+      "more_replies": true,
+      "pk": "18000000000000001",
+      "replies": 3,
+      "shown_replies": [
+        {
+          "author": "replier",
+          "author_pk": "2",
+          "created_at": 1790510500,
+          "edited": null,
+          "likes": 0,
+          "more_replies": null,
+          "pk": "18000000000000002",
+          "replies": 0,
+          "shown_replies": [],
+          "text": "a reply"
+        }
+      ],
+      "text": "a comment"
+    }
+  ],
+  "more_comments": true,
+  "post": {
+    "ai_label": "AI_CREATED",
+    "caption": "sun\nwith @friend",
+    "caption_edited": false,
+    "code": "DdzEShhEWCR",
+    "comments": 2,
+    "duration": 42.5,
+    "items": [
+      {
+        "alt": null,
+        "best": null,
+        "duration": 42.5,
+        "height": 1920,
+        "kind": "video",
+        "number": 1,
+        "pk": "3995556159532654737",
+        "url": "https://cdn.example/2.mp4",
+        "width": 1080
+      }
+    ],
+    "kind": "reel",
+    "liked_by": {
+      "name": "close",
+      "others": 9
+    },
+    "likers_known": [
+      {
+        "pk": null,
+        "username": "close"
+      }
+    ],
+    "likes": 10,
+    "likes_hidden": false,
+    "location": "A beach",
+    "mentions": [
+      "friend"
+    ],
+    "music": {
+      "artist": "someone",
+      "artist_username": "someone",
+      "kind": "original",
+      "title": "Original audio"
+    },
+    "owner": "someone",
+    "owner_pk": "42",
+    "paid_partnership": true,
+    "pinned": true,
+    "pk": "3995556159532654737",
+    "place": {
+      "lat": 40.4168,
+      "lng": -3.7038,
+      "name": "A beach",
+      "pk": "100"
+    },
+    "plays": 100,
+    "plays_facebook": 10,
+    "plays_instagram": 90,
+    "reposts": 4,
+    "shares": 6,
+    "tagged": [
+      "tagged"
+    ],
+    "tagged_accounts": [
+      {
+        "pk": "7",
+        "username": "tagged"
+      }
+    ],
+    "taken_at": 1790510400,
+    "url": "https://www.instagram.com/reel/DdzEShhEWCR/",
+    "views": null,
+    "with": [
+      "partner"
+    ],
+    "with_accounts": [
+      {
+        "pk": "8",
+        "username": "partner"
+      }
+    ]
+  },
+  "replies_of": [
+    {
+      "comment_pk": "18000000000000001",
+      "count": 3,
+      "found": true,
+      "more": true,
+      "replies": [
+        {
+          "author": "replier",
+          "author_pk": "2",
+          "created_at": 1790510500,
+          "edited": null,
+          "likes": 0,
+          "more_replies": null,
+          "pk": "18000000000000002",
+          "replies": 0,
+          "shown_replies": [],
+          "text": "a reply"
+        }
+      ]
+    },
+    {
+      "comment_pk": "18000000000000009",
+      "count": null,
+      "found": false,
+      "more": false,
+      "replies": []
+    }
+  ]
+}

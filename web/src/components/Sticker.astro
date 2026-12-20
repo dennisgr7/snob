@@ -1,0 +1,20 @@
+---
+interface Props {
+  ink?: boolean;
+  tilt?: 'left' | 'right';
+  class?: string;
+}
+
+const { ink = false, tilt = 'left', class: className } = Astro.props;
+---
+
+<span
+  class:list={[
+    'inline-block rounded-control px-3 py-1.5 font-mono text-sm font-bold whitespace-nowrap italic shadow-float',
+    ink ? 'bg-text text-bg' : 'bg-accent text-on-accent',
+    tilt === 'left' ? '-rotate-3' : 'rotate-3',
+    className,
+  ]}
+>
+  <slot />
+</span>

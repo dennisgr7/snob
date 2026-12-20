@@ -1,0 +1,687 @@
+use std::path::PathBuf;
+
+use anyhow::{Context, Result};
+use snob_core::Pk;
+use snob_core::filters::{Attribute, Filter, parse_username_list};
+use snob_core::model::{ListKind, User};
+use snob_core::outcome::Outcome;
+use snob_engine::actions::lists::{self as engine, ListOutcome};
+use snob_engine::api::{self, AgentYes, Failure, Yes};
+use snob_engine::foundations::exit::{self, ExitError};
+use snob_engine::foundations::pager::OverBudget;
+use snob_engine::foundations::sentences::{self, no_session};
+use snob_engine::local::paths::{AccountPaths, AppPaths};
+use snob_engine::local::secrets::{SecretStore, SessionStore};
+use snob_engine::platform::files;
+use snob_engine::session::app::{Acting, Held, Viewer};
+
+use crate::cli::{
+    AgentArgs, Attr, BrowseArgs, FilterArgs, Format, ListArgs, OutputArgs, ScanArgs, WalkArgs,
+};
+use crate::output::{self, Presentation, Rendered};
+use crate::report;
+use crate::ui::accounts::Browsed;
+
+pub fn checked_format(
+    format: Option<crate::cli::StoryFormat>,
+    destination: Option<&std::path::Path>,
+    what: &str,
+) -> Result<Format> {
+    let format = output::effective_format(format.map(Into::into), destination);
+    if matches!(format, Format::Csv | Format::Xlsx | Format::Md) {
+        anyhow::bail!(
+            "{what} has no {} form; it can be a table, json or ndjson",
+            format!("{format:?}").to_ascii_lowercase()
+        );
+    }
+    output::check_destination(format, destination)?;
+    Ok(format)
+}
+
+pub fn open(walk: &WalkArgs, secrets: &SessionStore, paths: &AccountPaths) -> Result<Box<Acting>> {
+    app(secrets, paths, shows_progress(walk))
+}
+
+pub fn shows_progress(walk: &WalkArgs) -> bool {
+    !walk.progress.no_progress && !walk.offline
+}
+
+pub fn rewalk_cost(app: &Acting, pk: Pk, lists: &[(ListKind, usize)]) -> Result<u32> {
+    let counters = app.account_counters(pk)?;
+    let sizes: Vec<u64> = lists
+        .iter()
+        .map(|&(kind, found)| {
+            counters
+                .and_then(|(followers, following)| match kind {
+                    ListKind::Followers => followers,
+                    ListKind::Following => following,
+                })
+                .unwrap_or(found as u64)
+        })
+        .collect();
+    let requests = engine::estimate::rewalk_requests(app.has_page(), true, &sizes);
+    Ok(u32::try_from(requests).unwrap_or(u32::MAX))
+}
+
+pub async fn rewalk<T>(
+    secrets: &SecretStore,
+    paths: &AppPaths,
+    from: &Viewer,
+    name: Option<&str>,
+    to: &Viewer,
+    with_progress: bool,
+    walk: impl AsyncFnOnce(&mut Acting, String) -> Result<T>,
+) -> Result<Switched<(Box<Acting>, T)>> {
+    let Some(name) = name else {
+        return Ok(Switched::Refused(format!(
+            "Could not switch to {}: the name of the account walked is not known",
+            to.label()
+        )));
+    };
+    let name = name.to_string();
+    switch(
+        secrets,
+        paths,
+        from,
+        to,
+        with_progress,
+        async |app: &mut Acting| walk(app, name).await,
+    )
+    .await
+}
+
+pub fn app(
+    secrets: &SessionStore,
+    paths: &AccountPaths,
+    with_progress: bool,
+) -> Result<Box<Acting>> {
+    let opened = Acting::open_with(
+        secrets,
+        paths,
+        || crate::front::front(with_progress),
+        crate::front::open_config(),
+    )?
+    .ok_or_else(no_session)?;
+    crate::front::act_as(opened.viewer().clone());
+    Ok(Box::new(opened))
+}
+
+pub(crate) fn query(target: &Option<String>, walk: &WalkArgs) -> engine::ListQuery {
+    engine::ListQuery {
+        target: target.clone(),
+        yes: walk.consent.yes,
+        refresh: walk.refresh,
+        cache: walk.offline,
+        max_age: walk.max_age,
+        no_resume: walk.no_resume,
+        max_pages: walk.max_pages,
+        over_budget: walk.same_day.then_some(OverBudget::Continue),
+        walk_at_most_every: None,
+    }
+}
+
+pub(crate) fn walk_of(target: &Option<String>, walk: &WalkArgs) -> api::lists::Walk {
+    api::lists::Walk {
+        target: target.clone(),
+        refresh: walk.refresh,
+        max_age: walk.max_age,
+        no_resume: walk.no_resume,
+        max_pages: walk.max_pages,
+        same_day: walk.same_day,
+    }
+}
+
+pub(crate) fn yes(walk: &WalkArgs, agent: &AgentArgs, pk: Pk) -> Option<Yes> {
+    match agent.confirmed_via {
+        Some(via) => Some(Yes::Agent(AgentYes {
+            via,
+            client: agent.confirmed_for.clone(),
+            agent: agent.confirmed_agent,
+            bound_to: pk,
+        })),
+        None => walk.consent.yes.then_some(Yes::Person),
+    }
+}
+
+pub(crate) fn in_a_walks_words(failure: Failure, target: Option<&str>) -> anyhow::Error {
+    use snob_core::doc::error::Reason;
+    use snob_engine::session::app::ConsentInAdvance;
+    match (failure.reason(), target) {
+        (Some(Reason::ConsentRequired), Some(typed)) => sentences::refuse_unconsented(
+            &format!(
+                "@{}",
+                snob_core::model::printable(engine::target::clean(typed))
+            ),
+            ConsentInAdvance::Flag,
+        ),
+        _ => incomplete_in_words(failure.into_error()),
+    }
+}
+
+pub(crate) fn incomplete_in_words(error: anyhow::Error) -> anyhow::Error {
+    match error.downcast::<engine::cross::Incomplete>() {
+        Ok(incomplete) => report::refuse_incomplete(
+            incomplete.kind,
+            &incomplete.outcome,
+            crate::commands::sets::misreading(incomplete.crossing),
+        ),
+        Err(other) => other,
+    }
+}
+
+impl From<&ListArgs> for engine::ListQuery {
+    fn from(args: &ListArgs) -> Self {
+        query(&args.target, &args.walk)
+    }
+}
+
+impl From<&ScanArgs> for engine::ListQuery {
+    fn from(args: &ScanArgs) -> Self {
+        query(&args.target, &args.walk)
+    }
+}
+
+pub fn reader(
+    secrets: &SecretStore,
+    paths: &AccountPaths,
+    interactive: bool,
+    with_progress: bool,
+) -> Result<Box<Acting>> {
+    if interactive {
+        crate::ui::people::check_drawable()?;
+    }
+    let app = app(&secrets.session_of(paths), paths, with_progress)?;
+    refuse_during_cooldown(&app, "no request can be made")?;
+    Ok(app)
+}
+
+pub fn refuse_json_to_stdout(output: Option<&std::path::Path>) -> Result<()> {
+    if output.is_some_and(files::is_stdout) {
+        return Err(ExitError::new(
+            Outcome::Error,
+            "--json prints what was saved on standard output, so the files cannot go there \
+             too: give -o a directory",
+        )
+        .into());
+    }
+    Ok(())
+}
+
+pub async fn target_or_own(app: &Acting, target: Option<&str>) -> Result<String> {
+    Ok(snob_engine::actions::whose::Whose::of(app, target)
+        .await?
+        .typed)
+}
+
+pub fn refuse_during_cooldown(app: &Acting, doing: &str) -> Result<()> {
+    match app.held()? {
+        Some(held) => Err(in_cooldown(&held, doing)),
+        None => Ok(()),
+    }
+}
+
+pub fn in_cooldown(held: &Held, doing: &str) -> anyhow::Error {
+    sentences::refuse_held(held, doing)
+}
+
+pub enum Switched<S> {
+    To(S),
+    Refused(String),
+}
+
+pub async fn switch<T>(
+    secrets: &SecretStore,
+    paths: &AppPaths,
+    from: &Viewer,
+    to: &Viewer,
+    with_progress: bool,
+    read: impl AsyncFnOnce(&mut Acting) -> Result<T>,
+) -> Result<Switched<(Box<Acting>, T)>> {
+    let refused = |e: anyhow::Error| {
+        crate::front::act_as(from.clone());
+        Switched::Refused(format!("Could not switch to {}: {e}", to.label()))
+    };
+    let account = paths.account(to.pk);
+    let opened = app(&secrets.session_of(&account), &account, with_progress).and_then(|app| {
+        refuse_during_cooldown(&app, "no request can be made")?;
+        Ok(app)
+    });
+    let mut app = match opened {
+        Ok(app) => app,
+        Err(e) => return Ok(refused(e)),
+    };
+    match read(&mut app).await {
+        Ok(read) => Ok(Switched::To((app, read))),
+        Err(e)
+            if app.cancel().is_canceled()
+                || matches!(
+                    exit::exit_code_for(&e),
+                    Outcome::RateLimited | Outcome::Challenge
+                ) =>
+        {
+            Err(e)
+        }
+        Err(e) => Ok(refused(e)),
+    }
+}
+
+pub async fn switching<S>(
+    mut session: S,
+    mut browse: impl AsyncFnMut(&mut S, String) -> Result<Browsed>,
+    mut switch: impl AsyncFnMut(&S, Viewer) -> Result<Switched<S>>,
+    mut leave: impl FnMut(&S, bool),
+) -> Result<Outcome> {
+    let mut note = String::new();
+    let mut switched = false;
+    loop {
+        match browse(&mut session, std::mem::take(&mut note)).await? {
+            Browsed::Done(code) => {
+                leave(&session, switched);
+                return Ok(code);
+            }
+            Browsed::SwitchTo(to) => match switch(&session, to).await {
+                Ok(Switched::To(next)) => {
+                    switched = true;
+                    leave(&session, switched);
+                    session = next;
+                }
+                Ok(Switched::Refused(text)) => note = text,
+                Err(e) => {
+                    leave(&session, switched);
+                    return Err(e);
+                }
+            },
+        }
+    }
+}
+
+pub struct Destination {
+    format: Format,
+    presentation: Presentation,
+    path: Option<PathBuf>,
+}
+
+impl Destination {
+    pub fn format(&self) -> Format {
+        self.format
+    }
+
+    pub fn is_interactive(&self) -> bool {
+        self.presentation.interactive
+    }
+
+    pub fn write(&self, users: &[User]) -> Result<()> {
+        output::write(users, self.format, self.presentation, self.path.as_deref())
+    }
+
+    pub fn write_rendered(&self, rendered: &Rendered) -> Result<()> {
+        output::write_rendered(rendered, self.path.as_deref())
+    }
+}
+
+pub fn destination(args: &OutputArgs) -> Result<Destination> {
+    let path = args.path.clone();
+    let format = output::effective_format(args.format, path.as_deref());
+    output::check_destination(format, path.as_deref())?;
+
+    Ok(Destination {
+        format,
+        presentation: Presentation::detect(path.as_deref()),
+        path,
+    })
+}
+
+pub fn prepare(
+    filter: &FilterArgs,
+    output: &OutputArgs,
+    browse: &BrowseArgs,
+) -> Result<(Filter, Destination, bool)> {
+    let filter = filter_from(filter)?;
+    let destination = destination(output)?;
+    if browse.interactive {
+        crate::ui::people::check_drawable()?;
+    }
+    let browses = browse.browses(
+        output.format.is_some() || output.path.is_some(),
+        crate::ui::a_human_would_watch_the_listing_scroll_by(),
+    );
+    Ok((filter, destination, browses))
+}
+
+pub fn filter_from(args: &FilterArgs) -> Result<Filter> {
+    let mut hide: Vec<Attribute> = args.hide.iter().copied().map(attribute).collect();
+    if args.no_verified && !hide.contains(&Attribute::Verified) {
+        hide.push(Attribute::Verified);
+    }
+
+    let excluded = match &args.exclude_list {
+        Some(path) => {
+            let contents = std::fs::read_to_string(path)
+                .with_context(|| format!("could not read {}", path.display()))?;
+            parse_username_list(&contents)
+        }
+        None => Default::default(),
+    };
+
+    Ok(Filter {
+        hide,
+        only: args.only.iter().copied().map(attribute).collect(),
+        excluded,
+    })
+}
+
+fn attribute(a: Attr) -> Attribute {
+    match a {
+        Attr::Verified => Attribute::Verified,
+        Attr::Private => Attribute::Private,
+        Attr::NoPfp => Attribute::NoPfp,
+    }
+}
+
+pub fn require_complete(kind: ListKind, outcome: &ListOutcome, misreading: &str) -> Result<()> {
+    if outcome.is_complete() {
+        return Ok(());
+    }
+    Err(report::refuse_incomplete(kind, outcome, misreading))
+}
+
+pub async fn walk_named(
+    app: &mut Acting,
+    args: &engine::ListQuery,
+    kind: ListKind,
+    subject: &str,
+    check: impl FnOnce(&ListOutcome) -> Result<()>,
+) -> Result<(Vec<User>, ListOutcome)> {
+    app.progress().begin(subject);
+    engine::list_and_tell(app, args, kind, check).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn args() -> FilterArgs {
+        FilterArgs::default()
+    }
+
+    fn viewer(pk: u64, name: &str) -> Viewer {
+        Viewer {
+            pk: snob_core::Pk::new(pk),
+            username: Some(name.to_string()),
+        }
+    }
+
+    #[tokio::test]
+    async fn a_switch_draws_the_view_again_as_the_account_picked() {
+        let mut script = vec![
+            Browsed::SwitchTo(viewer(8, "work")),
+            Browsed::Done(Outcome::Ok),
+        ]
+        .into_iter();
+        let mut drawn = Vec::new();
+        let mut left = Vec::new();
+        let code = switching(
+            7u64,
+            async |session: &mut u64, note: String| {
+                drawn.push((*session, note));
+                Ok(script.next().expect("drawn once too often"))
+            },
+            async |_: &u64, to: Viewer| Ok(Switched::To(to.pk.get())),
+            |session: &u64, several| left.push((*session, several)),
+        )
+        .await
+        .unwrap();
+        assert_eq!(code, Outcome::Ok);
+        assert_eq!(drawn, [(7, String::new()), (8, String::new())]);
+        assert_eq!(left, [(7, true), (8, true)]);
+    }
+
+    #[tokio::test]
+    async fn a_refused_switch_goes_back_to_the_account_it_was() {
+        let mut script = vec![
+            Browsed::SwitchTo(viewer(8, "work")),
+            Browsed::Done(Outcome::Interrupted),
+        ]
+        .into_iter();
+        let mut drawn = Vec::new();
+        let mut left = Vec::new();
+        let code = switching(
+            7u64,
+            async |session: &mut u64, note: String| {
+                drawn.push((*session, note));
+                Ok(script.next().expect("drawn once too often"))
+            },
+            async |_: &u64, _: Viewer| Ok(Switched::Refused("no session".to_string())),
+            |session: &u64, several| left.push((*session, several)),
+        )
+        .await
+        .unwrap();
+        assert_eq!(code, Outcome::Interrupted);
+        assert_eq!(drawn, [(7, String::new()), (7, "no session".to_string())]);
+        assert_eq!(left, [(7, false)]);
+    }
+
+    #[tokio::test]
+    async fn a_failed_switch_leaves_the_account_it_was_before_ending() {
+        let mut left = Vec::new();
+        let ended = switching(
+            7u64,
+            async |_: &mut u64, _: String| Ok(Browsed::SwitchTo(viewer(8, "work"))),
+            async |_: &u64, _: Viewer| -> Result<Switched<u64>> {
+                Err(ExitError::new(Outcome::RateLimited, "pushed back").into())
+            },
+            |session: &u64, several| left.push((*session, several)),
+        )
+        .await;
+        assert!(ended.is_err());
+        assert_eq!(left, [(7, false)]);
+    }
+
+    #[tokio::test]
+    async fn a_declined_question_on_the_read_is_refused_rather_than_ending_the_run() {
+        use snob_core::session::{Session, SessionOrigin};
+        let tmp = tempfile::tempdir().unwrap();
+        let paths = AppPaths::rooted_at(tmp.path());
+        let secrets = SecretStore::new(paths.clone(), true).with_service(&format!(
+            "snob-ig-test-switch-declined-{}",
+            std::process::id()
+        ));
+        let account = paths.account(snob_core::Pk::new(8));
+        let store = secrets.session_of(&account);
+        let session =
+            Session::from_sessionid("8%3Aabc%3A1", "Mozilla/5.0", SessionOrigin::Paste).unwrap();
+        account.admit_session(session.created_at).unwrap();
+        store.save(&session).unwrap();
+        let switched = switch(
+            &secrets,
+            &paths,
+            &viewer(7, "me"),
+            &viewer(8, "work"),
+            false,
+            async |_: &mut Acting| -> Result<()> { Err(sentences::refuse_declined("@me")) },
+        )
+        .await;
+        store.delete().unwrap();
+        match switched.unwrap() {
+            Switched::Refused(note) => assert_eq!(
+                note, "Could not switch to @work: nothing was done: @me was not confirmed",
+                "{note}"
+            ),
+            Switched::To(_) => panic!("a declined read was taken as a switch"),
+        }
+    }
+
+    #[tokio::test]
+    async fn a_switch_to_an_account_with_no_session_is_refused_before_reading() {
+        let tmp = tempfile::tempdir().unwrap();
+        let paths = AppPaths::rooted_at(tmp.path());
+        let secrets = SecretStore::new(paths.clone(), true)
+            .with_service(&format!("snob-ig-test-switch-{}", std::process::id()));
+        let mut read = false;
+        let switched = switch(
+            &secrets,
+            &paths,
+            &viewer(7, "me"),
+            &viewer(8, "work"),
+            false,
+            async |_: &mut Acting| {
+                read = true;
+                Ok(())
+            },
+        )
+        .await
+        .unwrap();
+        match switched {
+            Switched::Refused(note) => assert_eq!(
+                note, "Could not switch to @work: no session is stored",
+                "{note}"
+            ),
+            Switched::To(_) => panic!("an account with no session was opened"),
+        }
+        assert!(!read);
+        assert!(!paths.account(snob_core::Pk::new(8)).db_file().exists());
+    }
+
+    #[test]
+    fn the_cost_of_walking_again_reads_the_known_counter_first() {
+        use snob_engine::foundations::ig::IgClient;
+        use snob_engine::foundations::pace::Pacer;
+
+        let session = snob_core::session::Session::from_sessionid(
+            "7%3AAbCdEfGh%3A20",
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) \
+             Chrome/138.0.0.0 Safari/537.36",
+            snob_core::session::SessionOrigin::Paste,
+        )
+        .unwrap();
+        let client = IgClient::new(session, Pacer::unlimited()).unwrap();
+        let app = Acting::for_test_in_memory(client, viewer(7, "me")).unwrap();
+        let them = Pk::new(42);
+        let lists = [(ListKind::Followers, 60), (ListKind::Following, 10)];
+        assert!(!app.has_page());
+        assert_eq!(rewalk_cost(&app, them, &lists).unwrap(), 1 + 5 + 1 + 1);
+
+        let user = User {
+            pk: them,
+            username: "them".to_string(),
+            full_name: None,
+            is_private: None,
+            is_verified: None,
+            pfp_url: None,
+            pfp_anonymous: None,
+            you_follow: None,
+            you_requested: None,
+        };
+        app.seed_user_for_test(&user).unwrap();
+        app.seed_account_for_test(them, false).unwrap();
+        app.seed_poll_for_test(them, Some(500), None).unwrap();
+        assert_eq!(rewalk_cost(&app, them, &lists).unwrap(), 1 + 42 + 1 + 1);
+    }
+
+    #[test]
+    fn same_day_is_the_only_way_past_the_day() {
+        let walk = WalkArgs::default();
+        assert_eq!(query(&None, &walk).over_budget, None);
+        let same_day = WalkArgs {
+            same_day: true,
+            ..WalkArgs::default()
+        };
+        assert_eq!(
+            query(&None, &same_day).over_budget,
+            Some(OverBudget::Continue)
+        );
+    }
+
+    #[test]
+    fn an_incomplete_list_blocks_the_answer() {
+        use snob_core::model::StopReason;
+        let outcome = |reason| ListOutcome::for_test(engine::Provenance::Walked, reason);
+        let missing = "they were not there at all";
+        assert!(
+            require_complete(
+                ListKind::Followers,
+                &outcome(StopReason::Completed),
+                missing
+            )
+            .is_ok()
+        );
+        for reason in [
+            StopReason::Canceled,
+            StopReason::PageLimit,
+            StopReason::Truncated,
+            StopReason::RateLimit,
+            StopReason::Network,
+            StopReason::SessionInvalid,
+        ] {
+            let error = require_complete(ListKind::Followers, &outcome(reason), missing)
+                .expect_err(&format!("with {reason:?} no answer can be given"))
+                .to_string();
+            assert!(error.contains("wrong"), "{error}");
+            assert!(error.contains("the followers list"), "{error}");
+            assert!(error.contains(missing), "{error}");
+        }
+        let error = require_complete(
+            ListKind::Following,
+            &outcome(StopReason::Truncated),
+            missing,
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(error.contains("the following list"), "{error}");
+    }
+
+    #[test]
+    fn with_no_flags_the_filter_is_empty() {
+        assert!(filter_from(&args()).unwrap().is_empty());
+    }
+
+    #[test]
+    fn no_verified_is_shorthand_for_hiding_verified() {
+        let mut a = args();
+        a.no_verified = true;
+        let f = filter_from(&a).unwrap();
+        assert_eq!(f.hide, vec![Attribute::Verified]);
+    }
+
+    #[test]
+    fn the_shorthand_does_not_duplicate_what_was_already_there() {
+        let mut a = args();
+        a.no_verified = true;
+        a.hide = vec![Attr::Verified];
+        assert_eq!(filter_from(&a).unwrap().hide.len(), 1);
+    }
+
+    #[test]
+    fn it_translates_all_three_attributes() {
+        let mut a = args();
+        a.hide = vec![Attr::Verified, Attr::Private, Attr::NoPfp];
+        let f = filter_from(&a).unwrap();
+        assert_eq!(
+            f.hide,
+            vec![Attribute::Verified, Attribute::Private, Attribute::NoPfp]
+        );
+    }
+
+    #[test]
+    fn an_exclusion_file_that_does_not_exist_gives_a_clear_error() {
+        let mut a = args();
+        a.exclude_list = Some(PathBuf::from("no-such-file.txt"));
+        let error = filter_from(&a).unwrap_err().to_string();
+        assert!(error.contains("could not read"));
+    }
+
+    #[test]
+    fn the_destination_is_settled_from_the_arguments() {
+        let to_file = OutputArgs {
+            format: None,
+            path: Some(PathBuf::from("result.csv")),
+        };
+        assert_eq!(destination(&to_file).unwrap().format(), Format::Csv);
+
+        let binary = OutputArgs {
+            format: Some(Format::Xlsx),
+            path: None,
+        };
+        assert!(destination(&binary).is_err());
+    }
+}

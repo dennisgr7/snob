@@ -1,0 +1,31 @@
+---
+source: crates/snob-engine/src/api/accounts/accounts.rs
+expression: "serde_json::to_string_pretty(&listed.to_json()).unwrap()"
+---
+{
+  "accounts": [
+    {
+      "access": "allowed",
+      "active": true,
+      "last_used": 1790000000,
+      "note": null,
+      "pk": 42,
+      "session": "file",
+      "username": "me"
+    },
+    {
+      "access": "not_allowed",
+      "active": false,
+      "last_used": null,
+      "note": "The person has not allowed agents to use this account: they allow it in snob, under Settings, Agents (MCP), Permissions, Accounts to expose, or by running \"snob mcp settings --expose-account <username or pk>\" in a terminal.",
+      "pk": 7,
+      "session": null,
+      "username": ""
+    }
+  ],
+  "active": 42,
+  "viewer": {
+    "pk": 42,
+    "username": "me"
+  }
+}

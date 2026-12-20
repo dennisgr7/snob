@@ -1,0 +1,176 @@
+use std::collections::HashSet;
+
+use serde_json::{Value, json};
+use snob_ig::allowlist::Operation;
+
+const NOTE_ID: &str = "17900000000000001";
+
+pub fn token_of(pk: u64) -> String {
+    format!("fake-feed-{pk}")
+}
+
+#[derive(Debug, Default)]
+pub(crate) struct Posts {
+    pub(crate) writes: Vec<PostWrite>,
+    pub(crate) liked: HashSet<u64>,
+    pub(crate) saved: HashSet<u64>,
+    pub(crate) reposted: HashSet<u64>,
+    pub(crate) push_back: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PostWrite {
+    pub operation: Operation,
+    pub media_id: String,
+    pub client_mutation_id: String,
+    pub apps: bool,
+    pub route: Option<String>,
+    pub referrer: String,
+}
+
+pub(crate) fn post_wrong(
+    operation: Operation,
+    variables: Option<&str>,
+    av: &str,
+    is_a_post: impl Fn(u64) -> bool,
+) -> Option<String> {
+    if !operation.write().is_some_and(|write| write.of_a_post()) {
+        return None;
+    }
+    let variables = variables.unwrap_or_default();
+    let wrong = |what: &str| {
+        Some(format!(
+            "{}'s {what}: {variables}",
+            operation.friendly_name()
+        ))
+    };
+    let parsed: Value = serde_json::from_str(variables).unwrap_or(Value::Null);
+    let input = parsed.get("input");
+    let text = |key: &str| {
+        input
+            .and_then(|input| input.get(key))
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+    };
+    let counted = text("client_mutation_id");
+    if counted.is_empty()
+        || counted.starts_with('0')
+        || !counted.bytes().all(|b| b.is_ascii_digit())
+    {
+        return wrong("count is not the document's");
+    }
+    let media = text("media_id");
+    let Some(pk) = media.parse::<u64>().ok().filter(|pk| is_a_post(*pk)) else {
+        return wrong("media is no post of the feed");
+    };
+    let ids = format!(
+        r#""actor_id":{},"client_mutation_id":{}"#,
+        Value::from(av),
+        Value::from(counted)
+    );
+    let media = format!(r#""media_id":{}"#, Value::from(media));
+    let token = format!(r#""tracking_token":{}"#, Value::from(token_of(pk)));
+    let expected = match operation {
+        Operation::LikePost => format!(
+            r#"{{"include_hidden_likes_string_variant":true,"input":{{{ids},"container_module":"feed_timeline",{media},{token}}}}}"#
+        ),
+        Operation::UnlikePost => format!(
+            r#"{{"include_hidden_likes_string_variant":true,"input":{{{ids},{media},{token}}}}}"#
+        ),
+        Operation::SavePost => format!(
+            r#"{{"input":{{{ids},"container_module":"feed_timeline","inventory_source":null,"logging_info_token":null,{media},"nav_chain":"PolarisFeedRoot:feedPage:1:via_cold_start"}}}}"#
+        ),
+        Operation::Repost => {
+            format!(r#"{{"input":{{{ids},"audience":7,{media},"note_style":13,"text":""}}}}"#)
+        }
+        _ => format!(r#"{{"input":{{{ids},{media}}}}}"#),
+    };
+    (variables != expected)
+        .then(|| wrong("variables are not the web's"))
+        .flatten()
+}
+
+impl Posts {
+    pub(crate) fn written(
+        &mut self,
+        operation: Operation,
+        variables: &Value,
+        apps: bool,
+        route: Option<&str>,
+        referrer: &str,
+    ) {
+        let input = variables.get("input");
+        let text = |key: &str| {
+            input
+                .and_then(|input| input.get(key))
+                .and_then(Value::as_str)
+                .map(str::to_string)
+        };
+        let media_id = text("media_id").unwrap_or_default();
+        if let Ok(pk) = media_id.parse::<u64>() {
+            match operation {
+                Operation::LikePost => {
+                    self.liked.insert(pk);
+                }
+                Operation::UnlikePost => {
+                    self.liked.remove(&pk);
+                }
+                Operation::SavePost => {
+                    self.saved.insert(pk);
+                }
+                Operation::Repost => {
+                    self.reposted.insert(pk);
+                }
+                Operation::UndoRepost => {
+                    self.reposted.remove(&pk);
+                }
+                _ => {
+                    self.saved.remove(&pk);
+                }
+            }
+        }
+        self.writes.push(PostWrite {
+            operation,
+            media_id,
+            client_mutation_id: text("client_mutation_id").unwrap_or_default(),
+            apps,
+            route: route.map(str::to_string),
+            referrer: referrer.to_string(),
+        });
+    }
+}
+
+pub(crate) fn answer(operation: Operation, variables: &Value, owner: u64) -> Value {
+    let media = variables
+        .get("input")
+        .and_then(|input| input.get("media_id"))
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    let id = format!("{media}_{owner}");
+    if operation == Operation::Repost {
+        return json!({
+            "data": { operation.root_field(): {
+                "id": NOTE_ID,
+                "media_id": media,
+                "text": "",
+                "note_style": 13,
+                "audience": 7,
+                "viewer_has_liked": false,
+                "reactions": [],
+            } },
+            "extensions": { "is_final": true },
+        });
+    }
+    let said = match operation {
+        Operation::LikePost | Operation::UnlikePost => json!({
+            "id": id,
+            "has_liked": operation == Operation::LikePost,
+            "hidden_likes_string_variant": 5,
+        }),
+        _ => json!({ "id": id }),
+    };
+    json!({
+        "data": { operation.root_field(): { "media": said } },
+        "extensions": { "is_final": true },
+    })
+}

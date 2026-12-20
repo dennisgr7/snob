@@ -1,0 +1,21 @@
+---
+source: crates/snob-core/src/doc/whoami.rs
+expression: "serde_json::to_string_pretty(&alive().to_json()).unwrap()"
+---
+{
+  "alive": true,
+  "cooldown_until": null,
+  "created_at": 1773500000,
+  "error": null,
+  "not_checked": null,
+  "origin": "browser",
+  "pk": 42,
+  "storage": "file",
+  "storage_path": "/home/me/.local/share/snob-ig/accounts/42/session.json",
+  "username": "me",
+  "validated_at": 1773583200,
+  "viewer": {
+    "pk": 42,
+    "username": "me"
+  }
+}

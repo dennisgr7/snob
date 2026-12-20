@@ -1,0 +1,45 @@
+{
+    "version": "1.0.0",
+    "description": "Instagram CLI client with extra utilities, media downloads and output ready for AI agents",
+    "homepage": "https://github.com/dennisgr7/snob",
+    "license": "MIT",
+    "architecture": {
+        "64bit": {
+            "url": "https://github.com/dennisgr7/snob/releases/download/v1.0.0/snob-v1.0.0-x86_64-pc-windows-msvc.zip",
+            "hash": "dab07e951949bec70f385b5acacf02a720f744db5f47c4a7608cb3c61b65dd4a",
+            "extract_dir": "snob-v1.0.0-x86_64-pc-windows-msvc"
+        },
+        "arm64": {
+            "url": "https://github.com/dennisgr7/snob/releases/download/v1.0.0/snob-v1.0.0-aarch64-pc-windows-msvc.zip",
+            "hash": "d18f264567ba21d154c5e26209b4364598c3800c7c5925484b4a32138d2a92d9",
+            "extract_dir": "snob-v1.0.0-aarch64-pc-windows-msvc"
+        }
+    },
+    "bin": "snob.exe",
+    "suggest": {
+        "ffmpeg": "ffmpeg"
+    },
+    "notes": [
+        "snob keeps a session, a database and browser profiles outside this",
+        "directory, which uninstalling cannot reach. Run \"snob purge\" before",
+        "removing it to take those off the machine too."
+    ],
+    "checkver": {
+        "github": "https://github.com/dennisgr7/snob"
+    },
+    "autoupdate": {
+        "architecture": {
+            "64bit": {
+                "url": "https://github.com/dennisgr7/snob/releases/download/v$version/snob-v$version-x86_64-pc-windows-msvc.zip",
+                "extract_dir": "snob-v$version-x86_64-pc-windows-msvc"
+            },
+            "arm64": {
+                "url": "https://github.com/dennisgr7/snob/releases/download/v$version/snob-v$version-aarch64-pc-windows-msvc.zip",
+                "extract_dir": "snob-v$version-aarch64-pc-windows-msvc"
+            }
+        },
+        "hash": {
+            "url": "https://github.com/dennisgr7/snob/releases/download/v$version/SHA256SUMS"
+        }
+    }
+}

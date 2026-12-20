@@ -1,0 +1,69 @@
+// @ts-check
+import { execFile } from 'node:child_process';
+import { rename, rm } from 'node:fs/promises';
+import path from 'node:path';
+import process from 'node:process';
+import { promisify } from 'node:util';
+import { chromium } from '@playwright/test';
+import { HERO, INSTALL } from '../src/lib/content.ts';
+import { fontCss } from './fonts.mjs';
+import { SITE } from '../src/lib/site.ts';
+
+const exec = promisify(execFile);
+
+const PUBLIC = path.join(process.cwd(), 'public');
+
+const BASE = `
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  :root { --bg: #0b0d10; --text: #e6e8ec; --dim: #8b929c; --accent: #f472b6; }
+  body { background: var(--bg); color: var(--text); font-family: var(--font-inter); }
+  .mono { font-family: var(--font-plex-mono); }
+  .accent { color: var(--accent); }
+`;
+
+const domain = new URL(SITE.url).host;
+
+const og = `
+  <style>
+    body { width: 1200px; height: 630px; padding: 72px 80px; display: flex; flex-direction: column; justify-content: space-between; }
+    .mark { font-weight: 700; font-style: italic; font-size: 44px; letter-spacing: -0.04em; }
+    h1 { font-weight: 700; font-size: 96px; line-height: 1; letter-spacing: -0.035em; max-width: 12ch; }
+    .cursor { display: inline-block; width: 0.55em; height: 0.85em; background: var(--accent); vertical-align: -0.08em; margin-left: 0.08em; }
+    .foot { display: flex; justify-content: space-between; align-items: baseline; font-size: 28px; color: var(--dim); }
+    .foot .mono { color: var(--text); }
+  </style>
+  <div class="mono mark">snob<span class="accent">.</span></div>
+  <h1>${HERO.title} <span class="accent">${HERO.accent}</span><span class="cursor"></span></h1>
+  <div class="foot"><span class="mono"><span class="accent">$</span> ${INSTALL[0].blocks[0].commands.at(-1)}</span><span>${domain}</span></div>
+`;
+
+const targets = [
+  { file: 'og.png', width: 1200, height: 630, body: og, transparent: false },
+];
+
+await exec('python3', [path.join(process.cwd(), '..', 'apps', 'desktop', 'assets', 'app', 'generate.py')], {
+  cwd: path.join(process.cwd(), '..'),
+});
+
+const fonts = fontCss();
+const browser = await chromium.launch({ headless: true });
+try {
+  for (const target of targets) {
+    const page = await browser.newPage({ viewport: { width: target.width, height: target.height }, deviceScaleFactor: 1 });
+    await page.setContent(`<!doctype html><html><head><meta charset="utf-8"><style>${fonts}${BASE}</style></head><body>${target.body}</body></html>`);
+    await page.evaluate(() => document.fonts.ready);
+    const destination = path.join(PUBLIC, target.file);
+    const temporary = `${destination}.tmp-${process.pid}.png`;
+    try {
+      await page.screenshot({ path: temporary, omitBackground: target.transparent });
+      await rename(temporary, destination);
+    } catch (error) {
+      await rm(temporary, { force: true });
+      throw error;
+    }
+    console.log(`[brand] public/${target.file} (${target.width}×${target.height})`);
+    await page.close();
+  }
+} finally {
+  await browser.close();
+}

@@ -1,0 +1,719 @@
+use snob_core::Pk;
+use snob_core::model::ListKind;
+use wiremock::matchers::{method, path, query_param};
+use wiremock::{Mock, MockServer, ResponseTemplate};
+
+use snob_cli::cli::ListArgs;
+use snob_engine::actions::lists::cooldown::check_same_moment;
+use snob_engine::actions::lists::{self as engine, ListOutcome, ListQuery, Provenance};
+use snob_engine::fixtures::{self, OwnWriteVerb};
+
+mod common;
+use common::{app, args, args_for, db_path, requests};
+
+async fn mount_profile(server: &MockServer, followers: u64) {
+    Mock::given(method("GET"))
+        .and(path("/api/v1/users/web_profile_info/"))
+        .respond_with(ResponseTemplate::new(200).set_body_string(format!(
+            r#"{{"data":{{"user":{{"id":"42","username":"me",
+                "edge_followed_by":{{"count":{followers}}},
+                "edge_follow":{{"count":10}}}}}}}}"#
+        )))
+        .mount(server)
+        .await;
+}
+
+async fn mount_list(server: &MockServer, how_many: u64) {
+    let users: Vec<String> = (0..how_many)
+        .map(|i| format!(r#"{{"pk":{i},"username":"u{i}"}}"#))
+        .collect();
+    Mock::given(method("GET"))
+        .and(path("/api/v1/friendships/42/followers/"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_string(format!(r#"{{"users":[{}]}}"#, users.join(","))),
+        )
+        .mount(server)
+        .await;
+}
+
+async fn mount_following(server: &MockServer, how_many: u64) {
+    let users: Vec<String> = (0..how_many)
+        .map(|i| format!(r#"{{"pk":{i},"username":"u{i}"}}"#))
+        .collect();
+    Mock::given(method("GET"))
+        .and(path("/api/v1/friendships/42/following/"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_string(format!(r#"{{"users":[{}]}}"#, users.join(","))),
+        )
+        .mount(server)
+        .await;
+}
+
+async fn execute(
+    server: &MockServer,
+    root: &std::path::Path,
+    args: &ListArgs,
+) -> anyhow::Result<(Vec<snob_core::model::User>, ListOutcome)> {
+    let mut app = app(server, root);
+    engine::list(&mut app, &ListQuery::from(args), ListKind::Followers).await
+}
+
+#[tokio::test]
+async fn the_first_run_walks_the_list_and_later_ones_reuse() {
+    let server = MockServer::start().await;
+    mount_profile(&server, 30).await;
+    mount_list(&server, 30).await;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let args = args();
+
+    let (found, outcome) = execute(&server, tmp.path(), &args).await.unwrap();
+    assert_eq!(found.len(), 30);
+    assert!(!outcome.is_stored());
+    let after_first = requests(&server).await;
+    assert!(after_first >= 1);
+
+    let (found, outcome) = execute(&server, tmp.path(), &args).await.unwrap();
+    assert_eq!(found.len(), 30);
+    assert!(outcome.is_stored());
+    assert_eq!(
+        requests(&server).await - after_first,
+        1,
+        "reusing must cost exactly one request"
+    );
+}
+
+#[tokio::test]
+async fn with_cache_the_network_is_not_touched() {
+    let server = MockServer::start().await;
+    mount_profile(&server, 30).await;
+    mount_list(&server, 30).await;
+
+    let tmp = tempfile::tempdir().unwrap();
+
+    execute(&server, tmp.path(), &args()).await.unwrap();
+    let before = requests(&server).await;
+
+    let mut args = args();
+    args.walk.offline = true;
+    let (found, outcome) = execute(&server, tmp.path(), &args).await.unwrap();
+
+    assert_eq!(found.len(), 30);
+    assert!(outcome.is_stored());
+    assert_eq!(outcome.requests, 0);
+    assert_eq!(
+        requests(&server).await,
+        before,
+        "--offline must not ask for anything"
+    );
+}
+
+#[tokio::test]
+async fn a_cached_crossing_asks_about_the_account_once() {
+    let server = MockServer::start().await;
+    mount_profile(&server, 30).await;
+    mount_list(&server, 30).await;
+    mount_following(&server, 30).await;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let args = args_for("someone");
+
+    let query = ListQuery::from(&args);
+
+    execute(&server, tmp.path(), &args).await.unwrap();
+    {
+        let mut app = app(&server, tmp.path());
+        engine::list(&mut app, &query, ListKind::Following)
+            .await
+            .unwrap();
+    }
+    let before = requests(&server).await;
+
+    let mut app = app(&server, tmp.path());
+    let (_, followers) = engine::list(&mut app, &query, ListKind::Followers)
+        .await
+        .unwrap();
+    let (_, following) = engine::list(&mut app, &query, ListKind::Following)
+        .await
+        .unwrap();
+
+    assert!(followers.is_stored());
+    assert!(following.is_stored());
+    assert_eq!(
+        requests(&server).await - before,
+        1,
+        "one answer names the account and counts it; the second list needs neither again"
+    );
+}
+
+#[tokio::test]
+async fn a_walk_invalidates_the_counters_it_was_started_with() {
+    let server = MockServer::start().await;
+    mount_profile(&server, 30).await;
+    mount_list(&server, 30).await;
+    mount_following(&server, 30).await;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let args = args_for("someone");
+
+    let query = ListQuery::from(&args);
+
+    let mut app = app(&server, tmp.path());
+    engine::list(&mut app, &query, ListKind::Followers)
+        .await
+        .unwrap();
+
+    let before = requests(&server).await;
+    engine::list(&mut app, &query, ListKind::Following)
+        .await
+        .unwrap();
+
+    let profiles = server
+        .received_requests()
+        .await
+        .unwrap()
+        .iter()
+        .filter(|r| r.url.path().contains("web_profile_info"))
+        .count();
+    assert_eq!(
+        profiles, 2,
+        "after a walk the counters have to be read again"
+    );
+    assert!(requests(&server).await > before);
+}
+
+#[tokio::test]
+async fn a_cached_pair_carries_no_evidence_and_cannot_be_crossed() {
+    let server = MockServer::start().await;
+    mount_profile(&server, 30).await;
+    mount_list(&server, 30).await;
+
+    let tmp = tempfile::tempdir().unwrap();
+    execute(&server, tmp.path(), &args()).await.unwrap();
+
+    let mut args = args();
+    args.walk.offline = true;
+    let (_, outcome) = execute(&server, tmp.path(), &args).await.unwrap();
+
+    assert_eq!(
+        outcome.provenance,
+        Provenance::CacheFlag,
+        "nothing was spent finding out whether this is still true"
+    );
+    assert!(
+        !outcome.provenance.describes_now(),
+        "a list nobody checked cannot be crossed"
+    );
+
+    assert!(
+        check_same_moment(&outcome, &outcome).is_ok(),
+        "one list is one moment"
+    );
+}
+
+#[tokio::test]
+async fn refresh_walks_again_even_with_no_changes() {
+    let server = MockServer::start().await;
+    mount_profile(&server, 30).await;
+    mount_list(&server, 30).await;
+
+    let tmp = tempfile::tempdir().unwrap();
+    execute(&server, tmp.path(), &args()).await.unwrap();
+
+    let mut args = args();
+    args.walk.refresh = true;
+    let (_, outcome) = execute(&server, tmp.path(), &args).await.unwrap();
+
+    assert!(!outcome.is_stored());
+}
+
+#[tokio::test]
+async fn refresh_walks_again_when_the_counter_poll_fails() {
+    let server = MockServer::start().await;
+    mount_profile(&server, 30).await;
+    mount_list(&server, 30).await;
+
+    let tmp = tempfile::tempdir().unwrap();
+    execute(&server, tmp.path(), &args()).await.unwrap();
+
+    server.reset().await;
+    Mock::given(method("GET"))
+        .and(path("/api/v1/users/web_profile_info/"))
+        .respond_with(ResponseTemplate::new(500))
+        .mount(&server)
+        .await;
+    mount_list(&server, 30).await;
+
+    let mut refreshing = args();
+    refreshing.walk.refresh = true;
+    let (found, outcome) = execute(&server, tmp.path(), &refreshing).await.unwrap();
+
+    assert_eq!(
+        outcome.provenance,
+        Provenance::Walked,
+        "the flag asked for a walk and nothing else can answer it"
+    );
+    assert!(!outcome.is_stored());
+    assert_eq!(found.len(), 30);
+
+    let (_, outcome) = execute(&server, tmp.path(), &args()).await.unwrap();
+    assert_eq!(
+        outcome.provenance,
+        Provenance::PollFailed,
+        "without the flag, a service already in trouble is not walked"
+    );
+    assert!(
+        !outcome.provenance.describes_now(),
+        "and what it served cannot be crossed"
+    );
+}
+
+#[tokio::test]
+async fn an_old_snapshot_is_walked_again() {
+    let server = MockServer::start().await;
+    mount_profile(&server, 30).await;
+    mount_list(&server, 30).await;
+
+    let tmp = tempfile::tempdir().unwrap();
+    execute(&server, tmp.path(), &args()).await.unwrap();
+
+    fixtures::shift_snapshot_times_at(&db_path(tmp.path()), None, None, 100_000).unwrap();
+
+    let (_, outcome) = execute(&server, tmp.path(), &args()).await.unwrap();
+    assert!(
+        !outcome.is_stored(),
+        "past the maximum age it has to walk again even if the counter has not moved"
+    );
+}
+
+#[tokio::test]
+async fn with_nothing_stored_cache_fails_instead_of_lying() {
+    let server = MockServer::start().await;
+    mount_profile(&server, 30).await;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let mut args = args();
+    args.walk.offline = true;
+
+    assert!(execute(&server, tmp.path(), &args).await.is_err());
+}
+
+#[tokio::test]
+async fn cache_with_a_named_target_stays_off_the_network() {
+    let seed = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/api/v1/users/web_profile_info/"))
+        .respond_with(ResponseTemplate::new(200).set_body_string(
+            r#"{"data":{"user":{"id":99,"username":"ghost",
+                "edge_followed_by":{"count":2},"edge_follow":{"count":1}}}}"#,
+        ))
+        .mount(&seed)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/api/v1/friendships/99/followers/"))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_string(
+                r#"{"users":[{"pk":1,"username":"u1"},{"pk":2,"username":"u2"}]}"#,
+            ),
+        )
+        .mount(&seed)
+        .await;
+
+    let tmp = tempfile::tempdir().unwrap();
+
+    let mut named = args();
+    named.target = Some("@ghost".into());
+    execute(&seed, tmp.path(), &named).await.unwrap();
+
+    let empty = MockServer::start().await;
+    let mut cached = args();
+    cached.target = Some("@Ghost".into());
+    cached.walk.offline = true;
+    let (found, outcome) = execute(&empty, tmp.path(), &cached).await.unwrap();
+
+    assert_eq!(found.len(), 2);
+    assert!(outcome.is_stored());
+    assert_eq!(requests(&empty).await, 0);
+}
+
+#[tokio::test]
+async fn cache_with_an_unknown_target_fails_without_the_network() {
+    let server = MockServer::start().await;
+    let tmp = tempfile::tempdir().unwrap();
+
+    let mut args = args();
+    args.walk.offline = true;
+    args.target = Some("@nobody".into());
+    let error = execute(&server, tmp.path(), &args).await.unwrap_err();
+
+    assert!(
+        error
+            .to_string()
+            .contains("no followers list of @nobody is stored"),
+        "{error}"
+    );
+    assert_eq!(
+        snob_engine::foundations::exit::from_chain(&error),
+        Some(snob_core::outcome::Outcome::Error),
+        "and it carries the code and the advice its four siblings carry"
+    );
+    assert_eq!(requests(&server).await, 0);
+}
+
+#[tokio::test]
+async fn the_page_cap_leaves_the_list_marked_incomplete() {
+    let server = MockServer::start().await;
+    mount_profile(&server, 500).await;
+    Mock::given(method("GET"))
+        .and(path("/api/v1/friendships/42/followers/"))
+        .and(query_param("count", "12"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_string(r#"{"users":[{"pk":1,"username":"u1"}],"next_max_id":"next"}"#),
+        )
+        .mount(&server)
+        .await;
+
+    let tmp = tempfile::tempdir().unwrap();
+
+    let mut args = args();
+    args.walk.max_pages = Some(1);
+    let (_, outcome) = execute(&server, tmp.path(), &args).await.unwrap();
+
+    assert!(!outcome.is_complete());
+
+    assert!(
+        fixtures::latest_complete_snapshot_at(
+            &db_path(tmp.path()),
+            Pk::new(42),
+            ListKind::Followers
+        )
+        .unwrap()
+        .is_none(),
+        "a list cut short cannot be the basis of a comparison"
+    );
+}
+
+#[tokio::test]
+async fn an_interrupted_walk_is_left_unclaimed_for_the_next_run() {
+    let server = MockServer::start().await;
+    mount_profile(&server, 500).await;
+    Mock::given(method("GET"))
+        .and(path("/api/v1/friendships/42/followers/"))
+        .and(query_param("count", "12"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_string(r#"{"users":[{"pk":1,"username":"u1"}],"next_max_id":"next"}"#),
+        )
+        .mount(&server)
+        .await;
+
+    let tmp = tempfile::tempdir().unwrap();
+
+    let mut args = args();
+    args.walk.max_pages = Some(1);
+    let (_, outcome) = execute(&server, tmp.path(), &args).await.unwrap();
+
+    assert!(
+        outcome.resumable,
+        "it stopped with a cursor, inside the window"
+    );
+
+    let holder = fixtures::incomplete_snapshot_holder_at(&db_path(tmp.path())).unwrap();
+    assert_eq!(
+        holder, None,
+        "the process that stopped must not still hold the walk it stopped"
+    );
+}
+
+#[tokio::test]
+async fn a_list_another_snob_is_walking_is_not_begun_again() {
+    let server = MockServer::start().await;
+    mount_profile(&server, 500).await;
+    Mock::given(method("GET"))
+        .and(path("/api/v1/friendships/42/followers/"))
+        .and(query_param("count", "12"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_string(r#"{"users":[{"pk":1,"username":"u1"}],"next_max_id":"next"}"#),
+        )
+        .mount(&server)
+        .await;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let mut first = args();
+    first.walk.max_pages = Some(1);
+    execute(&server, tmp.path(), &first).await.unwrap();
+    fixtures::claim_incomplete_snapshot_at(
+        &db_path(tmp.path()),
+        "another-process",
+        snob_core::clock::now(),
+    )
+    .unwrap();
+    let before = requests(&server).await;
+
+    let error = execute(&server, tmp.path(), &args()).await.unwrap_err();
+    assert!(
+        format!("{error:#}").contains("another snob is walking"),
+        "{error:#}"
+    );
+    let walked = server.received_requests().await.unwrap()[before..]
+        .iter()
+        .filter(|r| r.url.path().contains("/followers/"))
+        .count();
+    assert_eq!(walked, 0, "no page was paid for twice");
+}
+
+#[tokio::test]
+async fn a_named_target_is_asked_about_once() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/api/v1/users/web_profile_info/"))
+        .respond_with(ResponseTemplate::new(200).set_body_string(
+            r#"{"data":{"user":{"id":99,"username":"ghost",
+                "edge_followed_by":{"count":2},"edge_follow":{"count":1}}}}"#,
+        ))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/api/v1/friendships/99/followers/"))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_string(
+                r#"{"users":[{"pk":1,"username":"u1"},{"pk":2,"username":"u2"}]}"#,
+            ),
+        )
+        .mount(&server)
+        .await;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let mut named = args();
+    named.target = Some("@ghost".into());
+    let (found, outcome) = execute(&server, tmp.path(), &named).await.unwrap();
+
+    assert_eq!(found.len(), 2);
+    let profile_requests = server
+        .received_requests()
+        .await
+        .unwrap()
+        .iter()
+        .filter(|r| r.url.path() == "/api/v1/users/web_profile_info/")
+        .count();
+    assert_eq!(profile_requests, 1, "the profile must be asked for once");
+
+    assert_eq!(outcome.requests, 2);
+}
+
+#[tokio::test]
+async fn a_pair_walked_in_one_run_can_be_crossed_from_the_cache_afterwards() {
+    let server = MockServer::start().await;
+    mount_profile(&server, 30).await;
+    mount_list(&server, 30).await;
+    mount_following(&server, 30).await;
+
+    let tmp = tempfile::tempdir().unwrap();
+    execute(&server, tmp.path(), &args()).await.unwrap();
+    {
+        let mut app = app(&server, tmp.path());
+        engine::list(&mut app, &ListQuery::from(&args()), ListKind::Following)
+            .await
+            .unwrap();
+    }
+
+    {
+        let db = db_path(tmp.path());
+        fixtures::set_snapshot_window_at(
+            &db,
+            ListKind::Followers,
+            snob_core::Epoch::new(1000),
+            snob_core::Epoch::new(1400),
+        )
+        .unwrap();
+        fixtures::set_snapshot_window_at(
+            &db,
+            ListKind::Following,
+            snob_core::Epoch::new(1400),
+            snob_core::Epoch::new(2600),
+        )
+        .unwrap();
+    }
+
+    let mut cached = args();
+    cached.walk.offline = true;
+    let (_, followers) = execute(&server, tmp.path(), &cached).await.unwrap();
+    let following = {
+        let mut app = app(&server, tmp.path());
+        engine::list(&mut app, &ListQuery::from(&cached), ListKind::Following)
+            .await
+            .unwrap()
+            .1
+    };
+
+    assert_eq!(followers.provenance, Provenance::CacheFlag);
+    assert_eq!(following.provenance, Provenance::CacheFlag);
+    assert!(
+        (following.taken_at - followers.taken_at).abs() > 900,
+        "the finishing times are far apart; that is the shape being tested"
+    );
+    check_same_moment(&followers, &following)
+        .expect("the two walks touched, so nothing happened that only one of them saw");
+}
+
+#[tokio::test]
+async fn an_interrupted_walk_continues_from_the_cursor_it_stored() {
+    let server = MockServer::start().await;
+    mount_profile(&server, 2).await;
+
+    Mock::given(method("GET"))
+        .and(path("/api/v1/friendships/42/followers/"))
+        .and(query_param("max_id", "next"))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_string(r#"{"users":[{"pk":2,"username":"u2"}]}"#),
+        )
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/api/v1/friendships/42/followers/"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_string(r#"{"users":[{"pk":1,"username":"u1"}],"next_max_id":"next"}"#),
+        )
+        .mount(&server)
+        .await;
+
+    let tmp = tempfile::tempdir().unwrap();
+
+    let mut capped = args();
+    capped.walk.max_pages = Some(1);
+    execute(&server, tmp.path(), &capped).await.unwrap();
+
+    let partial = fixtures::incomplete_snapshot_id_at(&db_path(tmp.path())).unwrap();
+
+    let (found, _) = execute(&server, tmp.path(), &args()).await.unwrap();
+
+    let asked: Vec<String> = server
+        .received_requests()
+        .await
+        .unwrap()
+        .iter()
+        .filter_map(|r| r.url.query().map(str::to_string))
+        .collect();
+    assert!(
+        asked.iter().any(|q| q.contains("max_id=next")),
+        "the stored cursor has to be sent, or the requests already spent are spent again: \
+         {asked:?}"
+    );
+
+    let (id, members, resumes) =
+        fixtures::complete_snapshot_stats_at(&db_path(tmp.path())).unwrap();
+    assert_eq!(
+        id, partial,
+        "it continued the capture rather than opening one"
+    );
+    assert_eq!(resumes, 1, "and recorded that it did");
+    assert_eq!(members, 2, "page one's members survived the resume");
+    assert_eq!(found.len(), 2);
+}
+
+#[tokio::test]
+async fn a_write_made_while_a_walk_ran_reaches_the_rows_read_before_it() {
+    let server = MockServer::start().await;
+    mount_profile(&server, 2).await;
+    Mock::given(method("GET"))
+        .and(path("/api/v1/friendships/42/followers/"))
+        .and(query_param("max_id", "next"))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_string(r#"{"users":[{"pk":2,"username":"u2"}]}"#),
+        )
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/api/v1/friendships/42/followers/"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_string(r#"{"users":[{"pk":1,"username":"u1"}],"next_max_id":"next"}"#),
+        )
+        .mount(&server)
+        .await;
+    let tmp = tempfile::tempdir().unwrap();
+
+    let mut capped = args();
+    capped.walk.max_pages = Some(1);
+    execute(&server, tmp.path(), &capped).await.unwrap();
+    let now = snob_core::clock::now();
+    let minutes = |n: u64| std::time::Duration::from_secs(60 * n);
+    let db = db_path(tmp.path());
+    fixtures::set_snapshot_pages_read_at(&db, now - minutes(10)).unwrap();
+    fixtures::record_own_write_at(&db, Pk::new(1), OwnWriteVerb::Follow, now - minutes(5)).unwrap();
+    fixtures::record_own_write_at(&db, Pk::new(2), OwnWriteVerb::Unfollow, now - minutes(5))
+        .unwrap();
+
+    let stands = |users: &[snob_core::model::User], pk: u64| {
+        let user = users.iter().find(|u| u.pk == Pk::new(pk)).unwrap();
+        (user.you_follow, user.you_requested)
+    };
+    let (walked, outcome) = execute(&server, tmp.path(), &args()).await.unwrap();
+    assert!(!outcome.is_stored());
+    assert!(
+        outcome.taken_at > now - minutes(5),
+        "the walk ended after the writes"
+    );
+    assert_eq!(stands(&walked, 1), (Some(true), Some(false)));
+    assert_eq!(stands(&walked, 2), (None, None), "as its page said");
+
+    let mut offline = args();
+    offline.walk.offline = true;
+    let (served, outcome) = execute(&server, tmp.path(), &offline).await.unwrap();
+    assert!(outcome.is_stored());
+    assert_eq!(stands(&served, 1), (Some(true), Some(false)));
+    assert_eq!(stands(&served, 2), (None, None));
+
+    let as_walked = fixtures::snapshot_members_at(&db, outcome.snapshot_id).unwrap();
+    assert_eq!(
+        stands(&as_walked, 1),
+        (None, None),
+        "the capture is as walked"
+    );
+}
+
+#[tokio::test]
+async fn no_resume_walks_the_list_again_from_the_first_page() {
+    let server = MockServer::start().await;
+    mount_profile(&server, 2).await;
+    Mock::given(method("GET"))
+        .and(path("/api/v1/friendships/42/followers/"))
+        .and(query_param("max_id", "next"))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_string(r#"{"users":[{"pk":2,"username":"u2"}]}"#),
+        )
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/api/v1/friendships/42/followers/"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_string(r#"{"users":[{"pk":1,"username":"u1"}],"next_max_id":"next"}"#),
+        )
+        .mount(&server)
+        .await;
+
+    let tmp = tempfile::tempdir().unwrap();
+
+    let mut capped = args();
+    capped.walk.max_pages = Some(1);
+    execute(&server, tmp.path(), &capped).await.unwrap();
+    let after_the_first = requests(&server).await;
+
+    let mut fresh = args();
+    fresh.walk.no_resume = true;
+    execute(&server, tmp.path(), &fresh).await.unwrap();
+
+    let (_, _, resumes) = fixtures::complete_snapshot_stats_at(&db_path(tmp.path())).unwrap();
+    assert_eq!(resumes, 0, "--no-resume continues nothing");
+    assert_eq!(
+        requests(&server).await - after_the_first,
+        3,
+        "the counter poll and both pages again, where a resume would have asked for one"
+    );
+}

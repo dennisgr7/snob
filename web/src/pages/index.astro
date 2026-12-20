@@ -1,0 +1,116 @@
+---
+import BaseLayout from '@/layouts/BaseLayout.astro';
+import AppShowcase from '@/components/AppShowcase.astro';
+import Closing from '@/components/Closing.astro';
+import Flow from '@/components/Flow.astro';
+import Hero from '@/components/Hero.astro';
+import Recording from '@/components/Recording.astro';
+import Section from '@/components/Section.astro';
+import Sticker from '@/components/Sticker.astro';
+import Terminal from '@/components/Terminal.astro';
+import { AGENTS, APP, AUTOMATIONS, BEHAVIOR, COMMAND_LINE, DOCS, HOME_TITLE } from '@/lib/content';
+
+const more = 'font-mono text-sm';
+---
+
+<BaseLayout title={HOME_TITLE} markdownTwin="/index.md" ogImage="/og.png" tint="pink">
+  <Hero />
+
+  <Section id={APP.id} eyebrow={APP.eyebrow} title={APP.title} accent={APP.accent} lead={APP.lead} tint="blue">
+    <AppShowcase />
+  </Section>
+
+  <Section id={AGENTS.id} eyebrow={AGENTS.eyebrow} title={AGENTS.title} accent={AGENTS.accent} lead={AGENTS.lead} tint="cream">
+    <div class="grid items-start gap-12 lg:grid-cols-2">
+      <div>
+        <h3 class="font-mono text-sm font-bold">{AGENTS.asksLabel}</h3>
+        <ul class="mt-4 space-y-3">
+          {
+            AGENTS.asks.map((ask) => (
+              <li class="flex w-fit max-w-full items-center gap-4 rounded-card border border-line bg-surface py-3 pr-3 pl-5 shadow-float">
+                <span>{ask}</span>
+                <span aria-hidden="true" class="grid size-8 flex-none place-items-center rounded-full bg-text font-mono text-sm text-bg">
+                  ↑
+                </span>
+              </li>
+            ))
+          }
+        </ul>
+        <h3 class="mt-12 font-mono text-sm font-bold">{AGENTS.clientsLabel}</h3>
+        <p class="mt-4 max-w-[46ch] font-mono text-sm">
+          {AGENTS.clients.join(', ')} <span class="text-muted">{AGENTS.others}</span>
+        </p>
+      </div>
+      <div>
+        <Terminal label={AGENTS.sample.label} lines={AGENTS.sample.lines} class="shadow-float" />
+        <p class="mt-4 text-sm text-muted">{AGENTS.connect}</p>
+        <p class:list={[more, 'mt-4']}>
+          <a href={DOCS.agents.href}>{DOCS.agents.text}</a><span aria-hidden="true" class="text-muted"> ↗</span>
+        </p>
+      </div>
+    </div>
+  </Section>
+
+  <Section
+    id={AUTOMATIONS.id}
+    eyebrow={AUTOMATIONS.eyebrow}
+    title={AUTOMATIONS.title}
+    accent={AUTOMATIONS.accent}
+    lead={AUTOMATIONS.lead}
+    tint="lavender"
+  >
+    <Flow />
+    <div class="mt-20 grid items-start gap-12 lg:grid-cols-2">
+      <div>
+        <p class="max-w-[52ch] text-muted">{AUTOMATIONS.outputs}</p>
+        <p class:list={[more, 'mt-4']}>
+          <a href={DOCS.watch.href}>{DOCS.watch.text}</a><span aria-hidden="true" class="text-muted"> ↗</span>
+        </p>
+      </div>
+      <Terminal label={AUTOMATIONS.sample.label} lines={AUTOMATIONS.sample.lines} class="shadow-float" />
+    </div>
+  </Section>
+
+  <Section id={COMMAND_LINE.id} title={COMMAND_LINE.title} accent={COMMAND_LINE.accent} lead={COMMAND_LINE.lead} ink>
+    <div class="grid items-start gap-12 lg:grid-cols-2">
+      <div>
+        <div class="relative">
+          <Terminal label={COMMAND_LINE.view.label} lines={COMMAND_LINE.view.lines} />
+          <Sticker tilt="right" class="absolute -top-4 right-4">{COMMAND_LINE.sticker}</Sticker>
+        </div>
+        <h3 class="mt-10 font-mono text-sm font-bold">{COMMAND_LINE.commandsLabel}</h3>
+        <dl class="mt-4 space-y-3 text-sm">
+          {
+            COMMAND_LINE.commands.map((item) => (
+              <div>
+                <dt class="font-mono text-text">
+                  <span aria-hidden="true" class="text-accent">$ </span>
+                  {item.command}
+                </dt>
+                <dd class="text-muted">{item.means}</dd>
+              </div>
+            ))
+          }
+        </dl>
+        <p class:list={[more, 'mt-6']}>
+          <a href={DOCS.commandLine.href}>{DOCS.commandLine.text}</a><span aria-hidden="true" class="text-muted"> ↗</span>
+        </p>
+      </div>
+      <Recording />
+    </div>
+  </Section>
+
+  <Section id={BEHAVIOR.id} eyebrow={BEHAVIOR.eyebrow} title={BEHAVIOR.title} accent={BEHAVIOR.accent} lead={BEHAVIOR.lead}>
+    <div class="grid items-start gap-12 lg:grid-cols-2">
+      <div>
+        <p class="border-l-2 border-accent pl-4 text-muted">{BEHAVIOR.honest}</p>
+        <p class:list={[more, 'mt-6']}>
+          <a href={DOCS.care.href}>{DOCS.care.text}</a><span aria-hidden="true" class="text-muted"> ↗</span>
+        </p>
+      </div>
+      <Terminal label={BEHAVIOR.label} lines={BEHAVIOR.checks} wrap />
+    </div>
+  </Section>
+
+  <Closing />
+</BaseLayout>

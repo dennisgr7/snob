@@ -1,0 +1,269 @@
+use std::path::Path;
+
+use anyhow::Result;
+use snob_core::outcome::Outcome;
+use snob_engine::actions::posts::{self, CommentLine, Comments, Page, PostQuery, Thread};
+use snob_engine::api::{self, Document as _};
+use snob_engine::foundations::exit::ExitError;
+use snob_engine::foundations::sentences;
+use snob_engine::foundations::shortcode::Shortcode;
+use snob_engine::local::paths::AccountPaths;
+use snob_engine::local::secrets::SecretStore;
+use snob_engine::platform::files;
+
+use crate::cli::{Format, PostArgs, StoryFormat};
+use crate::commands::common;
+use crate::commands::posts::post_text;
+use crate::output::Presentation;
+use crate::ui;
+
+pub async fn run(args: PostArgs, store: SecretStore, paths: &AccountPaths) -> Result<Outcome> {
+    let link = Shortcode::parse(&args.link).map_err(|e| {
+        ExitError::new(
+            Outcome::Error,
+            format!("{e}: give a post's or a reel's link"),
+        )
+    })?;
+    args.action.refuse_stdout_download_early()?;
+    if args.tell.json && args.action.output.as_deref().is_some_and(files::is_stdout) {
+        return Err(ExitError::new(
+            Outcome::Error,
+            "--json prints what was saved on standard output, so the files cannot go there \
+             too: give -o a directory",
+        )
+        .into());
+    }
+    let query = PostQuery {
+        comments: args.comments.unwrap_or(1),
+        replies: usize::try_from(args.replies.unwrap_or(0)).unwrap_or(usize::MAX),
+        replies_of: args.replies_of.clone(),
+    }
+    .checked()?;
+    let destination = args.action.output.as_deref();
+    if let Some(selection) = args.action.selection() {
+        let (into, mode) = crate::output::media::save_target(destination, args.tell.json);
+        let request = api::media::download_post::Request {
+            link: format!("https://www.instagram.com{}", link.page()),
+            items: crate::output::media::chosen(selection),
+            videos: crate::output::media::videos_asked(&args.video),
+            into,
+            bounds: args.tell.bounds(),
+            mode,
+        };
+        let saved = crate::case::run::<api::media::DownloadPost>(request, None).await?;
+        if args.tell.json {
+            return crate::output::media::told(&saved);
+        }
+        return crate::output::media::print_saved(&saved.report, destination, mode, "files");
+    }
+    let browses = args.action.browses(
+        args.list.format.is_some(),
+        ui::a_human_would_watch_the_listing_scroll_by(),
+    );
+    if !browses {
+        let request = api::content::post::Request::of(&link, query, false);
+        let page = crate::case::run::<api::content::Post>(request, None).await?;
+        return list_post(&page, args.list.format, destination);
+    }
+    let app = common::reader(&store, paths, args.action.interactive, false)?;
+
+    let (post, first) = posts::open_link(&app, &link).await?;
+    if app.cancel().is_canceled() {
+        return Ok(Outcome::Interrupted);
+    }
+
+    crate::ui::posts::browse_post(&app, post, first, paths).await
+}
+
+fn list_post(
+    page: &Page,
+    format: Option<StoryFormat>,
+    destination: Option<&Path>,
+) -> Result<Outcome> {
+    let format = common::checked_format(format, destination, "a post")?;
+    let text = match format {
+        Format::Json | Format::Ndjson => {
+            let document = page.to_json();
+            let rows = document["post"]["items"]
+                .as_array()
+                .cloned()
+                .unwrap_or_default();
+            crate::output::media::rows_or_envelope(rows, format, |_| document)?
+        }
+        _ => {
+            let mut text = post_text(&page.post, Presentation::detect(destination));
+            text.push('\n');
+            text.push_str(&comments_text(&page.comments));
+            if page.named {
+                for thread in &page.threads {
+                    text.push_str("\n\n");
+                    text.push_str(&thread_text(thread));
+                }
+            }
+            text
+        }
+    };
+    crate::output::media::print_listing(
+        text,
+        destination,
+        "--download <number> to save one, --download all for every one, or --interactive to see it with its comments",
+    )
+}
+
+fn comments_text(comments: &Comments) -> String {
+    let mut text = match comments.total {
+        Some(total) => format!("Comments ({}):\n", posts::grouped(total)),
+        None => "Comments:\n".to_string(),
+    };
+    if comments.lines.is_empty() {
+        text.push_str("  none\n");
+    }
+    for comment in &comments.lines {
+        text.push_str(&format!("  {}\n", comment_line(comment)));
+        for reply in &comment.replies {
+            text.push_str(&format!("      ↳ {}\n", comment_line(reply)));
+        }
+        if comment.more_replies == Some(true) {
+            text.push_str(&format!("      {MORE_NOT_SHOWN}\n"));
+        }
+    }
+    if comments.next.is_some() {
+        text.push_str("  … more with --comments <pages>, or in the view (-i)\n");
+    }
+    text.pop();
+    text
+}
+
+pub const MORE_NOT_SHOWN: &str = "… more replies, not shown";
+
+fn thread_text(thread: &Thread) -> String {
+    let mut text = format!("Replies to comment {}:\n", thread.comment);
+    if !thread.found {
+        text.push_str("  none found: the comment is gone, or not on this post\n");
+    } else if thread.replies.is_empty() {
+        text.push_str("  none\n");
+    }
+    for reply in &thread.replies {
+        text.push_str(&format!("  ↳ {}\n", comment_line(reply)));
+    }
+    if thread.more {
+        text.push_str(&format!("  {MORE_NOT_SHOWN}\n"));
+    }
+    text.pop();
+    text
+}
+
+pub fn comment_line(comment: &CommentLine) -> String {
+    let mut line = format!(
+        "@{}: {} · {}",
+        comment.author,
+        if comment.text.is_empty() {
+            "(a sticker or a GIF)"
+        } else {
+            &comment.text
+        },
+        sentences::dated(comment.at)
+    );
+    if comment.likes > 0 {
+        line.push_str(&match comment.likes {
+            1 => " · 1 like".to_string(),
+            n => format!(" · {} likes", posts::grouped(n)),
+        });
+    }
+    if comment.replies_count > 0 {
+        line.push_str(&match comment.replies_count {
+            1 => " · 1 reply".to_string(),
+            n => format!(" · {} replies", posts::grouped(n)),
+        });
+    }
+    if comment.edited == Some(true) {
+        line.push_str(" · edited");
+    }
+    line
+}
+
+#[cfg(test)]
+mod tests {
+    use snob_core::Epoch;
+    use snob_engine::foundations::shortcode::CommentPk;
+
+    use super::*;
+
+    fn comment(author: &str, text: &str, likes: u64, replies: u64) -> CommentLine {
+        CommentLine {
+            author: author.into(),
+            text: text.into(),
+            at: Epoch::new(1_790_510_400),
+            likes,
+            replies_count: replies,
+            replies: Vec::new(),
+            pk: None,
+            author_pk: None,
+            author_picture: None,
+            more_replies: None,
+            edited: None,
+        }
+    }
+
+    #[test]
+    fn a_comment_says_its_likes_and_replies() {
+        let line = comment_line(&comment("a", "nice", 3, 1));
+        assert!(line.starts_with("@a: nice · "), "{line}");
+        assert!(line.ends_with(" · 3 likes · 1 reply"), "{line}");
+        let mut edited = comment("a", "nice", 0, 0);
+        edited.edited = Some(true);
+        assert!(comment_line(&edited).ends_with(" · edited"));
+        let quiet = comment_line(&comment("b", "", 0, 0));
+        assert!(quiet.starts_with("@b: (a sticker or a GIF) · "), "{quiet}");
+        assert!(!quiet.contains("like"), "{quiet}");
+    }
+
+    #[test]
+    fn fewer_replies_than_the_count_are_said_as_they_came() {
+        let mut read = comment("a", "nice", 0, 9);
+        read.replies = vec![comment("b", "yes", 0, 0)];
+        read.more_replies = Some(false);
+        let mut more = comment("c", "hm", 0, 4);
+        more.more_replies = Some(true);
+        let text = comments_text(&Comments {
+            lines: vec![read, more],
+            next: None,
+            total: Some(2),
+        });
+        assert!(!text.contains("8 more"), "{text}");
+        assert_eq!(text.matches(MORE_NOT_SHOWN).count(), 1, "{text}");
+
+        let thread = Thread {
+            comment: CommentPk::new(18_000_000_000_000_001),
+            found: false,
+            count: None,
+            more: false,
+            replies: Vec::new(),
+        };
+        let said = thread_text(&thread);
+        assert!(
+            said.starts_with("Replies to comment 18000000000000001:"),
+            "{said}"
+        );
+        assert!(said.contains("none found"), "{said}");
+    }
+
+    #[test]
+    fn the_comments_show_their_replies_and_whether_more_are_left() {
+        let mut first = comment("a", "nice", 0, 2);
+        first.replies = vec![comment("b", "yes", 0, 0)];
+        let text = comments_text(&Comments {
+            lines: vec![first],
+            next: Some("x".into()),
+            total: Some(1_200),
+        });
+        let lines: Vec<&str> = text.lines().collect();
+        assert_eq!(lines[0], "Comments (1,200):");
+        assert!(lines[1].starts_with("  @a: nice"), "{text}");
+        assert!(lines[2].starts_with("      ↳ @b: yes"), "{text}");
+        assert_eq!(
+            lines[3],
+            "  … more with --comments <pages>, or in the view (-i)"
+        );
+    }
+}

@@ -1,0 +1,10 @@
+---
+source: crates/snob-core/src/doc/telemetry.rs
+expression: "serde_json::to_string_pretty(&told).unwrap()"
+---
+{
+  "bytes": 1048576,
+  "depth": "failures",
+  "events": 12480,
+  "file": "/home/me/snob-telemetry-2026-12-01-failures.json"
+}

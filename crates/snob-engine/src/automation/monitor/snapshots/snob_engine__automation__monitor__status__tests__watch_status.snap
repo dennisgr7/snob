@@ -1,0 +1,69 @@
+---
+source: crates/snob-engine/src/automation/monitor/status.rs
+expression: "serde_json::to_string_pretty(&populated().to_json()).unwrap()"
+---
+{
+  "accounts": [
+    {
+      "has_baseline": true,
+      "kind": "followers",
+      "last_reported_at": 1700000060,
+      "pk": 7,
+      "viewer": {
+        "pk": 42,
+        "username": "me"
+      }
+    }
+  ],
+  "config_path": "snob/watch.toml",
+  "configured": false,
+  "deliveries": {
+    "elsewhere": 2,
+    "given_up": 3,
+    "waiting": 1
+  },
+  "health": {
+    "notes": [
+      "@someone ran an hour late."
+    ],
+    "verdict": "warning"
+  },
+  "last_runs": [
+    {
+      "at": 1700000000,
+      "began_at": 1700000000,
+      "changes": 2,
+      "due_at": 1699996000,
+      "ended_at": 1700000060,
+      "late": true,
+      "late_by": 4000,
+      "outcome": "ok",
+      "pk": 7,
+      "posts_skipped": "cooldown",
+      "requests": 4,
+      "viewer": {
+        "pk": 42,
+        "username": "me"
+      }
+    }
+  ],
+  "next_run": {
+    "at": 1700003600,
+    "at_iso": "2023-11-14T23:13:20Z",
+    "due_now": false
+  },
+  "posts": [
+    {
+      "baseline_at": 1690000000,
+      "last_reported_at": 1695000000,
+      "owed_files": 1,
+      "pk": 7,
+      "read_at": 1700000060,
+      "read_at_iso": "2023-11-14T22:14:20Z",
+      "viewer": {
+        "pk": 42,
+        "username": "me"
+      }
+    }
+  ]
+}

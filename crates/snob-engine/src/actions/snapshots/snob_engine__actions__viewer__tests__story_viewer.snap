@@ -1,0 +1,30 @@
+---
+source: crates/snob-engine/src/actions/viewer.rs
+expression: "serde_json::to_string_pretty(&stories.to_json()).unwrap()"
+---
+{
+  "stories": [
+    {
+      "expiring_at": 1773662400,
+      "kind": "photo",
+      "mentions": [
+        "a",
+        "b"
+      ],
+      "number": 1,
+      "pk": "302",
+      "taken_at": 1773576000,
+      "url": "https://cdn.example/2"
+    },
+    {
+      "expiring_at": 1773662400,
+      "kind": "video",
+      "mentions": [],
+      "number": 2,
+      "pk": "300",
+      "taken_at": 1773576000,
+      "url": "https://cdn.example/0"
+    }
+  ],
+  "username": "someone"
+}

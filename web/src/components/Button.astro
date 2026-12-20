@@ -1,0 +1,23 @@
+---
+interface Props {
+  href: string;
+  primary?: boolean;
+  external?: boolean;
+  class?: string;
+}
+
+const { href, primary = false, external = false, class: className } = Astro.props;
+---
+
+<a
+  href={href}
+  class:list={[
+    'inline-flex items-center justify-center gap-2 rounded-full border px-6 py-3 font-mono text-sm font-bold no-underline',
+    primary
+      ? 'border-accent bg-accent text-on-accent hover:border-text hover:bg-text hover:text-bg'
+      : 'border-line bg-surface text-text hover:border-accent hover:text-accent',
+    className,
+  ]}
+>
+  <slot />{external && <span aria-hidden="true">↗</span>}
+</a>

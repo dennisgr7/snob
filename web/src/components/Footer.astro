@@ -1,0 +1,26 @@
+---
+import Wordmark from '@/components/Wordmark.astro';
+import { DOWNLOAD_LINK, FOOTER, ROADMAP_LINK } from '@/lib/content';
+import { SITE } from '@/lib/site';
+
+---
+
+<footer class="border-t border-line">
+  <div
+    class="mx-auto flex max-w-page flex-col gap-4 px-4 py-10 text-sm text-muted sm:flex-row sm:items-center sm:justify-between sm:px-6"
+  >
+    <div class="flex flex-col gap-2">
+      <Wordmark size="sm" />
+      <p>{FOOTER.disclaimer}</p>
+    </div>
+    <ul class="flex flex-wrap gap-x-5 gap-y-2 font-mono">
+      <li><a href={DOWNLOAD_LINK.href} class="text-muted hover:text-text">{DOWNLOAD_LINK.label}</a></li>
+      <li><a href={ROADMAP_LINK.href} class="text-muted hover:text-text">{ROADMAP_LINK.label}</a></li>
+      <li><a href={`${SITE.docs}/README.md`} class="text-muted hover:text-text">{FOOTER.docs}</a></li>
+      <li><a href={SITE.license} class="text-muted hover:text-text">{FOOTER.license}</a></li>
+      <li><a href={SITE.repository} class="text-muted hover:text-text">{FOOTER.source}</a></li>
+      <li><a href="/llms.txt" class="text-muted hover:text-text">{FOOTER.index}</a></li>
+      <li><a href={SITE.author.url} class="text-muted hover:text-text">{FOOTER.by} {SITE.author.name}</a></li>
+    </ul>
+  </div>
+</footer>

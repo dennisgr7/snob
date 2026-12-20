@@ -1,0 +1,32 @@
+use anyhow::Result;
+use snob_core::outcome::Outcome;
+use snob_engine::local::paths::{AccountPaths, AppPaths};
+use snob_engine::local::secrets::SecretStore;
+
+use crate::cli::WatchCheckArgs;
+
+use super::preflight::{describe_check, preflight};
+use super::wire::check_json;
+
+pub(super) async fn check(
+    args: WatchCheckArgs,
+    secrets: SecretStore,
+    paths: &AppPaths,
+    account: Option<&AccountPaths>,
+) -> Result<Outcome> {
+    let report = preflight(&args, &secrets, paths, account).await?;
+
+    if args.output.json {
+        let viewer = crate::front::acting_as();
+        crate::ui::say!(
+            "{}",
+            serde_json::to_string_pretty(&check_json(&report, viewer.as_ref()))?
+        );
+    } else {
+        for line in describe_check(&report) {
+            crate::ui::say!("{line}");
+        }
+    }
+
+    Ok(report.verdict().exit_code())
+}

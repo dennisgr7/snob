@@ -1,0 +1,208 @@
+use std::sync::Arc;
+
+use snob_core::Pk;
+use snob_core::budget::UnlimitedRateBudget;
+use snob_core::session::{Session, SessionOrigin};
+use snob_engine::actions::highlights::{self, Fetched};
+use snob_engine::foundations::ig::IgClient;
+use snob_engine::foundations::pace::Pacer;
+use snob_engine::session::app::{Acting, Viewer};
+use wiremock::matchers::{method, path, query_param};
+use wiremock::{Mock, MockServer, ResponseTemplate};
+
+const UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 \
+                  (KHTML, like Gecko) Chrome/138.0.0.0 Safari/537.36";
+
+const VIEWER: Pk = Pk::new(42);
+
+fn app(server: &MockServer) -> Acting {
+    let session = Session::from_sessionid("42%3AAbCdEfGh%3A20", UA, SessionOrigin::Paste).unwrap();
+    let client = IgClient::new(session, Pacer::new(Arc::new(UnlimitedRateBudget)))
+        .unwrap()
+        .with_base_url(server.uri().parse().unwrap());
+    Acting::for_test_in_memory(
+        client,
+        Viewer {
+            pk: VIEWER,
+            username: None,
+        },
+    )
+    .unwrap()
+}
+
+fn profile_body(id: u64, private: bool, followed: bool) -> String {
+    format!(
+        r#"{{"data":{{"user":{{"id":"{id}","username":"someone",
+        "is_private":{private},"followed_by_viewer":{followed},
+        "edge_followed_by":{{"count":244}},"edge_follow":{{"count":319}}}}}},"status":"ok"}}"#
+    )
+}
+
+async fn mount_profile(server: &MockServer, body: String) {
+    Mock::given(method("GET"))
+        .and(path("/api/v1/users/web_profile_info/"))
+        .respond_with(ResponseTemplate::new(200).set_body_string(body))
+        .mount(server)
+        .await;
+}
+
+fn paths(requests: &[wiremock::Request]) -> Vec<String> {
+    requests.iter().map(|r| r.url.path().to_string()).collect()
+}
+
+#[tokio::test]
+async fn a_private_account_you_do_not_follow_is_not_asked_for_its_tray() {
+    let server = MockServer::start().await;
+    mount_profile(&server, profile_body(7, true, false)).await;
+
+    let fetched = highlights::tray(&app(&server), "someone", VIEWER, None)
+        .await
+        .unwrap();
+
+    let Fetched::Hidden { username } = fetched else {
+        panic!("a hidden tray must be its own case, not an empty one");
+    };
+    assert_eq!(username, "someone");
+    let asked = paths(&server.received_requests().await.unwrap());
+    assert!(
+        !asked.iter().any(|p| p.contains("highlights_tray")),
+        "the tray was asked for although the account hides it: {asked:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_followed_private_account_serves_its_tray() {
+    let server = MockServer::start().await;
+    mount_profile(&server, profile_body(7, true, true)).await;
+    Mock::given(method("GET"))
+        .and(path("/api/v1/highlights/7/highlights_tray/"))
+        .respond_with(ResponseTemplate::new(200).set_body_string(
+            r#"{"tray":[
+                {"id":"highlight:100","title":"trip","media_count":5,
+                 "created_at":1600000000,"updated_timestamp":1700000000},
+                {"id":"highlight:200","media_count":1}
+            ],"status":"ok"}"#,
+        ))
+        .mount(&server)
+        .await;
+
+    let fetched = highlights::tray(&app(&server), "someone", VIEWER, None)
+        .await
+        .unwrap();
+
+    let Fetched::Tray(tray) = fetched else {
+        panic!("a followed private account shows its tray");
+    };
+    assert_eq!(tray.username, "someone");
+    assert_eq!(tray.entries.len(), 2);
+    assert_eq!(tray.entries[0].id, "highlight:100");
+    assert_eq!(tray.entries[0].title, "trip");
+    assert_eq!(tray.entries[0].declared_items, Some(5));
+    assert_eq!(
+        tray.entries[1].title, "",
+        "an absent title is empty, not a crash and not a placeholder"
+    );
+}
+
+#[tokio::test]
+async fn the_items_are_asked_for_under_the_prefixed_id() {
+    let server = MockServer::start().await;
+    mount_profile(&server, profile_body(7, false, false)).await;
+    Mock::given(method("GET"))
+        .and(path("/api/v1/highlights/7/highlights_tray/"))
+        .respond_with(ResponseTemplate::new(200).set_body_string(
+            r#"{"tray":[{"id":"highlight:100","title":"trip","media_count":2}],"status":"ok"}"#,
+        ))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/api/v1/feed/reels_media/"))
+        .and(query_param("reel_ids", "highlight:100"))
+        .respond_with(ResponseTemplate::new(200).set_body_string(
+            r#"{"reels_media":[{"items":[
+                {"pk":"1","media_type":1,"taken_at":1600000000,
+                 "image_versions2":{"candidates":[
+                    {"url":"https://scontent.cdninstagram.com/a.jpg","width":1080,"height":1920}]}}
+            ]}],"status":"ok"}"#,
+        ))
+        .mount(&server)
+        .await;
+
+    let app = app(&server);
+    let Fetched::Tray(tray) = highlights::tray(&app, "someone", VIEWER, None)
+        .await
+        .unwrap()
+    else {
+        panic!("visible");
+    };
+    let items = highlights::items(&app, &tray, &tray.entries[0])
+        .await
+        .unwrap();
+
+    assert_eq!(items.len(), 1);
+    assert!(
+        items[0].expiring_at.is_none(),
+        "a highlight item does not expire, and must not claim to"
+    );
+    assert_eq!(
+        items[0].url.as_deref(),
+        Some("https://scontent.cdninstagram.com/a.jpg")
+    );
+}
+
+#[tokio::test]
+async fn a_deleted_highlight_answers_empty_rather_than_failing() {
+    let server = MockServer::start().await;
+    mount_profile(&server, profile_body(7, false, false)).await;
+    Mock::given(method("GET"))
+        .and(path("/api/v1/highlights/7/highlights_tray/"))
+        .respond_with(ResponseTemplate::new(200).set_body_string(
+            r#"{"tray":[{"id":"highlight:100","title":"gone","media_count":2}],"status":"ok"}"#,
+        ))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/api/v1/feed/reels_media/"))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_string(r#"{"reels_media":[],"status":"ok"}"#),
+        )
+        .mount(&server)
+        .await;
+
+    let app = app(&server);
+    let Fetched::Tray(tray) = highlights::tray(&app, "someone", VIEWER, None)
+        .await
+        .unwrap()
+    else {
+        panic!("visible");
+    };
+    let items = highlights::items(&app, &tray, &tray.entries[0])
+        .await
+        .unwrap();
+    assert!(items.is_empty());
+}
+
+#[tokio::test]
+async fn a_profile_with_no_highlights_is_not_asked_for_its_tray() {
+    let server = MockServer::start().await;
+    mount_profile(
+        &server,
+        r#"{"data":{"user":{"id":"7","username":"someone","is_private":false,
+            "highlight_reel_count":0}},"status":"ok"}"#
+            .to_string(),
+    )
+    .await;
+
+    let Fetched::Tray(tray) = highlights::tray(&app(&server), "someone", VIEWER, None)
+        .await
+        .unwrap()
+    else {
+        panic!("a public account shows its tray");
+    };
+    assert!(tray.entries.is_empty());
+    let asked = paths(&server.received_requests().await.unwrap());
+    assert!(
+        !asked.iter().any(|p| p.contains("highlights_tray")),
+        "the tray was asked for although the profile said it was empty: {asked:?}"
+    );
+}

@@ -1,0 +1,57 @@
+---
+import { TRAILER } from '@/lib/content';
+
+interface Props {
+  class?: string;
+}
+
+const { class: className } = Astro.props;
+---
+
+<figure class:list={['mx-auto max-w-5xl', className]}>
+  <div class="relative overflow-hidden rounded-window border border-line bg-surface shadow-window">
+    <video
+      data-trailer
+      class="block aspect-video h-auto w-full"
+      width="1600"
+      height="900"
+      poster={TRAILER.poster}
+      preload="none"
+      playsinline
+      controls
+      aria-describedby="trailer-description"
+    >
+      <source src={TRAILER.mp4} type="video/mp4" />
+    </video>
+    <button
+      type="button"
+      hidden
+      data-trailer-play
+      aria-label={TRAILER.play}
+      class="group absolute inset-0 grid cursor-pointer place-items-center"
+    >
+      <span
+        class="grid size-14 place-items-center rounded-full sm:size-20 bg-brand text-on-brand group-hover:bg-text group-hover:text-bg"
+      >
+        <svg aria-hidden="true" viewBox="0 0 24 24" fill="currentColor" class="ml-0.5 size-6 sm:ml-1 sm:size-8"><path d="M8 5v14l11-7z"></path></svg>
+      </span>
+    </button>
+  </div>
+  <figcaption id="trailer-description" class="sr-only">{TRAILER.description}</figcaption>
+</figure>
+
+<script>
+  const video = document.querySelector<HTMLVideoElement>('[data-trailer]');
+  const play = document.querySelector<HTMLButtonElement>('[data-trailer-play]');
+
+  if (video && play) {
+    video.controls = false;
+    play.hidden = false;
+    play.addEventListener('click', () => {
+      play.hidden = true;
+      video.controls = true;
+      video.focus();
+      video.play().catch(() => undefined);
+    });
+  }
+</script>

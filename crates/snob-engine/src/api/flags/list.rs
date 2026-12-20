@@ -1,0 +1,29 @@
+use snob_core::doc::flags::{Done, Flags as Listed};
+
+use crate::api::{Cx, Fronts, Offer, Run, Sends, Spec, UseCase, WhenHeld, Who};
+
+pub struct Flags;
+
+impl UseCase for Flags {
+    const SPEC: Spec = Spec {
+        name: "flags",
+        sends: Sends::Nothing,
+        held: WhenHeld::Answer,
+        fronts: Fronts {
+            cli: Offer::Yes,
+            mcp: Offer::Yes,
+            app: Offer::Yes,
+        },
+    };
+    type Request = ();
+    type Out = Listed;
+
+    fn who(_: &(), _: Who) -> Who {
+        Who::Nobody
+    }
+
+    fn run(cx: Cx, (): ()) -> Run<Listed> {
+        let engine = cx.engine().clone();
+        Box::pin(async move { Ok(Listed::of(&engine.read_flags_again(), Done::Shown)) })
+    }
+}

@@ -1,0 +1,374 @@
+use anyhow::Result;
+use snob_core::model::printable;
+use snob_core::outcome::Outcome;
+use snob_engine::actions::lists::target;
+pub use snob_engine::actions::profile::{Picture, Source, picture_named as fetch};
+use snob_engine::api;
+use snob_engine::local::paths::AccountPaths;
+use snob_engine::local::secrets::SecretStore;
+use snob_engine::platform::files;
+use snob_engine::session::app::{Acting, Viewer};
+
+use crate::cli::PfpArgs;
+use crate::commands::common::{self, Switched};
+use crate::output::{self, Rendered};
+use crate::report;
+use crate::ui;
+
+pub async fn run(args: PfpArgs, store: SecretStore, paths: &AccountPaths) -> Result<Outcome> {
+    let browses = args.browses(crate::ui::a_human_would_watch_the_listing_scroll_by());
+    files::stdout_download_ahead(args.output.as_deref(), Some(1))?;
+    if args.json {
+        common::refuse_json_to_stdout(args.output.as_deref())?;
+    }
+
+    if browses {
+        let app = common::reader(&store, paths, args.interactive, false)?;
+
+        let before = app.spent();
+        let known = target::known_pk(&app, &args.target)?;
+        let picture = fetch(&app, &args.target, known).await?;
+        if app.cancel().is_canceled() {
+            return Ok(Outcome::Interrupted);
+        }
+        return browse(app, picture, before, &store, paths).await;
+    }
+
+    let request = api::media::pfp::Request {
+        target: args.target.clone(),
+        into: args.output.clone().filter(|_| args.json),
+    };
+    let pictured = crate::case::run::<api::media::Pfp>(request, None).await?;
+
+    announce(&pictured.picture.source);
+    if args.json {
+        crate::case::print_json(&pictured)?;
+        return Ok(Outcome::Ok);
+    }
+    let picture = pictured.picture;
+
+    let extension = picture.extension();
+    let username = picture.username;
+    let rendered = Rendered::Bytes(picture.bytes);
+
+    match args.output {
+        Some(path) if files::is_stdout(&path) => {
+            files::one_file_to_stdout(1)?;
+            output::write_rendered(&rendered, None)?;
+        }
+        Some(dir) if dir.is_dir() => {
+            let path = dir.join(files::default_path(&dir, &username, extension)?);
+            output::write_new(&rendered, &path)?;
+        }
+        Some(path) => output::write_rendered(&rendered, Some(&path))?,
+        None if output::Presentation::detect(None).interactive => {
+            let path = files::default_path(std::path::Path::new("."), &username, extension)?;
+            output::write_new(&rendered, &path)?;
+        }
+        None => output::write_rendered(&rendered, None)?,
+    }
+    Ok(Outcome::Ok)
+}
+
+async fn browse(
+    app: Box<Acting>,
+    picture: Picture,
+    before: u32,
+    store: &SecretStore,
+    paths: &AccountPaths,
+) -> Result<Outcome> {
+    struct Session {
+        app: Box<Acting>,
+        picture: Picture,
+        before: u32,
+    }
+    common::switching(
+        Session {
+            app,
+            picture,
+            before,
+        },
+        async |s: &mut Session, note: String| {
+            crate::ui::pfp::browse(&s.picture, s.app.viewer(), paths, store, note).await
+        },
+        async |s: &Session, to: Viewer| {
+            let name = s.picture.username.clone();
+            let from = s.app.viewer();
+            let switched =
+                common::switch(store, paths, from, &to, false, async |app: &mut Acting| {
+                    let known = target::known_pk(app, &name)?;
+                    fetch(app, &name, known).await
+                })
+                .await?;
+            Ok(match switched {
+                Switched::To((app, picture)) => Switched::To(Session {
+                    app,
+                    picture,
+                    before: 0,
+                }),
+                Switched::Refused(note) => Switched::Refused(note),
+            })
+        },
+        |s: &Session, several: bool| {
+            let spent = s.app.spent().saturating_sub(s.before);
+            let whom = if several {
+                format!(" as {}", s.app.viewer().label())
+            } else {
+                String::new()
+            };
+            ui::info(&format!(
+                "profile picture of @{}{whom} - {}",
+                printable(&s.picture.username),
+                report::count(spent, "request")
+            ));
+        },
+    )
+    .await
+}
+
+#[cfg(test)]
+pub(crate) fn for_tests(username: &str, bytes: Vec<u8>) -> Picture {
+    Picture {
+        username: username.into(),
+        url: String::new(),
+        bytes,
+        source: Source::FullSize { size: None },
+    }
+}
+
+pub(crate) fn label(source: &Source) -> String {
+    match source {
+        Source::FullSize { size: Some((w, h)) } => format!("{w}x{h}"),
+        Source::FullSize { size: None } => "full size".to_string(),
+        Source::Smaller { .. } => "the smaller profile-page size".to_string(),
+    }
+}
+
+fn announce(source: &Source) {
+    match source {
+        Source::FullSize { size: Some((w, h)) } => ui::info(&format!("Full size: {w}x{h}.")),
+        Source::FullSize { size: None } => {}
+        Source::Smaller { why } => {
+            let mut line = "the full-size picture could not be found, so this is the \
+                            smaller picture the profile page serves"
+                .to_string();
+            if let Some(why) = why {
+                line.push_str(&format!(" ({why})"));
+            }
+            ui::warn(&line);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use snob_core::budget::{RateBudget, RateBudgetError};
+    use snob_core::session::{Session, SessionOrigin};
+    use snob_engine::foundations::ig::IgClient;
+    use snob_engine::foundations::pace::Pacer;
+    use url::Url;
+    use wiremock::matchers::{method, path, query_param};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    use super::*;
+
+    const UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/138.0.0.0 Safari/537.36";
+    const SID: &str = "42%3AAbCdEfGh%3A20";
+    const JPEG: &[u8] = &[0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10];
+
+    #[derive(Default)]
+    struct CountingBudget(std::sync::atomic::AtomicUsize);
+
+    impl RateBudget for CountingBudget {
+        fn reserve(&self) -> Result<std::time::Duration, RateBudgetError> {
+            self.0.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            Ok(std::time::Duration::ZERO)
+        }
+        fn reserve_write(&self) -> Result<std::time::Duration, RateBudgetError> {
+            self.reserve()
+        }
+        fn cooldown(&self) -> Result<Option<snob_core::EpochMs>, RateBudgetError> {
+            Ok(None)
+        }
+        fn start_cooldown(
+            &self,
+            _reason: &str,
+            _minimum: std::time::Duration,
+        ) -> Result<snob_core::EpochMs, RateBudgetError> {
+            Ok(snob_core::EpochMs::new(0))
+        }
+    }
+
+    async fn fetch_with(server: &MockServer, target: &str) -> (Result<Picture>, usize) {
+        let budget = std::sync::Arc::new(CountingBudget::default());
+        let session = Session::from_sessionid(SID, UA, SessionOrigin::Paste).unwrap();
+        let client = IgClient::new(session, Pacer::new(budget.clone()))
+            .unwrap()
+            .with_base_url(Url::parse(&server.uri()).unwrap());
+        let app = Acting::for_test_in_memory(
+            client,
+            Viewer {
+                pk: snob_core::Pk::new(42),
+                username: None,
+            },
+        )
+        .unwrap();
+
+        let result = fetch(&app, target, None).await;
+        let reserved = budget.0.load(std::sync::atomic::Ordering::Relaxed);
+        (result, reserved)
+    }
+
+    async fn profile_serving(server: &MockServer, body: String) {
+        Mock::given(method("GET"))
+            .and(path("/api/v1/users/web_profile_info/"))
+            .and(query_param("username", "someone"))
+            .respond_with(ResponseTemplate::new(200).set_body_string(body))
+            .mount(server)
+            .await;
+        for name in ["/full.jpg", "/hd.jpg", "/small.jpg"] {
+            Mock::given(method("GET"))
+                .and(path(name))
+                .respond_with(ResponseTemplate::new(200).set_body_bytes(JPEG.to_vec()))
+                .mount(server)
+                .await;
+        }
+    }
+
+    async fn by_id_serving(server: &MockServer, body: String) {
+        Mock::given(method("GET"))
+            .and(path("/api/v1/users/7/info/"))
+            .respond_with(ResponseTemplate::new(200).set_body_string(body))
+            .mount(server)
+            .await;
+    }
+
+    fn web_profile(server: &MockServer) -> String {
+        format!(
+            r#"{{"data":{{"user":{{"id":"7","username":"someone",
+               "profile_pic_url":"{uri}/small.jpg",
+               "profile_pic_url_hd":"{uri}/hd.jpg"}}}}}}"#,
+            uri = server.uri()
+        )
+    }
+
+    #[tokio::test]
+    async fn it_takes_the_full_size_picture_over_the_one_called_hd() {
+        let server = MockServer::start().await;
+        profile_serving(&server, web_profile(&server)).await;
+        by_id_serving(
+            &server,
+            format!(
+                r#"{{"user":{{"username":"someone","hd_profile_pic_url_info":
+                   {{"url":"{uri}/full.jpg","width":1080,"height":1080}}}}}}"#,
+                uri = server.uri()
+            ),
+        )
+        .await;
+
+        let (picture, reserved) = fetch_with(&server, "@someone").await;
+        let picture = picture.unwrap();
+
+        assert_eq!(picture.bytes, JPEG);
+        assert_eq!(picture.username, "someone");
+        assert!(picture.url.ends_with("/full.jpg"), "{}", picture.url);
+        assert_eq!(server.received_requests().await.unwrap().len(), 3);
+        assert_eq!(reserved, 2);
+    }
+
+    #[tokio::test]
+    async fn without_the_full_size_it_falls_back_to_the_smaller_one() {
+        let server = MockServer::start().await;
+        profile_serving(&server, web_profile(&server)).await;
+        by_id_serving(&server, r#"{"user":{"username":"someone"}}"#.into()).await;
+
+        let picture = fetch_with(&server, "someone").await.0.unwrap();
+        assert!(picture.url.ends_with("/hd.jpg"), "{}", picture.url);
+        assert!(
+            matches!(picture.source, Source::Smaller { .. }),
+            "falling back has to be recorded, or the command says nothing about having served the one size it exists to avoid"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_failing_by_id_lookup_does_not_sink_the_download() {
+        let server = MockServer::start().await;
+        profile_serving(&server, web_profile(&server)).await;
+        Mock::given(method("GET"))
+            .and(path("/api/v1/users/7/info/"))
+            .respond_with(ResponseTemplate::new(500).set_body_string("nope"))
+            .mount(&server)
+            .await;
+
+        let picture = fetch_with(&server, "someone").await.0.unwrap();
+        assert!(picture.url.ends_with("/hd.jpg"), "{}", picture.url);
+        assert!(
+            matches!(picture.source, Source::Smaller { .. }),
+            "falling back has to be recorded, or the command says nothing about having served the one size it exists to avoid"
+        );
+    }
+
+    #[tokio::test]
+    async fn an_account_with_no_picture_says_so() {
+        let server = MockServer::start().await;
+        profile_serving(
+            &server,
+            r#"{"data":{"user":{"id":"7","username":"someone"}}}"#.into(),
+        )
+        .await;
+        by_id_serving(&server, r#"{"user":{"username":"someone"}}"#.into()).await;
+
+        let error = fetch_with(&server, "someone").await.0.unwrap_err();
+        assert!(error.to_string().contains("no profile picture"), "{error}");
+    }
+
+    #[tokio::test]
+    async fn the_picture_request_carries_no_session() {
+        let server = MockServer::start().await;
+        profile_serving(&server, web_profile(&server)).await;
+        by_id_serving(
+            &server,
+            format!(
+                r#"{{"user":{{"username":"someone","hd_profile_pic_url_info":
+                   {{"url":"{uri}/full.jpg"}}}}}}"#,
+                uri = server.uri()
+            ),
+        )
+        .await;
+
+        fetch_with(&server, "someone").await.0.unwrap();
+
+        let requests = server.received_requests().await.unwrap();
+        let to_cdn = requests
+            .iter()
+            .find(|r| r.url.path() == "/full.jpg")
+            .expect("the picture was never requested");
+        assert!(to_cdn.headers.get("cookie").is_none());
+        let to_api = requests
+            .iter()
+            .find(|r| r.url.path().starts_with("/api/"))
+            .unwrap();
+        assert!(to_api.headers.get("cookie").is_some());
+    }
+
+    #[tokio::test]
+    async fn a_name_nobody_owns_is_named_in_the_error() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .respond_with(ResponseTemplate::new(200).set_body_string(r#"{"data":{"user":null}}"#))
+            .mount(&server)
+            .await;
+
+        let error = fetch_with(&server, "someone").await.0.unwrap_err();
+        assert!(error.to_string().contains("someone"), "{error}");
+    }
+
+    #[test]
+    fn the_file_is_named_after_the_bytes_not_the_url() {
+        let picture = Picture {
+            url: "https://cdn.example/x/abc.webp?stp=dst-jpg".into(),
+            ..for_tests("someone", JPEG.to_vec())
+        };
+        assert_eq!(picture.extension(), "jpg");
+    }
+}

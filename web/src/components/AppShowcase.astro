@@ -1,0 +1,96 @@
+---
+import { Image } from 'astro:assets';
+import Sticker from '@/components/Sticker.astro';
+import { APP, type Screen } from '@/lib/content';
+import automationsDark from '../../../apps/desktop/tests/approved/windows/automation-flow.dark.png';
+import automationsLight from '../../../apps/desktop/tests/approved/windows/automation-flow.light.png';
+import homeDark from '../../../apps/desktop/tests/approved/windows/home-feed.dark.png';
+import homeLight from '../../../apps/desktop/tests/approved/windows/home-feed.light.png';
+import listsDark from '../../../apps/desktop/tests/approved/windows/people.dark.png';
+import listsLight from '../../../apps/desktop/tests/approved/windows/people.light.png';
+import profilesDark from '../../../apps/desktop/tests/approved/windows/profile-reels.dark.png';
+import profilesLight from '../../../apps/desktop/tests/approved/windows/profile-reels.light.png';
+import reelsDark from '../../../apps/desktop/tests/approved/windows/reels.dark.png';
+import reelsLight from '../../../apps/desktop/tests/approved/windows/reels.light.png';
+
+const shots: Record<Screen['id'], { light: ImageMetadata; dark: ImageMetadata }> = {
+  home: { light: homeLight, dark: homeDark },
+  profiles: { light: profilesLight, dark: profilesDark },
+  lists: { light: listsLight, dark: listsDark },
+  reels: { light: reelsLight, dark: reelsDark },
+  automations: { light: automationsLight, dark: automationsDark },
+};
+
+const widths = [640, 1100];
+const sizes = '(min-width: 1024px) 44rem, 100vw';
+const frame = 'h-auto w-full rounded-window border border-line shadow-window';
+---
+
+<div class="showcase grid items-center gap-12 lg:grid-cols-[minmax(0,0.75fr)_minmax(0,1.5fr)]">
+  <fieldset>
+    <legend class="sr-only">{APP.screensLabel}</legend>
+    <ul>
+      {
+        APP.screens.map((screen, index) => (
+          <li>
+            <input type="radio" name="screen" id={`screen-${screen.id}`} class="peer sr-only" checked={index === 0} />
+            <label
+              for={`screen-${screen.id}`}
+              class="block w-fit cursor-pointer rounded-control text-[clamp(1.875rem,1.1rem+2.4vw,3rem)] leading-[1.2] font-bold tracking-[-0.03em] text-faint peer-checked:text-text peer-focus-visible:outline-2 peer-focus-visible:outline-offset-4 peer-focus-visible:outline-accent hover:text-text"
+            >
+              {screen.name}
+            </label>
+            <p class="mt-1 mb-4 hidden max-w-[34ch] text-muted peer-checked:block">{screen.text}</p>
+          </li>
+        ))
+      }
+    </ul>
+  </fieldset>
+  <div class="relative">
+    {
+      APP.screens.map((screen, index) => (
+        <figure data-screen={screen.id} class="screen">
+          <Image
+            src={shots[screen.id].light}
+            alt={screen.alt}
+            widths={widths}
+            sizes={sizes}
+            loading={index === 0 ? 'eager' : 'lazy'}
+            class:list={[frame, 'only-light']}
+          />
+          <Image
+            src={shots[screen.id].dark}
+            alt={screen.alt}
+            widths={widths}
+            sizes={sizes}
+            loading="lazy"
+            class:list={[frame, 'only-dark']}
+          />
+        </figure>
+      ))
+    }
+    <Sticker ink tilt="right" class="absolute -top-4 right-3 max-sm:hidden">{APP.sticker}</Sticker>
+  </div>
+</div>
+<p class="mt-10 font-mono text-xs text-muted">{APP.note}</p>
+
+<style>
+  .screen {
+    display: none;
+  }
+
+  .showcase:has(#screen-home:checked) [data-screen='home'],
+  .showcase:has(#screen-profiles:checked) [data-screen='profiles'],
+  .showcase:has(#screen-lists:checked) [data-screen='lists'],
+  .showcase:has(#screen-reels:checked) [data-screen='reels'],
+  .showcase:has(#screen-automations:checked) [data-screen='automations'] {
+    display: block;
+  }
+
+  @supports not selector(:has(*)) {
+    .screen {
+      display: block;
+      margin-bottom: 2rem;
+    }
+  }
+</style>

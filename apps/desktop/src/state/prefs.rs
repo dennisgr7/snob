@@ -1,0 +1,488 @@
+use std::collections::BTreeMap;
+use std::io::Read as _;
+use std::path::PathBuf;
+
+use serde::{Deserialize, Serialize};
+use snob_core::Epoch;
+use snob_engine::local::fs_security;
+use snob_engine::local::paths::AppPaths;
+
+use super::flow::Method;
+
+pub const RESUME_WITHIN_SECS: i64 = 10 * 60;
+
+const MAX_BYTES: u64 = 64 * 1024;
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct Placement {
+    pub x: f32,
+    pub y: f32,
+    pub width: f32,
+    pub height: f32,
+    #[serde(default)]
+    pub maximized: bool,
+}
+
+pub const MIN_WIDTH: f32 = 800.0;
+pub const MIN_HEIGHT: f32 = 600.0;
+
+pub const FIRST_WIDTH: f32 = 1100.0;
+pub const FIRST_HEIGHT: f32 = 760.0;
+
+impl Placement {
+    pub fn usable_on(self, screens: &[(f32, f32, f32, f32)]) -> Option<Self> {
+        let sane = [self.x, self.y, self.width, self.height]
+            .iter()
+            .all(|value| value.is_finite());
+        if !sane || self.width < MIN_WIDTH || self.height < MIN_HEIGHT {
+            return None;
+        }
+        let (grab_x, grab_y) = (self.x + self.width / 2.0, self.y + 20.0);
+        let (center_x, center_y) = (self.x + self.width / 2.0, self.y + self.height / 2.0);
+        let screen = screens.iter().copied().find(|&(sx, sy, sw, sh)| {
+            if !sw.is_finite() || !sh.is_finite() || sw <= 0.0 || sh <= 0.0 {
+                return false;
+            }
+            let band_fits = (grab_x - self.width / 6.0) >= sx
+                && (grab_x + self.width / 6.0) <= sx + sw
+                && grab_y >= sy
+                && grab_y <= sy + sh;
+            let maximized_on = self.maximized
+                && center_x >= sx
+                && center_x <= sx + sw
+                && center_y >= sy
+                && center_y <= sy + sh;
+            band_fits || maximized_on
+        })?;
+        Some(self.clamped_to(screen))
+    }
+
+    pub fn usable_on_wayland(self, screens: &[(f32, f32, f32, f32)]) -> Option<Self> {
+        if !self.width.is_finite()
+            || !self.height.is_finite()
+            || self.width < MIN_WIDTH
+            || self.height < MIN_HEIGHT
+        {
+            return None;
+        }
+        let (sx, sy, sw, sh) = screens
+            .iter()
+            .copied()
+            .find(|&(_, _, sw, sh)| sw.is_finite() && sh.is_finite() && sw > 0.0 && sh > 0.0)?;
+        let width = self.width.min(sw).max(MIN_WIDTH.min(sw));
+        let height = self.height.min(sh).max(MIN_HEIGHT.min(sh));
+        let x = sx + ((sw - width) / 2.0).max(0.0);
+        let y = sy + ((sh - height) / 2.0).max(0.0);
+        Some(Self {
+            x,
+            y,
+            width,
+            height,
+            maximized: self.maximized,
+        })
+    }
+
+    fn clamped_to(self, (sx, sy, sw, sh): (f32, f32, f32, f32)) -> Self {
+        let width = self.width.min(sw).max(MIN_WIDTH.min(sw));
+        let height = self.height.min(sh).max(MIN_HEIGHT.min(sh));
+        let max_x = (sx + sw - width).max(sx);
+        let max_y = (sy + sh - height).max(sy);
+        Self {
+            x: self.x.clamp(sx, max_x),
+            y: self.y.clamp(sy, max_y),
+            width,
+            height,
+            maximized: self.maximized,
+        }
+    }
+}
+
+pub fn clamped_size_for_display(
+    width: f32,
+    height: f32,
+    vis_w: f32,
+    vis_h: f32,
+) -> Option<(f32, f32)> {
+    if ![width, height, vis_w, vis_h]
+        .iter()
+        .all(|v| v.is_finite() && *v > 0.0)
+    {
+        return None;
+    }
+    let next_w = width.min(vis_w).max(MIN_WIDTH.min(vis_w));
+    let next_h = height.min(vis_h).max(MIN_HEIGHT.min(vis_h));
+    ((next_w - width).abs() > 0.5 || (next_h - height).abs() > 0.5).then_some((next_w, next_h))
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ThemeChoice {
+    #[default]
+    System,
+    Light,
+    Dark,
+}
+
+impl ThemeChoice {
+    pub const ALL: [Self; 3] = [Self::System, Self::Light, Self::Dark];
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Appearance {
+    pub theme: ThemeChoice,
+    pub language: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Resume {
+    pub method: Method,
+    pub at: Epoch,
+}
+
+fn default_true() -> bool {
+    true
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Prefs {
+    #[serde(default)]
+    pub window: Option<Placement>,
+    #[serde(default)]
+    pub resume: Option<Resume>,
+    #[serde(default)]
+    pub expired: Option<snob_core::Pk>,
+    #[serde(default)]
+    pub checked: Vec<Checked>,
+    #[serde(default)]
+    pub browser: Option<String>,
+    #[serde(default)]
+    pub introduced: Vec<snob_core::Pk>,
+    #[serde(default)]
+    pub filters_open: bool,
+    #[serde(default = "default_true")]
+    pub reels_muted: bool,
+    #[serde(default = "default_true")]
+    pub stories_advance: bool,
+    #[serde(default)]
+    pub offered_start_with_system: bool,
+    #[serde(default)]
+    pub quiet_automations: Vec<String>,
+    #[serde(flatten)]
+    pub other: BTreeMap<String, serde_json::Value>,
+}
+
+impl Default for Prefs {
+    fn default() -> Self {
+        Self {
+            window: None,
+            resume: None,
+            expired: None,
+            checked: Vec::new(),
+            browser: None,
+            introduced: Vec::new(),
+            filters_open: false,
+            reels_muted: true,
+            stories_advance: true,
+            offered_start_with_system: false,
+            quiet_automations: Vec::new(),
+            other: BTreeMap::new(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Checked {
+    pub pk: snob_core::Pk,
+    pub at: Epoch,
+}
+
+pub const CHECKED_FOR_SECS: i64 = 24 * 60 * 60;
+
+pub fn checked_within_a_day(at: Option<Epoch>, now: Epoch) -> bool {
+    at.is_some_and(|at| (0..CHECKED_FOR_SECS).contains(&(now.get() - at.get())))
+}
+
+fn file(paths: &AppPaths) -> PathBuf {
+    paths.data_dir().join("desktop.json")
+}
+
+impl Prefs {
+    pub fn load(paths: &AppPaths) -> Self {
+        let mut text = String::new();
+        let read = std::fs::File::open(file(paths))
+            .and_then(|file| file.take(MAX_BYTES).read_to_string(&mut text));
+        match read {
+            Ok(_) => serde_json::from_str(&text).unwrap_or_default(),
+            Err(_) => Self::default(),
+        }
+    }
+
+    pub fn save(&self, paths: &AppPaths) {
+        let saved = serde_json::to_vec_pretty(self)
+            .map_err(std::io::Error::other)
+            .and_then(|contents| {
+                let file = file(paths);
+                let temporary = file.with_file_name(".desktop.json.tmp");
+                fs_security::replace_private_alone(&file, &temporary, &contents).map_err(|(_, e)| e)
+            });
+        if let Err(e) = saved {
+            tracing::warn!(error = %e, "what the app remembers could not be saved");
+        }
+    }
+
+    pub fn change(paths: &AppPaths, change: impl FnOnce(&mut Self)) {
+        static CHANGING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        let _alone = snob_engine::platform::system::sync::lock(&CHANGING);
+        let mut prefs = Self::load(paths);
+        let before = prefs.clone();
+        change(&mut prefs);
+        if prefs != before {
+            prefs.save(paths);
+        }
+    }
+
+    pub fn checked_lately(&self, pk: snob_core::Pk, now: Epoch) -> bool {
+        self.checked
+            .iter()
+            .any(|checked| checked.pk == pk && checked_within_a_day(Some(checked.at), now))
+    }
+
+    pub fn note_checked(&mut self, pk: snob_core::Pk, now: Epoch) {
+        self.checked.retain(|checked| checked.pk != pk);
+        self.checked.push(Checked { pk, at: now });
+    }
+
+    pub fn resumed(&self, now: Epoch) -> Option<Method> {
+        self.resume
+            .filter(|resume| (0..=RESUME_WITHIN_SECS).contains(&(now.get() - resume.at.get())))
+            .map(|resume| resume.method)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const ONE_SCREEN: [(f32, f32, f32, f32); 1] = [(0.0, 0.0, 1920.0, 1080.0)];
+
+    fn placed(x: f32, y: f32, width: f32, height: f32) -> Placement {
+        Placement {
+            x,
+            y,
+            width,
+            height,
+            maximized: false,
+        }
+    }
+
+    #[test]
+    fn a_session_found_to_work_is_taken_to_for_a_day_and_no_longer() {
+        let (me, other) = (snob_core::Pk::new(42), snob_core::Pk::new(9001));
+        let mut prefs = Prefs::default();
+        let at = |secs: i64| Epoch::new(1_800_000_000 + secs);
+        assert!(!prefs.checked_lately(me, at(0)));
+
+        prefs.note_checked(me, at(0));
+        assert!(prefs.checked_lately(me, at(0)));
+        assert!(prefs.checked_lately(me, at(CHECKED_FOR_SECS - 1)));
+        assert!(!prefs.checked_lately(me, at(CHECKED_FOR_SECS)));
+        assert!(!prefs.checked_lately(other, at(0)), "each account its own");
+        assert!(!prefs.checked_lately(me, at(-60)), "a clock moved back");
+
+        prefs.note_checked(me, at(CHECKED_FOR_SECS));
+        assert_eq!(prefs.checked.len(), 1, "one moment an account");
+    }
+
+    #[test]
+    fn what_is_remembered_is_read_back_and_a_damaged_file_is_nothing() {
+        let root = tempfile::tempdir().unwrap();
+        let paths = AppPaths::rooted_at(root.path());
+        paths.ensure_dirs().unwrap();
+        assert_eq!(Prefs::load(&paths), Prefs::default());
+
+        let prefs = Prefs {
+            window: Some(placed(100.0, 80.0, 1100.0, 760.0)),
+            resume: Some(Resume {
+                method: Method::Paste,
+                at: Epoch::new(1_790_000_000),
+            }),
+            expired: Some(42.into()),
+            checked: vec![Checked {
+                pk: 42.into(),
+                at: Epoch::new(1_790_000_000),
+            }],
+            browser: Some("Edge".to_string()),
+            introduced: vec![42.into()],
+            filters_open: true,
+            reels_muted: false,
+            stories_advance: false,
+            offered_start_with_system: true,
+            quiet_automations: vec!["abcd1234".to_string()],
+            other: BTreeMap::new(),
+        };
+        prefs.save(&paths);
+        assert_eq!(Prefs::load(&paths), prefs);
+
+        Prefs::change(&paths, |prefs| prefs.expired = None);
+        assert_eq!(Prefs::load(&paths).expired, None);
+        assert_eq!(Prefs::load(&paths).window, prefs.window);
+        assert!(!Prefs::load(&paths).reels_muted);
+
+        std::fs::write(file(&paths), b"{ not json").unwrap();
+        assert_eq!(Prefs::load(&paths), Prefs::default());
+        assert!(Prefs::load(&paths).reels_muted);
+    }
+
+    #[test]
+    fn what_this_app_does_not_read_is_kept_through_a_change() {
+        let root = tempfile::tempdir().unwrap();
+        let paths = AppPaths::rooted_at(root.path());
+        paths.ensure_dirs().unwrap();
+        std::fs::write(
+            file(&paths),
+            br#"{"window":{"x":100,"y":80,"width":1100,"height":760},"browser":"Edge",
+                "theme":"dark","language":"es","keeps_in_tray":false,"diagnostics":"full"}"#,
+        )
+        .unwrap();
+        let prefs = Prefs::load(&paths);
+        assert_eq!(prefs.browser.as_deref(), Some("Edge"), "the rest is kept");
+        assert!(prefs.introduced.is_empty(), "nobody was introduced yet");
+        assert!(prefs.reels_muted, "reels start muted until unmuted");
+        assert!(
+            prefs.stories_advance,
+            "stories go on by themselves until told not to"
+        );
+
+        Prefs::change(&paths, |prefs| prefs.filters_open = true);
+        let text: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(file(&paths)).unwrap()).unwrap();
+        assert_eq!(text["theme"], "dark", "{text}");
+        assert_eq!(text["language"], "es");
+        assert_eq!(text["keeps_in_tray"], false);
+        assert_eq!(text["diagnostics"], "full");
+        assert_eq!(text["filters_open"], true);
+    }
+
+    #[test]
+    fn a_method_is_gone_back_to_only_shortly_after_it_was_chosen() {
+        let prefs = Prefs {
+            resume: Some(Resume {
+                method: Method::Browser,
+                at: Epoch::new(1_000),
+            }),
+            ..Prefs::default()
+        };
+        assert_eq!(prefs.resumed(Epoch::new(1_030)), Some(Method::Browser));
+        assert_eq!(
+            prefs.resumed(Epoch::new(1_000 + RESUME_WITHIN_SECS)),
+            Some(Method::Browser)
+        );
+        assert_eq!(prefs.resumed(Epoch::new(1_001 + RESUME_WITHIN_SECS)), None);
+        assert_eq!(prefs.resumed(Epoch::new(900)), None);
+        assert_eq!(Prefs::default().resumed(Epoch::new(1_030)), None);
+    }
+
+    #[test]
+    fn a_window_is_put_back_only_where_it_can_be_reached() {
+        let good = placed(100.0, 80.0, 1100.0, 760.0);
+        assert_eq!(good.usable_on(&ONE_SCREEN), Some(good));
+
+        let left = placed(-1700.0, 100.0, 1100.0, 760.0);
+        let two = [(-1920.0, 0.0, 1920.0, 1080.0), ONE_SCREEN[0]];
+        assert_eq!(left.usable_on(&two), Some(left));
+        assert_eq!(left.usable_on(&ONE_SCREEN), None);
+
+        assert_eq!(
+            placed(100.0, -300.0, 1100.0, 760.0).usable_on(&ONE_SCREEN),
+            None
+        );
+        assert_eq!(
+            placed(100.0, 80.0, 400.0, 300.0).usable_on(&ONE_SCREEN),
+            None
+        );
+        assert_eq!(
+            placed(f32::NAN, 80.0, 1100.0, 760.0).usable_on(&ONE_SCREEN),
+            None
+        );
+        assert_eq!(good.usable_on(&[]), None);
+    }
+
+    #[test]
+    fn a_window_is_clamped_into_shrunk_or_inset_visible_bounds() {
+        let work = [(0.0, 40.0, 1280.0, 680.0)];
+        let oversized = placed(100.0, 80.0, 1400.0, 900.0);
+        assert_eq!(
+            oversized.usable_on(&work),
+            Some(placed(0.0, 40.0, 1280.0, 680.0))
+        );
+
+        let low = placed(100.0, 300.0, 1100.0, 760.0);
+        assert_eq!(
+            low.usable_on(&[(0.0, 0.0, 1920.0, 1000.0)]),
+            Some(placed(100.0, 240.0, 1100.0, 760.0))
+        );
+
+        let max = Placement {
+            x: 0.0,
+            y: 0.0,
+            width: 1440.0,
+            height: 900.0,
+            maximized: true,
+        };
+        assert_eq!(
+            max.usable_on(&[(0.0, 32.0, 1440.0, 820.0)]),
+            Some(Placement {
+                x: 0.0,
+                y: 32.0,
+                width: 1440.0,
+                height: 820.0,
+                maximized: true,
+            })
+        );
+    }
+
+    #[test]
+    fn wayland_placement_ignores_saved_origin_and_clamps_size() {
+        let off = Placement {
+            x: -5000.0,
+            y: -5000.0,
+            width: 1600.0,
+            height: 900.0,
+            maximized: true,
+        };
+        assert_eq!(
+            off.usable_on_wayland(&[(0.0, 32.0, 1280.0, 720.0)]),
+            Some(Placement {
+                x: 0.0,
+                y: 32.0,
+                width: 1280.0,
+                height: 720.0,
+                maximized: true,
+            })
+        );
+        assert_eq!(
+            placed(0.0, 0.0, 1000.0, 700.0).usable_on_wayland(&[(0.0, 0.0, 1920.0, 1080.0)]),
+            Some(placed(460.0, 190.0, 1000.0, 700.0))
+        );
+        assert_eq!(
+            placed(0.0, 0.0, 400.0, 300.0).usable_on_wayland(&ONE_SCREEN),
+            None
+        );
+    }
+
+    #[test]
+    fn open_window_size_clamps_only_when_exceeding_visible_display() {
+        assert_eq!(
+            clamped_size_for_display(1100.0, 760.0, 1920.0, 1040.0),
+            None
+        );
+        assert_eq!(
+            clamped_size_for_display(1600.0, 900.0, 1280.0, 720.0),
+            Some((1280.0, 720.0))
+        );
+        assert_eq!(
+            clamped_size_for_display(1100.0, 900.0, 1920.0, 760.0),
+            Some((1100.0, 760.0))
+        );
+    }
+}

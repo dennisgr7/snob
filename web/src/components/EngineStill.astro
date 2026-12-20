@@ -1,0 +1,26 @@
+---
+import { ROADMAP } from '@/lib/content';
+
+const { today, next, from, through, to, own } = ROADMAP.still.engine;
+const box = 'rounded-control border px-2.5 py-1 font-mono text-[13px] leading-tight';
+const arrow = 'h-px min-w-4 flex-1';
+---
+
+<div aria-hidden="true" class="flex h-44 flex-col justify-center gap-5 overflow-hidden border-b border-line bg-bg px-5">
+  <div class="flex items-center gap-2">
+    <span class="w-11 flex-none font-mono text-[11px] text-muted">{today}</span>
+    <span class:list={[box, 'border-line bg-surface text-muted']}>{from}</span>
+    <span class:list={[arrow, 'bg-line']}></span>
+    <span class:list={[box, 'border-dashed border-line text-muted line-through']}>{through}</span>
+    <span class:list={[arrow, 'bg-line']}></span>
+    <span class:list={[box, 'border-line bg-surface text-muted']}>{to}</span>
+  </div>
+  <div class="flex items-center gap-2">
+    <span class="w-11 flex-none font-mono text-[11px] text-accent">{next}</span>
+    <span class:list={[box, 'flex items-center gap-2 border-accent bg-surface text-text']}>
+      {from}<span class="text-accent">{own}</span>
+    </span>
+    <span class:list={[arrow, 'bg-accent']}></span>
+    <span class:list={[box, 'border-line bg-surface text-text']}>{to}</span>
+  </div>
+</div>

@@ -1,0 +1,171 @@
+use anyhow::{Context, Result};
+use console::Term;
+use ratatui::Frame;
+use ratatui::text::{Line, Span};
+use ratatui::widgets::Paragraph;
+
+use super::browser::input::{self, Action};
+use super::theme::Role;
+use super::tui::{self, Tui};
+
+pub fn choose(prompt: &str, labels: &[&str]) -> Result<Option<usize>> {
+    let rows = u16::try_from(labels.len() + 1).unwrap_or(u16::MAX);
+    let mut tui = Tui::inline(rows).context("could not read the terminal")?;
+    let colors = tui::colors_enabled();
+    let mut selected = 0usize;
+
+    let outcome = loop {
+        tui.terminal
+            .draw(|frame| draw(frame, prompt, labels, selected, colors))?;
+        let Some(action) = input::next(std::time::Duration::from_secs(60))? else {
+            continue;
+        };
+        match step(selected, labels.len(), action) {
+            Step::Stay => continue,
+            Step::Move(to) => selected = to,
+            Step::Choose => break Some(selected),
+            Step::Decline => break None,
+            Step::Interrupt => {
+                tui.terminal.clear()?;
+                drop(tui);
+                return Err(snob_engine::foundations::exit::ExitError::new(
+                    snob_core::outcome::Outcome::Interrupted,
+                    "canceled",
+                )
+                .into());
+            }
+        }
+    };
+
+    tui.terminal.clear()?;
+    drop(tui);
+    let answer = match outcome {
+        Some(index) => labels[index],
+        None => "(none)",
+    };
+    Term::stderr().write_line(&format!(
+        "{} {} {}",
+        console::style("?").fg(Role::Ok.console()).for_stderr(),
+        prompt,
+        console::style(answer).fg(Role::Info.console()).for_stderr()
+    ))?;
+    Ok(outcome)
+}
+
+fn draw(frame: &mut Frame<'_>, prompt: &str, labels: &[&str], selected: usize, colors: bool) {
+    let mut lines = Vec::with_capacity(labels.len() + 1);
+    lines.push(Line::from(vec![
+        Span::styled("?", tui::paint(colors, Role::Accent.style())),
+        Span::raw(format!(" {prompt}")),
+    ]));
+    for (index, label) in labels.iter().enumerate() {
+        if index == selected {
+            lines.push(Line::from(vec![
+                Span::styled("› ", tui::paint(colors, Role::Accent.style())),
+                Span::styled((*label).to_string(), tui::paint(colors, tui::BOLD)),
+            ]));
+        } else {
+            lines.push(Line::from(format!("  {label}")));
+        }
+    }
+    frame.render_widget(Paragraph::new(lines), frame.area());
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Step {
+    Stay,
+    Move(usize),
+    Choose,
+    Decline,
+    Interrupt,
+}
+
+pub fn step(selected: usize, len: usize, action: Action) -> Step {
+    let last = len.saturating_sub(1);
+    match action {
+        Action::Up if selected > 0 => Step::Move(selected - 1),
+        Action::Down if selected < last => Step::Move(selected + 1),
+        Action::First | Action::PageUp if selected > 0 => Step::Move(0),
+        Action::Last | Action::PageDown if selected < last => Step::Move(last),
+        Action::Open => Step::Choose,
+        Action::Quit => Step::Decline,
+        Action::Interrupt => Step::Interrupt,
+        _ => Step::Stay,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use ratatui::Terminal;
+    use ratatui::backend::TestBackend;
+
+    use super::*;
+
+    #[test]
+    fn the_selection_stops_at_the_ends_and_does_not_wrap() {
+        assert_eq!(step(0, 3, Action::Up), Step::Stay);
+        assert_eq!(step(0, 3, Action::Down), Step::Move(1));
+        assert_eq!(step(2, 3, Action::Down), Step::Stay);
+        assert_eq!(step(2, 3, Action::Up), Step::Move(1));
+        assert_eq!(step(1, 3, Action::First), Step::Move(0));
+        assert_eq!(step(1, 3, Action::Last), Step::Move(2));
+        assert_eq!(step(0, 3, Action::First), Step::Stay);
+        assert_eq!(step(0, 1, Action::Down), Step::Stay);
+        assert_eq!(step(0, 1, Action::Up), Step::Stay);
+    }
+
+    #[test]
+    fn the_three_ways_out_and_the_keys_that_are_not_one() {
+        assert_eq!(step(1, 3, Action::Open), Step::Choose);
+        assert_eq!(step(1, 3, Action::Quit), Step::Decline);
+        assert_eq!(step(1, 3, Action::Interrupt), Step::Interrupt);
+        assert_eq!(step(1, 3, Action::Download), Step::Stay);
+        assert_eq!(step(1, 3, Action::Redraw), Step::Stay);
+        assert_eq!(step(1, 3, Action::None), Step::Stay);
+    }
+
+    #[test]
+    fn the_rows_are_the_prompt_and_one_line_per_label() {
+        let mut terminal = Terminal::new(TestBackend::new(20, 3)).unwrap();
+        terminal
+            .draw(|frame| draw(frame, "How?", &["browser", "paste"], 1, false))
+            .unwrap();
+        let buffer = terminal.backend().buffer();
+        let row = |y: u16| -> String {
+            (0..buffer.area.width)
+                .map(|x| buffer[(x, y)].symbol())
+                .collect::<String>()
+                .trim_end()
+                .to_string()
+        };
+        assert_eq!(row(0), "? How?");
+        assert_eq!(row(1), "  browser");
+        assert_eq!(row(2), "› paste");
+    }
+
+    #[test]
+    fn the_selected_label_is_bold_not_colored() {
+        let mut terminal = Terminal::new(TestBackend::new(20, 3)).unwrap();
+        terminal
+            .draw(|frame| draw(frame, "How?", &["browser", "paste"], 1, true))
+            .unwrap();
+        let buffer = terminal.backend().buffer();
+        assert!(
+            buffer[(2, 2)]
+                .modifier
+                .contains(ratatui::style::Modifier::BOLD)
+        );
+        assert_eq!(buffer[(2, 2)].fg, ratatui::style::Color::Reset);
+    }
+
+    #[test]
+    fn a_long_label_is_cut_to_the_width() {
+        let long = "x".repeat(100);
+        let mut terminal = Terminal::new(TestBackend::new(30, 2)).unwrap();
+        terminal
+            .draw(|frame| draw(frame, "?", &[long.as_str()], 0, false))
+            .unwrap();
+        let buffer = terminal.backend().buffer();
+        assert_eq!(buffer.area.width, 30, "the buffer is the clamp");
+    }
+}

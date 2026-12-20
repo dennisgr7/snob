@@ -1,0 +1,193 @@
+$ErrorActionPreference = 'Stop'
+
+$repo = 'dennisgr7/snob'
+$installDir = if ($env:SNOB_INSTALL_DIR) { $env:SNOB_INSTALL_DIR }
+              else { Join-Path $env:LOCALAPPDATA 'Programs\snob' }
+
+$machine = [Environment]::GetEnvironmentVariable('PROCESSOR_ARCHITECTURE', 'Machine')
+if (-not $machine) {
+    $machine = "$([System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture)"
+}
+$arch = switch ($machine) {
+    'ARM64' { 'aarch64-pc-windows-msvc' }
+    'AMD64' { 'x86_64-pc-windows-msvc' }
+    'X64'   { 'x86_64-pc-windows-msvc' }
+    default { throw "snob has no build for $_" }
+}
+
+$version = $env:SNOB_VERSION -replace '^v', ''
+if (-not $version) {
+    $latest = Invoke-RestMethod -UseBasicParsing "https://api.github.com/repos/$repo/releases/latest"
+    $version = $latest.tag_name -replace '^v', ''
+}
+
+$base = "https://github.com/$repo/releases/download/v$version"
+$work = Join-Path ([System.IO.Path]::GetTempPath()) "snob-install-$([System.Guid]::NewGuid())"
+New-Item -ItemType Directory -Force $work | Out-Null
+
+try {
+    $sumsFile = Join-Path $work 'SHA256SUMS'
+    Invoke-WebRequest -UseBasicParsing "$base/SHA256SUMS" -OutFile $sumsFile
+    $sums = Get-Content $sumsFile
+    function Listed([string]$file) {
+        foreach ($line in $sums) {
+            $fields = $line -split '\s+'
+            if ($fields.Count -ge 2 -and ($fields[1] -eq $file -or $fields[1] -eq "*$file")) {
+                return $fields[0]
+            }
+        }
+        return $null
+    }
+
+    $desktop = "snob-desktop-v$version-$arch"
+    $edition = $env:SNOB_EDITION
+    switch ($edition) {
+        'desktop' {
+            if (-not (Listed "$desktop.zip")) {
+                throw "snob $version has no desktop app for this machine; SNOB_EDITION=cli installs the command line"
+            }
+        }
+        'cli' {}
+        { -not $_ } {
+            if (Listed "$desktop.zip") { $edition = 'desktop' }
+            else {
+                $edition = 'cli'
+                Write-Host "snob $version has no desktop app for this machine: installing the command line and the MCP server"
+            }
+        }
+        default { throw "SNOB_EDITION is desktop or cli, not $edition" }
+    }
+    if ($edition -eq 'desktop') {
+        $name = $desktop
+        Write-Host "Downloading snob $version, the desktop app, for $arch"
+    } else {
+        $name = "snob-v$version-$arch"
+        Write-Host "Downloading snob $version for $arch"
+    }
+    $zip = Join-Path $work "$name.zip"
+    Invoke-WebRequest -UseBasicParsing "$base/$name.zip" -OutFile $zip
+
+    $expected = Listed "$name.zip"
+    if (-not $expected) { throw "$name.zip is not listed in SHA256SUMS" }
+    $actual = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLower()
+    if ($expected -ne $actual) { throw "checksum mismatch: expected $expected, got $actual" }
+
+    $canAttest = $false
+    if (Get-Command gh -ErrorAction SilentlyContinue) {
+        $previous = $ErrorActionPreference
+        $ErrorActionPreference = 'Continue'
+        try {
+            & gh attestation --help *> $null
+            $hasCommand = $LASTEXITCODE -eq 0
+            & gh auth status *> $null
+            $canAttest = $hasCommand -and $LASTEXITCODE -eq 0
+        } finally {
+            $ErrorActionPreference = $previous
+        }
+    }
+    if ($canAttest) {
+        $parts = @($version.Split('.') | ForEach-Object { [int]($_ -replace '\D.*', '') })
+        $signer = if ($parts[0] -eq 0 -and ($parts[1] -lt 9 -or ($parts[1] -eq 9 -and $parts[2] -eq 0))) { 'dennisgr7/snob-cli' } else { $repo }
+        & gh attestation verify $zip --repo $signer `
+            --signer-workflow "$signer/.github/workflows/release.yml" | Out-Null
+        if ($LASTEXITCODE -ne 0) {
+            throw "$name.zip does not carry a valid build provenance from $signer's release workflow"
+        }
+        Write-Host "Build provenance verified"
+    } else {
+        Write-Host "note: gh is missing, older than 2.49 or not logged in, so the build provenance was not verified (the checksum was)."
+    }
+
+    Expand-Archive $zip -DestinationPath $work -Force
+    New-Item -ItemType Directory -Force $installDir | Out-Null
+
+    $exe = Join-Path $installDir 'snob.exe'
+    $binaries = @('snob.exe')
+    if ($edition -eq 'desktop') { $binaries = @('ffmpeg.exe', 'snob-desktop.exe') + $binaries }
+    $asides = @{}
+    foreach ($binary in $binaries) {
+        $path = Join-Path $installDir $binary
+        Get-ChildItem $installDir -Filter "$binary.old-*" -ErrorAction SilentlyContinue |
+            Remove-Item -Force -ErrorAction SilentlyContinue
+        if (Test-Path $path) {
+            Remove-Item $path -Force -ErrorAction SilentlyContinue
+        }
+        if (Test-Path $path) {
+            $asides[$path] = Join-Path $installDir "$binary.old-$([System.Guid]::NewGuid())"
+            Move-Item $path $asides[$path] -Force
+        }
+    }
+    try {
+        Copy-Item (Join-Path $work "$name\*") $installDir -Force
+    } catch {
+        foreach ($path in $asides.Keys) {
+            if (-not (Test-Path $path)) { Move-Item $asides[$path] $path -Force }
+        }
+        throw
+    }
+
+    Write-Host "Installed $(& $exe --version) to $installDir"
+
+    $onPath = $false
+    $key = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Environment', $true)
+    try {
+        $userPath = $key.GetValue(
+            'Path', '', [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
+        if ($null -eq $userPath) { $userPath = '' }
+
+        $entries = $userPath.Split(';') | Where-Object { $_ -ne '' }
+        if ($entries -contains $installDir) {
+            $onPath = $true
+        }
+        else {
+            $updated = (@($entries) + $installDir) -join ';'
+            $key.SetValue('Path', $updated, [Microsoft.Win32.RegistryValueKind]::ExpandString)
+
+            $broadcast = $false
+            try {
+                if (-not ('SnobEnv' -as [type])) {
+                    Add-Type -Namespace '' -Name 'SnobEnv' -MemberDefinition @'
+[DllImport("user32.dll", SetLastError = true, CharSet = CharSet.Auto)]
+public static extern IntPtr SendMessageTimeout(
+    IntPtr hWnd, uint Msg, UIntPtr wParam, string lParam,
+    uint fuFlags, uint uTimeout, out UIntPtr lpdwResult);
+'@
+                }
+                $HWND_BROADCAST = [IntPtr]0xffff
+                $WM_SETTINGCHANGE = 0x1a
+                $SMTO_ABORTIFHUNG = 0x2
+                $result = [UIntPtr]::Zero
+                [void][SnobEnv]::SendMessageTimeout(
+                    $HWND_BROADCAST, $WM_SETTINGCHANGE, [UIntPtr]::Zero, 'Environment',
+                    $SMTO_ABORTIFHUNG, 5000, [ref]$result)
+                $broadcast = $true
+            }
+            catch {
+                $broadcast = $false
+            }
+
+            if ($broadcast) {
+                Write-Host "Added $installDir to your PATH. Open a new terminal for it to take effect."
+            }
+            else {
+                Write-Host "Added $installDir to your PATH. Sign out and back in for it to take effect."
+            }
+        }
+    }
+    finally {
+        if ($key) { $key.Dispose() }
+    }
+
+    $snob = if ($onPath) { 'snob' } else { "`"$exe`"" }
+
+    Write-Host ""
+    if ($edition -eq 'desktop') {
+        Write-Host "Open the app with: `"$(Join-Path $installDir 'snob-desktop.exe')`""
+    }
+    Write-Host "Start with: $snob login"
+    Write-Host "Before uninstalling, run `"$snob purge`": the session and the database"
+    Write-Host "live outside this directory and deleting the binary will not reach them."
+}
+finally {
+    Remove-Item $work -Recurse -Force -ErrorAction SilentlyContinue
+}

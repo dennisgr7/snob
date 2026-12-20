@@ -1,0 +1,11 @@
+---
+source: crates/snob-core/src/doc/automations.rs
+expression: "serde_json::to_string_pretty(&inspected.to_json()).unwrap()"
+---
+{
+  "checked": "next_run",
+  "next": {
+    "at": 1773590400,
+    "when": "at"
+  }
+}

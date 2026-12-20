@@ -1,0 +1,238 @@
+use std::io::Write as _;
+use std::path::PathBuf;
+
+use anyhow::{Context, Result};
+use ratatui::Frame;
+use ratatui::layout::Constraint;
+use ratatui::widgets::{Cell, Row, TableState};
+use snob_core::model::printable;
+use snob_core::outcome::Outcome;
+use snob_engine::actions::profile::Picture;
+use snob_engine::local::paths::AppPaths;
+use snob_engine::local::secrets::SecretStore;
+use snob_engine::platform::files;
+use snob_engine::session::app::Viewer;
+
+use crate::ui::accounts::{self, Browsed, Picked};
+use crate::ui::browser::input::{self, Action, next};
+use crate::ui::browser::scratch::Scratch;
+use crate::ui::help;
+use crate::ui::preview;
+use crate::ui::tui;
+
+pub(crate) async fn browse(
+    picture: &Picture,
+    viewer: &Viewer,
+    paths: &AppPaths,
+    secrets: &SecretStore,
+    mut note: String,
+) -> Result<Browsed> {
+    let scratch = Scratch::open(paths)?;
+
+    let mut tui = tui::claim_fullscreen("--no-interactive downloads the picture; -o says where")?;
+
+    let colors = tui::colors_enabled();
+    let mut receipts: Vec<String> = Vec::new();
+    let mut opened: Option<PathBuf> = None;
+    let mut switch_to: Option<Viewer> = None;
+
+    let outcome: Result<Outcome> = async {
+        loop {
+            tui.terminal
+                .draw(|frame| draw(frame, picture, viewer, &note, colors))?;
+
+            let Some(action) = next(input::tick()).map_err(input::unreadable)? else {
+                continue;
+            };
+            note.clear();
+
+            match action {
+                Action::Open => {
+                    note = tui::opened_note(open(picture, &scratch, &mut opened));
+                }
+                Action::Download => {
+                    note = tui::saved_note(keep(picture), &mut receipts);
+                }
+                Action::Redraw => tui.terminal.clear()?,
+                Action::Quit => break Ok(Outcome::Ok),
+                Action::Interrupt => break Ok(Outcome::Interrupted),
+                Action::Accounts => {
+                    let picked = accounts::pick(&mut tui, secrets, paths, viewer, |frame| {
+                        draw(frame, picture, viewer, &note, colors);
+                    })
+                    .await?;
+                    match picked {
+                        Picked::Stay => {}
+                        Picked::Switch(to) => {
+                            switch_to = Some(to);
+                            break Ok(Outcome::Ok);
+                        }
+                        Picked::Leave(code) => break Ok(code),
+                    }
+                }
+                Action::Web => {
+                    note = tui::web_note(&tui::page_of(&picture.username), &mut receipts);
+                }
+                Action::Help => {
+                    let keys = preview::with_key(KEYS);
+                    help::show(&mut tui, "Profile picture", &keys, |frame| {
+                        draw(frame, picture, viewer, &note, colors);
+                    })?;
+                }
+                Action::Preview => {
+                    note = match preview::refused(None) {
+                        Some(why) => why,
+                        None => {
+                            let name = format!("@{}", printable(&picture.username));
+                            preview::show(&mut tui, &name, &picture.bytes, |frame| {
+                                draw(frame, picture, viewer, &note, colors);
+                            })?
+                        }
+                    };
+                }
+                _ => {}
+            }
+        }
+    }
+    .await;
+
+    drop(tui);
+    tui::print_receipts(&receipts);
+    outcome.map(|code| Browsed::of(code, switch_to))
+}
+
+const KEYS: &[help::Key] = &[
+    crate::ui::stories::OPEN_KEY,
+    crate::ui::stories::SAVE_KEY,
+    help::ACCOUNT,
+    help::WEB,
+    help::REDRAW,
+    help::QUIT,
+    help::STOP,
+];
+
+fn draw(frame: &mut Frame<'_>, picture: &Picture, viewer: &Viewer, note: &str, colors: bool) {
+    let area = frame.area();
+    let block = tui::top_right(
+        tui::view_block(
+            format!("Profile picture · @{}", printable(&picture.username)),
+            colors,
+            tui::list_padding(area),
+        ),
+        None,
+        tui::viewer_line(viewer, colors),
+    )
+    .title_bottom(tui::footer(
+        note,
+        "enter open · d save · a account · ? keys · q quit",
+        colors,
+    ));
+    let inner = block.inner(area);
+    frame.render_widget(block, area);
+    let mut list = TableState::default();
+    list.select(Some(0));
+    frame.render_stateful_widget(
+        tui::list_table(
+            [picture_row(picture, colors)],
+            [
+                Constraint::Length(4),
+                Constraint::Length(
+                    console::measure_text_width(&crate::commands::pfp::label(&picture.source))
+                        .max(9) as u16,
+                ),
+                Constraint::Length(10),
+            ],
+        ),
+        inner,
+        &mut list,
+    );
+}
+
+fn picture_row(picture: &Picture, colors: bool) -> Row<'static> {
+    let size = format!("({})", human_size(picture.bytes.len()));
+    let mut cells = vec![
+        Cell::from(picture.extension().to_string()),
+        Cell::from(crate::commands::pfp::label(&picture.source)),
+    ];
+    cells.push(Cell::from(size).style(tui::paint(colors, tui::DIM)));
+    Row::new(cells)
+}
+
+pub(crate) fn open(
+    picture: &Picture,
+    scratch: &Scratch,
+    opened: &mut Option<PathBuf>,
+) -> Result<PathBuf> {
+    if let Some(existing) = opened.clone()
+        && existing.is_file()
+    {
+        opener::open(&existing).context("the system viewer would not start")?;
+        return Ok(existing);
+    }
+    let name = files::default_path(scratch.dir(), &picture.username, picture.extension())?;
+    let path = scratch.dir().join(name);
+    files::create_new(&path)?
+        .write_all(&picture.bytes)
+        .with_context(|| format!("could not write {}", path.display()))?;
+    opener::open(&path).context("the system viewer would not start")?;
+    *opened = Some(path.clone());
+    Ok(path)
+}
+
+pub(crate) fn keep(picture: &Picture) -> Result<PathBuf> {
+    let path = files::default_path(
+        std::path::Path::new("."),
+        &picture.username,
+        picture.extension(),
+    )?;
+    files::create_new(&path)?
+        .write_all(&picture.bytes)
+        .with_context(|| format!("could not write {}", path.display()))?;
+    Ok(path)
+}
+
+fn human_size(bytes: usize) -> String {
+    if bytes >= 1024 * 1024 {
+        format!("{:.1} MB", bytes as f64 / (1024.0 * 1024.0))
+    } else {
+        format!("{} KB", bytes.div_ceil(1024))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use ratatui::Terminal;
+    use ratatui::backend::TestBackend;
+
+    use super::*;
+
+    #[test]
+    fn the_size_reads_in_kilobytes_until_a_megabyte() {
+        assert_eq!(human_size(1), "1 KB");
+        assert_eq!(human_size(243 * 1024), "243 KB");
+        assert_eq!(human_size(1024 * 1024), "1.0 MB");
+        assert_eq!(human_size(1024 * 1024 * 3 / 2), "1.5 MB");
+    }
+
+    #[test]
+    fn the_frame_says_what_the_picture_is_and_how_to_take_it() {
+        let picture = crate::commands::pfp::for_tests("someone", vec![0u8; 243 * 1024]);
+        let mut terminal = Terminal::new(TestBackend::new(60, 6)).unwrap();
+        terminal
+            .draw(|frame| draw(frame, &picture, &tui::me(), "", false))
+            .unwrap();
+        let row = |y| tui::row_text(&terminal, y);
+        assert!(row(0).contains("Profile picture · @someone"));
+        assert!(row(0).ends_with(" as @me ╮"));
+        assert!(row(1).contains("(243 KB)"));
+        assert!(row(1).contains("> "));
+        assert!(row(5).contains("d save ·"));
+    }
+
+    #[test]
+    fn every_key_the_help_names_does_something() {
+        for key in KEYS {
+            assert_ne!(input::action_of(key.press), Action::None, "{}", key.keys);
+        }
+    }
+}

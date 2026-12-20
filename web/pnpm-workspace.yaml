@@ -1,0 +1,54 @@
+# pnpm settings: supply-chain hardening and reproducible installs. Since pnpm v11
+# the configuration lives here, not in .npmrc. Some values are already the default
+# and are set anyway so the policy is explicit.
+
+# Supply chain
+
+# Quarantine, in minutes (1440 = 24 h), before a freshly published version can be
+# installed. Malicious releases are usually pulled within the first hour.
+minimumReleaseAge: 1440
+minimumReleaseAgeExclude: []
+
+# Only direct dependencies may come from outside the registry; transitive ones
+# always resolve from the trusted registry, never from git or a tarball.
+blockExoticSubdeps: true
+
+# Packages allowed to run install scripts; every other one is blocked by default
+# (`strictDepBuilds`). Add an entry only after checking why the package has to
+# build. Both of these only check, or fetch from the registry, the binary for
+# this platform: esbuild for Astro and Vite, workerd for Wrangler.
+allowBuilds:
+  esbuild: true
+  workerd: true
+
+# Reproducible installs
+
+# Exact versions in package.json (no ^ or ~), so a freshly published patch is
+# never adopted silently.
+savePrefix: ''
+
+# Enforce the Node and pnpm versions declared in `engines`.
+engineStrict: true
+
+# Pinned peers
+
+# `@napi-rs/wasm-runtime` takes `@emnapi/runtime` as a peer, `^1.7.1 ||
+# ^2.0.0-alpha.4`, and pnpm resolves it to the newest match, a 2.0 beta,
+# while `@emnapi/core` stays on 1.x. The two then disagree on their bridge,
+# and `astro check` dies in `@astrojs/astro2tsx` with "this.bridge.setLastError
+# is not a function" (@astrojs/check 0.9.12, November 2026). Remove this once
+# `@emnapi/core` 2.0 is released and the peer resolves to a matching pair.
+overrides:
+  '@emnapi/runtime': 1.11.3
+  # `miniflare`, which Wrangler runs the site on locally, pins `ws` to exactly
+  # 8.21.0, and every `ws` from 8.0.0 up to 8.23.0 answers pings without a bound
+  # and can be made to run out of memory (GHSA-37g9-w4hg-h9qr, December 2026).
+  # Remove this once `miniflare` asks for a `ws` at or past 8.23.0.
+  ws: 8.23.1
+  # `svgo`, which Astro brings, asks for `css-what` 7, and every `css-what`
+  # before 8.1.0 overflows the stack on a deeply nested selector and passes
+  # structural delimiters through (GHSA-4x64-245j-54h4, GHSA-2xp8-p559-r942,
+  # GHSA-9j36-46c5-8qff, December 2026). The built site is the same, byte for
+  # byte, with 8.1.0. Remove this once `svgo` and `css-select` ask for a
+  # `css-what` at or past 8.1.0.
+  css-what: 8.1.0

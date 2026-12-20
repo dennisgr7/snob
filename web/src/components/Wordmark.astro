@@ -1,0 +1,20 @@
+---
+interface Props {
+  size?: 'sm' | 'md' | 'lg' | 'xl';
+  dot?: string;
+  class?: string;
+}
+
+const { size = 'md', dot = 'text-accent', class: className } = Astro.props;
+
+const sizes = {
+  sm: 'text-lg',
+  md: 'text-2xl',
+  lg: 'text-6xl',
+  xl: 'text-[clamp(4.5rem,2rem+12vw,10rem)] leading-none',
+} as const;
+---
+
+<span class:list={['font-mono font-bold italic tracking-[-0.04em] text-text', sizes[size], className]}
+  >snob<span class={dot}>.</span></span
+>

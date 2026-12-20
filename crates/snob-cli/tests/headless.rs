@@ -1,0 +1,3651 @@
+#![cfg(feature = "testing")]
+
+use std::path::Path;
+use std::process::{Command, Output};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use snob_engine::api::CancelToken;
+use snob_engine::browser::{self, cdp};
+use snob_engine::fixtures;
+use snob_engine::foundations::ig::allowlist::Operation;
+use snob_engine::local::fs_security::{remove_tree_patiently, rename_patiently};
+use snob_engine::local::paths::AppPaths;
+use snob_engine::session::budget;
+use wiremock::matchers::{method, path as url_path, path_regex};
+use wiremock::{Mock, MockServer, Request, ResponseTemplate};
+
+mod common;
+
+use common::ig::{self, World, header, is_the_apps};
+
+const SESSIONID: &str = "42%3Aheadless%3A17";
+
+const SERVED_CSRF: &str = ig::CSRF;
+
+fn a_browser_starts() -> bool {
+    static STARTS: std::sync::OnceLock<Result<(), String>> = std::sync::OnceLock::new();
+    let answer = STARTS.get_or_init(|| {
+        std::thread::spawn(|| {
+            tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .expect("a runtime for the probe")
+                .block_on(probe())
+        })
+        .join()
+        .expect("the probe finishes")
+    });
+    match answer {
+        Ok(()) => true,
+        Err(why) => {
+            let required = snob_engine::platform::system::env::flag("SNOB_TEST_REQUIRE_BROWSER");
+            assert!(!required, "{why}, and SNOB_TEST_REQUIRE_BROWSER needs one");
+            eprintln!("{why}; skipping");
+            false
+        }
+    }
+}
+
+async fn a_browser_alone() -> Option<tokio::sync::MutexGuard<'static, ()>> {
+    static ONE_AT_A_TIME: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    let alone = ONE_AT_A_TIME.lock().await;
+    a_browser_starts().then_some(alone)
+}
+
+async fn probe() -> Result<(), String> {
+    let found = browser::detect().ok_or("no browser installed")?;
+    let temporary = tempfile::tempdir().expect("a temporary directory");
+    let paths = AppPaths::rooted_at(temporary.path());
+    let cancel = CancelToken::default();
+    let flags = ["--headless=new".to_string()];
+    let started = match cdp::launch_headless(&found, &paths.browser_profile(), &flags) {
+        Ok(launched) => cdp::Cdp::connect(launched, &cancel).await,
+        Err(e) => Err(e),
+    };
+    match started {
+        Ok(cdp) => {
+            cdp.close().await;
+            Ok(())
+        }
+        Err(e) => Err(format!("the browser found here will not start ({e})")),
+    }
+}
+
+async fn fake_instagram() -> (World, MockServer) {
+    let world = World::new();
+    let server = world.serve_web().await;
+    (world, server)
+}
+
+fn snob(root: &Path, instagram: &MockServer, args: &[&str], typed: Option<&str>) -> Output {
+    snob_with(root, instagram, args, typed, &[])
+}
+
+fn snob_with(
+    root: &Path,
+    instagram: &MockServer,
+    args: &[&str],
+    typed: Option<&str>,
+    envs: &[(&str, &str)],
+) -> Output {
+    snob_started(root, instagram, args, typed, envs)
+        .wait_with_output()
+        .expect("the binary finishes")
+}
+
+fn snob_started(
+    root: &Path,
+    instagram: &MockServer,
+    args: &[&str],
+    typed: Option<&str>,
+    envs: &[(&str, &str)],
+) -> std::process::Child {
+    use std::io::Write;
+
+    let mut child = Command::new(env!("CARGO_BIN_EXE_snob"))
+        .arg("--sandbox-root")
+        .arg(root)
+        .arg("--ig-base-url")
+        .arg(instagram.uri())
+        .arg("--through-the-browser")
+        .args(args)
+        .env("NO_COLOR", "1")
+        .env_remove("SNOB_NO_BROWSER")
+        .env_remove("SNOB_NO_OWNER")
+        .envs(envs.iter().copied())
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .expect("the binary runs");
+    if let Some(typed) = typed {
+        child
+            .stdin
+            .as_mut()
+            .expect("stdin was piped")
+            .write_all(typed.as_bytes())
+            .expect("the binary reads what it is given");
+    }
+    drop(child.stdin.take());
+    child
+}
+
+fn said(output: &Output) -> String {
+    format!(
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    )
+}
+
+fn told(root: &Path, output: &Output) -> String {
+    let log = AppPaths::rooted_at(root)
+        .data_dir()
+        .join("browser-owner.log");
+    let logged = std::fs::read_to_string(&log).unwrap_or_default();
+    format!("{}\n--- {} ---\n{logged}", said(output), log.display())
+}
+
+#[tokio::test]
+async fn every_request_leaves_from_the_browser() {
+    let Some(_alone) = a_browser_alone().await else {
+        return;
+    };
+    let tmp = tempfile::tempdir().unwrap();
+    let (_, instagram) = fake_instagram().await;
+
+    logged_in(tmp.path(), &instagram, SESSIONID, "the login failed: ");
+
+    let out = snob(
+        tmp.path(),
+        &instagram,
+        &["unfollowers", "--format", "json"],
+        None,
+    );
+    assert!(
+        out.status.success(),
+        "the crossing failed: {}",
+        told(tmp.path(), &out)
+    );
+
+    let received = snobs_requests(&instagram).await;
+    let first_api = received
+        .iter()
+        .position(is_an_api_call)
+        .expect("the API was called");
+    assert!(
+        received[..first_api].iter().any(|r| r.url.path() == "/"),
+        "the tab opens the site before it asks the API anything"
+    );
+
+    for request in received.iter().filter(|r| is_an_api_call(r)) {
+        let what = request.url.to_string();
+        let path = request.url.path();
+        let agent = header(request, "user-agent").unwrap_or_default();
+        assert!(!agent.is_empty(), "{what}: no User-Agent");
+        assert!(!agent.contains("Headless"), "{what}: {agent}");
+        let brands = header(request, "sec-ch-ua").unwrap_or_default();
+        assert!(!brands.contains("Headless"), "{what}: {brands}");
+
+        let csrf = (!path.starts_with("/ajax/")).then_some(SERVED_CSRF);
+        assert_eq!(
+            header(request, "x-csrftoken"),
+            csrf,
+            "{what}: the CSRF token is not the browser's"
+        );
+        assert_eq!(
+            header(request, "x-ig-www-claim").is_some(),
+            path.starts_with("/api/v1/"),
+            "{what}: the claim"
+        );
+        let cookie = header(request, "cookie").unwrap_or_default();
+        assert!(cookie.contains("sessionid="), "{what}: no session cookie");
+        assert!(
+            cookie.contains(&format!("csrftoken={SERVED_CSRF}")),
+            "{what}: the cookie jar is not the browser's: {cookie}"
+        );
+
+        assert_eq!(header(request, "sec-fetch-mode"), Some("cors"), "{what}");
+        assert_eq!(
+            header(request, "sec-fetch-site"),
+            Some("same-origin"),
+            "{what}"
+        );
+    }
+
+    let everything = instagram.received_requests().await.unwrap_or_default();
+    let apps_claim_call = everything
+        .iter()
+        .find(|r| is_the_apps(r) && r.url.path() == ig::CLAIM_CALL)
+        .expect("the app's claim call reached the server");
+    assert_eq!(header(apps_claim_call, "x-ig-www-claim"), Some("0"));
+    let claimed = received
+        .iter()
+        .filter(|r| r.url.path().starts_with("/api/v1/"))
+        .skip_while(|r| header(r, "x-ig-www-claim") != Some(ig::CLAIM))
+        .count();
+    assert!(claimed > 0, "the claim the server set was never sent back");
+
+    let touch = header(apps_claim_call, "x-ig-max-touch-points").expect("the app's value");
+    for request in received.iter().filter(|r| is_an_api_call(r)) {
+        assert_eq!(
+            header(request, "x-ig-max-touch-points"),
+            Some(touch),
+            "{}",
+            request.url
+        );
+    }
+}
+
+fn is_an_api_call(request: &Request) -> bool {
+    let path = request.url.path();
+    path.starts_with("/api/") || path == "/graphql/query" || path.starts_with("/ajax/")
+}
+
+async fn snobs_requests(instagram: &MockServer) -> Vec<Request> {
+    instagram
+        .received_requests()
+        .await
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|r| !is_the_apps(r))
+        .collect()
+}
+
+fn logged_in(root: &Path, instagram: &MockServer, sessionid: &str, label: &str) -> Output {
+    let out = snob(
+        root,
+        instagram,
+        &["login", "--paste"],
+        Some(&format!("{sessionid}\n")),
+    );
+    assert!(out.status.success(), "{label}{}", told(root, &out));
+    out
+}
+
+async fn requests_so_far(instagram: &MockServer) -> usize {
+    snobs_requests(instagram).await.len()
+}
+
+async fn api_paths_since(instagram: &MockServer, since: usize) -> Vec<String> {
+    snobs_requests(instagram).await[since..]
+        .iter()
+        .map(|r| r.url.path().to_string())
+        .filter(|p| p.starts_with("/api/"))
+        .collect()
+}
+
+async fn last_session_seen(instagram: &MockServer) -> String {
+    let received = snobs_requests(instagram).await;
+    let last = received
+        .iter()
+        .rev()
+        .find(|r| r.url.path() == "/")
+        .expect("the site was loaded");
+    header(last, "cookie").unwrap_or_default().to_string()
+}
+
+#[tokio::test]
+async fn a_pinned_user_agent_is_not_what_the_browser_sends() {
+    const PINNED: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 \
+                          (KHTML, like Gecko) Chrome/99.0.0.0 Safari/537.36 Pinned/1";
+    let Some(_alone) = a_browser_alone().await else {
+        return;
+    };
+    let tmp = tempfile::tempdir().unwrap();
+    let (_, instagram) = fake_instagram().await;
+    let out = snob(
+        tmp.path(),
+        &instagram,
+        &["login", "--paste", "--user-agent", PINNED],
+        Some(&format!("{SESSIONID}\n")),
+    );
+    assert!(out.status.success(), "{}", told(tmp.path(), &out));
+    let out = snob(tmp.path(), &instagram, &["profile", "someone"], None);
+    assert!(out.status.success(), "{}", told(tmp.path(), &out));
+
+    let received = snobs_requests(&instagram).await;
+    assert!(received.iter().any(is_an_api_call), "the API was asked");
+    for request in &received {
+        let what = request.url.to_string();
+        let agent = header(request, "user-agent").unwrap_or_default();
+        assert!(agent.contains("Chrome/"), "{what}: {agent}");
+        assert!(
+            !agent.contains("Pinned") && !agent.contains("Chrome/99."),
+            "{what}: the pinned User-Agent was sent: {agent}"
+        );
+        assert!(!agent.contains("Headless"), "{what}: {agent}");
+    }
+}
+
+#[tokio::test]
+async fn a_login_and_whoami_ask_the_api_nothing() {
+    let Some(_alone) = a_browser_alone().await else {
+        return;
+    };
+    let tmp = tempfile::tempdir().unwrap();
+    let (world, instagram) = fake_instagram().await;
+    logged_in(tmp.path(), &instagram, SESSIONID, "the login failed: ");
+    let out = snob(tmp.path(), &instagram, &["whoami", "--json"], None);
+    assert!(out.status.success(), "{}", told(tmp.path(), &out));
+    assert!(said(&out).contains(r#""username": "me""#), "{}", said(&out));
+    assert_eq!(api_paths_since(&instagram, 0).await, Vec::<String>::new());
+    let found = world
+        .audit(
+            &instagram,
+            &["/api/v1/users/*/info/", "/api/v1/friendships/*/following/"],
+        )
+        .await;
+    assert!(found.is_empty(), "{found:?}");
+}
+
+#[tokio::test]
+async fn whoami_stores_a_renamed_accounts_new_name() {
+    let Some(_alone) = a_browser_alone().await else {
+        return;
+    };
+    let tmp = tempfile::tempdir().unwrap();
+    let (world, instagram) = fake_instagram().await;
+    logged_in(tmp.path(), &instagram, SESSIONID, "the login failed: ");
+    world.person(ig::ME, |me| me.username = "me.renamed".into());
+    let out = snob(tmp.path(), &instagram, &["whoami", "--json"], None);
+    assert!(out.status.success(), "{}", told(tmp.path(), &out));
+    assert!(
+        said(&out).contains(r#""username": "me.renamed""#),
+        "{}",
+        said(&out)
+    );
+    let out = snob(
+        tmp.path(),
+        &instagram,
+        &["whoami", "--offline", "--json"],
+        None,
+    );
+    assert!(
+        said(&out).contains(r#""username": "me.renamed""#),
+        "the new name was not stored: {}",
+        said(&out)
+    );
+}
+
+#[tokio::test]
+async fn a_push_back_on_the_logins_document_is_recorded_once() {
+    let Some(_alone) = a_browser_alone().await else {
+        return;
+    };
+    let tmp = tempfile::tempdir().unwrap();
+    let (_, instagram) = fake_instagram().await;
+    Mock::given(method("GET"))
+        .and(url_path("/"))
+        .respond_with(refused())
+        .with_priority(1)
+        .mount(&instagram)
+        .await;
+
+    let out = logged_in(tmp.path(), &instagram, SESSIONID, "the login failed: ");
+    assert!(
+        said(&out).contains("could not be confirmed"),
+        "{}",
+        told(tmp.path(), &out)
+    );
+    assert_one_rate_limit_was_recorded(tmp.path());
+
+    let out = snob(tmp.path(), &instagram, &["whoami"], None);
+    assert!(
+        said(&out).contains("so the session was not checked"),
+        "{}",
+        told(tmp.path(), &out)
+    );
+    assert_one_rate_limit_was_recorded(tmp.path());
+}
+
+async fn cookies_after_the_load(instagram: &MockServer) -> String {
+    let received = instagram.received_requests().await.unwrap_or_default();
+    let last = received.last().expect("the site was loaded");
+    header(last, "cookie").unwrap_or_default().to_string()
+}
+
+#[tokio::test]
+async fn a_new_login_for_the_same_account_reaches_the_browser() {
+    let Some(_alone) = a_browser_alone().await else {
+        return;
+    };
+    let tmp = tempfile::tempdir().unwrap();
+    let (_, instagram) = fake_instagram().await;
+
+    for token in ["first", "second"] {
+        let sessionid = format!("42%3A{token}%3A17");
+        logged_in(tmp.path(), &instagram, &sessionid, &format!("{token}: "));
+        let cookie = last_session_seen(&instagram).await;
+        assert!(
+            cookie.contains(&format!("sessionid={sessionid}")),
+            "{token}: the browser sent {cookie}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_refused_login_leaves_the_stored_session_in_charge() {
+    let Some(_alone) = a_browser_alone().await else {
+        return;
+    };
+    let tmp = tempfile::tempdir().unwrap();
+    let (world, instagram) = fake_instagram().await;
+    const REFUSED: &str = "42%3Arefused%3A17";
+    world.refuse(REFUSED);
+
+    logged_in(tmp.path(), &instagram, SESSIONID, "");
+    let out = snob(
+        tmp.path(),
+        &instagram,
+        &["login", "--paste"],
+        Some(&format!("{REFUSED}\n")),
+    );
+    assert!(!out.status.success(), "the refused login was stored");
+    assert!(
+        last_session_seen(&instagram).await.contains(REFUSED),
+        "the check went out with the pasted session"
+    );
+
+    let out = snob(tmp.path(), &instagram, &["whoami"], None);
+    assert!(out.status.success(), "{}", told(tmp.path(), &out));
+    let cookie = last_session_seen(&instagram).await;
+    assert!(
+        cookie.contains(&format!("sessionid={SESSIONID}")),
+        "the browser sent {cookie}"
+    );
+}
+
+#[tokio::test]
+async fn a_profile_holding_another_account_is_emptied_first() {
+    let Some(_alone) = a_browser_alone().await else {
+        return;
+    };
+    let tmp = tempfile::tempdir().unwrap();
+    let (_, instagram) = fake_instagram().await;
+
+    logged_in(tmp.path(), &instagram, "42%3Afirst%3A17", "");
+    assert!(
+        cookies_after_the_load(&instagram)
+            .await
+            .contains("datr=device-of-the-first-account"),
+        "the first account's page load set the device cookie"
+    );
+
+    let paths = AppPaths::rooted_at(tmp.path());
+    snob_engine::browser::owner::quit(&paths).await;
+    owner_gone(&paths).await;
+    rename_patiently(
+        &paths.browser_profile_for(snob_core::Pk::new(42)),
+        &paths.browser_profile_for(snob_core::Pk::new(43)),
+    )
+    .unwrap();
+
+    instagram.reset().await;
+    let (_, second) = fake_instagram().await;
+    let out = logged_in(tmp.path(), &second, "43%3Asecond%3A17", "");
+
+    let received = second.received_requests().await.unwrap_or_default();
+    let first_load = received
+        .iter()
+        .find(|r| r.url.path() == "/")
+        .expect("the tab opened the site");
+    let carried = header(first_load, "cookie").unwrap_or_default();
+    assert!(
+        carried.contains("sessionid=43%3Asecond%3A17"),
+        "the second account's session went in: {carried}"
+    );
+    assert!(
+        !carried.contains("42%3A") && !carried.contains("device-of-the-first-account"),
+        "the first account's cookies went with the second: {carried}"
+    );
+    snob_engine::browser::owner::quit(&paths).await;
+    owner_gone(&paths).await;
+    let log =
+        std::fs::read_to_string(paths.data_dir().join("browser-owner.log")).unwrap_or_default();
+    assert!(
+        format!("{}{log}", said(&out)).contains("held another account's cookies"),
+        "the fallback was not said: {log}"
+    );
+}
+
+#[tokio::test]
+async fn logout_deletes_the_accounts_profile_or_every_one() {
+    let Some(_alone) = a_browser_alone().await else {
+        return;
+    };
+    let tmp = tempfile::tempdir().unwrap();
+    let (_, instagram) = fake_instagram().await;
+    for sessionid in ["42%3Afirst%3A17", "43%3Asecond%3A17"] {
+        logged_in(tmp.path(), &instagram, sessionid, &format!("{sessionid}: "));
+    }
+    let paths = AppPaths::rooted_at(tmp.path());
+    for pk in [42, 43] {
+        assert!(paths.browser_profile_for(snob_core::Pk::new(pk)).is_dir());
+    }
+
+    let out = snob(tmp.path(), &instagram, &["logout"], None);
+    assert!(out.status.success(), "{}", told(tmp.path(), &out));
+    assert!(!paths.browser_profile_for(snob_core::Pk::new(43)).exists());
+    assert!(paths.browser_profile_for(snob_core::Pk::new(42)).is_dir());
+
+    let out = snob(tmp.path(), &instagram, &["logout", "--all"], None);
+    assert!(out.status.success(), "{}", told(tmp.path(), &out));
+    assert!(
+        !paths.browser_profile().exists(),
+        "a profile was left behind: {}",
+        told(tmp.path(), &out)
+    );
+}
+
+#[tokio::test]
+async fn the_page_and_its_worker_look_like_a_desktop_browser() {
+    let Some(_alone) = a_browser_alone().await else {
+        return;
+    };
+    let tmp = tempfile::tempdir().unwrap();
+    let (world, instagram) = fake_instagram().await;
+    Mock::given(method("GET"))
+        .and(url_path("/"))
+        .respond_with(world.page(
+            "navigator.serviceWorker.register('/sw.js');
+            const probe = (form) => fetch('/page-probe?focus=' + document.hasFocus()
+              + '&avail=' + (screen.availHeight < screen.height)
+              + '&pointer=' + matchMedia('(pointer: fine)').matches
+              + '&hover=' + matchMedia('(hover: hover)').matches
+              + '&webdriver=' + navigator.webdriver
+              + '&form=' + form);
+            navigator.userAgentData.getHighEntropyValues(['formFactors'])
+              .then(v => probe((v.formFactors || []).join(',')), () => probe('refused'));",
+        ))
+        .with_priority(1)
+        .mount(&instagram)
+        .await;
+    Mock::given(method("GET"))
+        .and(url_path("/sw.js"))
+        .respond_with(ResponseTemplate::new(200).set_body_raw(
+            "self.addEventListener('install', e => e.waitUntil(fetch('/sw-probe')));",
+            "text/javascript",
+        ))
+        .mount(&instagram)
+        .await;
+    for probe in ["/page-probe", "/sw-probe"] {
+        Mock::given(method("GET"))
+            .and(url_path(probe))
+            .respond_with(ResponseTemplate::new(200).set_body_string("{}"))
+            .mount(&instagram)
+            .await;
+    }
+
+    logged_in(tmp.path(), &instagram, SESSIONID, "the login failed: ");
+    Mock::given(method("GET"))
+        .and(path_regex(
+            r"^/api/v1/friendships/42/(followers|following)/$",
+        ))
+        .respond_with(Held(world.lists()))
+        .with_priority(1)
+        .mount(&instagram)
+        .await;
+    let mut walk = snob_started(tmp.path(), &instagram, CROSSING_42, None, &[]);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    while std::time::Instant::now() < deadline
+        && !instagram
+            .received_requests()
+            .await
+            .unwrap_or_default()
+            .iter()
+            .any(|r| r.url.path() == "/sw-probe")
+    {
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    let _ = walk.kill();
+    let _ = walk.wait();
+
+    let received = instagram.received_requests().await.unwrap_or_default();
+    let paths: Vec<String> = received.iter().map(|r| r.url.path().to_string()).collect();
+    let page = received
+        .iter()
+        .find(|r| r.url.path() == "/page-probe")
+        .unwrap_or_else(|| panic!("the page ran its script: {paths:?}"));
+    let said_by_page: std::collections::HashMap<_, _> = page.url.query_pairs().collect();
+    for (what, expected) in [
+        ("focus", "true"),
+        ("avail", "true"),
+        ("pointer", "true"),
+        ("hover", "true"),
+        ("webdriver", "false"),
+        ("form", "Desktop"),
+    ] {
+        assert_eq!(
+            said_by_page.get(what).map(|v| v.as_ref()),
+            Some(expected),
+            "{what}: {}",
+            page.url
+        );
+    }
+
+    let worker = received
+        .iter()
+        .find(|r| r.url.path() == "/sw-probe")
+        .expect("the service worker was installed and asked");
+    let agent = header(worker, "user-agent").unwrap_or_default();
+    assert!(
+        !agent.is_empty() && !agent.contains("Headless"),
+        "the service worker names itself: {agent}"
+    );
+}
+
+#[tokio::test]
+async fn no_video_the_site_loads_reaches_the_page() {
+    let Some(_alone) = a_browser_alone().await else {
+        return;
+    };
+    let tmp = tempfile::tempdir().unwrap();
+    let (world, instagram) = fake_instagram().await;
+    Mock::given(method("GET"))
+        .and(url_path("/"))
+        .respond_with(world.page(
+            "const video = document.createElement('video');
+            video.muted = true; video.autoplay = true; video.playsInline = true;
+            video.src = '/clip.mp4';
+            document.documentElement.appendChild(video);
+            fetch('/v/t16/piece.mp4?bytestart=0&byteend=999').catch(() => {});
+            fetch('/clips.mp4/').catch(() => {});
+            fetch('/page-probe').catch(() => {});",
+        ))
+        .with_priority(1)
+        .mount(&instagram)
+        .await;
+    for path in [
+        "/clip.mp4",
+        "/v/t16/piece.mp4",
+        "/clips.mp4/",
+        "/page-probe",
+    ] {
+        Mock::given(method("GET"))
+            .and(url_path(path))
+            .respond_with(ResponseTemplate::new(200).set_body_string("x"))
+            .mount(&instagram)
+            .await;
+    }
+
+    logged_in(tmp.path(), &instagram, SESSIONID, "the login failed: ");
+
+    let paths: Vec<String> = instagram
+        .received_requests()
+        .await
+        .unwrap_or_default()
+        .iter()
+        .map(|r| r.url.path().to_string())
+        .collect();
+    assert!(
+        paths.iter().any(|p| p == "/page-probe"),
+        "the page ran its script, so the check below means something: {paths:?}"
+    );
+    assert!(
+        !paths.iter().any(|p| p.ends_with(".mp4")),
+        "a video reached the page: {paths:?}"
+    );
+    assert!(
+        paths.iter().any(|p| p == "/clips.mp4/"),
+        "a profile named like a video was refused with the videos: {paths:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_worker_created_while_snob_is_idle_starts_at_once() {
+    let Some(_alone) = a_browser_alone().await else {
+        return;
+    };
+    let tmp = tempfile::tempdir().unwrap();
+    let (world, instagram) = fake_instagram().await;
+    Mock::given(method("GET"))
+        .and(url_path("/"))
+        .respond_with(world.page(
+            "window.heldOpen = new Image();
+            window.heldOpen.src = '/held-open.png';
+            setTimeout(() => {
+              const made = Date.now();
+              const code = new Blob(['postMessage(Date.now())'],
+                { type: 'text/javascript' });
+              const worker = new Worker(URL.createObjectURL(code));
+              worker.onmessage = (e) => fetch('/worker-probe?ms=' + (e.data - made));
+            }, 50);",
+        ))
+        .with_priority(1)
+        .mount(&instagram)
+        .await;
+    Mock::given(method("GET"))
+        .and(url_path("/held-open.png"))
+        .respond_with(ResponseTemplate::new(200).set_delay(std::time::Duration::from_secs(3)))
+        .mount(&instagram)
+        .await;
+    Mock::given(method("GET"))
+        .and(url_path("/worker-probe"))
+        .respond_with(ResponseTemplate::new(200).set_body_string("{}"))
+        .mount(&instagram)
+        .await;
+
+    logged_in(tmp.path(), &instagram, SESSIONID, "the login failed: ");
+
+    let received = instagram.received_requests().await.unwrap_or_default();
+    let paths: Vec<String> = received.iter().map(|r| r.url.to_string()).collect();
+    let probe = received
+        .iter()
+        .find(|r| r.url.path() == "/worker-probe")
+        .unwrap_or_else(|| panic!("the worker ran and reported: {paths:?}"));
+    let late: u64 = probe
+        .url
+        .query_pairs()
+        .find(|(k, _)| k == "ms")
+        .and_then(|(_, v)| v.parse().ok())
+        .expect("the delay is a number of milliseconds");
+    eprintln!("the worker started {late} ms after it was created");
+    assert!(
+        late < 1_000,
+        "the worker started {late} ms after it was created"
+    );
+}
+
+struct HandsOutDevices(World, std::sync::atomic::AtomicUsize);
+
+impl HandsOutDevices {
+    fn of(world: &World) -> Self {
+        Self(world.clone(), std::sync::atomic::AtomicUsize::new(0))
+    }
+}
+
+impl wiremock::Respond for HandsOutDevices {
+    fn respond(&self, request: &Request) -> ResponseTemplate {
+        let answer = self.0.document_answer(request, "", false);
+        if header(request, "cookie").is_some_and(|c| c.contains("datr=")) {
+            return answer;
+        }
+        let n = self.1.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
+        answer.append_header(
+            "Set-Cookie",
+            format!("datr=device-{n}; Path=/; Max-Age=31536000"),
+        )
+    }
+}
+
+async fn first_page_load_carried(instagram: &MockServer, since: usize) -> String {
+    let received = snobs_requests(instagram).await;
+    let load = received[since..]
+        .iter()
+        .find(|r| r.url.path() == "/")
+        .expect("the tab opened the site");
+    header(load, "cookie").unwrap_or_default().to_string()
+}
+
+#[tokio::test]
+async fn each_account_keeps_a_device_of_its_own() {
+    let Some(_alone) = a_browser_alone().await else {
+        return;
+    };
+    let tmp = tempfile::tempdir().unwrap();
+    let (world, instagram) = fake_instagram().await;
+    Mock::given(method("GET"))
+        .and(url_path("/"))
+        .respond_with(HandsOutDevices::of(&world))
+        .with_priority(1)
+        .mount(&instagram)
+        .await;
+
+    let mut seen = 0;
+    for (sessionid, carried) in [
+        ("42%3Afirst%3A17", None),
+        ("43%3Asecond%3A17", None),
+        ("42%3Afirst%3A17", Some("datr=device-1")),
+    ] {
+        logged_in(tmp.path(), &instagram, sessionid, &format!("{sessionid}: "));
+        let cookies = first_page_load_carried(&instagram, seen).await;
+        match carried {
+            Some(device) => assert!(
+                cookies.contains(device),
+                "{sessionid} came back from another device: {cookies}"
+            ),
+            None => assert!(
+                !cookies.contains("datr="),
+                "{sessionid} began with somebody's device: {cookies}"
+            ),
+        }
+        seen = requests_so_far(&instagram).await;
+    }
+
+    let paths = AppPaths::rooted_at(tmp.path());
+    for pk in [42, 43] {
+        assert!(
+            paths.browser_profile_for(snob_core::Pk::new(pk)).is_dir(),
+            "account {pk} has a profile of its own"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_profile_from_before_moves_under_its_account() {
+    let Some(_alone) = a_browser_alone().await else {
+        return;
+    };
+    let tmp = tempfile::tempdir().unwrap();
+    let (world, instagram) = fake_instagram().await;
+    Mock::given(method("GET"))
+        .and(url_path("/"))
+        .respond_with(HandsOutDevices::of(&world))
+        .with_priority(1)
+        .mount(&instagram)
+        .await;
+
+    logged_in(tmp.path(), &instagram, SESSIONID, "");
+
+    let paths = AppPaths::rooted_at(tmp.path());
+    let root = paths.browser_profile();
+    let account = paths.browser_profile_for(snob_core::Pk::new(42));
+    let aside = tmp.path().join("old-layout");
+    rename_patiently(&account, &aside).unwrap();
+    remove_tree_patiently(&root).unwrap();
+    rename_patiently(&aside, &root).unwrap();
+    assert!(root.join("snob-profile.json").is_file());
+
+    let seen = requests_so_far(&instagram).await;
+    let out = snob(tmp.path(), &instagram, &["whoami"], None);
+    assert!(out.status.success(), "{}", told(tmp.path(), &out));
+    assert!(account.join("snob-profile.json").is_file());
+    assert!(!root.join("snob-profile.json").exists());
+    let cookies = first_page_load_carried(&instagram, seen).await;
+    assert!(
+        cookies.contains("datr=device-1"),
+        "the moved profile kept its device: {cookies}"
+    );
+}
+
+struct RotatesTheSession(World);
+
+impl wiremock::Respond for RotatesTheSession {
+    fn respond(&self, request: &Request) -> ResponseTemplate {
+        self.0.document_answer(request, "", true).append_header(
+            "Set-Cookie",
+            "sessionid=42%3Arotated%3A17; Path=/; Max-Age=31536000; HttpOnly",
+        )
+    }
+}
+
+#[tokio::test]
+async fn a_session_the_browser_rotated_survives_losing_the_profile() {
+    let Some(_alone) = a_browser_alone().await else {
+        return;
+    };
+    let tmp = tempfile::tempdir().unwrap();
+    let (world, instagram) = fake_instagram().await;
+    Mock::given(method("GET"))
+        .and(url_path("/"))
+        .respond_with(RotatesTheSession(world.clone()))
+        .with_priority(1)
+        .mount(&instagram)
+        .await;
+
+    logged_in(tmp.path(), &instagram, SESSIONID, "");
+    assert!(
+        cookies_after_the_load(&instagram)
+            .await
+            .contains("sessionid=42%3Arotated%3A17"),
+        "the browser took the rotated session"
+    );
+
+    let profile = AppPaths::rooted_at(tmp.path()).browser_profile_for(snob_core::Pk::new(42));
+    remove_tree_patiently(&profile).unwrap();
+
+    let seen = requests_so_far(&instagram).await;
+    let out = snob(tmp.path(), &instagram, &["whoami"], None);
+    assert!(out.status.success(), "{}", told(tmp.path(), &out));
+    let carried = first_page_load_carried(&instagram, seen).await;
+    assert!(
+        carried.contains("sessionid=42%3Arotated%3A17"),
+        "a fresh profile was handed the session as it was at the login: {carried}"
+    );
+}
+
+#[cfg(feature = "mcp")]
+struct RotatesAtEachLoad(World, Arc<std::sync::atomic::AtomicUsize>);
+
+#[cfg(feature = "mcp")]
+impl wiremock::Respond for RotatesAtEachLoad {
+    fn respond(&self, request: &Request) -> ResponseTemplate {
+        let n = self.1.fetch_add(1, Ordering::SeqCst) + 1;
+        self.0.document_answer(request, "", true).append_header(
+            "Set-Cookie",
+            format!("sessionid=42%3Arotated%3A{n}; Path=/; Max-Age=31536000; HttpOnly"),
+        )
+    }
+}
+
+#[cfg(feature = "mcp")]
+#[tokio::test]
+async fn a_server_stores_what_the_browser_rotated_while_it_runs() {
+    let Some(_alone) = a_browser_alone().await else {
+        return;
+    };
+    let tmp = tempfile::tempdir().unwrap();
+    let (world, instagram) = fake_instagram().await;
+    let loads = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    Mock::given(method("GET"))
+        .and(url_path("/"))
+        .respond_with(RotatesAtEachLoad(world.clone(), Arc::clone(&loads)))
+        .with_priority(1)
+        .mount(&instagram)
+        .await;
+    logged_in(tmp.path(), &instagram, SESSIONID, "");
+    let paths = AppPaths::rooted_at(tmp.path());
+    let stored = || {
+        snob_engine::local::secrets::SecretStore::new(paths.clone(), true)
+            .with_service("snob-ig-test-headless-rotated-while-it-runs")
+            .session_of(&paths.account(snob_core::Pk::new(42)))
+            .load()
+            .unwrap()
+            .expect("a session stored")
+            .sessionid
+            .expose()
+            .to_string()
+    };
+    let at_the_login = stored();
+    let loaded_before = loads.load(Ordering::SeqCst);
+
+    let mut agent = Agent::start(tmp.path(), &instagram, &[]).await;
+    let checked = agent.call("snob_whoami", serde_json::json!({})).await;
+    assert_eq!(checked["structuredContent"]["alive"], true, "{checked}");
+    let loaded = loads.load(Ordering::SeqCst);
+    assert!(loaded > loaded_before, "the call's browser loaded the site");
+
+    let now = stored();
+    assert_eq!(now, format!("42%3Arotated%3A{loaded}"), "while it runs");
+    assert_ne!(now, at_the_login);
+    drop(agent);
+}
+
+fn page_running(world: &World, script: &str) -> ig::WorldPage {
+    world.page(script)
+}
+
+fn refused() -> ResponseTemplate {
+    ResponseTemplate::new(429).set_body_raw(
+        r#"{"message":"Please wait a few minutes"}"#,
+        "application/json",
+    )
+}
+
+fn cooldown_left(root: &Path) -> Option<std::time::Duration> {
+    let paths = AppPaths::rooted_at(root).account(snob_core::Pk::new(42));
+    let until = budget::cooldown_for_test(&paths).ok()??;
+    let now = snob_core::clock::now_ms();
+    Some(std::time::Duration::from_millis(
+        u64::try_from(until.get() - now.get()).unwrap_or(0),
+    ))
+}
+
+fn assert_one_rate_limit_was_recorded(root: &Path) {
+    let owed = snob_core::budget::RATE_LIMIT_COOLDOWN;
+    let left = cooldown_left(root).expect("the push-back was written down");
+    let slack = std::time::Duration::from_secs(120);
+    assert!(
+        left <= owed + slack && left + slack >= owed,
+        "a cooldown of {left:?} where one of {owed:?} was owed"
+    );
+}
+
+#[tokio::test]
+async fn a_push_back_on_the_apps_own_call_stops_the_run() {
+    let Some(_alone) = a_browser_alone().await else {
+        return;
+    };
+    let tmp = tempfile::tempdir().unwrap();
+    let (world, instagram) = fake_instagram().await;
+    logged_in(tmp.path(), &instagram, SESSIONID, "");
+
+    Mock::given(method("GET"))
+        .and(url_path("/"))
+        .respond_with(page_running(
+            &world,
+            "const call = new XMLHttpRequest();
+             call.open('GET', '/api/v1/app-call/', false);
+             call.send();",
+        ))
+        .with_priority(1)
+        .mount(&instagram)
+        .await;
+    Mock::given(method("GET"))
+        .and(url_path("/api/v1/app-call/"))
+        .respond_with(refused())
+        .mount(&instagram)
+        .await;
+
+    let seen = requests_so_far(&instagram).await;
+    let out = snob(
+        tmp.path(),
+        &instagram,
+        &["unfollowers", "--format", "json"],
+        None,
+    );
+    assert_eq!(out.status.code(), Some(5), "{}", told(tmp.path(), &out));
+
+    let after = api_paths_since(&instagram, seen).await;
+    assert_eq!(
+        after,
+        ["/api/v1/app-call/"],
+        "snob sent nothing after the push-back"
+    );
+    assert_one_rate_limit_was_recorded(tmp.path());
+}
+
+struct RefusedSlowly(Arc<AtomicBool>);
+
+impl wiremock::Respond for RefusedSlowly {
+    fn respond(&self, _: &Request) -> ResponseTemplate {
+        self.0.store(true, Ordering::SeqCst);
+        refused().set_delay(std::time::Duration::from_millis(2500))
+    }
+}
+
+struct Gate(Arc<AtomicBool>);
+
+impl wiremock::Respond for Gate {
+    fn respond(&self, _: &Request) -> ResponseTemplate {
+        let open = self.0.load(Ordering::SeqCst);
+        ResponseTemplate::new(200).set_body_string(if open { "open" } else { "shut" })
+    }
+}
+
+#[tokio::test]
+async fn a_push_back_heard_while_snob_is_asking_is_recorded_once() {
+    let Some(_alone) = a_browser_alone().await else {
+        return;
+    };
+    let tmp = tempfile::tempdir().unwrap();
+    let (world, instagram) = fake_instagram().await;
+    logged_in(tmp.path(), &instagram, SESSIONID, "");
+
+    let asking = Arc::new(AtomicBool::new(false));
+    Mock::given(method("GET"))
+        .and(url_path("/"))
+        .respond_with(page_running(
+            &world,
+            "const wait = () => fetch('/gate').then(r => r.text()).then(t =>
+               t === 'open' ? fetch('/api/v1/app-call/') : setTimeout(wait, 50));
+             wait();",
+        ))
+        .with_priority(1)
+        .mount(&instagram)
+        .await;
+    Mock::given(method("GET"))
+        .and(url_path("/gate"))
+        .respond_with(Gate(Arc::clone(&asking)))
+        .mount(&instagram)
+        .await;
+    Mock::given(method("GET"))
+        .and(url_path("/api/v1/app-call/"))
+        .respond_with(refused())
+        .mount(&instagram)
+        .await;
+    Mock::given(method("GET"))
+        .and(path_regex(r"^/api/v1/(users|friendships)/"))
+        .respond_with(RefusedSlowly(Arc::clone(&asking)))
+        .with_priority(1)
+        .mount(&instagram)
+        .await;
+
+    let seen = requests_so_far(&instagram).await;
+    let out = snob(
+        tmp.path(),
+        &instagram,
+        &["unfollowers", "--format", "json"],
+        None,
+    );
+    assert_eq!(out.status.code(), Some(5), "{}", told(tmp.path(), &out));
+    let asked = api_paths_since(&instagram, seen).await;
+    assert!(
+        asked.first().is_some_and(|p| p != "/api/v1/app-call/")
+            && asked.iter().any(|p| p == "/api/v1/app-call/"),
+        "snob's request was on its way when the app's was refused: {asked:?}"
+    );
+    assert_one_rate_limit_was_recorded(tmp.path());
+}
+
+#[tokio::test]
+async fn a_route_to_the_challenge_stops_the_run() {
+    let Some(_alone) = a_browser_alone().await else {
+        return;
+    };
+    let tmp = tempfile::tempdir().unwrap();
+    let (world, instagram) = fake_instagram().await;
+    logged_in(tmp.path(), &instagram, SESSIONID, "");
+
+    Mock::given(method("GET"))
+        .and(url_path("/"))
+        .respond_with(page_running(
+            &world,
+            "history.pushState({}, '', '/challenge/abc/');",
+        ))
+        .with_priority(1)
+        .mount(&instagram)
+        .await;
+
+    let seen = requests_so_far(&instagram).await;
+    let out = snob(tmp.path(), &instagram, &["whoami"], None);
+    assert_eq!(out.status.code(), Some(4), "{}", told(tmp.path(), &out));
+    assert!(
+        said(&out).contains("security check"),
+        "{}",
+        told(tmp.path(), &out)
+    );
+    let asked = api_paths_since(&instagram, seen).await.len();
+    assert_eq!(asked, 0, "nothing was asked after the challenge");
+    assert!(
+        cooldown_left(tmp.path()).is_some(),
+        "the challenge was written down"
+    );
+}
+
+#[tokio::test]
+async fn a_follow_is_sent_once_from_the_page() {
+    let Some(_alone) = a_browser_alone().await else {
+        return;
+    };
+    let tmp = tempfile::tempdir().unwrap();
+    let (world, instagram) = fake_instagram().await;
+    logged_in(tmp.path(), &instagram, SESSIONID, "");
+    common::remember_doc_ids(tmp.path());
+
+    let out = snob(tmp.path(), &instagram, &["follow", "someone", "-y"], None);
+    assert!(out.status.success(), "{}", told(tmp.path(), &out));
+
+    let received = snobs_requests(&instagram).await;
+    let writes: Vec<&Request> = received.iter().filter(|r| is_a_write(r)).collect();
+    assert_eq!(writes.len(), 1, "one follow, one write");
+    let write = writes[0];
+    assert_eq!(write.url.path(), "/api/graphql");
+    assert_eq!(header(write, "x-csrftoken"), Some(SERVED_CSRF));
+    assert_eq!(header(write, "sec-fetch-mode"), Some("cors"));
+    assert_eq!(
+        header(write, "origin"),
+        Some(instagram.uri().trim_end_matches('/'))
+    );
+    assert!(
+        header(write, "referer").is_some_and(|r| r.ends_with("/someone/")),
+        "{:?}",
+        header(write, "referer")
+    );
+    let form: Vec<(String, String)> = url::form_urlencoded::parse(&write.body)
+        .into_owned()
+        .collect();
+    let field = |name: &str| {
+        form.iter()
+            .find(|(n, _)| n == name)
+            .map(|(_, v)| v.as_str())
+    };
+    assert_eq!(form.len(), 29, "{form:?}");
+    assert_eq!(
+        field("fb_api_req_friendly_name"),
+        Some("usePolarisFollowMutation")
+    );
+    assert_eq!(field("doc_id"), Some("26508036048874888"), "the one known");
+    assert_eq!(field("av"), Some(ig::fbid(42).as_str()));
+    assert_eq!(field("fb_dtsg"), Some(ig::relay_token(42).as_str()));
+    assert_eq!(
+        field("__crn"),
+        Some("comet.igweb.PolarisProfilePostsTabRoute")
+    );
+
+    let req = |request: &Request| {
+        url::form_urlencoded::parse(&request.body)
+            .find(|(n, _)| n == "__req")
+            .and_then(|(_, v)| u32::from_str_radix(&v, 36).ok())
+    };
+    let session = field("__s").unwrap_or_default();
+    let all = instagram.received_requests().await.unwrap_or_default();
+    let apps_on_the_document: Vec<u32> = all
+        .iter()
+        .filter(|r| is_the_apps(r))
+        .filter(|r| url::form_urlencoded::parse(&r.body).any(|(n, v)| n == "__s" && v == session))
+        .filter_map(req)
+        .collect();
+    assert!(!apps_on_the_document.is_empty(), "the app's calls on it");
+    let ours = req(write).expect("a __req");
+    assert!(
+        apps_on_the_document.iter().all(|app| *app < ours),
+        "{ours} after {apps_on_the_document:?}"
+    );
+    let at = received.iter().position(is_a_write).unwrap();
+    let after: Vec<String> = received[at + 1..]
+        .iter()
+        .filter(|r| {
+            r.method != wiremock::http::Method::GET
+                || header(r, "sec-fetch-mode") != Some("no-cors")
+        })
+        .map(|r| format!("{} {}", r.method, r.url.path()))
+        .collect();
+    assert!(after.is_empty(), "sent after the write: {after:?}");
+    let found = world.audit(&instagram, &[]).await;
+    assert!(found.is_empty(), "{found:?}");
+}
+
+fn is_a_write(request: &Request) -> bool {
+    request.method == wiremock::http::Method::POST
+        && header(request, "x-fb-friendly-name").is_some_and(|name| name.ends_with("Mutation"))
+}
+
+#[tokio::test]
+async fn a_challenge_on_the_page_a_write_reads_is_said_as_one() {
+    let Some(_alone) = a_browser_alone().await else {
+        return;
+    };
+    let tmp = tempfile::tempdir().unwrap();
+    let (world, instagram) = fake_instagram().await;
+    logged_in(tmp.path(), &instagram, SESSIONID, "");
+
+    Mock::given(method("GET"))
+        .and(url_path("/someone/"))
+        .respond_with(ResponseTemplate::new(302).insert_header("Location", "/challenge/abc/"))
+        .with_priority(1)
+        .mount(&instagram)
+        .await;
+    Mock::given(method("GET"))
+        .and(url_path("/challenge/abc/"))
+        .respond_with(ResponseTemplate::new(200).set_body_raw(
+            "<!doctype html><title>Help us confirm it's you</title>",
+            "text/html",
+        ))
+        .mount(&instagram)
+        .await;
+
+    let out = snob(tmp.path(), &instagram, &["follow", "someone", "-y"], None);
+    assert_eq!(out.status.code(), Some(4), "{}", told(tmp.path(), &out));
+    let written = snobs_requests(&instagram)
+        .await
+        .iter()
+        .filter(|r| is_a_write(r))
+        .count();
+    assert_eq!(written, 0, "nothing was written");
+    assert!(
+        cooldown_left(tmp.path()).is_some(),
+        "the challenge was written down"
+    );
+    let found = world.audit(&instagram, &[]).await;
+    assert!(
+        found.is_empty() || found == ["refused: a navigation to /challenge/abc/"],
+        "{found:?}"
+    );
+}
+
+#[tokio::test]
+async fn profile_and_followers_of_someone_through_the_browser() {
+    let Some(_alone) = a_browser_alone().await else {
+        return;
+    };
+    let tmp = tempfile::tempdir().unwrap();
+    let (world, instagram) = fake_instagram().await;
+    logged_in(tmp.path(), &instagram, SESSIONID, "the login failed: ");
+
+    let out = snob(tmp.path(), &instagram, &["profile", "someone"], None);
+    assert!(out.status.success(), "{}", told(tmp.path(), &out));
+    assert!(said(&out).contains("someone"), "{}", said(&out));
+    let out = snob(
+        tmp.path(),
+        &instagram,
+        &["followers", "someone", "--yes", "--format", "json"],
+        None,
+    );
+    assert!(out.status.success(), "{}", told(tmp.path(), &out));
+    assert!(said(&out).contains("user24"), "{}", said(&out));
+
+    let asked = api_paths_since(&instagram, 0).await;
+    assert!(
+        asked.iter().any(|p| p == "/api/graphql"),
+        "the profile was read by its pk: {asked:?}"
+    );
+    assert_eq!(world.profile_queries().len(), 2, "{asked:?}");
+    let pages: Vec<Request> = snobs_requests(&instagram)
+        .await
+        .into_iter()
+        .filter(|r| r.url.path() == "/api/v1/friendships/9001/followers/")
+        .collect();
+    assert_eq!(pages.len(), 3, "{asked:?}");
+    let later = |offset| {
+        format!(
+            "count=12&max_id={}&search_surface=follow_list_page",
+            ig::list_cursor(offset)
+        )
+    };
+    for (page, query) in pages.iter().zip([
+        "count=12&search_surface=follow_list_page".to_string(),
+        later(12),
+        later(24),
+    ]) {
+        assert_eq!(page.url.query(), Some(query.as_str()));
+        assert_eq!(
+            header(page, "referer"),
+            Some(format!("{}/someone/", instagram.uri()).as_str())
+        );
+    }
+    let found = world
+        .audit(
+            &instagram,
+            &[
+                "/api/v1/users/web_profile_info/",
+                "/api/v1/users/9001/info/",
+                "/api/v1/highlights/*/highlights_tray/",
+                "/api/v1/feed/reels_media/",
+            ],
+        )
+        .await;
+    assert!(found.is_empty(), "{found:?}");
+
+    let out = snob(
+        tmp.path(),
+        &instagram,
+        &["status", "--answers", "--json"],
+        None,
+    );
+    assert!(out.status.success(), "{}", told(tmp.path(), &out));
+    let status: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    let answers = &status["answers"];
+    assert_eq!(answers["via"], "browser", "{answers}");
+    assert!(answers["count"].as_u64().unwrap() >= 3, "{answers}");
+    assert!(answers["median_ms"].as_u64().is_some(), "{answers}");
+}
+
+#[tokio::test]
+async fn a_grid_is_listed_through_the_browser() {
+    let Some(_alone) = a_browser_alone().await else {
+        return;
+    };
+    let tmp = tempfile::tempdir().unwrap();
+    let (world, instagram) = fake_instagram().await;
+    logged_in(tmp.path(), &instagram, SESSIONID, "the login failed: ");
+
+    let out = snob(
+        tmp.path(),
+        &instagram,
+        &["posts", "someone", "--format", "json"],
+        None,
+    );
+    assert!(out.status.success(), "{}", told(tmp.path(), &out));
+    let grid: serde_json::Value = serde_json::from_slice(&out.stdout)
+        .unwrap_or_else(|e| panic!("{e}: {}", told(tmp.path(), &out)));
+    assert_eq!(grid["username"], "someone", "{grid}");
+    assert_eq!(grid["posts"].as_array().map(Vec::len), Some(3), "{grid}");
+
+    let requests = snobs_requests(&instagram).await;
+    let asked: Vec<&Request> = requests
+        .iter()
+        .filter(|r| {
+            url::form_urlencoded::parse(&r.body).any(|(n, v)| {
+                n == "fb_api_req_friendly_name" && v == Operation::ProfilePosts.friendly_name()
+            })
+        })
+        .collect();
+    assert_eq!(asked.len(), 1, "the grid was asked once");
+    assert_eq!(asked[0].url.path(), "/api/graphql");
+    assert_eq!(header(asked[0], "x-root-field-name"), None);
+    assert_eq!(
+        header(asked[0], "referer"),
+        Some(format!("{}/someone/", instagram.uri()).as_str())
+    );
+    let found = world
+        .audit(
+            &instagram,
+            &["/api/v1/users/web_profile_info/", "/api/v1/feed/user/*/"],
+        )
+        .await;
+    assert!(found.is_empty(), "{found:?}");
+}
+
+#[tokio::test]
+async fn posts_tab_reels_tagged_and_reposts_through_the_browser() {
+    let Some(_alone) = a_browser_alone().await else {
+        return;
+    };
+    let tmp = tempfile::tempdir().unwrap();
+    let (world, instagram) = fake_instagram().await;
+    world.person(ig::SOMEONE, |p| p.tab_posts = 18);
+    logged_in(tmp.path(), &instagram, SESSIONID, "the login failed: ");
+
+    let out = snob(
+        tmp.path(),
+        &instagram,
+        &[
+            "posts", "someone", "--tab", "reels", "--pages", "2", "--format", "json",
+        ],
+        None,
+    );
+    assert!(out.status.success(), "{}", told(tmp.path(), &out));
+    let reels: serde_json::Value = serde_json::from_slice(&out.stdout)
+        .unwrap_or_else(|e| panic!("{e}: {}", told(tmp.path(), &out)));
+    assert_eq!(reels["tab"], "reels", "{reels}");
+    assert_eq!(reels["pages_read"], 2, "{reels}");
+    assert_eq!(reels["declared_posts"], serde_json::Value::Null);
+    assert_eq!(reels["posts"].as_array().map(Vec::len), Some(17), "{reels}");
+    assert_eq!(reels["posts"][0]["taken_at"], 0, "a tab says no date");
+    assert_eq!(reels["posts"][0]["likes"], serde_json::Value::Null);
+
+    for (tab, name) in [
+        ("tagged", "PolarisProfileTaggedTabContentQuery"),
+        ("reposts", "PolarisProfileRepostsTabContentWWWQuery"),
+    ] {
+        let out = snob(
+            tmp.path(),
+            &instagram,
+            &["posts", "someone", "--tab", tab, "--format", "json"],
+            None,
+        );
+        assert!(out.status.success(), "{tab}: {}", told(tmp.path(), &out));
+        let listed: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(listed["tab"], tab);
+        assert_eq!(
+            listed["posts"].as_array().map(Vec::len),
+            Some(12),
+            "{listed}"
+        );
+        assert_eq!(listed["posts"][0]["owner"], "user0", "its author's");
+        assert_eq!(listed["more"], true);
+        let asked = snobs_requests(&instagram)
+            .await
+            .iter()
+            .filter(|r| {
+                url::form_urlencoded::parse(&r.body)
+                    .any(|(n, v)| n == "fb_api_req_friendly_name" && v == name)
+            })
+            .count();
+        assert_eq!(asked, 1, "{name}");
+    }
+
+    let out = snob(
+        tmp.path(),
+        &instagram,
+        &[
+            "posts", "someone", "--tab", "reels", "2", "--format", "json",
+        ],
+        None,
+    );
+    assert!(out.status.success(), "{}", told(tmp.path(), &out));
+    let inside: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert!(
+        inside["post"]["items"][0]["url"]
+            .as_str()
+            .is_some_and(|url| url.ends_with(".mp4")),
+        "{inside}"
+    );
+    assert_ne!(inside["post"]["taken_at"], 0, "{inside}");
+
+    let found = world
+        .audit(
+            &instagram,
+            &["/api/v1/users/web_profile_info/", "/api/v1/feed/user/*/"],
+        )
+        .await;
+    assert!(found.is_empty(), "{found:?}");
+}
+
+fn standing_of(out: &Output) -> Vec<(u64, Option<bool>, Option<bool>)> {
+    let rows: Vec<serde_json::Value> =
+        serde_json::from_slice(&out.stdout).unwrap_or_else(|e| panic!("{e}: {}", said(out)));
+    rows.iter()
+        .map(|row| {
+            (
+                row["pk"].as_u64().unwrap(),
+                row.get("you_follow").and_then(serde_json::Value::as_bool),
+                row.get("you_requested")
+                    .and_then(serde_json::Value::as_bool),
+            )
+        })
+        .collect()
+}
+
+async fn me_with_my_followers_walked(root: &Path) -> (World, MockServer, Output) {
+    let (world, instagram) = fake_instagram().await;
+    world.person(ig::ME, |me| me.requested.push(ig::FIRST_USER + 11));
+    logged_in(root, &instagram, SESSIONID, "the login failed: ");
+    let out = snob(root, &instagram, &["followers", "--format", "json"], None);
+    assert!(out.status.success(), "{}", told(root, &out));
+    (world, instagram, out)
+}
+
+async fn list_pages_since(instagram: &MockServer, since: usize) -> Vec<String> {
+    api_paths_since(instagram, since)
+        .await
+        .into_iter()
+        .filter(|path| path.ends_with("/followers/") || path.ends_with("/following/"))
+        .collect()
+}
+
+#[tokio::test]
+async fn a_list_row_says_how_you_stand_as_show_many_answered() {
+    let Some(_alone) = a_browser_alone().await else {
+        return;
+    };
+    let tmp = tempfile::tempdir().unwrap();
+    let (world, instagram, out) = me_with_my_followers_walked(tmp.path()).await;
+    let followed = world.account(ig::ME).following;
+    let rows = standing_of(&out);
+    assert!(!rows.is_empty(), "{}", said(&out));
+    for (pk, follows, requested) in &rows {
+        assert_eq!(*follows, Some(followed.contains(pk)), "{pk}");
+        assert_eq!(*requested, Some(*pk == ig::FIRST_USER + 11), "{pk}");
+    }
+    assert!(rows.iter().any(|(_, follows, _)| *follows == Some(true)));
+    assert!(rows.iter().any(|(_, follows, _)| *follows == Some(false)));
+    let found = world.audit(&instagram, &[]).await;
+    assert!(found.is_empty(), "{found:?}");
+}
+
+#[tokio::test]
+async fn a_list_served_from_storage_keeps_how_each_row_stood_when_it_was_walked() {
+    let Some(_alone) = a_browser_alone().await else {
+        return;
+    };
+    let tmp = tempfile::tempdir().unwrap();
+    let (_world, instagram, walked) = me_with_my_followers_walked(tmp.path()).await;
+    let since = requests_so_far(&instagram).await;
+    let again = snob(
+        tmp.path(),
+        &instagram,
+        &["followers", "--format", "json"],
+        None,
+    );
+    assert!(again.status.success(), "{}", told(tmp.path(), &again));
+    assert_eq!(
+        list_pages_since(&instagram, since).await,
+        Vec::<String>::new()
+    );
+    assert_eq!(standing_of(&again), standing_of(&walked));
+
+    let offline = snob(
+        tmp.path(),
+        &instagram,
+        &["followers", "--offline", "--format", "json"],
+        None,
+    );
+    assert!(offline.status.success(), "{}", told(tmp.path(), &offline));
+    assert_eq!(standing_of(&offline), standing_of(&walked));
+}
+
+#[tokio::test]
+async fn a_follow_made_since_the_walk_shows_on_the_stored_rows_standing() {
+    let Some(_alone) = a_browser_alone().await else {
+        return;
+    };
+    let tmp = tempfile::tempdir().unwrap();
+    let (_world, instagram, walked) = me_with_my_followers_walked(tmp.path()).await;
+    let user10 = ig::FIRST_USER + 10;
+    assert!(
+        standing_of(&walked).contains(&(user10, Some(false), Some(false))),
+        "{}",
+        said(&walked)
+    );
+    let out = snob(tmp.path(), &instagram, &["follow", "user10", "-y"], None);
+    assert!(out.status.success(), "{}", told(tmp.path(), &out));
+
+    let since = requests_so_far(&instagram).await;
+    let stored = snob(
+        tmp.path(),
+        &instagram,
+        &["followers", "--offline", "--format", "json"],
+        None,
+    );
+    assert!(stored.status.success(), "{}", told(tmp.path(), &stored));
+    assert_eq!(requests_so_far(&instagram).await, since, "nothing sent");
+    let rows = standing_of(&stored);
+    assert!(
+        rows.contains(&(user10, Some(true), Some(false))),
+        "{rows:?}"
+    );
+    let others = |rows: &[(u64, Option<bool>, Option<bool>)]| -> Vec<_> {
+        rows.iter()
+            .filter(|(pk, ..)| *pk != user10)
+            .copied()
+            .collect()
+    };
+    assert_eq!(others(&rows), others(&standing_of(&walked)));
+}
+
+#[tokio::test]
+async fn the_csv_of_a_list_carries_three_new_columns_after_the_six() {
+    let Some(_alone) = a_browser_alone().await else {
+        return;
+    };
+    let tmp = tempfile::tempdir().unwrap();
+    let (_world, instagram, _) = me_with_my_followers_walked(tmp.path()).await;
+    let out = snob(
+        tmp.path(),
+        &instagram,
+        &["followers", "--offline", "--format", "csv"],
+        None,
+    );
+    assert!(out.status.success(), "{}", told(tmp.path(), &out));
+    let text = String::from_utf8_lossy(&out.stdout);
+    let mut lines = text.lines();
+    assert_eq!(
+        lines.next(),
+        Some(
+            "pk,username,full_name,is_private,is_verified,pfp_url,\
+             pfp_anonymous,you_follow,you_requested"
+        ),
+        "{text}"
+    );
+    let row = |name: &str| -> Vec<String> {
+        text.lines()
+            .map(|line| line.split(',').map(str::to_string).collect::<Vec<_>>())
+            .find(|cells| cells.get(1).is_some_and(|cell| cell == name))
+            .unwrap_or_else(|| panic!("no row for {name}: {text}"))
+    };
+    let user0 = row("user0");
+    assert_eq!(user0.len(), 9, "{user0:?}");
+    assert_eq!(user0[0], (ig::FIRST_USER).to_string());
+    assert_eq!(user0[7..], ["true", "false"], "{user0:?}");
+    assert_eq!(row("user11")[7..], ["false", "true"]);
+    assert_eq!(row("user10")[7..], ["false", "false"]);
+}
+
+#[tokio::test]
+async fn a_feed_video_of_the_reels_tab_says_its_views_and_no_plays() {
+    let Some(_alone) = a_browser_alone().await else {
+        return;
+    };
+    let tmp = tempfile::tempdir().unwrap();
+    let (world, instagram) = fake_instagram().await;
+    world.person(ig::SOMEONE, |p| p.tab_posts = 16);
+    logged_in(tmp.path(), &instagram, SESSIONID, "the login failed: ");
+    let out = snob(
+        tmp.path(),
+        &instagram,
+        &[
+            "posts", "someone", "--tab", "reels", "--pages", "2", "--format", "json",
+        ],
+        None,
+    );
+    assert!(out.status.success(), "{}", told(tmp.path(), &out));
+    let reels: serde_json::Value = serde_json::from_slice(&out.stdout)
+        .unwrap_or_else(|e| panic!("{e}: {}", told(tmp.path(), &out)));
+    let posts = reels["posts"].as_array().unwrap();
+    let counted_by_views: Vec<&serde_json::Value> =
+        posts.iter().filter(|post| post["views"].is_u64()).collect();
+    assert_eq!(counted_by_views.len(), 1, "{reels}");
+    assert_eq!(counted_by_views[0]["plays"], serde_json::Value::Null);
+    assert_eq!(counted_by_views[0]["kind"], "video", "{reels}");
+    assert!(
+        posts
+            .iter()
+            .filter(|post| !post["views"].is_u64())
+            .all(|post| post["views"].is_null()),
+        "views is always there, null when not known: {reels}"
+    );
+}
+
+#[tokio::test]
+async fn highlights_of_someone_through_the_browser() {
+    let Some(_alone) = a_browser_alone().await else {
+        return;
+    };
+    let tmp = tempfile::tempdir().unwrap();
+    let (world, instagram) = fake_instagram().await;
+    logged_in(tmp.path(), &instagram, SESSIONID, "the login failed: ");
+
+    let out = snob(
+        tmp.path(),
+        &instagram,
+        &["highlights", "someone", "--format", "json"],
+        None,
+    );
+    assert!(out.status.success(), "{}", told(tmp.path(), &out));
+    let tray: serde_json::Value = serde_json::from_slice(&out.stdout)
+        .unwrap_or_else(|e| panic!("{e}: {}", told(tmp.path(), &out)));
+    assert_eq!(tray["username"], "someone", "{tray}");
+    let rows = tray["highlights"].as_array().expect("the tray's rows");
+    assert_eq!(rows.len(), 2, "{rows:?}");
+    assert_eq!(rows[0]["title"], "Trips");
+    for row in rows {
+        for unknown in ["items", "created_at", "updated_at"] {
+            assert!(row[unknown].is_null(), "{unknown}: {row}");
+        }
+    }
+
+    let saved = tmp.path().join("one.jpg");
+    let out = snob(
+        tmp.path(),
+        &instagram,
+        &[
+            "highlights",
+            "someone",
+            "1",
+            "-d",
+            "1",
+            "-o",
+            saved.to_str().unwrap(),
+        ],
+        None,
+    );
+    assert!(out.status.success(), "{}", told(tmp.path(), &out));
+    assert_eq!(std::fs::read(&saved).unwrap(), b"\xff\xd8\xff\xe0 invented");
+    assert_eq!(
+        viewers_asked(&instagram).await,
+        [Operation::HighlightsPage.friendly_name()]
+    );
+
+    let found = world
+        .audit(
+            &instagram,
+            &[
+                "/api/v1/highlights/*/highlights_tray/",
+                "/api/v1/feed/reels_media/",
+                "/api/v1/users/web_profile_info/",
+            ],
+        )
+        .await;
+    assert!(found.is_empty(), "{found:?}");
+}
+
+async fn viewers_asked(instagram: &MockServer) -> Vec<String> {
+    let viewers = [
+        Operation::HighlightsPage,
+        Operation::ReelGallery,
+        Operation::ReelGalleryPage,
+        Operation::ReelStandalone,
+    ]
+    .map(Operation::friendly_name);
+    let requests = snobs_requests(instagram).await;
+    assert!(
+        requests.iter().all(|r| r.url.path() != "/graphql/query"),
+        "a call on /graphql/query"
+    );
+    requests
+        .iter()
+        .filter(|r| r.url.path() == "/api/graphql")
+        .filter_map(|r| {
+            url::form_urlencoded::parse(&r.body)
+                .find(|(n, _)| n == "fb_api_req_friendly_name")
+                .map(|(_, v)| v.into_owned())
+        })
+        .filter(|name| viewers.contains(&name.as_str()))
+        .collect()
+}
+
+#[tokio::test]
+async fn stories_of_someone_through_the_browser() {
+    let Some(_alone) = a_browser_alone().await else {
+        return;
+    };
+    let tmp = tempfile::tempdir().unwrap();
+    let (world, instagram) = fake_instagram().await;
+    logged_in(tmp.path(), &instagram, SESSIONID, "the login failed: ");
+
+    let out = snob(
+        tmp.path(),
+        &instagram,
+        &["stories", "someone", "--format", "json"],
+        None,
+    );
+    assert!(out.status.success(), "{}", told(tmp.path(), &out));
+    let reel: serde_json::Value = serde_json::from_slice(&out.stdout)
+        .unwrap_or_else(|e| panic!("{e}: {}", told(tmp.path(), &out)));
+    assert_eq!(reel["username"], "someone", "{reel}");
+    assert_eq!(reel["stories"].as_array().map(Vec::len), Some(2), "{reel}");
+
+    let saved = tmp.path().join("one.jpg");
+    let out = snob(
+        tmp.path(),
+        &instagram,
+        &[
+            "stories",
+            "someone",
+            "-d",
+            "1",
+            "-o",
+            saved.to_str().unwrap(),
+        ],
+        None,
+    );
+    assert!(out.status.success(), "{}", told(tmp.path(), &out));
+    assert_eq!(std::fs::read(&saved).unwrap(), b"\xff\xd8\xff\xe0 invented");
+    let standalone = Operation::ReelStandalone.friendly_name();
+    assert_eq!(viewers_asked(&instagram).await, [standalone, standalone]);
+
+    let out = snob(
+        tmp.path(),
+        &instagram,
+        &["stories", "user0", "--format", "json"],
+        None,
+    );
+    assert!(out.status.success(), "{}", told(tmp.path(), &out));
+    let reel: serde_json::Value = serde_json::from_slice(&out.stdout)
+        .unwrap_or_else(|e| panic!("{e}: {}", told(tmp.path(), &out)));
+    assert_eq!(reel["stories"].as_array().map(Vec::len), Some(1), "{reel}");
+    let gallery = Operation::ReelGallery.friendly_name();
+    assert_eq!(
+        viewers_asked(&instagram).await,
+        [standalone, standalone, gallery]
+    );
+    let documents: Vec<String> = snobs_requests(&instagram)
+        .await
+        .iter()
+        .filter(|r| header(r, "sec-fetch-mode") == Some("navigate"))
+        .map(|r| r.url.path().to_string())
+        .collect();
+    assert!(
+        documents.iter().all(|p| !p.starts_with("/stories/")),
+        "{documents:?}"
+    );
+
+    let found = world
+        .audit(
+            &instagram,
+            &[
+                "/api/v1/feed/reels_media/",
+                "/api/v1/users/web_profile_info/",
+            ],
+        )
+        .await;
+    assert!(found.is_empty(), "{found:?}");
+}
+
+#[tokio::test]
+async fn pfp_of_someone_through_the_browser() {
+    let Some(_alone) = a_browser_alone().await else {
+        return;
+    };
+    let tmp = tempfile::tempdir().unwrap();
+    let (world, instagram) = fake_instagram().await;
+    logged_in(tmp.path(), &instagram, SESSIONID, "the login failed: ");
+
+    let saved = tmp.path().join("face.jpg");
+    let out = snob(
+        tmp.path(),
+        &instagram,
+        &["pfp", "someone", "-o", saved.to_str().unwrap()],
+        None,
+    );
+    assert!(out.status.success(), "{}", told(tmp.path(), &out));
+    assert!(!said(&out).contains("Full size"), "{}", said(&out));
+    assert_eq!(std::fs::read(&saved).unwrap(), b"\xff\xd8\xff\xe0 invented");
+    let pictures: Vec<String> = snobs_requests(&instagram)
+        .await
+        .iter()
+        .map(|r| r.url.path().to_string())
+        .filter(|p| p.starts_with("/media/"))
+        .collect();
+    assert_eq!(pictures, ["/media/9001-full.jpg"]);
+
+    let found = world
+        .audit(
+            &instagram,
+            &["/api/v1/users/*/info/", "/api/v1/users/web_profile_info/"],
+        )
+        .await;
+    assert!(found.is_empty(), "{found:?}");
+}
+
+async fn relay_since(instagram: &MockServer, since: usize) -> Vec<String> {
+    snobs_requests(instagram).await[since..]
+        .iter()
+        .filter(|r| r.url.path() == "/api/graphql")
+        .filter_map(|r| {
+            url::form_urlencoded::parse(&r.body)
+                .find(|(n, _)| n == "fb_api_req_friendly_name")
+                .map(|(_, v)| v.into_owned())
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn the_own_counters_come_from_the_hover_card_through_the_browser() {
+    let Some(_alone) = a_browser_alone().await else {
+        return;
+    };
+    let tmp = tempfile::tempdir().unwrap();
+    let (world, instagram) = fake_instagram().await;
+    logged_in(tmp.path(), &instagram, SESSIONID, "the login failed: ");
+
+    let out = snob(
+        tmp.path(),
+        &instagram,
+        &["followers", "--format", "json"],
+        None,
+    );
+    assert!(out.status.success(), "{}", told(tmp.path(), &out));
+    assert!(said(&out).contains("user14"), "{}", said(&out));
+    let hover = Operation::HoverCard.friendly_name();
+    assert_eq!(relay_since(&instagram, 0).await, [hover]);
+
+    let config = tmp.path().join("config");
+    std::fs::create_dir_all(&config).unwrap();
+    std::fs::write(config.join("watch.toml"), "schema = 1\nevery = \"6h\"\n").unwrap();
+    let since = requests_so_far(&instagram).await;
+    let out = snob(tmp.path(), &instagram, &["watch", "once", "--json"], None);
+    assert!(out.status.success(), "{}", told(tmp.path(), &out));
+    let report: serde_json::Value = serde_json::from_slice(&out.stdout)
+        .unwrap_or_else(|e| panic!("{e}: {}", told(tmp.path(), &out)));
+    assert_eq!(report["run"]["looked"], true, "{report}");
+    assert_eq!(relay_since(&instagram, since).await, [hover]);
+
+    let found = world
+        .audit(&instagram, &["/api/v1/users/web_profile_info/"])
+        .await;
+    assert!(found.is_empty(), "{found:?}");
+}
+
+#[tokio::test]
+async fn watch_once_reports_a_new_post_to_the_webhook() {
+    let Some(_alone) = a_browser_alone().await else {
+        return;
+    };
+    let tmp = tempfile::tempdir().unwrap();
+    let (world, instagram) = fake_instagram().await;
+    let receiver = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(url_path("/hook"))
+        .respond_with(ResponseTemplate::new(200))
+        .mount(&receiver)
+        .await;
+    logged_in(tmp.path(), &instagram, SESSIONID, "the login failed: ");
+
+    let config = tmp.path().join("config");
+    std::fs::create_dir_all(&config).unwrap();
+    std::fs::write(
+        config.join("watch.toml"),
+        format!(
+            "schema = 2\nevery = \"6h\"\n\n[webhook]\nurl = \"{}/hook\"\n\n\
+             [[account]]\ntarget = \"someone\"\nlists = false\n[account.posts]\n",
+            receiver.uri()
+        ),
+    )
+    .unwrap();
+
+    let out = snob(tmp.path(), &instagram, &["watch", "once", "--json"], None);
+    assert!(out.status.success(), "{}", told(tmp.path(), &out));
+    assert!(
+        receiver
+            .received_requests()
+            .await
+            .unwrap_or_default()
+            .is_empty(),
+        "a baseline is not news"
+    );
+
+    world.person(ig::SOMEONE, |p| p.newer = 1);
+    fixtures::shift_watch_post_marks_at(
+        &AppPaths::rooted_at(tmp.path())
+            .account(snob_core::Pk::new(42))
+            .db_file(),
+        3_660,
+    )
+    .unwrap();
+    let out = snob(tmp.path(), &instagram, &["watch", "once", "--json"], None);
+    assert!(out.status.success(), "{}", told(tmp.path(), &out));
+
+    let sent = receiver.received_requests().await.unwrap_or_default();
+    assert_eq!(sent.len(), 1, "one report");
+    let body: serde_json::Value = serde_json::from_slice(&sent[0].body).unwrap();
+    assert_eq!(body["event"], "watch.changes", "{body}");
+    assert_eq!(body["counts"]["posts_new"], 1, "{body}");
+    assert_eq!(
+        body["events"]["posts_new"][0]["pk"],
+        ig::newer_post(ig::SOMEONE, 0).to_string(),
+        "{body}"
+    );
+    assert_eq!(body["lists"]["followers"], serde_json::Value::Null);
+    let walked = snobs_requests(&instagram)
+        .await
+        .iter()
+        .any(|r| r.url.path().contains("/friendships/"));
+    assert!(!walked, "no list was walked");
+}
+
+#[tokio::test]
+async fn two_accounts_ask_through_one_owner_without_crossing() {
+    let Some(_alone) = a_browser_alone().await else {
+        return;
+    };
+    let tmp = tempfile::tempdir().unwrap();
+    let (world, instagram) = fake_instagram().await;
+    for sessionid in ["42%3Afirst%3A17", "43%3Asecond%3A17"] {
+        logged_in(tmp.path(), &instagram, sessionid, &format!("{sessionid}: "));
+    }
+    let (one, two) = std::thread::scope(|both| {
+        let one = both.spawn(|| {
+            snob(
+                tmp.path(),
+                &instagram,
+                &["profile", "someone", "--account", "42"],
+                None,
+            )
+        });
+        let two = both.spawn(|| {
+            snob(
+                tmp.path(),
+                &instagram,
+                &["profile", "someone", "--account", "43"],
+                None,
+            )
+        });
+        (one.join().unwrap(), two.join().unwrap())
+    });
+    assert!(one.status.success(), "{}", told(tmp.path(), &one));
+    assert!(two.status.success(), "{}", told(tmp.path(), &two));
+    assert_eq!(world.profile_queries().len(), 2);
+    let fbids: std::collections::BTreeSet<String> = snobs_requests(&instagram)
+        .await
+        .iter()
+        .filter(|r| r.url.path() == "/api/graphql")
+        .filter_map(|r| {
+            url::form_urlencoded::parse(&r.body)
+                .find(|(n, _)| n == "av")
+                .map(|(_, v)| v.into_owned())
+        })
+        .collect();
+    assert_eq!(
+        fbids,
+        [ig::fbid(42), ig::fbid(43)].into_iter().collect(),
+        "each account sent as itself"
+    );
+    let found = world.audit(&instagram, &[]).await;
+    assert!(found.is_empty(), "{found:?}");
+}
+
+async fn page_loads(instagram: &MockServer, since: usize) -> usize {
+    snobs_requests(instagram).await[since..]
+        .iter()
+        .filter(|r| r.url.path() == "/")
+        .count()
+}
+
+#[tokio::test]
+async fn two_commands_at_once_share_one_browser() {
+    let Some(_alone) = a_browser_alone().await else {
+        return;
+    };
+    let tmp = tempfile::tempdir().unwrap();
+    let (_, instagram) = fake_instagram().await;
+    logged_in(tmp.path(), &instagram, SESSIONID, "");
+
+    let seen = requests_so_far(&instagram).await;
+    let (one, two) = std::thread::scope(|both| {
+        let one = both.spawn(|| snob(tmp.path(), &instagram, &["whoami"], None));
+        let two = both.spawn(|| snob(tmp.path(), &instagram, &["whoami"], None));
+        (one.join().unwrap(), two.join().unwrap())
+    });
+    assert!(one.status.success(), "{}", told(tmp.path(), &one));
+    assert!(two.status.success(), "{}", told(tmp.path(), &two));
+    assert_eq!(
+        page_loads(&instagram, seen).await,
+        1,
+        "each command started a browser of its own"
+    );
+}
+
+async fn owner_gone(paths: &AppPaths) {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    while snob_engine::browser::owner::is_running(paths).await {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the owner stayed with nothing to do"
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    }
+}
+
+#[tokio::test]
+async fn the_owner_leaves_when_nothing_is_left() {
+    let Some(_alone) = a_browser_alone().await else {
+        return;
+    };
+    let tmp = tempfile::tempdir().unwrap();
+    let (_, instagram) = fake_instagram().await;
+    let paths = AppPaths::rooted_at(tmp.path());
+    logged_in(tmp.path(), &instagram, SESSIONID, "");
+    let log = paths.data_dir().join("browser-owner.log");
+    assert!(log.exists(), "the login's request went through an owner");
+
+    owner_gone(&paths).await;
+
+    let other = tempfile::tempdir().unwrap();
+    let out = snob_with(
+        other.path(),
+        &instagram,
+        &["login", "--paste"],
+        Some(&format!("{SESSIONID}\n")),
+        &[("SNOB_NO_OWNER", "1")],
+    );
+    assert!(out.status.success(), "{}", told(other.path(), &out));
+    assert!(
+        !AppPaths::rooted_at(other.path())
+            .data_dir()
+            .join("browser-owner.log")
+            .exists(),
+        "SNOB_NO_OWNER started an owner"
+    );
+}
+
+async fn a_list_of_42_asked_for(instagram: &MockServer, since: usize) {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    loop {
+        let received = snobs_requests(instagram).await;
+        if received[since..]
+            .iter()
+            .any(|r| r.url.path().starts_with("/api/v1/friendships/42/"))
+        {
+            return;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the crossing never asked for a list"
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+}
+
+struct Slowly<R>(R);
+
+impl<R: wiremock::Respond> wiremock::Respond for Slowly<R> {
+    fn respond(&self, request: &Request) -> ResponseTemplate {
+        self.0
+            .respond(request)
+            .set_delay(std::time::Duration::from_secs(5))
+    }
+}
+
+struct Held<R>(R);
+
+impl<R: wiremock::Respond> wiremock::Respond for Held<R> {
+    fn respond(&self, request: &Request) -> ResponseTemplate {
+        self.0
+            .respond(request)
+            .set_delay(std::time::Duration::from_secs(20))
+    }
+}
+
+const CROSSING_42: &[&str] = &[
+    "unfollowers",
+    "--account",
+    "42",
+    "--refresh",
+    "--format",
+    "json",
+];
+
+async fn page_loads_of_42(instagram: &MockServer, since: usize) -> usize {
+    snobs_requests(instagram).await[since..]
+        .iter()
+        .filter(|r| {
+            r.url.path() == "/"
+                && header(r, "cookie").is_some_and(|c| c.contains("sessionid=42%3A"))
+        })
+        .count()
+}
+
+#[tokio::test]
+async fn another_accounts_login_logout_or_purge_leaves_this_ones_browser() {
+    let Some(_alone) = a_browser_alone().await else {
+        return;
+    };
+    let tmp = tempfile::tempdir().unwrap();
+    let (world, instagram) = fake_instagram().await;
+    for sessionid in ["42%3Afirst%3A17", "43%3Asecond%3A17"] {
+        logged_in(tmp.path(), &instagram, sessionid, &format!("{sessionid}: "));
+    }
+    Mock::given(method("GET"))
+        .and(path_regex(
+            r"^/api/v1/friendships/42/(followers|following)/$",
+        ))
+        .respond_with(Slowly(world.lists()))
+        .with_priority(1)
+        .mount(&instagram)
+        .await;
+
+    let beside: [(&[&str], Option<&str>); 3] = [
+        (&["login", "--paste", "--add"], Some("43%3Aagain%3A18\n")),
+        (&["logout"], None),
+        (&["purge", "--account", "43", "--yes"], None),
+    ];
+    for (args, typed) in beside {
+        let since = requests_so_far(&instagram).await;
+        let crossing = snob_started(tmp.path(), &instagram, CROSSING_42, None, &[]);
+        a_list_of_42_asked_for(&instagram, since).await;
+        let out = snob(tmp.path(), &instagram, args, typed);
+        assert!(out.status.success(), "{args:?}: {}", told(tmp.path(), &out));
+        let crossed = crossing.wait_with_output().unwrap();
+        assert!(
+            crossed.status.success(),
+            "{args:?}: {}",
+            told(tmp.path(), &crossed)
+        );
+        assert_eq!(
+            page_loads_of_42(&instagram, since).await,
+            1,
+            "{args:?} closed account 42's browser under its crossing"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_walk_running_when_its_account_is_logged_out_of_sends_nothing_more() {
+    let Some(_alone) = a_browser_alone().await else {
+        return;
+    };
+    let tmp = tempfile::tempdir().unwrap();
+    let (world, instagram) = fake_instagram().await;
+    Mock::given(method("GET"))
+        .and(path_regex(
+            r"^/api/v1/friendships/42/(followers|following)/$",
+        ))
+        .respond_with(Held(world.lists()))
+        .with_priority(1)
+        .mount(&instagram)
+        .await;
+    let profile = AppPaths::rooted_at(tmp.path()).browser_profile_for(snob_core::Pk::new(42));
+
+    let modes: &[&[(&str, &str)]] = &[&[], &[("SNOB_NO_OWNER", "1")]];
+    for envs in modes {
+        logged_in(tmp.path(), &instagram, SESSIONID, &format!("{envs:?}: "));
+        let since = requests_so_far(&instagram).await;
+        let walk = snob_started(tmp.path(), &instagram, CROSSING_42, None, envs);
+        a_list_of_42_asked_for(&instagram, since).await;
+        let out = snob(tmp.path(), &instagram, &["logout"], None);
+        assert!(out.status.success(), "{envs:?}: {}", told(tmp.path(), &out));
+        let logged_out = requests_so_far(&instagram).await;
+        assert!(
+            !profile.exists(),
+            "{envs:?}: the logout removed the profile"
+        );
+
+        let walked = walk.wait_with_output().unwrap();
+        assert_eq!(
+            walked.status.code(),
+            Some(3),
+            "{envs:?}: {}",
+            told(tmp.path(), &walked)
+        );
+        assert!(
+            api_paths_since(&instagram, logged_out).await.is_empty(),
+            "{envs:?}: sent as the account after it was logged out of"
+        );
+        assert_eq!(page_loads_of_42(&instagram, logged_out).await, 0);
+        owner_gone(&AppPaths::rooted_at(tmp.path())).await;
+        assert!(
+            !profile.exists(),
+            "{envs:?}: a browser was started again on the profile removed"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_walk_killed_under_its_browser_leaves_its_profile_gone_after_a_logout_or_purge() {
+    let Some(_alone) = a_browser_alone().await else {
+        return;
+    };
+    let tmp = tempfile::tempdir().unwrap();
+    let (world, instagram) = fake_instagram().await;
+    Mock::given(method("GET"))
+        .and(path_regex(
+            r"^/api/v1/friendships/42/(followers|following)/$",
+        ))
+        .respond_with(Held(world.lists()))
+        .with_priority(1)
+        .mount(&instagram)
+        .await;
+    let profile = AppPaths::rooted_at(tmp.path()).browser_profile_for(snob_core::Pk::new(42));
+
+    let purge: &[&str] = &["purge", "--account", "42", "--yes"];
+    let afterwards: [&[&str]; 3] = [&[], purge, &["logout"]];
+    for args in afterwards {
+        logged_in(tmp.path(), &instagram, SESSIONID, &format!("{args:?}: "));
+        owner_gone(&AppPaths::rooted_at(tmp.path())).await;
+        let since = requests_so_far(&instagram).await;
+        let mut walk = snob_started(
+            tmp.path(),
+            &instagram,
+            CROSSING_42,
+            None,
+            &[("SNOB_NO_OWNER", "1")],
+        );
+        a_list_of_42_asked_for(&instagram, since).await;
+        walk.kill().unwrap();
+        walk.wait().unwrap();
+        if args.is_empty() {
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+            while ["SingletonLock", "lockfile"]
+                .iter()
+                .any(|lock| std::fs::symlink_metadata(profile.join(lock)).is_ok())
+            {
+                assert!(
+                    std::time::Instant::now() < deadline,
+                    "Chromium kept its lock"
+                );
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
+            assert!(
+                browser::owner::let_go_of(std::slice::from_ref(&profile)).await,
+                "the profile was let go of"
+            );
+            remove_tree_patiently(&profile).unwrap();
+        } else {
+            let out = snob(tmp.path(), &instagram, args, None);
+            assert!(out.status.success(), "{args:?}: {}", told(tmp.path(), &out));
+        }
+        assert!(!profile.exists(), "{args:?}: the profile was removed");
+        tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+        assert!(
+            !profile.exists(),
+            "{args:?}: the walk's browser made the profile again as it closed"
+        );
+        if args != purge {
+            let out = snob(tmp.path(), &instagram, purge, None);
+            assert!(out.status.success(), "{}", told(tmp.path(), &out));
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_command_with_no_owner_waits_for_a_profile_in_use() {
+    let Some(_alone) = a_browser_alone().await else {
+        return;
+    };
+    let tmp = tempfile::tempdir().unwrap();
+    let (_, instagram) = fake_instagram().await;
+    logged_in(tmp.path(), &instagram, SESSIONID, "");
+    let paths = AppPaths::rooted_at(tmp.path());
+    owner_gone(&paths).await;
+
+    let found = browser::detect().expect("a browser starts, so one is installed");
+    let cancel = CancelToken::default();
+    let profile = paths.browser_profile_for(snob_core::Pk::new(42));
+    let flags = ["--headless=new".to_string()];
+    let launched = cdp::launch_headless(&found, &profile, &flags).unwrap();
+    let holding = cdp::Cdp::connect(launched, &cancel).await.unwrap();
+
+    let mut waiting = snob_started(
+        tmp.path(),
+        &instagram,
+        &["unfollowers", "--refresh", "--format", "json"],
+        None,
+        &[("SNOB_NO_OWNER", "1")],
+    );
+    let (told, notice) = std::sync::mpsc::channel();
+    let stderr = waiting.stderr.take().expect("stderr was piped");
+    let reading = std::thread::spawn(move || {
+        use std::io::Read;
+        let (mut stderr, mut gathered, mut chunk) = (stderr, Vec::new(), [0u8; 4096]);
+        while let Ok(read @ 1..) = stderr.read(&mut chunk) {
+            gathered.extend_from_slice(&chunk[..read]);
+            if String::from_utf8_lossy(&gathered).contains("Another snob is using") {
+                let _ = told.send(());
+            }
+        }
+        String::from_utf8_lossy(&gathered).into_owned()
+    });
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(60);
+    while notice.try_recv().is_err() && tokio::time::Instant::now() < deadline {
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    holding.close().await;
+    let out = waiting.wait_with_output().unwrap();
+    let said = format!("{}{}", said(&out), reading.join().unwrap());
+    assert!(out.status.success(), "{said}");
+    assert_eq!(
+        said.matches("Another snob is using").count(),
+        1,
+        "the wait is said once: {said}"
+    );
+    assert!(
+        said.contains("waiting for it to finish (Ctrl+C to stop)"),
+        "{said}"
+    );
+}
+
+fn snob_directly(
+    root: &Path,
+    instagram: &MockServer,
+    args: &[&str],
+    typed: Option<&str>,
+) -> Output {
+    use std::io::Write;
+
+    let mut child = Command::new(env!("CARGO_BIN_EXE_snob"))
+        .arg("--sandbox-root")
+        .arg(root)
+        .arg("--ig-base-url")
+        .arg(instagram.uri())
+        .args(args)
+        .env("NO_COLOR", "1")
+        .env("SNOB_NO_BROWSER", "1")
+        .env_remove("SNOB_NO_OWNER")
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .expect("the binary runs");
+    if let Some(typed) = typed {
+        child
+            .stdin
+            .as_mut()
+            .expect("stdin was piped")
+            .write_all(typed.as_bytes())
+            .expect("the binary reads what it is given");
+    }
+    drop(child.stdin.take());
+    child.wait_with_output().expect("the binary finishes")
+}
+
+#[derive(Debug)]
+struct Shown {
+    code: Option<i32>,
+    stdout: String,
+    stderr: String,
+    file: Option<String>,
+}
+
+const MATRIX: &[(&str, &[&str], Option<&str>)] = &[
+    ("whoami", &["whoami", "--json"], None),
+    ("profile", &["profile", "someone", "--format", "json"], None),
+    (
+        "followers",
+        &["followers", "someone", "--yes", "--format", "json"],
+        None,
+    ),
+    (
+        "following",
+        &["following", "someone", "--yes", "--format", "json"],
+        None,
+    ),
+    ("unfollowers", &["unfollowers", "--format", "json"], None),
+    ("fans", &["fans", "--format", "json"], None),
+    ("friends", &["friends", "--format", "json"], None),
+    ("scan", &["scan", "--format", "json"], None),
+    ("stories", &["stories", "someone", "--format", "json"], None),
+    (
+        "stories -d",
+        &["stories", "someone", "-d", "1", "-o", "{file}"],
+        Some("story.jpg"),
+    ),
+    (
+        "highlights",
+        &["highlights", "someone", "--format", "json"],
+        None,
+    ),
+    (
+        "highlights -d",
+        &["highlights", "someone", "1", "-d", "1", "-o", "{file}"],
+        Some("highlight.jpg"),
+    ),
+    ("pfp", &["pfp", "someone", "-o", "{file}"], Some("face.jpg")),
+    ("follow", &["follow", "someone", "-y"], None),
+    ("unfollow", &["unfollow", "someone", "-y"], None),
+    ("watch check", &["watch", "check"], None),
+    ("watch once", &["watch", "once", "--json"], None),
+];
+
+fn shown_by(
+    instagram: &MockServer,
+    run: impl Fn(&Path, &MockServer, &[&str], Option<&str>) -> Output,
+) -> Vec<(&'static str, Shown)> {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let login = ["login", "--paste", "--csrftoken", ig::CSRF];
+    let out = run(root, instagram, &login, Some(&format!("{SESSIONID}\n")));
+    assert!(
+        out.status.success(),
+        "the login failed: {}",
+        told(root, &out)
+    );
+    let from = now();
+    common::remember_doc_ids(root);
+    let config = root.join("config");
+    std::fs::create_dir_all(&config).unwrap();
+    std::fs::write(config.join("watch.toml"), "schema = 1\nevery = \"6h\"\n").unwrap();
+
+    let shown_root = root.display().to_string();
+    let json_root = serde_json::to_string(&shown_root).unwrap();
+    let json_root = json_root.trim_matches('"');
+    let normal = |text: &str| {
+        let text = text
+            .replace(json_root, "<root>")
+            .replace(&shown_root, "<root>")
+            .replace(instagram.uri().trim_end_matches('/'), "<instagram>");
+        without_the_runs_times(&text, from - 60, now() + 60)
+    };
+    MATRIX
+        .iter()
+        .map(|(name, args, file)| {
+            let path = file.map(|file| root.join(file));
+            let args: Vec<String> = args
+                .iter()
+                .map(|arg| match (&path, *arg) {
+                    (Some(path), "{file}") => path.display().to_string(),
+                    _ => arg.to_string(),
+                })
+                .collect();
+            let args: Vec<&str> = args.iter().map(String::as_str).collect();
+            let out = run(root, instagram, &args, None);
+            let shown = Shown {
+                code: out.status.code(),
+                stdout: normal(&String::from_utf8_lossy(&out.stdout)),
+                stderr: normal(&String::from_utf8_lossy(&out.stderr)),
+                file: path.map(|path| match std::fs::read(&path) {
+                    Ok(bytes) => String::from_utf8_lossy(&bytes).into_owned(),
+                    Err(e) => format!("not written: {e}"),
+                }),
+            };
+            (*name, shown)
+        })
+        .collect()
+}
+
+fn now() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs()
+}
+
+fn without_the_runs_times(text: &str, from: u64, to: u64) -> String {
+    const MONTHS: [&str; 12] = [
+        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+    ];
+    let text = &without_iso_times(text, from, to);
+    let mut digits = String::new();
+    let mut out = String::new();
+    for c in text.chars().chain(std::iter::once('\0')) {
+        if c.is_ascii_digit() {
+            digits.push(c);
+            continue;
+        }
+        match digits.parse::<u64>() {
+            Ok(moment) if digits.len() == 10 && (from..=to).contains(&moment) => {
+                out.push_str(A_MOMENT);
+            }
+            _ => out.push_str(&digits),
+        }
+        digits.clear();
+        if c != '\0' {
+            out.push(c);
+        }
+    }
+    let dated = |words: &[&str]| -> Option<String> {
+        let [month, day, at, clock, ..] = words else {
+            return None;
+        };
+        let time = clock.get(..5)?;
+        (MONTHS.contains(month)
+            && day.trim_end_matches(',').parse::<u8>().is_ok()
+            && *at == "at"
+            && time.as_bytes()[2] == b':'
+            && time.bytes().filter(u8::is_ascii_digit).count() == 4)
+            .then(|| format!("<when>{}", &clock[5..]))
+    };
+    let lines: Vec<String> = out
+        .lines()
+        .map(|line| {
+            let words: Vec<&str> = line.split(' ').collect();
+            let mut kept = Vec::new();
+            let mut at = 0;
+            while at < words.len() {
+                match dated(&words[at..]) {
+                    Some(when) => {
+                        kept.push(when);
+                        at += 4;
+                    }
+                    None => {
+                        kept.push(words[at].to_string());
+                        at += 1;
+                    }
+                }
+            }
+            kept.join(" ")
+        })
+        .collect();
+    let trailing = if text.ends_with('\n') { "\n" } else { "" };
+    lines.join("\n") + trailing
+}
+
+fn without_iso_times(text: &str, from: u64, to: u64) -> String {
+    const LONG: usize = "2026-11-08T01:00:42Z".len();
+    let mut out = String::new();
+    let mut rest = text;
+    while let Some(at) = rest.find('T') {
+        let start = at.saturating_sub(10);
+        let moment = (at >= 10)
+            .then(|| rest.get(start..start + LONG))
+            .flatten()
+            .and_then(|candidate| candidate.parse::<jiff::Timestamp>().ok())
+            .map(|moment| moment.as_second())
+            .filter(|&moment| u64::try_from(moment).is_ok_and(|m| (from..=to).contains(&m)));
+        match moment {
+            Some(_) => {
+                out.push_str(&rest[..start]);
+                out.push_str(A_MOMENT);
+                rest = &rest[start + LONG..];
+            }
+            None => {
+                out.push_str(&rest[..=at]);
+                rest = &rest[at + 1..];
+            }
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+fn without_request_counts(text: &str) -> String {
+    let lines: Vec<String> = text
+        .lines()
+        .map(|line| {
+            let mut line = line.to_string();
+            for unit in [" requests", " request"] {
+                if let Some(end) = line.find(unit) {
+                    let start = line[..end].rfind(' ').map_or(0, |space| space + 1);
+                    if start < end && line[start..end].bytes().all(|b| b.is_ascii_digit()) {
+                        line.replace_range(start..end, "<n>");
+                        break;
+                    }
+                }
+            }
+            line
+        })
+        .collect();
+    let trailing = if text.ends_with('\n') { "\n" } else { "" };
+    lines.join("\n") + trailing
+}
+
+fn uncounted(run: &[(&'static str, Shown)]) -> Vec<(&'static str, Shown)> {
+    run.iter()
+        .map(|(name, shown)| {
+            let shown = Shown {
+                code: shown.code,
+                stdout: without_request_counts(&shown.stdout),
+                stderr: without_request_counts(&shown.stderr),
+                file: shown.file.clone(),
+            };
+            (*name, shown)
+        })
+        .collect()
+}
+
+const A_MOMENT: &str = "1000000000";
+
+fn json_differences(
+    rest: &serde_json::Value,
+    web: &serde_json::Value,
+    at: &str,
+    found: &mut Vec<String>,
+) {
+    use serde_json::Value;
+    match (rest, web) {
+        (Value::Object(a), Value::Object(b)) => {
+            let keys: std::collections::BTreeSet<&String> = a.keys().chain(b.keys()).collect();
+            for key in keys {
+                let null = Value::Null;
+                let at = format!("{at}/{key}");
+                json_differences(
+                    a.get(key).unwrap_or(&null),
+                    b.get(key).unwrap_or(&null),
+                    &at,
+                    found,
+                );
+            }
+        }
+        (Value::Array(a), Value::Array(b)) if a.len() == b.len() => {
+            for (n, (a, b)) in a.iter().zip(b).enumerate() {
+                json_differences(a, b, &format!("{at}/{n}"), found);
+            }
+        }
+        _ if rest != web => found.push(format!("{at}: {rest} | {web}")),
+        _ => {}
+    }
+}
+
+fn differences(stream: &str, rest: &str, web: &str) -> Vec<String> {
+    let mut found = Vec::new();
+    let documents = |text: &str| -> Option<Vec<serde_json::Value>> {
+        let text = text.trim();
+        if text.is_empty() {
+            return Some(Vec::new());
+        }
+        serde_json::from_str(text)
+            .map(|one| vec![one])
+            .ok()
+            .or_else(|| {
+                text.lines()
+                    .map(|line| serde_json::from_str(line).ok())
+                    .collect()
+            })
+    };
+    if let (Some(a), Some(b)) = (documents(rest), documents(web))
+        && a.len() == b.len()
+    {
+        for (n, (a, b)) in a.iter().zip(&b).enumerate() {
+            let at = if n == 0 {
+                String::new()
+            } else {
+                format!("[{n}]")
+            };
+            json_differences(a, b, &at, &mut found);
+        }
+        return found.into_iter().map(|d| format!("{stream} {d}")).collect();
+    }
+    let (a, b): (Vec<&str>, Vec<&str>) = (rest.lines().collect(), web.lines().collect());
+    line_diff(&a, &b)
+        .into_iter()
+        .map(|d| format!("{stream} {d}"))
+        .collect()
+}
+
+fn line_diff(a: &[&str], b: &[&str]) -> Vec<String> {
+    let mut common = vec![vec![0usize; b.len() + 1]; a.len() + 1];
+    for i in (0..a.len()).rev() {
+        for j in (0..b.len()).rev() {
+            common[i][j] = if a[i] == b[j] {
+                common[i + 1][j + 1] + 1
+            } else {
+                common[i + 1][j].max(common[i][j + 1])
+            };
+        }
+    }
+    let (mut i, mut j, mut found) = (0, 0, Vec::new());
+    while i < a.len() || j < b.len() {
+        if i < a.len() && j < b.len() && a[i] == b[j] {
+            i += 1;
+            j += 1;
+        } else if j == b.len() || (i < a.len() && common[i + 1][j] >= common[i][j + 1]) {
+            found.push(format!("-{}", a[i]));
+            i += 1;
+        } else {
+            found.push(format!("+{}", b[j]));
+            j += 1;
+        }
+    }
+    found
+}
+
+#[test]
+fn a_line_moved_or_repeated_is_a_difference() {
+    assert!(line_diff(&["a", "b"], &["a", "b"]).is_empty());
+    assert_eq!(line_diff(&["a", "b"], &["b", "a"]), ["-a", "+a"]);
+    assert_eq!(line_diff(&["a"], &["a", "a"]), ["+a"]);
+    assert_eq!(line_diff(&["a", "x", "b"], &["a", "b", "y"]), ["-x", "+y"]);
+}
+
+const EXPECTED_DIFFERENCES: &[(&str, &str)] = &[
+    ("*", "stderr -the request budget is rationing"),
+    ("*", "stderr +the request budget is rationing"),
+    ("profile", "stdout /highlights/0/items"),
+    ("profile", "stdout /highlights/0/updated_at"),
+    ("profile", "stdout /highlights/1/items"),
+    ("profile", "stdout /highlights/1/updated_at"),
+    ("highlights", "stdout /highlights/0/items"),
+    ("highlights", "stdout /highlights/0/created_at"),
+    ("highlights", "stdout /highlights/0/updated_at"),
+    ("highlights", "stdout /highlights/1/items"),
+    ("highlights", "stdout /highlights/1/created_at"),
+    ("highlights", "stdout /highlights/1/updated_at"),
+    ("pfp", "stderr -Full size: "),
+];
+
+const ONLY_FROM_THE_BROWSER: [&str; 2] = ["/you_follow: null | ", "/you_requested: null | "];
+
+fn between_the_paths(command: &str, difference: &str) -> bool {
+    EXPECTED_DIFFERENCES.iter().any(|(listed, start)| {
+        (*listed == "*" || *listed == command) && difference.starts_with(start)
+    }) || (difference.starts_with("stdout ")
+        && ONLY_FROM_THE_BROWSER
+            .iter()
+            .any(|key| difference.contains(key)))
+}
+
+fn matrix_differences(
+    before: &[(&'static str, Shown)],
+    after: &[(&'static str, Shown)],
+) -> Vec<(&'static str, String)> {
+    let mut found = Vec::new();
+    for ((name, a), (_, b)) in before.iter().zip(after) {
+        if a.code != b.code {
+            found.push((*name, format!("exit {:?} | {:?}", a.code, b.code)));
+        }
+        let streams = differences("stdout", &a.stdout, &b.stdout)
+            .into_iter()
+            .chain(differences("stderr", &a.stderr, &b.stderr));
+        found.extend(streams.map(|d| (*name, d)));
+        if a.file != b.file {
+            found.push((*name, format!("file {:?} | {:?}", a.file, b.file)));
+        }
+    }
+    found
+}
+
+fn every_command_worked(run: &[(&'static str, Shown)]) {
+    for (name, shown) in run {
+        assert_eq!(shown.code, Some(0), "{name}: {shown:#?}");
+        assert!(
+            shown
+                .file
+                .as_deref()
+                .is_none_or(|file| file.contains("invented")),
+            "{name}: {shown:#?}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn the_two_paths_show_the_same() {
+    let Some(_alone) = a_browser_alone().await else {
+        return;
+    };
+    let rest_world = World::new();
+    let rest_face = rest_world.serve_rest().await;
+    let rest = shown_by(&rest_face, snob_directly);
+    let (web_world, web_face) = fake_instagram().await;
+    let web = shown_by(&web_face, snob);
+
+    every_command_worked(&rest);
+    every_command_worked(&web);
+    let followers = |run: &[(&'static str, Shown)]| -> String {
+        run.iter()
+            .find(|(name, _)| *name == "followers")
+            .map(|(_, shown)| shown.stdout.clone())
+            .unwrap()
+    };
+    assert!(!followers(&rest).contains("you_follow"), "{rest:#?}");
+    assert!(followers(&web).contains("\"you_follow\""), "{web:#?}");
+    let unexpected: Vec<String> = matrix_differences(&uncounted(&rest), &uncounted(&web))
+        .into_iter()
+        .filter(|(name, d)| !between_the_paths(name, d))
+        .map(|(name, d)| format!("{name}: {d}"))
+        .collect();
+    let found = web_world.audit(&web_face, &[]).await;
+    assert!(found.is_empty(), "{found:?}");
+    assert!(
+        unexpected.is_empty(),
+        "{}\n\nrest: {rest:#?}\n\nweb: {web:#?}",
+        unexpected.join("\n")
+    );
+}
+
+#[tokio::test]
+#[ignore = "serves the fake Instagram for a person to use; run by hand"]
+async fn serve_the_fake_world() {
+    let web = World::new();
+    let web_face = web.serve_web().await;
+    let rest = World::new();
+    let rest_face = rest.serve_rest().await;
+    println!("web face:  {}", web_face.uri());
+    println!("REST face: {}", rest_face.uri());
+    let seconds = std::env::var("SNOB_TEST_SERVE_SECS")
+        .ok()
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(600);
+    tokio::time::sleep(std::time::Duration::from_secs(seconds)).await;
+}
+
+#[tokio::test]
+#[ignore = "serves the website's fake Instagram for its recording; run by hand"]
+async fn serve_the_website_world() {
+    let world = World::for_the_website();
+    let face = world.serve_rest().await;
+    println!("REST face: {}", face.uri());
+    let seconds = std::env::var("SNOB_TEST_SERVE_SECS")
+        .ok()
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(600);
+    tokio::time::sleep(std::time::Duration::from_secs(seconds)).await;
+}
+
+#[tokio::test]
+#[ignore = "a measurement of this machine, run by hand"]
+async fn a_page_load_efficient_against_normal() {
+    const RUNS: usize = 10;
+    const MODES: [&str; 2] = ["normal", "eco"];
+
+    let Some(_alone) = a_browser_alone().await else {
+        return;
+    };
+    let (_, instagram) = fake_instagram().await;
+
+    let mut times: [Vec<std::time::Duration>; MODES.len()] = Default::default();
+    for _ in 0..RUNS {
+        for (mode, took) in MODES.iter().zip(&mut times) {
+            let tmp = tempfile::tempdir().unwrap();
+            logged_in(tmp.path(), &instagram, SESSIONID, "the login failed: ");
+            let started = std::time::Instant::now();
+            let out = snob_with(
+                tmp.path(),
+                &instagram,
+                &["profile", "someone", "--format", "json"],
+                None,
+                &[("SNOB_TEST_QOS", mode)],
+            );
+            assert!(out.status.success(), "{}", told(tmp.path(), &out));
+            took.push(started.elapsed());
+        }
+    }
+
+    for (mode, mut took) in MODES.into_iter().zip(times) {
+        took.sort();
+        let at = |share: usize| took[(took.len() * share / 100).min(took.len() - 1)];
+        println!(
+            "{mode:>6}: median {:>6.2} s, p95 {:>6.2} s, slowest {:>6.2} s",
+            at(50).as_secs_f64(),
+            at(95).as_secs_f64(),
+            took[took.len() - 1].as_secs_f64()
+        );
+    }
+}
+
+const RELAYED_LOGIN_PAGE: &str = r#"<!doctype html>
+<html><body style="margin:0">
+<input id="field" style="position:absolute;left:0;top:0;width:400px;height:100px">
+<button id="go" style="position:absolute;left:0;top:200px;width:400px;height:100px"
+  onclick="document.cookie='sessionid='+document.getElementById('field').value+'; path=/; max-age=31536000';
+           document.cookie='ds_user_id=42; path=/'">Log in</button>
+</body></html>"#;
+
+trait RelayStream: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send {}
+impl<T: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send> RelayStream for T {}
+
+async fn reach_the_relay(far_end: &str) -> Box<dyn RelayStream> {
+    #[cfg(unix)]
+    if far_end.starts_with('/') {
+        return Box::new(
+            tokio::net::UnixStream::connect(far_end)
+                .await
+                .expect("the relay's socket takes a connection"),
+        );
+    }
+    Box::new(
+        tokio::net::TcpStream::connect(far_end)
+            .await
+            .expect("the relay's port takes a connection"),
+    )
+}
+
+async fn through_the_relay(far_end: &str, request: &str) -> String {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let mut stream = reach_the_relay(far_end).await;
+    stream.write_all(request.as_bytes()).await.unwrap();
+    let mut answer = Vec::new();
+    tokio::time::timeout(
+        std::time::Duration::from_secs(20),
+        stream.read_to_end(&mut answer),
+    )
+    .await
+    .expect("the relay answers")
+    .unwrap();
+    String::from_utf8_lossy(&answer).into_owned()
+}
+
+async fn logged_in_through_the_relay(
+    root: &Path,
+    instagram: &MockServer,
+    args: &[&str],
+    envs: &[(&str, &str)],
+    before_typing: impl AsyncFnOnce(),
+) -> (Output, String, String) {
+    use std::io::BufRead;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    Mock::given(method("GET"))
+        .and(url_path("/accounts/login/"))
+        .respond_with(ResponseTemplate::new(200).set_body_raw(RELAYED_LOGIN_PAGE, "text/html"))
+        .with_priority(1)
+        .mount(instagram)
+        .await;
+
+    let mut child = snob_started(root, instagram, args, None, envs);
+    let stderr = child.stderr.take().expect("stderr was piped");
+    let (lines, said) = std::sync::mpsc::channel::<String>();
+    let reader = std::thread::spawn(move || {
+        for line in std::io::BufReader::new(stderr).lines() {
+            let Ok(line) = line else { break };
+            if lines.send(line).is_err() {
+                break;
+            }
+        }
+    });
+    let mut printed = Vec::new();
+    let (mut tunnel, mut link) = (None, None);
+    while tunnel.is_none() || link.is_none() {
+        let line = said
+            .recv_timeout(std::time::Duration::from_secs(120))
+            .unwrap_or_else(|_| panic!("no tunnel and link were printed:\n{}", printed.join("\n")));
+        let trimmed = line.trim().to_string();
+        if trimmed.starts_with("ssh -N ") {
+            tunnel = Some(trimmed.clone());
+        } else if trimmed.starts_with("http://127.0.0.1:") {
+            link = Some(trimmed.clone());
+        }
+        printed.push(line);
+    }
+    let (tunnel, link) = (tunnel.unwrap(), link.unwrap());
+    let forward = tunnel
+        .split_whitespace()
+        .skip_while(|word| *word != "-L")
+        .nth(1)
+        .expect("a forward")
+        .trim_matches('"')
+        .strip_prefix("127.0.0.1:")
+        .expect("a near end on loopback");
+    let (near_port, far_end) = forward.split_once(':').expect("port:far end");
+    let token = link.rsplit('/').next().expect("a token");
+    assert!(
+        link.contains(&format!(":{near_port}/")),
+        "{tunnel} / {link}"
+    );
+    let host = format!("127.0.0.1:{near_port}");
+
+    let opened = through_the_relay(
+        far_end,
+        &format!("GET /{token} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n\r\n"),
+    )
+    .await;
+    assert!(opened.starts_with("HTTP/1.1 303"), "{opened}");
+    assert!(!opened.contains("Set-Cookie"), "{opened}");
+    let key = opened
+        .lines()
+        .find_map(|l| l.strip_prefix("Location: ./#"))
+        .expect("a key for the spent token")
+        .to_string();
+    let again = through_the_relay(
+        far_end,
+        &format!("GET /{token} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n\r\n"),
+    )
+    .await;
+    assert!(
+        again.starts_with("HTTP/1.1 404"),
+        "the link opens once: {again}"
+    );
+    assert!(!again.contains(&key), "the key is handed out once: {again}");
+    let page = through_the_relay(
+        far_end,
+        &format!("GET / HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n\r\n"),
+    )
+    .await;
+    assert!(
+        page.starts_with("HTTP/1.1 200") && !page.contains(&key),
+        "the page holds nothing: {page}"
+    );
+
+    let mut events = reach_the_relay(far_end).await;
+    events
+        .write_all(
+            format!("GET /events HTTP/1.1\r\nHost: {host}\r\nX-Snob-Key: {key}\r\n\r\n").as_bytes(),
+        )
+        .await
+        .unwrap();
+    let mut streamed = String::new();
+    let mut chunk = vec![0u8; 64 * 1024];
+    let read_until = |wanted: &'static str| move |streamed: &String| streamed.contains(wanted);
+    let mut read_events = async |streamed: &mut String, done: &dyn Fn(&String) -> bool| {
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(90);
+        while !done(streamed) {
+            let read = tokio::time::timeout_at(deadline, events.read(&mut chunk))
+                .await
+                .unwrap_or_else(|_| {
+                    panic!(
+                        "the event stream did not get there:\n{}",
+                        &streamed[..streamed.len().min(2000)]
+                    )
+                })
+                .unwrap();
+            assert!(read > 0, "the event stream ended:\n{streamed}");
+            streamed.push_str(&String::from_utf8_lossy(&chunk[..read]));
+        }
+    };
+    read_events(&mut streamed, &read_until("/accounts/login/")).await;
+    let after = streamed.len();
+    read_events(&mut streamed, &move |s: &String| {
+        s[after..].contains("event: frame")
+    })
+    .await;
+    assert!(
+        streamed.contains(r#"data: {"data":"/9j/"#),
+        "frames are JPEG: {}",
+        &streamed[..streamed.len().min(300)]
+    );
+    tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+
+    before_typing().await;
+    let click = |x: u32, y: u32| {
+        format!(
+            r#"{{"t":"mouse","kind":"move","x":{x},"y":{y}}},
+               {{"t":"mouse","kind":"down","x":{x},"y":{y},"button":"left","buttons":1,"clicks":1}},
+               {{"t":"mouse","kind":"up","x":{x},"y":{y},"button":"left","buttons":0,"clicks":1}}"#
+        )
+    };
+    let body = format!(
+        r#"[{},{{"t":"text","text":"42%3Aremote%3A1"}},
+            {{"t":"key","down":true,"key":"7","code":"Digit7","keyCode":55,"text":"7"}},
+            {{"t":"key","down":false,"key":"7","code":"Digit7","keyCode":55}},{}]"#,
+        click(50, 50),
+        click(50, 250)
+    );
+    let posted = through_the_relay(
+        far_end,
+        &format!(
+            "POST /input HTTP/1.1\r\nHost: {host}\r\nX-Snob-Key: {key}\r\n\
+             Origin: http://{host}\r\nContent-Type: application/json\r\n\
+             Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        ),
+    )
+    .await;
+    assert!(posted.starts_with("HTTP/1.1 204"), "{posted}");
+
+    read_events(&mut streamed, &read_until("event: done")).await;
+    drop(events);
+    let out = child.wait_with_output().expect("the login finishes");
+    reader.join().unwrap();
+    let rest: Vec<String> = said.try_iter().collect();
+    let logged = format!("{}\n{}", printed.join("\n"), rest.join("\n"));
+    (out, logged, far_end.to_string())
+}
+
+#[tokio::test]
+async fn a_login_through_the_relay_is_stored() {
+    let Some(_alone) = a_browser_alone().await else {
+        return;
+    };
+    let tmp = tempfile::tempdir().unwrap();
+    let (_world, instagram) = fake_instagram().await;
+
+    let (out, logged, far_end) = logged_in_through_the_relay(
+        tmp.path(),
+        &instagram,
+        &["login", "--remote"],
+        &[],
+        async || {},
+    )
+    .await;
+    assert!(
+        out.status.success(),
+        "{logged}\n{}",
+        String::from_utf8_lossy(&out.stdout)
+    );
+    assert!(
+        String::from_utf8_lossy(&out.stdout).contains("Session stored"),
+        "{logged}\n{}",
+        String::from_utf8_lossy(&out.stdout)
+    );
+    #[cfg(unix)]
+    assert!(
+        !std::path::Path::new(&far_end).exists(),
+        "the relay's socket goes with it"
+    );
+    #[cfg(not(unix))]
+    let _ = far_end;
+
+    let whoami = snob(tmp.path(), &instagram, &["whoami", "--json"], None);
+    assert!(whoami.status.success(), "{}", told(tmp.path(), &whoami));
+    assert!(
+        last_session_seen(&instagram)
+            .await
+            .contains("42%3Aremote%3A17")
+    );
+
+    let received = snobs_requests(&instagram).await;
+    let login_page = received
+        .iter()
+        .find(|r| r.url.path() == "/accounts/login/")
+        .expect("the login page was loaded");
+    let document = received
+        .iter()
+        .rev()
+        .find(|r| r.url.path() == "/")
+        .expect("the site was loaded");
+    for name in [
+        "user-agent",
+        "sec-ch-ua",
+        "sec-ch-ua-mobile",
+        "sec-ch-ua-platform",
+    ] {
+        let at_login = header(login_page, name).unwrap_or_default();
+        assert!(!at_login.is_empty(), "the login page was sent no {name}");
+        assert!(!at_login.contains("Headless"), "{name}: {at_login}");
+        assert_eq!(
+            Some(at_login),
+            header(document, name),
+            "{name} at the login and after it"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_login_waits_for_a_walks_own_browser_before_replacing_the_profile() {
+    let Some(_alone) = a_browser_alone().await else {
+        return;
+    };
+    let tmp = tempfile::tempdir().unwrap();
+    let (world, instagram) = fake_instagram().await;
+    Mock::given(method("GET"))
+        .and(path_regex(
+            r"^/api/v1/friendships/42/(followers|following)/$",
+        ))
+        .respond_with(Held(world.lists()))
+        .with_priority(1)
+        .up_to_n_times(1)
+        .mount(&instagram)
+        .await;
+    logged_in(tmp.path(), &instagram, SESSIONID, "");
+    let paths = AppPaths::rooted_at(tmp.path());
+    owner_gone(&paths).await;
+
+    let mut walk = None;
+    let (out, logged, _) = logged_in_through_the_relay(
+        tmp.path(),
+        &instagram,
+        &["login", "--remote", "--add"],
+        &[],
+        async || {
+            let since = requests_so_far(&instagram).await;
+            walk = Some(snob_started(
+                tmp.path(),
+                &instagram,
+                CROSSING_42,
+                None,
+                &[("SNOB_NO_OWNER", "1")],
+            ));
+            a_list_of_42_asked_for(&instagram, since).await;
+        },
+    )
+    .await;
+    let walk = walk.expect("the walk was started");
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(out.status.success(), "{logged}\n{stdout}");
+    assert!(stdout.contains("Session stored"), "{logged}\n{stdout}");
+    assert!(
+        !logged.contains("The profile the login happened in stays at"),
+        "{logged}"
+    );
+
+    let walked = walk.wait_with_output().unwrap();
+    assert!(walked.status.success(), "{}", told(tmp.path(), &walked));
+    let profiles: Vec<String> = std::fs::read_dir(paths.browser_profile())
+        .unwrap()
+        .flatten()
+        .filter(|entry| entry.path().is_dir())
+        .map(|entry| entry.file_name().to_string_lossy().into_owned())
+        .collect();
+    assert_eq!(profiles, ["42"], "a profile was left beside the account's");
+    assert!(
+        !paths.browser_profile().join("42.claimed").exists(),
+        "the login's claim was left"
+    );
+    let last_list = snobs_requests(&instagram)
+        .await
+        .into_iter()
+        .rfind(|r| r.url.path().starts_with("/api/v1/friendships/42/"))
+        .expect("the walk asked for its lists");
+    assert!(
+        header(&last_list, "cookie").is_some_and(|c| c.contains("sessionid=42%3Aremote%3A17")),
+        "the walk went on from a profile the login did not make"
+    );
+}
+
+#[cfg(feature = "mcp")]
+struct Agent {
+    _child: tokio::process::Child,
+    stdin: tokio::process::ChildStdin,
+    lines: tokio::io::Lines<tokio::io::BufReader<tokio::process::ChildStdout>>,
+    next: u64,
+}
+
+#[cfg(feature = "mcp")]
+impl Agent {
+    async fn start(root: &Path, instagram: &MockServer, args: &[&str]) -> Self {
+        use tokio::io::AsyncBufReadExt;
+        let mut child = tokio::process::Command::new(env!("CARGO_BIN_EXE_snob"))
+            .arg("--sandbox-root")
+            .arg(root)
+            .arg("--ig-base-url")
+            .arg(instagram.uri())
+            .arg("--through-the-browser")
+            .arg("mcp")
+            .args(args)
+            .env("NO_COLOR", "1")
+            .env("SNOB_FFMPEG", root.join("no-ffmpeg-here"))
+            .env_remove("SNOB_NO_BROWSER")
+            .env_remove("SNOB_NO_OWNER")
+            .env_remove("SNOB_ACCOUNT")
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::null())
+            .kill_on_drop(true)
+            .spawn()
+            .expect("the binary runs");
+        let stdin = child.stdin.take().unwrap();
+        let lines = tokio::io::BufReader::new(child.stdout.take().unwrap()).lines();
+        let mut agent = Self {
+            _child: child,
+            stdin,
+            lines,
+            next: 0,
+        };
+        let hello = agent
+            .ask(
+                "initialize",
+                serde_json::json!({
+                    "protocolVersion": "2025-11-25",
+                    "capabilities": {},
+                    "clientInfo": { "name": "an agent", "version": "0" }
+                }),
+            )
+            .await;
+        assert_eq!(hello["result"]["serverInfo"]["name"], "snob", "{hello}");
+        agent
+            .send(serde_json::json!({"jsonrpc": "2.0", "method": "notifications/initialized"}))
+            .await;
+        agent
+    }
+
+    async fn send(&mut self, message: serde_json::Value) {
+        use tokio::io::AsyncWriteExt;
+        let mut line = message.to_string();
+        line.push('\n');
+        self.stdin.write_all(line.as_bytes()).await.unwrap();
+        self.stdin.flush().await.unwrap();
+    }
+
+    async fn ask(&mut self, method: &str, params: serde_json::Value) -> serde_json::Value {
+        self.next += 1;
+        let id = self.next;
+        self.send(
+            serde_json::json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params}),
+        )
+        .await;
+        let answer = async {
+            while let Some(line) = self.lines.next_line().await.unwrap() {
+                let message: serde_json::Value = serde_json::from_str(&line).unwrap();
+                if message["id"] == id {
+                    return message;
+                }
+            }
+            panic!("the server went away before answering {method}");
+        };
+        tokio::time::timeout(std::time::Duration::from_secs(180), answer)
+            .await
+            .expect("an answer within three minutes")
+    }
+
+    async fn call(&mut self, tool: &str, arguments: serde_json::Value) -> serde_json::Value {
+        let answer = self
+            .ask(
+                "tools/call",
+                serde_json::json!({ "name": tool, "arguments": arguments }),
+            )
+            .await;
+        let result = answer["result"].clone();
+        assert_eq!(result["isError"], false, "{tool}: {answer}");
+        result
+    }
+}
+
+#[cfg(feature = "mcp")]
+async fn grid_pages_asked(instagram: &MockServer) -> usize {
+    snobs_requests(instagram)
+        .await
+        .iter()
+        .filter(|r| {
+            url::form_urlencoded::parse(&r.body)
+                .any(|(n, v)| n == "fb_api_req_friendly_name" && v.contains("ProfilePosts"))
+        })
+        .count()
+}
+
+#[cfg(feature = "mcp")]
+#[tokio::test]
+async fn an_agents_likes_count_toward_max_writes_per_day() {
+    let Some(_alone) = a_browser_alone().await else {
+        return;
+    };
+    let tmp = tempfile::tempdir().unwrap();
+    let (world, instagram) = fake_instagram().await;
+    logged_in(tmp.path(), &instagram, SESSIONID, "the login failed: ");
+    let code = snob_fake_ig::clips::reel_code(3);
+    let pk = snob_fake_ig::clips::reel_pk(3);
+    let reel = serde_json::json!({ "reel": format!("https://www.instagram.com/reel/{code}/") });
+    let mut agent = Agent::start(
+        tmp.path(),
+        &instagram,
+        &["--allow-writes", "--max-writes-per-day", "1"],
+    )
+    .await;
+    let called = async |agent: &mut Agent, tool: &str, arguments: serde_json::Value| {
+        agent
+            .ask(
+                "tools/call",
+                serde_json::json!({ "name": tool, "arguments": arguments }),
+            )
+            .await["result"]
+            .clone()
+    };
+
+    let asking = called(&mut agent, "snob_like", reel.clone()).await;
+    let asked = &asking["structuredContent"];
+    assert_eq!(asked["status"], "confirmation_required", "{asking}");
+    assert_eq!(
+        asked["question"],
+        format!(
+            "Like the reel {code} on Instagram? Its author will be notified. Agents' writes \
+             left on this account today, this one included: 1 of 1."
+        ),
+        "{asking}"
+    );
+    assert!(world.likes().is_empty(), "nothing before the yes");
+    let mut yes = reel.clone();
+    yes["confirmation"] = asked["confirmation"].clone();
+    let done = called(&mut agent, "snob_like", yes).await;
+    assert_eq!(done["isError"], false, "{done}");
+    assert_eq!(done["structuredContent"]["outcome"], "liked", "{done}");
+    assert_eq!(done["structuredContent"]["reel"]["code"], code.as_str());
+    assert!(world.is_liked(pk));
+    let likes = world.likes();
+    assert_eq!(likes.len(), 1, "{likes:?}");
+    assert!(!likes[0].apps, "snob's own");
+    assert!(likes[0].referrer.ends_with(&format!("/reels/{code}/")));
+
+    let sent = requests_so_far(&instagram).await;
+    for (tool, arguments) in [
+        ("snob_unlike", reel.clone()),
+        ("snob_follow", serde_json::json!({ "account": "someone" })),
+    ] {
+        let refused = called(&mut agent, tool, arguments).await;
+        assert_eq!(refused["isError"], true, "{tool}: {refused}");
+        assert_eq!(
+            refused["structuredContent"]["error"]["code"], "mcp_write_cap",
+            "{tool}: {refused}"
+        );
+    }
+    assert_eq!(requests_so_far(&instagram).await, sent, "nothing sent");
+    assert!(world.is_liked(pk));
+    assert_eq!(world.likes().len(), 1);
+
+    let status = snob(
+        tmp.path(),
+        &instagram,
+        &["status", "--agents", "--json"],
+        None,
+    );
+    assert!(status.status.success(), "{}", told(tmp.path(), &status));
+    let said: serde_json::Value = serde_json::from_slice(&status.stdout).unwrap();
+    let acts = said["agents"]["acts"].as_array().expect("the acts");
+    assert_eq!(acts.len(), 1, "{said}");
+    assert_eq!(acts[0]["action"], "like");
+    assert_eq!(acts[0]["write"], true);
+    assert_eq!(acts[0]["reel"]["code"], code.as_str());
+    assert_eq!(said["agents"]["writes"], 1);
+}
+
+#[cfg(feature = "mcp")]
+#[tokio::test]
+async fn an_agent_keeps_an_accounts_new_posts_and_reads_less_the_next_day() {
+    let Some(_alone) = a_browser_alone().await else {
+        return;
+    };
+    let tmp = tempfile::tempdir().unwrap();
+    let world = World::new();
+    world.person(ig::SOMEONE, |p| p.posts = 14);
+    let instagram = world.serve_web().await;
+    logged_in(tmp.path(), &instagram, SESSIONID, "the login failed: ");
+    let kept = tmp.path().join("kept");
+    std::fs::create_dir(&kept).unwrap();
+    let files = || {
+        let mut names: Vec<String> = std::fs::read_dir(&kept)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        names
+    };
+    let mut agent = Agent::start(
+        tmp.path(),
+        &instagram,
+        &["--downloads-dir", kept.to_str().unwrap()],
+    )
+    .await;
+
+    let before = requests_so_far(&instagram).await;
+    let grid = agent
+        .call(
+            "snob_posts",
+            serde_json::json!({ "account": "someone", "pages": 2, "brief": true }),
+        )
+        .await;
+    let listed = &grid["structuredContent"];
+    assert_eq!(listed["count"], 14, "{grid}");
+    assert_eq!(listed["pages_read"], 2, "{grid}");
+    assert_eq!(listed["until"], serde_json::Value::Null, "{grid}");
+    assert_eq!(grid_pages_asked(&instagram).await, 2);
+    let day_one = requests_so_far(&instagram).await - before;
+    let posts = listed["items"].as_array().expect("the posts").clone();
+    assert_eq!(posts.len(), 14, "all of them fit a brief page: {grid}");
+    let code_of = |post: &serde_json::Value| post["code"].as_str().unwrap().to_string();
+    assert_eq!(code_of(&posts[0]), ig::code_of(ig::post_pk(ig::SOMEONE, 0)));
+    assert_eq!(
+        posts[0]["pk"],
+        ig::post_pk(ig::SOMEONE, 0).to_string().as_str()
+    );
+    assert!(posts[0].get("caption").is_none(), "brief: {grid}");
+    assert_eq!(posts[0]["item_count"], 2, "{grid}");
+
+    let seen = agent
+        .call(
+            "snob_posts",
+            serde_json::json!({ "account": "someone", "pictures": true }),
+        )
+        .await;
+    let pictures = seen["content"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|block| block["type"] == "image")
+        .count();
+    assert_eq!(pictures, 12, "one of each post on the page: {seen}");
+    assert!(!seen["structuredContent"].to_string().contains("/media/"));
+
+    for post in [&posts[0], &posts[2]] {
+        let saved = agent
+            .call(
+                "snob_post_download",
+                serde_json::json!({ "link": post["url"] }),
+            )
+            .await;
+        let told = &saved["structuredContent"];
+        assert_eq!(told["post"]["code"], post["code"], "{saved}");
+        assert_eq!(told["failed"], serde_json::json!([]), "{saved}");
+        assert_eq!(told["left"], serde_json::json!([]), "{saved}");
+    }
+    let (first, third) = (code_of(&posts[0]), code_of(&posts[2]));
+    assert_eq!(
+        files(),
+        [
+            format!("someone-{first}-1.jpg"),
+            format!("someone-{first}-2.mp4"),
+            format!("someone-{third}.jpg"),
+        ]
+    );
+
+    world.person(ig::SOMEONE, |p| p.newer = 2);
+    let known: Vec<String> = posts.iter().take(3).map(code_of).collect();
+    let before = requests_so_far(&instagram).await;
+    let pages_before = grid_pages_asked(&instagram).await;
+    let again = agent
+        .call(
+            "snob_posts",
+            serde_json::json!({ "account": "someone", "until": known, "brief": true }),
+        )
+        .await;
+    let listed = &again["structuredContent"];
+    assert_eq!(listed["pages_read"], 1, "{again}");
+    assert_eq!(listed["until"]["reached"], true, "{again}");
+    assert_eq!(listed["until"]["code"], first.as_str(), "{again}");
+    assert_eq!(
+        grid_pages_asked(&instagram).await - pages_before,
+        1,
+        "one page, not the three it may read"
+    );
+    let day_two = requests_so_far(&instagram).await - before;
+    eprintln!("listing the grid cost {day_one} requests the first day and {day_two} the second");
+    assert!(
+        day_two < day_one,
+        "the second day cost {day_two} requests and the first {day_one}"
+    );
+
+    let now = listed["items"].as_array().expect("the posts");
+    let new: Vec<&serde_json::Value> = now
+        .iter()
+        .take_while(|post| post["code"] != first.as_str())
+        .collect();
+    let new_codes: Vec<String> = new.iter().map(|post| code_of(post)).collect();
+    assert_eq!(
+        new_codes,
+        [
+            ig::code_of(ig::newer_post(ig::SOMEONE, 1)),
+            ig::code_of(ig::newer_post(ig::SOMEONE, 0)),
+        ],
+        "{again}"
+    );
+    assert!(
+        new_codes
+            .iter()
+            .all(|code| !posts.iter().any(|p| &code_of(p) == code))
+    );
+    assert!(now.iter().any(|post| post["code"] == third.as_str()));
+
+    for post in &new {
+        agent
+            .call(
+                "snob_post_download",
+                serde_json::json!({ "link": post["url"] }),
+            )
+            .await;
+    }
+    let twice = agent
+        .call("snob_post_download", serde_json::json!({ "link": third }))
+        .await;
+    assert_eq!(
+        twice["structuredContent"]["saved"][0]["already"], true,
+        "{twice}"
+    );
+    assert_eq!(files(), {
+        let mut names = vec![
+            format!("someone-{first}-1.jpg"),
+            format!("someone-{first}-2.mp4"),
+            format!("someone-{third}.jpg"),
+            format!("someone-{}.jpg", new_codes[0]),
+            format!("someone-{}.jpg", new_codes[1]),
+        ];
+        names.sort();
+        names
+    });
+
+    for request in snobs_requests(&instagram).await {
+        let path = request.url.path();
+        assert!(!path.contains("seen"), "a request went to {path}");
+    }
+    let found = world.audit(&instagram, &["/api/v1/feed/user/*/"]).await;
+    assert!(found.is_empty(), "{found:?}");
+}

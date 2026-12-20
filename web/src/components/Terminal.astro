@@ -1,0 +1,53 @@
+---
+import type { Segment, TerminalLine, Tone } from '@/lib/terminal';
+
+interface Props {
+  label: string;
+  lines: readonly TerminalLine[];
+  size?: 'sm' | 'md';
+  wrap?: boolean;
+  class?: string;
+}
+
+const { label, lines, size = 'md', wrap = false, class: className } = Astro.props;
+
+const tones: Record<Tone, string> = {
+  plain: '',
+  dim: 'text-term-dim',
+  ok: 'text-term-ok',
+  warn: 'text-term-warn',
+  error: 'text-term-error',
+  info: 'text-term-info',
+  prompt: 'text-term-prompt',
+};
+
+const hasActions = Astro.slots.has('actions');
+
+const segmentsOf = (output: string | Segment[]): Segment[] =>
+  typeof output === 'string' ? [output] : output;
+---
+
+<figure
+  aria-label={label}
+  class:list={[
+    'relative overflow-x-auto border border-term-line bg-term-bg text-term-text',
+    size === 'sm' ? 'rounded-control px-3 py-2 text-[0.8125rem]' : 'rounded-card px-4 py-3 text-code',
+    hasActions && 'pr-20',
+    className,
+  ]}
+>
+  <pre class:list={['font-mono leading-[1.65]', (size === 'sm' || hasActions || wrap) && 'whitespace-pre-wrap break-words']}><code>{
+    lines.map((line) =>
+      'command' in line ? (
+        <span class="block"><span aria-hidden="true" class="text-term-prompt">$ </span>{line.command}</span>
+      ) : (
+        <span class="block min-h-[1lh]" aria-hidden={line.art ? 'true' : undefined}>{
+          segmentsOf(line.output).map((segment) =>
+            typeof segment === 'string' ? segment : <span class={tones[segment.tone]}>{segment.text}</span>,
+          )
+        }</span>
+      ),
+    )
+  }</code></pre>
+  {hasActions && <div class="absolute top-2 right-2"><slot name="actions" /></div>}
+</figure>

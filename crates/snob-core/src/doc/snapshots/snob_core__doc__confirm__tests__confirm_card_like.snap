@@ -1,0 +1,19 @@
+---
+source: crates/snob-core/src/doc/confirm.rs
+expression: "serde_json::to_string_pretty(&card.to_json()).unwrap()"
+---
+{
+  "account": null,
+  "action": "like",
+  "effect": "Its author will be notified.",
+  "picture": null,
+  "reel": {
+    "code": "DAbCdEfGhIj"
+  },
+  "viewer": {
+    "pk": 42,
+    "username": "me"
+  },
+  "writes_a_day": null,
+  "writes_left": null
+}

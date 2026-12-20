@@ -1,0 +1,908 @@
+use std::path::{Path, PathBuf};
+
+use crate::store::paths::AppPaths;
+use anyhow::{Context, Result, bail};
+use serde_json::{Value, json};
+use snob_core::Pk;
+use snob_core::session::Session;
+
+use super::COMMAND_TIMEOUT;
+use super::live::Live;
+
+pub(super) async fn sync_cookies(
+    live: &mut Live,
+    session: &Session,
+    origin: &str,
+    mark: &mut ProfileMark,
+) -> Result<bool> {
+    let host = url::Url::parse(origin)?
+        .host_str()
+        .unwrap_or_default()
+        .to_string();
+    let on_instagram = crate::browser::cdp::is_instagram(&host);
+    let named = |c: &Value, name: &str| c.get("name").and_then(Value::as_str) == Some(name);
+
+    let jar = live.cdp.cookies().await?;
+    let site: Vec<&Value> = jar
+        .iter()
+        .filter(|c| of_site(&host, c.get("domain").and_then(Value::as_str).unwrap_or("")))
+        .collect();
+    let held = site
+        .iter()
+        .filter(|c| named(c, "sessionid"))
+        .filter_map(|c| c.get("value").and_then(Value::as_str))
+        .collect::<Vec<_>>();
+
+    let emptied = match needs(&held, mark, session) {
+        Needs::Nothing => {
+            mark.handed(session);
+            return Ok(true);
+        }
+        Needs::KeepsALaterLogin => return Ok(false),
+        Needs::Writing { emptied } => emptied,
+    };
+
+    let mut device_kept = std::collections::HashSet::new();
+    if emptied {
+        tracing::warn!(
+            account = %session.ds_user_id,
+            "the account's browser profile held another account's cookies; emptying it"
+        );
+        live.cdp
+            .browser_call("Storage.clearCookies", json!({}))
+            .await?;
+        live.cdp
+            .page_call(
+                &live.account.tab,
+                "Storage.clearDataForOrigin",
+                json!({ "origin": origin, "storageTypes": "all" }),
+                COMMAND_TIMEOUT,
+            )
+            .await?;
+    } else {
+        for name in ["mid", "ig_did", "datr"] {
+            if site.iter().any(|c| named(c, name)) {
+                device_kept.insert(name);
+            }
+        }
+    }
+
+    let a_year = snob_core::clock::now().get() + 365 * 24 * 3600;
+    let secure = origin.starts_with("https://");
+    let cookie = |name: &str, value: &str, http_only: bool| {
+        let mut c = json!({
+            "name": name,
+            "value": value,
+            "path": "/",
+            "secure": secure,
+            "httpOnly": http_only,
+            "expires": a_year,
+        });
+        if on_instagram {
+            c["domain"] = json!(".instagram.com");
+        } else {
+            c["url"] = json!(format!("{origin}/"));
+        }
+        c
+    };
+    let mut set = vec![
+        cookie("sessionid", session.sessionid.expose(), true),
+        cookie("ds_user_id", &session.ds_user_id.to_string(), false),
+    ];
+    if let Some(token) = &session.csrftoken {
+        set.push(cookie("csrftoken", token.expose(), false));
+    }
+    for (name, value) in [
+        ("mid", session.mid.as_deref()),
+        ("ig_did", session.ig_did.as_deref()),
+        ("datr", session.datr.as_deref()),
+    ] {
+        if let Some(value) = value.filter(|v| !v.is_empty())
+            && !device_kept.contains(name)
+        {
+            set.push(cookie(name, value, name != "mid"));
+        }
+    }
+    live.cdp
+        .browser_call("Storage.setCookies", json!({ "cookies": set }))
+        .await?;
+
+    mark.handed(session);
+    Ok(true)
+}
+
+const DEVICE_COOKIES: [&str; 5] = ["datr", "ig_did", "mid", "wd", "rur"];
+
+pub(super) fn device_cookies(jar: &[Value], host: &str) -> (Vec<&'static str>, Vec<&'static str>) {
+    let held = |name: &str| {
+        jar.iter().any(|c| {
+            c.get("name").and_then(Value::as_str) == Some(name)
+                && c.get("value")
+                    .and_then(Value::as_str)
+                    .is_some_and(|value| !value.is_empty())
+                && of_site(host, c.get("domain").and_then(Value::as_str).unwrap_or(""))
+        })
+    };
+    DEVICE_COOKIES.into_iter().partition(|name| held(name))
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum Needs {
+    Nothing,
+    KeepsALaterLogin,
+    Writing { emptied: bool },
+}
+
+fn of_site(host: &str, domain: &str) -> bool {
+    if crate::browser::cdp::is_instagram(host) {
+        crate::browser::cdp::is_instagram(domain)
+    } else {
+        domain.trim_start_matches('.') == host
+    }
+}
+
+fn needs(held: &[&str], mark: &ProfileMark, session: &Session) -> Needs {
+    let this = |v: &&str| snob_core::session::account_in(v) == Some(session.ds_user_id);
+    let holds_another =
+        held.iter().any(|v| !this(v)) || mark.pk.is_some_and(|pk| pk != session.ds_user_id.get());
+    if holds_another {
+        return Needs::Writing { emptied: true };
+    }
+    if held.iter().any(this) {
+        let given = session.fingerprint();
+        if mark.session.as_deref() == Some(given.as_str())
+            || held.contains(&session.sessionid.expose())
+        {
+            return Needs::Nothing;
+        }
+        if mark.session.is_some() && mark.made.is_some_and(|made| session.created_at < made) {
+            return Needs::KeepsALaterLogin;
+        }
+    }
+    Needs::Writing { emptied: false }
+}
+
+#[derive(Debug, Default, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct ProfileMark {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub browser: Option<PathBuf>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pk: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub made: Option<snob_core::Epoch>,
+}
+
+impl ProfileMark {
+    const FILE: &'static str = "snob-profile.json";
+
+    pub fn read(profile: &Path) -> Self {
+        std::fs::read(profile.join(Self::FILE))
+            .ok()
+            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+            .unwrap_or_default()
+    }
+
+    pub fn write(&self, profile: &Path) {
+        let path = profile.join(Self::FILE);
+        let temporary = profile.join(format!(".{}.{}.tmp", Self::FILE, std::process::id()));
+        let written = serde_json::to_vec_pretty(self)
+            .map_err(std::io::Error::other)
+            .and_then(|bytes| std::fs::write(&temporary, bytes))
+            .and_then(|()| std::fs::rename(&temporary, &path));
+        if let Err(e) = written {
+            let _ = std::fs::remove_file(&temporary);
+            tracing::debug!(error = %e, path = %path.display(), "could not write the profile mark");
+        }
+    }
+
+    pub(super) fn handed(&mut self, session: &Session) {
+        self.pk = Some(session.ds_user_id.get());
+        self.session = Some(session.fingerprint());
+        self.made = Some(session.created_at);
+    }
+
+    pub fn after_login(profile: &Path, browser: &crate::browser::Browser, session: &Session) {
+        let mut mark = Self {
+            browser: Some(browser.path.clone()),
+            ..Self::default()
+        };
+        mark.handed(session);
+        mark.write(profile);
+    }
+
+    pub fn forget_session(profile: &Path) {
+        let mut mark = Self::read(profile);
+        if mark.session.is_none() && mark.made.is_none() {
+            return;
+        }
+        mark.session = None;
+        mark.made = None;
+        mark.write(profile);
+    }
+}
+
+pub fn for_account(paths: &AppPaths, pk: Pk) -> Result<(PathBuf, bool)> {
+    settle_the_layout(paths, Some(pk))?;
+    let profile = paths.browser_profile_for(pk);
+    let existed = profile.is_dir();
+    create_private(&paths.browser_profile())?;
+    create_private(&profile)?;
+    Ok((profile, existed))
+}
+
+pub fn for_a_login(paths: &AppPaths) -> Result<PathBuf> {
+    settle_the_layout(paths, None)?;
+    create_private(&paths.browser_profile())?;
+    let profile = paths
+        .browser_profile()
+        .join(format!("{LOGIN_PREFIX}{}", std::process::id()));
+    crate::store::fs_security::create_fresh_private_dir(&profile)
+        .with_context(|| format!("could not create {}", profile.display()))?;
+    Ok(profile)
+}
+
+const LOGIN_PREFIX: &str = "login-";
+
+const REPLACED: &str = ".replaced-";
+
+const UNCLAIMED: &str = "unclaimed";
+
+fn moving(paths: &AppPaths) -> PathBuf {
+    paths.data_dir().join("browser-profile.moving")
+}
+
+pub fn every_profile(paths: &AppPaths) -> Vec<PathBuf> {
+    vec![paths.browser_profile(), moving(paths)]
+}
+
+fn settle_the_layout(paths: &AppPaths, asking: Option<Pk>) -> Result<()> {
+    paths.ensure_dirs()?;
+    let root = paths.browser_profile();
+    let aside = moving(paths);
+    if !aside.exists() {
+        if !is_one_profile(&root) {
+            return Ok(());
+        }
+        if holds_account_profiles(&root) {
+            bail!(
+                "an older version of snob is using {} as a single browser profile, beside \
+                 the profiles this version keeps there for each account.\n\
+                 Stop or upgrade that version — a scheduled \"snob watch\" is the usual one — \
+                 then remove everything at the top of that directory except the account \
+                 directories, whose names are numbers.",
+                root.display()
+            );
+        }
+        if in_use(&root) {
+            bail!(
+                "another snob is using the browser profile at {}, which this version keeps \
+                 per account.\n\
+                 Wait for that run to finish and try again.",
+                root.display()
+            );
+        }
+        rename_patiently(&root, &aside)?;
+    }
+
+    let mark = std::fs::read(aside.join(ProfileMark::FILE))
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
+        .unwrap_or(Value::Null);
+    if let Some(hints) = mark
+        .get("hints")
+        .cloned()
+        .and_then(|h| serde_json::from_value::<super::identity::MachineHints>(h).ok())
+    {
+        let mut known = super::identity::KnownHints::read(paths);
+        known.remember(hints);
+        known.write(paths);
+    }
+    let owner = mark
+        .get("pk")
+        .and_then(Value::as_u64)
+        .map(Pk::new)
+        .or(asking);
+    create_private(&root)?;
+    let target = match owner {
+        Some(pk) => paths.browser_profile_for(pk),
+        None => root.join(UNCLAIMED),
+    };
+    if target.exists() {
+        if !aside.exists() {
+            return Ok(());
+        }
+        bail!(
+            "a browser profile from an earlier version, at {}, was to be moved to {}, \
+             where there is one already.\n\
+             Move one of the two away by hand.",
+            aside.display(),
+            target.display()
+        );
+    }
+    rename_patiently(&aside, &target)?;
+    let mut settled = ProfileMark::read(&target);
+    if settled.pk.is_none() {
+        settled.pk = owner.map(Pk::get);
+    }
+    settled.write(&target);
+    tracing::debug!(to = %target.display(), "moved the browser profile under its account");
+    Ok(())
+}
+
+fn is_one_profile(dir: &Path) -> bool {
+    dir.join(ProfileMark::FILE).is_file()
+        || dir.join("Local State").is_file()
+        || dir.join("Default").is_dir()
+}
+
+fn holds_account_profiles(dir: &Path) -> bool {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return false;
+    };
+    entries.flatten().any(|entry| {
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        entry.path().is_dir()
+            && (name.parse::<u64>().is_ok()
+                || name.starts_with(LOGIN_PREFIX)
+                || name.contains(REPLACED)
+                || name == UNCLAIMED)
+    })
+}
+
+pub(crate) const BROWSER_LOCK: &str = "snob-browser.lock";
+
+pub(crate) fn hold(profile: &Path) -> std::io::Result<Option<std::fs::File>> {
+    let Some(held) = crate::store::fs_security::try_lock_file(&profile.join(BROWSER_LOCK))? else {
+        return Ok(None);
+    };
+    if is_claimed(profile) {
+        return Ok(None);
+    }
+    Ok(Some(held))
+}
+
+pub(crate) fn is_claimed(profile: &Path) -> bool {
+    crate::store::fs_security::lock_is_held(&Claim::file_of(profile))
+        .is_ok_and(|held| held == Some(true))
+}
+
+pub(crate) struct Claim {
+    path: PathBuf,
+    _file: std::fs::File,
+}
+
+impl Claim {
+    const AFTER: &str = ".claimed";
+
+    fn file_of(profile: &Path) -> PathBuf {
+        let mut name = profile.file_name().unwrap_or_default().to_os_string();
+        name.push(Self::AFTER);
+        profile.with_file_name(name)
+    }
+
+    pub(crate) fn take(profile: &Path) -> std::io::Result<Option<Self>> {
+        let path = Self::file_of(profile);
+        let Some(file) = crate::store::fs_security::try_lock_file(&path)? else {
+            return Ok(None);
+        };
+        if !is_claimed(profile) {
+            return Ok(None);
+        }
+        Ok(Some(Self { path, _file: file }))
+    }
+}
+
+impl Drop for Claim {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.path);
+    }
+}
+
+pub(crate) fn in_use(dir: &Path) -> bool {
+    crate::store::fs_security::lock_is_held(&dir.join(BROWSER_LOCK))
+        .is_ok_and(|held| held == Some(true))
+        || opened_by_a_browser(dir)
+}
+
+fn opened_by_a_browser(dir: &Path) -> bool {
+    #[cfg(unix)]
+    {
+        let Ok(target) = std::fs::read_link(dir.join("SingletonLock")) else {
+            return false;
+        };
+        let target = target.to_string_lossy();
+        let Some((host, pid)) = target.rsplit_once('-') else {
+            return false;
+        };
+        let Ok(pid) = pid.parse::<i32>() else {
+            return false;
+        };
+        if host != this_host() || pid <= 0 {
+            return false;
+        }
+        // SAFETY: signal 0 sends nothing; it asks whether the process exists.
+        let asked = unsafe { libc::kill(pid, 0) };
+        asked == 0 || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt as _;
+        const ERROR_SHARING_VIOLATION: i32 = 32;
+        std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(dir.join("lockfile"))
+            .is_err_and(|e| e.raw_os_error() == Some(ERROR_SHARING_VIOLATION))
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        let _ = dir;
+        false
+    }
+}
+
+#[cfg(unix)]
+pub(crate) fn this_host() -> String {
+    let mut name = [0u8; 256];
+    // SAFETY: the buffer is valid for its whole length, and the call writes at
+    // most that many bytes into it.
+    if unsafe { libc::gethostname(name.as_mut_ptr().cast(), name.len()) } != 0 {
+        return String::new();
+    }
+    std::ffi::CStr::from_bytes_until_nul(&name)
+        .map(|c| c.to_string_lossy().into_owned())
+        .unwrap_or_default()
+}
+
+fn rename_patiently(from: &Path, to: &Path) -> Result<()> {
+    crate::store::fs_security::rename_patiently(from, to).with_context(|| {
+        format!(
+            "could not move the browser profile at {} to {}; another snob may be using it",
+            from.display(),
+            to.display()
+        )
+    })
+}
+
+fn create_private(dir: &Path) -> Result<()> {
+    crate::store::fs_security::create_private_dir(dir)
+        .with_context(|| format!("could not create {}", dir.display()))
+}
+
+pub struct ProfileSwap {
+    pub profile: PathBuf,
+    aside: Option<PathBuf>,
+    moved: bool,
+}
+
+impl ProfileSwap {
+    pub fn replace(paths: &AppPaths, used: &Path, pk: Pk) -> Result<Self> {
+        let target = paths.browser_profile_for(pk);
+        if used == target {
+            return Ok(Self {
+                profile: target,
+                aside: None,
+                moved: false,
+            });
+        }
+        let aside = if target.exists() {
+            let aside = paths
+                .browser_profile()
+                .join(format!("{pk}{REPLACED}{}", std::process::id()));
+            crate::store::fs_security::remove_tree_patiently(&aside)
+                .with_context(|| format!("could not remove {}", aside.display()))?;
+            rename_patiently(&target, &aside)?;
+            Some(aside)
+        } else {
+            None
+        };
+        if let Err(e) = rename_patiently(used, &target) {
+            if let Some(aside) = &aside {
+                let _ = crate::store::fs_security::rename_patiently(aside, &target);
+            }
+            return Err(e);
+        }
+        Ok(Self {
+            profile: target,
+            aside,
+            moved: true,
+        })
+    }
+
+    pub fn keep(self) {
+        if let Some(aside) = &self.aside
+            && let Err(e) = crate::store::fs_security::remove_tree_patiently(aside)
+        {
+            tracing::warn!(error = %e, path = %aside.display(), "could not remove the replaced profile");
+        }
+    }
+
+    pub fn undo(self) {
+        if !self.moved {
+            return;
+        }
+        if let Err(e) = crate::store::fs_security::remove_tree_patiently(&self.profile) {
+            tracing::warn!(
+                error = %e,
+                path = %self.profile.display(),
+                older = ?self.aside,
+                "could not remove the login's profile, so the older one stays where it was set aside"
+            );
+            return;
+        }
+        if let Some(aside) = &self.aside
+            && let Err(e) = crate::store::fs_security::rename_patiently(aside, &self.profile)
+        {
+            tracing::warn!(error = %e, path = %aside.display(), "could not put the older profile back");
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn at(root: &Path) -> AppPaths {
+        AppPaths::rooted_at(root)
+    }
+
+    fn touch(path: &Path) {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, b"x").unwrap();
+    }
+
+    #[test]
+    fn a_profile_is_in_use_until_the_snob_that_started_its_browser_lets_go() {
+        let tmp = tempfile::tempdir().unwrap();
+        let profile = tmp.path().join("42");
+        std::fs::create_dir_all(&profile).unwrap();
+        assert!(!in_use(&profile));
+
+        let held = hold(&profile).unwrap().expect("nobody holds it yet");
+        assert!(in_use(&profile));
+        assert!(hold(&profile).unwrap().is_none(), "held twice");
+
+        drop(held);
+        assert!(profile.join(BROWSER_LOCK).exists());
+        assert!(!in_use(&profile));
+        assert!(hold(&profile).unwrap().is_some());
+    }
+
+    #[test]
+    fn the_device_cookies_a_profile_holds_are_named() {
+        let jar = vec![
+            json!({ "name": "datr", "value": "d", "domain": ".instagram.com" }),
+            json!({ "name": "mid", "value": "", "domain": ".instagram.com" }),
+            json!({ "name": "wd", "value": "1920x1032", "domain": "www.instagram.com" }),
+            json!({ "name": "rur", "value": "r", "domain": ".facebook.com" }),
+            json!({ "name": "ig_did", "value": "i", "domain": ".instagram.com" }),
+        ];
+        let (held, missing) = device_cookies(&jar, "www.instagram.com");
+        assert_eq!(held, ["datr", "ig_did", "wd"]);
+        assert_eq!(missing, ["mid", "rur"]);
+        let (held, missing) = device_cookies(&[], "www.instagram.com");
+        assert!(held.is_empty() && missing.len() == 5);
+    }
+
+    #[test]
+    fn the_site_cookies_are_the_ones_on_its_host() {
+        for domain in [".127.0.0.1", "127.0.0.1"] {
+            assert!(of_site("127.0.0.1", domain), "{domain}");
+        }
+        for domain in ["x.127.0.0.1", "127.0.0.2", ".instagram.com"] {
+            assert!(!of_site("127.0.0.1", domain), "{domain}");
+        }
+        for domain in [".instagram.com", "instagram.com", "i.instagram.com"] {
+            assert!(of_site("www.instagram.com", domain), "{domain}");
+        }
+        for domain in ["notinstagram.com", "instagram.com.example.net"] {
+            assert!(!of_site("www.instagram.com", domain), "{domain}");
+        }
+    }
+
+    #[test]
+    fn a_single_profile_moves_under_the_account_it_holds() {
+        let tmp = tempfile::tempdir().unwrap();
+        let paths = at(tmp.path());
+        let root = paths.browser_profile();
+        touch(&root.join("Local State"));
+        std::fs::write(
+            root.join(ProfileMark::FILE),
+            serde_json::to_vec(&json!({
+                "pk": 42,
+                "session": "0123456789abcdef",
+                "hints": { "browser": "/usr/bin/chromium", "version": "141.0.1.2", "values": {} },
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+
+        let (asking, existed) = for_account(&paths, Pk::new(99)).unwrap();
+        assert_eq!(asking, paths.browser_profile_for(Pk::new(99)));
+        assert!(!existed, "the account asking had no profile of its own");
+
+        let moved = paths.browser_profile_for(Pk::new(42));
+        assert!(moved.join("Local State").is_file());
+        assert!(!root.join("Local State").exists());
+        let mark = ProfileMark::read(&moved);
+        assert_eq!(mark.pk, Some(42));
+        assert_eq!(mark.session.as_deref(), Some("0123456789abcdef"));
+        let written = std::fs::read_to_string(moved.join(ProfileMark::FILE)).unwrap();
+        assert!(!written.contains("hints"), "{written}");
+        let known = super::super::identity::KnownHints::read(&paths);
+        assert_eq!(known.hints.len(), 1);
+        assert!(!moving(&paths).exists());
+    }
+
+    #[test]
+    fn with_no_mark_the_profile_goes_to_the_account_asking() {
+        let tmp = tempfile::tempdir().unwrap();
+        let paths = at(tmp.path());
+        touch(&paths.browser_profile().join("Default").join("Cookies"));
+
+        let (profile, existed) = for_account(&paths, Pk::new(7)).unwrap();
+        assert!(existed);
+        assert!(profile.join("Default").join("Cookies").is_file());
+        assert_eq!(ProfileMark::read(&profile).pk, Some(7));
+    }
+
+    #[test]
+    fn with_nobody_to_claim_it_the_profile_is_kept_unclaimed() {
+        let tmp = tempfile::tempdir().unwrap();
+        let paths = at(tmp.path());
+        touch(&paths.browser_profile().join("Local State"));
+
+        let fresh = for_a_login(&paths).unwrap();
+        assert!(fresh.is_dir());
+        assert!(
+            paths
+                .browser_profile()
+                .join("unclaimed")
+                .join("Local State")
+                .is_file()
+        );
+        assert!(
+            fresh.starts_with(paths.browser_profile()),
+            "a login's profile is where `snob logout` looks"
+        );
+    }
+
+    #[test]
+    fn a_move_that_stopped_halfway_is_finished() {
+        let tmp = tempfile::tempdir().unwrap();
+        let paths = at(tmp.path());
+        paths.ensure_dirs().unwrap();
+        let aside = moving(&paths);
+        touch(&aside.join("Local State"));
+        ProfileMark {
+            pk: Some(5),
+            ..ProfileMark::default()
+        }
+        .write(&aside);
+
+        let (profile, existed) = for_account(&paths, Pk::new(5)).unwrap();
+        assert!(existed);
+        assert!(profile.join("Local State").is_file());
+        assert!(!aside.exists());
+    }
+
+    #[test]
+    fn a_profile_per_account_is_not_moved_again() {
+        let tmp = tempfile::tempdir().unwrap();
+        let paths = at(tmp.path());
+        let mine = paths.browser_profile_for(Pk::new(42));
+        touch(&mine.join("Local State"));
+        let other = paths.browser_profile_for(Pk::new(43));
+        touch(&other.join("Local State"));
+
+        let (profile, existed) = for_account(&paths, Pk::new(42)).unwrap();
+        assert_eq!(profile, mine);
+        assert!(existed);
+        assert!(other.join("Local State").is_file());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_profile_a_browser_has_open_is_left_where_it_is() {
+        let tmp = tempfile::tempdir().unwrap();
+        let paths = at(tmp.path());
+        let root = paths.browser_profile();
+        touch(&root.join("Local State"));
+        std::os::unix::fs::symlink(
+            format!("{}-{}", this_host(), std::process::id()),
+            root.join("SingletonLock"),
+        )
+        .unwrap();
+
+        let refused = for_account(&paths, Pk::new(42)).unwrap_err();
+        assert!(
+            format!("{refused:#}").contains("another snob"),
+            "{refused:#}"
+        );
+        assert!(root.join("Local State").is_file(), "nothing was moved");
+    }
+
+    #[test]
+    fn a_login_takes_the_accounts_place_and_gives_it_back() {
+        let tmp = tempfile::tempdir().unwrap();
+        let paths = at(tmp.path());
+        let account = paths.browser_profile_for(Pk::new(42));
+        std::fs::create_dir_all(&account).unwrap();
+        std::fs::write(account.join("which"), b"older").unwrap();
+        let login = for_a_login(&paths).unwrap();
+        std::fs::write(login.join("which"), b"login").unwrap();
+
+        let swap = ProfileSwap::replace(&paths, &login, Pk::new(42)).unwrap();
+        assert_eq!(swap.profile, account);
+        assert_eq!(std::fs::read(account.join("which")).unwrap(), b"login");
+        assert!(!login.exists());
+        swap.undo();
+        assert_eq!(std::fs::read(account.join("which")).unwrap(), b"older");
+
+        let login = for_a_login(&paths).unwrap();
+        std::fs::write(login.join("which"), b"login").unwrap();
+        ProfileSwap::replace(&paths, &login, Pk::new(42))
+            .unwrap()
+            .keep();
+        assert_eq!(std::fs::read(account.join("which")).unwrap(), b"login");
+        let left: Vec<_> = std::fs::read_dir(paths.browser_profile())
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
+        assert_eq!(
+            left,
+            [std::ffi::OsString::from("42")],
+            "nothing set aside is left"
+        );
+    }
+
+    #[test]
+    fn a_login_in_the_accounts_own_profile_moves_nothing() {
+        let tmp = tempfile::tempdir().unwrap();
+        let paths = at(tmp.path());
+        let (account, _) = for_account(&paths, Pk::new(42)).unwrap();
+        std::fs::write(account.join("which"), b"own").unwrap();
+
+        let swap = ProfileSwap::replace(&paths, &account, Pk::new(42)).unwrap();
+        swap.undo();
+        assert_eq!(std::fs::read(account.join("which")).unwrap(), b"own");
+    }
+
+    #[test]
+    fn a_login_as_another_account_takes_the_profile_it_happened_in() {
+        let tmp = tempfile::tempdir().unwrap();
+        let paths = at(tmp.path());
+        let (stored, _) = for_account(&paths, Pk::new(42)).unwrap();
+        std::fs::write(stored.join("which"), b"42's device").unwrap();
+
+        ProfileSwap::replace(&paths, &stored, Pk::new(43))
+            .unwrap()
+            .keep();
+        let taken = paths.browser_profile_for(Pk::new(43));
+        assert_eq!(std::fs::read(taken.join("which")).unwrap(), b"42's device");
+        assert!(!stored.exists());
+    }
+
+    #[test]
+    fn a_single_profile_beside_account_profiles_is_refused() {
+        let tmp = tempfile::tempdir().unwrap();
+        let paths = at(tmp.path());
+        let mine = paths.browser_profile_for(Pk::new(42));
+        touch(&mine.join("Local State"));
+        touch(&paths.browser_profile().join("Local State"));
+
+        let refused = for_account(&paths, Pk::new(42)).unwrap_err();
+        assert!(
+            format!("{refused:#}").contains("older version of snob"),
+            "{refused:#}"
+        );
+        assert!(mine.join("Local State").is_file(), "the account's stays");
+        assert!(!moving(&paths).exists(), "nothing was set aside");
+    }
+
+    #[test]
+    fn a_move_never_deletes_the_profile_where_it_would_go() {
+        let tmp = tempfile::tempdir().unwrap();
+        let paths = at(tmp.path());
+        let mine = paths.browser_profile_for(Pk::new(5));
+        touch(&mine.join("which"));
+        let aside = moving(&paths);
+        touch(&aside.join("Local State"));
+        ProfileMark {
+            pk: Some(5),
+            ..ProfileMark::default()
+        }
+        .write(&aside);
+
+        let refused = for_account(&paths, Pk::new(5)).unwrap_err();
+        assert!(format!("{refused:#}").contains("by hand"), "{refused:#}");
+        assert!(mine.join("which").is_file());
+        assert!(aside.join("Local State").is_file());
+
+        std::fs::remove_dir_all(&aside).unwrap();
+        assert!(settle_the_layout(&paths, Some(Pk::new(5))).is_ok());
+        assert!(mine.join("which").is_file());
+    }
+
+    fn handed(sessionid: &str, made: i64) -> Session {
+        let mut session = Session::from_sessionid(
+            sessionid,
+            "Mozilla/5.0 (X11; Linux x86_64) Chrome/141.0.0.0",
+            snob_core::session::SessionOrigin::Paste,
+        )
+        .unwrap();
+        session.created_at = snob_core::Epoch::new(made);
+        session
+    }
+
+    #[test]
+    fn an_older_session_does_not_replace_a_later_login() {
+        let older = handed("42%3Aold%3A1", 1_000);
+        let newer = handed("42%3Anew%3A1", 2_000);
+        let mut mark = ProfileMark {
+            pk: Some(42),
+            ..ProfileMark::default()
+        };
+        mark.handed(&older);
+
+        assert_eq!(
+            needs(&["42%3Aold%3A1"], &mark, &newer),
+            Needs::Writing { emptied: false }
+        );
+        mark.handed(&newer);
+        assert_eq!(
+            needs(&["42%3Anew%3A1"], &mark, &older),
+            Needs::KeepsALaterLogin
+        );
+        assert_eq!(needs(&["42%3Anew%3A1"], &mark, &newer), Needs::Nothing);
+
+        mark.session = None;
+        mark.made = None;
+        assert_eq!(
+            needs(&["42%3Anew%3A1"], &mark, &older),
+            Needs::Writing { emptied: false }
+        );
+    }
+
+    #[test]
+    fn a_session_is_the_accounts_however_its_colon_is_written() {
+        for pasted in ["42:abc:1", "42%3aabc%3a1"] {
+            let session = handed(pasted, 1_000);
+            let empty = ProfileMark::default();
+            assert_eq!(needs(&[pasted], &empty, &session), Needs::Nothing);
+            assert_eq!(
+                needs(&["42%3Arotated%3A2"], &empty, &session),
+                Needs::Writing { emptied: false },
+                "{pasted}"
+            );
+            assert_eq!(
+                needs(&["43:abc:1"], &empty, &session),
+                Needs::Writing { emptied: true },
+                "{pasted}"
+            );
+        }
+    }
+
+    #[test]
+    fn forgetting_the_session_keeps_the_rest_of_the_mark() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut mark = ProfileMark {
+            browser: Some(PathBuf::from("/usr/bin/chromium")),
+            ..ProfileMark::default()
+        };
+        mark.handed(&handed("42%3Aabc%3A1", 1_000));
+        mark.write(tmp.path());
+        assert_eq!(ProfileMark::read(tmp.path()), mark);
+
+        ProfileMark::forget_session(tmp.path());
+        let forgotten = ProfileMark::read(tmp.path());
+        assert_eq!(forgotten.browser, mark.browser);
+        assert_eq!(forgotten.pk, Some(42));
+        assert_eq!((forgotten.session, forgotten.made), (None, None));
+        let left: Vec<_> = std::fs::read_dir(tmp.path()).unwrap().collect();
+        assert_eq!(left.len(), 1, "no temporary is left beside the mark");
+    }
+}

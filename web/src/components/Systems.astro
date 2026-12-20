@@ -1,0 +1,66 @@
+---
+import Button from '@/components/Button.astro';
+import CopyButton from '@/components/CopyButton.astro';
+import Sticker from '@/components/Sticker.astro';
+import Terminal from '@/components/Terminal.astro';
+import { DOWNLOAD, ON_A_PHONE, SYSTEMS } from '@/lib/content';
+---
+
+<div data-systems>
+  <p data-on-a-phone hidden class="mb-8 w-fit rounded-control bg-text px-4 py-2 font-mono text-sm text-bg">{ON_A_PHONE}</p>
+  <ul aria-label={DOWNLOAD.systemsLabel} class="grid gap-5 lg:grid-cols-3">
+    {
+      SYSTEMS.map((system) => (
+        <li
+          data-system={system.id}
+          class="relative flex flex-col rounded-card border border-line bg-surface p-6 shadow-float data-current:border-accent data-current:-order-1"
+        >
+          <p data-yours hidden class="absolute -top-4 right-5">
+            <Sticker tilt="right">{DOWNLOAD.yours}</Sticker>
+          </p>
+          <h2 class="text-3xl font-bold tracking-[-0.02em]">{system.name}</h2>
+          <ul class="mt-2 flex flex-wrap gap-x-2 font-mono text-xs text-muted">
+            {system.arches.map((arch, index) => (
+              <li>
+                {index > 0 && <span aria-hidden="true" class="mr-2">·</span>}
+                {arch}
+              </li>
+            ))}
+          </ul>
+          <p class="mt-5 text-sm text-muted lg:min-h-[2lh]">{system.carries}</p>
+          <p class="mt-4 flex flex-wrap items-center gap-x-3 gap-y-2">
+            <Button href={DOWNLOAD.release.href} primary external>
+              {DOWNLOAD.release.label}
+            </Button>
+            <span class="font-mono text-xs text-muted">{DOWNLOAD.release.where}</span>
+          </p>
+          <p class="mt-8 mb-2 font-mono text-xs text-muted">{DOWNLOAD.script}</p>
+          <Terminal
+            label={`Install on ${system.name}`}
+            lines={system.script.commands.map((command) => ({ command }))}
+            size="sm"
+            class="mt-auto"
+          >
+            <CopyButton slot="actions" commands={system.script.commands} label={`Copy the ${system.name} install`} />
+          </Terminal>
+        </li>
+      ))
+    }
+  </ul>
+</div>
+
+<script>
+  import { browserHints, detectPlatform } from '@/lib/platform';
+
+  const root = document.querySelector<HTMLElement>('[data-systems]');
+  const platform = detectPlatform(browserHints());
+  const note = root?.querySelector<HTMLElement>('[data-on-a-phone]');
+  if (note) note.hidden = platform !== 'mobile';
+
+  const current = root?.querySelector<HTMLElement>(`[data-system="${platform}"]`);
+  if (current) {
+    current.dataset.current = '';
+    const badge = current.querySelector<HTMLElement>('[data-yours]');
+    if (badge) badge.hidden = false;
+  }
+</script>

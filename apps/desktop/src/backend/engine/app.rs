@@ -1,0 +1,87 @@
+use snob_core::doc::app::{AppSettings, Theme};
+use snob_engine::api::app::settings::{Change, Request};
+use snob_engine::api::{self, Call, Who};
+use snob_engine::platform::log;
+
+use super::EngineBackend;
+use crate::backend::Answer;
+use crate::runtime::Runtime;
+use crate::state::prefs::{Appearance, ThemeChoice};
+
+async fn settings(
+    engine: &snob_engine::Engine,
+    request: Request,
+    failed: &'static str,
+) -> Option<AppSettings> {
+    engine
+        .run::<api::app::Settings>(Call::quiet(Who::Nobody), request)
+        .await
+        .map_err(|failure| log::failed(&failure.into_error().context(failed)))
+        .ok()
+}
+
+impl EngineBackend {
+    pub(super) fn app_setting<T: Send + 'static>(
+        &self,
+        pick: impl FnOnce(&AppSettings) -> T + Send + 'static,
+        otherwise: T,
+    ) -> Answer<T> {
+        let engine = self.engine.clone();
+        self.runtime.run(move || async move {
+            settings(
+                &engine,
+                Request::Show,
+                "the app's settings could not be read",
+            )
+            .await
+            .map_or(otherwise, |told| pick(&told))
+        })
+    }
+
+    pub(super) fn change_app(&self, change: Change) -> Answer<bool> {
+        let engine = self.engine.clone();
+        self.runtime.run(move || async move {
+            settings(
+                &engine,
+                Request::Change(change),
+                "the app's settings were not changed",
+            )
+            .await
+            .is_some()
+        })
+    }
+}
+
+pub fn chosen_at_start(runtime: &Runtime, engine: &snob_engine::Engine) -> Appearance {
+    runtime
+        .block_on(settings(
+            engine,
+            Request::Show,
+            "the app's settings could not be read",
+        ))
+        .map(|told| appearance(&told))
+        .unwrap_or_default()
+}
+
+pub fn appearance(told: &AppSettings) -> Appearance {
+    Appearance {
+        theme: match told.theme {
+            Theme::System => ThemeChoice::System,
+            Theme::Light => ThemeChoice::Light,
+            Theme::Dark => ThemeChoice::Dark,
+        },
+        language: told.language.clone(),
+    }
+}
+
+pub fn change_of(appearance: Appearance) -> Change {
+    Change {
+        theme: Some(match appearance.theme {
+            ThemeChoice::System => Theme::System,
+            ThemeChoice::Light => Theme::Light,
+            ThemeChoice::Dark => Theme::Dark,
+        }),
+        language: Some(appearance.language),
+        ..Change::default()
+    }
+}

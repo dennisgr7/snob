@@ -1,0 +1,30 @@
+---
+source: crates/snob-engine/src/actions/history.rs
+expression: "serde_json::to_string_pretty(&populated_captures().to_json()).unwrap()"
+---
+[
+  {
+    "accounts": 49,
+    "complete": false,
+    "declared": 120,
+    "id": 41,
+    "limited": true,
+    "list": "followers",
+    "source": "live",
+    "started_at": 1773660200,
+    "stopped": "truncated",
+    "taken_at": 1773660600
+  },
+  {
+    "accounts": 120,
+    "complete": true,
+    "declared": 120,
+    "id": 40,
+    "limited": false,
+    "list": "followers",
+    "source": "live",
+    "started_at": 1773576000,
+    "stopped": "completed",
+    "taken_at": 1773576400
+  }
+]

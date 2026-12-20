@@ -1,0 +1,32 @@
+---
+source: crates/snob-engine/src/actions/highlights.rs
+expression: "serde_json::to_string_pretty(&items.to_json()).unwrap()"
+---
+{
+  "highlight": {
+    "id": "highlight:1",
+    "number": 1,
+    "title": "trip"
+  },
+  "items": [
+    {
+      "kind": "photo",
+      "mentions": [
+        "a"
+      ],
+      "number": 1,
+      "pk": "401",
+      "taken_at": 1773489600,
+      "url": "https://cdn.example/item1.jpg"
+    },
+    {
+      "kind": "video",
+      "mentions": [],
+      "number": 2,
+      "pk": "402",
+      "taken_at": 1773489600,
+      "url": "https://cdn.example/item2.jpg"
+    }
+  ],
+  "username": "someone"
+}
