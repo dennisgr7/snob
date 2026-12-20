@@ -69,7 +69,7 @@ es.TaskStartWithWindows=Abrir snob al &iniciar sesión en Windows
 es.TaskPath=Usar &snob desde la terminal (lo añade al PATH)
 
 [Tasks]
-Name: "app"; Description: "{cm:TaskApp}"
+Name: "app"; Description: "{cm:TaskApp}"; Flags: checkablealone
 Name: "app\desktopicon"; Description: "{cm:TaskDesktopIcon}"; Flags: unchecked dontinheritcheck
 Name: "app\startwithwindows"; Description: "{cm:TaskStartWithWindows}"; Flags: unchecked dontinheritcheck
 Name: "path"; Description: "{cm:TaskPath}"
