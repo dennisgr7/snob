@@ -124,15 +124,12 @@ end;
 
 function WantsApp: Boolean;
 begin
-  if not AppDecided then
-  begin
-    if Upgrading then
-      AppWanted := FileExists(ExpandConstant('{app}\snob-desktop.exe'))
-    else
-      AppWanted := WizardIsTaskSelected('app');
-    AppDecided := True;
-  end;
-  Result := AppWanted;
+  if AppDecided then
+    Result := AppWanted
+  else if Upgrading then
+    Result := FileExists(ExpandConstant('{app}\snob-desktop.exe'))
+  else
+    Result := WizardIsTaskSelected('app');
 end;
 
 function ShouldSkipPage(PageID: Integer): Boolean;
@@ -235,7 +232,10 @@ end;
 procedure CurStepChanged(CurStep: TSetupStep);
 begin
   if CurStep = ssInstall then
+  begin
     AppWanted := WantsApp;
+    AppDecided := True;
+  end;
   if CurStep = ssPostInstall then
   begin
     if WizardIsTaskSelected('path') then
