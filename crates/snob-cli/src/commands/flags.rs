@@ -88,11 +88,15 @@ mod tests {
             "{changed}"
         );
         assert!(changed.contains("SNOB_FLAGS wins"), "{changed}");
-        let fixed = table(&snob_core::doc::flags::fixed());
-        assert!(
-            fixed.contains(" off ") && fixed.contains("as built"),
-            "{fixed}"
-        );
+        let shipped = snob_core::doc::flags::fixed();
+        let fixed = table(&shipped);
+        for (flag, line) in shipped.flags.iter().zip(fixed.lines()) {
+            let on = if flag.on { " on " } else { " off " };
+            assert!(
+                line.starts_with(flag.id) && line.contains(on) && line.contains("as built"),
+                "{fixed}"
+            );
+        }
         assert!(fixed.contains("released snob"), "{fixed}");
     }
 }

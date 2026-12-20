@@ -1,3 +1,4 @@
+#[cfg(any(windows, test))]
 use anyhow::Result;
 
 pub const SURFACE_BG_RGB: [f32; 3] = [20.0 / 255.0, 20.0 / 255.0, 24.0 / 255.0];
@@ -25,6 +26,7 @@ pub fn contain_rect(src_w: u32, src_h: u32, dst_w: u32, dst_h: u32) -> [f32; 4] 
     [vx, vy, vw, vh]
 }
 
+#[cfg(any(windows, test))]
 fn plane_min_bytes(row_bytes: u32, rows: u32, stride: u32) -> Option<usize> {
     if row_bytes == 0 || rows == 0 || stride < row_bytes {
         return None;
@@ -35,6 +37,7 @@ fn plane_min_bytes(row_bytes: u32, rows: u32, stride: u32) -> Option<usize> {
         .checked_add(row_bytes as usize)
 }
 
+#[cfg(any(windows, test))]
 fn validate_nv12(frame: &Nv12Frame<'_>) -> Result<(u32, u32)> {
     if frame.width == 0 || frame.height == 0 {
         anyhow::bail!("empty NV12 frame: {}x{}", frame.width, frame.height);
@@ -75,6 +78,7 @@ fn validate_nv12(frame: &Nv12Frame<'_>) -> Result<(u32, u32)> {
     Ok((chroma_w, chroma_h))
 }
 
+#[cfg(any(windows, test))]
 fn validate_bgra(width: u32, height: u32, stride: u32, bgra: &[u8]) -> Result<()> {
     if width == 0 || height == 0 {
         anyhow::bail!("empty BGRA frame: {}x{}", width, height);
