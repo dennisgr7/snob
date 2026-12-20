@@ -40,6 +40,7 @@ It works on Windows, macOS and Linux, and every part of it runs on your own mach
 
 | System | Command |
 |---|---|
+| **Windows** | the `-setup.exe` for your architecture from the [releases page](https://github.com/dennisgr7/snob/releases): the app with the command line, or the command line alone, without administrator rights |
 | **Windows** ([Scoop](https://scoop.sh)) | `scoop bucket add snob https://github.com/dennisgr7/snob` then `scoop install snob` |
 | **macOS, Linux** ([Homebrew](https://brew.sh)) | `brew tap dennisgr7/snob https://github.com/dennisgr7/snob` then `brew install snob` |
 | **Debian, Ubuntu** | the `.deb` from the [releases page](https://github.com/dennisgr7/snob/releases) |

@@ -41,18 +41,18 @@ export const INSTALL = [
     blocks: [{ commands: [`brew tap dennisgr7/snob ${SITE.repository}`, 'brew install snob'] }],
   },
   {
-    id: 'scoop',
-    name: 'Windows',
-    note: 'With Scoop, on Windows 11.',
-    tool: { text: 'Scoop', href: 'https://scoop.sh/' },
-    blocks: [{ commands: [`scoop bucket add snob ${SITE.repository}`, 'scoop install snob'] }],
-  },
-  {
     id: 'installer',
-    name: 'Windows installer',
+    name: 'Windows',
     note: 'The setup.exe for your architecture, from the releases page: the app with the command line, or the command line alone, for your account and without administrator rights.',
     blocks: [],
     link: { label: 'Releases', href: RELEASES },
+  },
+  {
+    id: 'scoop',
+    name: 'Windows · Scoop',
+    note: 'With Scoop, on Windows 11.',
+    tool: { text: 'Scoop', href: 'https://scoop.sh/' },
+    blocks: [{ commands: [`scoop bucket add snob ${SITE.repository}`, 'scoop install snob'] }],
   },
   {
     id: 'deb',
@@ -93,7 +93,7 @@ const method = (id: InstallId): InstallMethod => INSTALL.find((m) => m.id === id
 
 export const HERO_TAB: Record<Platform, InstallId> = {
   macos: 'homebrew',
-  windows: 'scoop',
+  windows: 'installer',
   linux: 'script',
   mobile: 'homebrew',
 };
