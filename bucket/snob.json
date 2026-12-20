@@ -1,18 +1,18 @@
 {
-    "version": "1.0.0",
+    "version": "1.0.2",
     "description": "Instagram CLI client with extra utilities, media downloads and output ready for AI agents",
     "homepage": "https://github.com/dennisgr7/snob",
     "license": "MIT",
     "architecture": {
         "64bit": {
-            "url": "https://github.com/dennisgr7/snob/releases/download/v1.0.0/snob-v1.0.0-x86_64-pc-windows-msvc.zip",
-            "hash": "dab07e951949bec70f385b5acacf02a720f744db5f47c4a7608cb3c61b65dd4a",
-            "extract_dir": "snob-v1.0.0-x86_64-pc-windows-msvc"
+            "url": "https://github.com/dennisgr7/snob/releases/download/v1.0.2/snob-v1.0.2-x86_64-pc-windows-msvc.zip",
+            "hash": "4da97f6d0b5d833710e72ffa51e59a94d9f3d0a25ebc18fbf45fd080e12457cb",
+            "extract_dir": "snob-v1.0.2-x86_64-pc-windows-msvc"
         },
         "arm64": {
-            "url": "https://github.com/dennisgr7/snob/releases/download/v1.0.0/snob-v1.0.0-aarch64-pc-windows-msvc.zip",
-            "hash": "d18f264567ba21d154c5e26209b4364598c3800c7c5925484b4a32138d2a92d9",
-            "extract_dir": "snob-v1.0.0-aarch64-pc-windows-msvc"
+            "url": "https://github.com/dennisgr7/snob/releases/download/v1.0.2/snob-v1.0.2-aarch64-pc-windows-msvc.zip",
+            "hash": "4f30e706026b2ff50eeaaf19d97df8a0b6fee69f326253dbc94873f01be11831",
+            "extract_dir": "snob-v1.0.2-aarch64-pc-windows-msvc"
         }
     },
     "bin": "snob.exe",

@@ -2,24 +2,24 @@
 class Snob < Formula
   desc "Instagram CLI client with extra utilities, media downloads and output ready for AI agents"
   homepage "https://github.com/dennisgr7/snob"
-  version "1.0.0"
+  version "1.0.2"
   license "MIT"
 
   on_macos do
     # There is no macOS Intel build; see the note in .github/workflows/ci.yml.
     depends_on arch: :arm64
-    url "https://github.com/dennisgr7/snob/releases/download/v1.0.0/snob-v1.0.0-aarch64-apple-darwin.tar.gz"
-    sha256 "7f0add03f4a08b5ce923e85519454016a70b0950e0b486a1c25a0f8729d343de"
+    url "https://github.com/dennisgr7/snob/releases/download/v1.0.2/snob-v1.0.2-aarch64-apple-darwin.tar.gz"
+    sha256 "1dace748f3f261398d13526f943b70c1d06ae1876e0ffb723e10c5d1a53a6985"
   end
 
   on_linux do
     on_intel do
-      url "https://github.com/dennisgr7/snob/releases/download/v1.0.0/snob-v1.0.0-x86_64-unknown-linux-musl.tar.gz"
-      sha256 "36cb50cf5245f327baa1bf8fc673361c7b2f986009f4d04a8a48e6f32a4ab327"
+      url "https://github.com/dennisgr7/snob/releases/download/v1.0.2/snob-v1.0.2-x86_64-unknown-linux-musl.tar.gz"
+      sha256 "6af38f3c4cdfaf854fa4213148f799c113b2dd50c7f87283dee1259da8911c97"
     end
     on_arm do
-      url "https://github.com/dennisgr7/snob/releases/download/v1.0.0/snob-v1.0.0-aarch64-unknown-linux-musl.tar.gz"
-      sha256 "46dcd55ebcc0d041ead88449c204fbbc2972ed5937b9042c445fe3c53914c201"
+      url "https://github.com/dennisgr7/snob/releases/download/v1.0.2/snob-v1.0.2-aarch64-unknown-linux-musl.tar.gz"
+      sha256 "2fde8b0ccec3b5997fe2518547d33d4e37b5883aa8f2ad57d3f714adee66b800"
     end
   end
 

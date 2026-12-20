@@ -1,6 +1,6 @@
 # yaml-language-server: $schema=https://aka.ms/winget-manifest.installer.1.28.0.schema.json
 PackageIdentifier: dennisgr7.snob.Desktop
-PackageVersion: 1.0.0
+PackageVersion: 1.0.2
 InstallerType: inno
 Scope: user
 InstallModes:
@@ -11,7 +11,7 @@ UpgradeBehavior: install
 Commands:
   - snob
 ProductCode: dev.dennisgr7.snob_is1
-ReleaseDate: 2026-12-19
+ReleaseDate: 2026-12-20
 AppsAndFeaturesEntries:
   - DisplayName: snob
     Publisher: dennisgr7
@@ -20,10 +20,10 @@ InstallationMetadata:
   DefaultInstallLocation: '%LocalAppData%\Programs\snob'
 Installers:
   - Architecture: x64
-    InstallerUrl: https://github.com/dennisgr7/snob/releases/download/v1.0.0/snob-desktop-v1.0.0-x86_64-pc-windows-msvc-setup.exe
-    InstallerSha256: 279C1A9CCCFD9B5C7529F7AD43558CA6E60B4AE315B8CBB9E1805DEE711740BC
+    InstallerUrl: https://github.com/dennisgr7/snob/releases/download/v1.0.2/snob-desktop-v1.0.2-x86_64-pc-windows-msvc-setup.exe
+    InstallerSha256: 31423C9AE2890CC946D2CF0C6A3EE04D2760F64A96785D794F72803DB3DC6095
   - Architecture: arm64
-    InstallerUrl: https://github.com/dennisgr7/snob/releases/download/v1.0.0/snob-desktop-v1.0.0-aarch64-pc-windows-msvc-setup.exe
-    InstallerSha256: CF9A880BD484E7FBFFD3C4B330B76AE6AFFB1E15A833DBB904708A1D3C47A90A
+    InstallerUrl: https://github.com/dennisgr7/snob/releases/download/v1.0.2/snob-desktop-v1.0.2-aarch64-pc-windows-msvc-setup.exe
+    InstallerSha256: 409905D91CC932FD3DC58D89DA98F168A68286C1962911D9E9CED1AB863EC143
 ManifestType: installer
 ManifestVersion: 1.28.0
