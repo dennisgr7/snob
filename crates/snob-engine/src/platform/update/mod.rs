@@ -255,6 +255,34 @@ fn swaps_for(exe: &Path, staged: &state::Staged) -> anyhow::Result<Vec<apply::Sw
 }
 
 pub fn put_in_place(exe: &Path, staged: &state::Staged) -> anyhow::Result<()> {
+    put_in_place_with(exe, staged, &apply::Inno)
+}
+
+fn put_in_place_with(
+    exe: &Path,
+    staged: &state::Staged,
+    runner: &dyn apply::Setup,
+) -> anyhow::Result<()> {
+    if let Some(setup) = &staged.setup {
+        anyhow::ensure!(
+            Edition::of(exe) == Edition::Desktop,
+            "the downloaded version is the app's installer, and the app is no longer beside \
+             snob; it is downloaded again"
+        );
+        anyhow::ensure!(
+            github::sha256_of(&setup.file)? == setup.sha256,
+            "the downloaded installer changed since it was checked; it is downloaded again"
+        );
+        let into = exe
+            .parent()
+            .ok_or_else(|| anyhow::anyhow!("{} is in no directory", exe.display()))?;
+        let binaries = [
+            edition::ffmpeg_beside(exe),
+            edition::app_beside(exe),
+            exe.to_path_buf(),
+        ];
+        return apply::install(&binaries, &setup.file, into, runner);
+    }
     let swaps = swaps_for(exe, staged)?;
     apply::replace_all(&swaps)?;
     integrate::refresh(exe, staged);
@@ -458,24 +486,38 @@ pub(crate) async fn stage_for(
     let mut app = None;
     let mut ffmpeg = None;
     let mut share = None;
+    let mut setup = None;
     let (file, sha256) = match method.applies() {
         Applies::Itself => {
             let installed = Edition::of(exe);
             let (top, name) = installed.archive(version)?;
             let sums = github::sums(origin, version).await?;
-            let expected = github::listed(&sums, &name)
-                .ok_or_else(|| anyhow::anyhow!("{name} is not listed in SHA256SUMS"))?;
-            let archive = dir.join(&name);
-            github::download(origin, version, &name, &expected, &archive, told).await?;
-            let held = apply::unpack(&archive, &dir.join("x"), &top)?;
-            let (staged, sha256, staged_app, staged_ffmpeg) =
-                stage_unpacked(&held, &dir, installed)?;
-            app = staged_app;
-            ffmpeg = staged_ffmpeg;
-            share = integrate::stage_share(&held, &dir, installed)?;
-            let _ = std::fs::remove_dir_all(dir.join("x"));
-            let _ = std::fs::remove_file(&archive);
-            (Some(staged), Some(sha256))
+            let through_setup = installed
+                .setup(version)
+                .and_then(|name| github::listed(&sums, &name).map(|sum| (name, sum)));
+            if let Some((name, expected)) = through_setup {
+                let file = dir.join(&name);
+                github::download(origin, version, &name, &expected, &file, told).await?;
+                setup = Some(state::StagedApp {
+                    file,
+                    sha256: expected,
+                });
+                (None, None)
+            } else {
+                let expected = github::listed(&sums, &name)
+                    .ok_or_else(|| anyhow::anyhow!("{name} is not listed in SHA256SUMS"))?;
+                let archive = dir.join(&name);
+                github::download(origin, version, &name, &expected, &archive, told).await?;
+                let held = apply::unpack(&archive, &dir.join("x"), &top)?;
+                let (staged, sha256, staged_app, staged_ffmpeg) =
+                    stage_unpacked(&held, &dir, installed)?;
+                app = staged_app;
+                ffmpeg = staged_ffmpeg;
+                share = integrate::stage_share(&held, &dir, installed)?;
+                let _ = std::fs::remove_dir_all(dir.join("x"));
+                let _ = std::fs::remove_file(&archive);
+                (Some(staged), Some(sha256))
+            }
         }
         Applies::ByHand if *method == Method::Deb => {
             let name = format!("snob-v{version}-{target}.deb");
@@ -505,6 +547,7 @@ pub(crate) async fn stage_for(
             app,
             ffmpeg,
             share,
+            setup,
             at: state::now(),
         });
         s.error = None;
@@ -682,6 +725,7 @@ mod tests {
             app: Some(new_app),
             ffmpeg: Some(new_ffmpeg),
             share: None,
+            setup: None,
             at: 1,
         };
 
@@ -723,6 +767,7 @@ mod tests {
             app: Some(new_app),
             ffmpeg: Some(new_ffmpeg),
             share: None,
+            setup: None,
             at: 1,
         };
 
@@ -754,6 +799,7 @@ mod tests {
             app: Some(new_app),
             ffmpeg: None,
             share: None,
+            setup: None,
             at: 1,
         };
 
@@ -789,6 +835,7 @@ mod tests {
             app: Some(new_app),
             ffmpeg: Some(new_ffmpeg),
             share: None,
+            setup: None,
             at: 1,
         };
 
@@ -796,6 +843,294 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&ffmpeg).unwrap(), "old ffmpeg");
         assert_eq!(std::fs::read_to_string(&app).unwrap(), "old app");
         assert_eq!(std::fs::read_to_string(&exe).unwrap(), "old snob");
+    }
+
+    struct Installer<F> {
+        ran: std::sync::Mutex<Vec<(PathBuf, PathBuf)>>,
+        does: F,
+    }
+
+    impl<F: Fn(&Path) -> anyhow::Result<()>> Installer<F> {
+        fn new(does: F) -> Self {
+            Self {
+                ran: std::sync::Mutex::new(Vec::new()),
+                does,
+            }
+        }
+
+        fn ran(&self) -> Vec<(PathBuf, PathBuf)> {
+            self.ran.lock().unwrap().clone()
+        }
+    }
+
+    impl<F: Fn(&Path) -> anyhow::Result<()>> apply::Setup for Installer<F> {
+        fn run(&self, setup: &Path, into: &Path, log: &Path) -> anyhow::Result<()> {
+            assert_eq!(log.parent(), setup.parent());
+            self.ran
+                .lock()
+                .unwrap()
+                .push((setup.to_path_buf(), into.to_path_buf()));
+            (self.does)(into)
+        }
+    }
+
+    struct Desktop {
+        _tmp: tempfile::TempDir,
+        bin: PathBuf,
+        exe: PathBuf,
+        staged: state::Staged,
+    }
+
+    impl Desktop {
+        fn new() -> Self {
+            let tmp = tempfile::tempdir().unwrap();
+            let bin = tmp.path().join("bin");
+            let stage = tmp.path().join("stage");
+            std::fs::create_dir(&bin).unwrap();
+            std::fs::create_dir(&stage).unwrap();
+            let exe = bin.join(apply::EXE);
+            std::fs::write(&exe, "old snob").unwrap();
+            std::fs::write(bin.join(edition::APP), "old app").unwrap();
+            std::fs::write(bin.join(edition::FFMPEG), "old ffmpeg").unwrap();
+            let staged = state::Staged {
+                version: "9.9.9".into(),
+                file: None,
+                sha256: None,
+                app: None,
+                ffmpeg: None,
+                share: None,
+                setup: Some(staged_file(&stage, "snob-desktop-setup.exe", "installer")),
+                at: 1,
+            };
+            Self {
+                _tmp: tmp,
+                bin,
+                exe,
+                staged,
+            }
+        }
+
+        fn read(&self, name: &str) -> String {
+            std::fs::read_to_string(self.bin.join(name)).unwrap_or_default()
+        }
+
+        fn olds(&self) -> Vec<String> {
+            std::fs::read_dir(&self.bin)
+                .unwrap()
+                .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+                .filter(|name| name.ends_with(".old"))
+                .collect()
+        }
+    }
+
+    fn installs(into: &Path) -> anyhow::Result<()> {
+        for (name, body) in [
+            (apply::EXE, "new snob"),
+            (edition::APP, "new app"),
+            (edition::FFMPEG, "new ffmpeg"),
+        ] {
+            std::fs::write(into.join(name), body)?;
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_staged_installer_runs_into_the_directory_snob_lives_in() {
+        let desktop = Desktop::new();
+        let installer = Installer::new(|into: &Path| {
+            for (name, body) in [
+                (apply::EXE, "old snob"),
+                (edition::APP, "old app"),
+                (edition::FFMPEG, "old ffmpeg"),
+            ] {
+                assert_eq!(std::fs::read_to_string(into.join(name)).unwrap(), body);
+                let mut old = name.to_string();
+                old.push_str(".old");
+                assert_eq!(std::fs::read_to_string(into.join(old)).unwrap(), body);
+            }
+            installs(into)
+        });
+
+        put_in_place_with(&desktop.exe, &desktop.staged, &installer).unwrap();
+        let setup = desktop.staged.setup.as_ref().unwrap();
+        assert_eq!(installer.ran(), [(setup.file.clone(), desktop.bin.clone())]);
+        assert_eq!(desktop.read(apply::EXE), "new snob");
+        assert_eq!(desktop.read(edition::APP), "new app");
+        assert_eq!(desktop.read(edition::FFMPEG), "new ffmpeg");
+        assert!(desktop.olds().is_empty(), "{:?}", desktop.olds());
+    }
+
+    #[test]
+    fn a_failed_installer_leaves_the_programs_that_were_there() {
+        let desktop = Desktop::new();
+        let installer = Installer::new(|into: &Path| {
+            std::fs::remove_file(into.join(edition::APP))?;
+            std::fs::write(into.join(edition::FFMPEG), "half written")?;
+            anyhow::bail!("the installer failed")
+        });
+        assert!(put_in_place_with(&desktop.exe, &desktop.staged, &installer).is_err());
+        assert_eq!(installer.ran().len(), 1);
+        assert_eq!(desktop.read(apply::EXE), "old snob");
+        assert_eq!(desktop.read(edition::APP), "old app");
+
+        let desktop = Desktop::new();
+        let installer =
+            Installer::new(|into: &Path| Ok(std::fs::remove_file(into.join(apply::EXE))?));
+        let left = put_in_place_with(&desktop.exe, &desktop.staged, &installer).unwrap_err();
+        assert!(left.to_string().contains("left no"), "{left}");
+        assert_eq!(desktop.read(apply::EXE), "old snob");
+        assert_eq!(desktop.read(edition::APP), "old app");
+        assert_eq!(desktop.read(edition::FFMPEG), "old ffmpeg");
+    }
+
+    #[test]
+    fn a_staged_installer_that_changed_or_lost_its_app_is_never_run() {
+        let desktop = Desktop::new();
+        let installer = Installer::new(installs);
+        std::fs::write(&desktop.staged.setup.as_ref().unwrap().file, "tampered").unwrap();
+        assert!(put_in_place_with(&desktop.exe, &desktop.staged, &installer).is_err());
+
+        let desktop = Desktop::new();
+        std::fs::remove_file(desktop.bin.join(edition::APP)).unwrap();
+        assert!(put_in_place_with(&desktop.exe, &desktop.staged, &installer).is_err());
+
+        assert!(installer.ran().is_empty());
+        assert_eq!(desktop.read(apply::EXE), "old snob");
+        assert!(desktop.olds().is_empty());
+    }
+
+    #[cfg(windows)]
+    mod staged_from_github {
+        use url::Url;
+        use wiremock::matchers::{method, path};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+
+        use super::*;
+
+        const NEWER: &str = "9.9.9";
+
+        async fn release(sums: String, assets: &[(&str, &str)]) -> MockServer {
+            let server = MockServer::start().await;
+            let at = format!("/dennisgr7/snob/releases/download/v{NEWER}");
+            Mock::given(method("GET"))
+                .and(path(format!("{at}/SHA256SUMS")))
+                .respond_with(ResponseTemplate::new(200).set_body_string(sums))
+                .mount(&server)
+                .await;
+            for (name, body) in assets {
+                Mock::given(method("GET"))
+                    .and(path(format!("{at}/{name}")))
+                    .respond_with(ResponseTemplate::new(200).set_body_string(*body))
+                    .mount(&server)
+                    .await;
+            }
+            server
+        }
+
+        fn desktop(root: &Path) -> PathBuf {
+            let bin = root.join("bin");
+            std::fs::create_dir(&bin).unwrap();
+            std::fs::write(bin.join(edition::APP), "old app").unwrap();
+            let exe = bin.join(apply::EXE);
+            std::fs::write(&exe, "old snob").unwrap();
+            exe
+        }
+
+        #[tokio::test]
+        async fn the_desktop_edition_downloads_the_installer_and_checks_it() {
+            let version = Version::parse(NEWER).unwrap();
+            let name = Edition::Desktop.setup(version).unwrap();
+            let sum = github::hex(&<sha2::Sha256 as sha2::Digest>::digest(b"the installer"));
+            let server = release(
+                format!("{sum}  {name}\n"),
+                &[(name.as_str(), "the installer")],
+            )
+            .await;
+            let root = tempfile::tempdir().unwrap();
+            let exe = desktop(root.path());
+            let files = Files::at(&root.path().join("data"));
+            let origin = github::Origin::at(&Url::parse(&server.uri()).unwrap());
+
+            for method in [Method::Installer, Method::Script] {
+                let _ = state::change(&files, |s| s.staged = None);
+                stage_for(&files, &origin, version, &method, &exe, &|_| {})
+                    .await
+                    .unwrap();
+                let staged = state::load(&files).staged.unwrap();
+                assert_eq!(staged.file, None, "{method:?}");
+                let setup = staged.setup.unwrap();
+                assert_eq!(setup.sha256, sum);
+                assert_eq!(
+                    setup.file.file_name().unwrap().to_str(),
+                    Some(name.as_str())
+                );
+                assert_eq!(
+                    std::fs::read_to_string(&setup.file).unwrap(),
+                    "the installer"
+                );
+            }
+
+            let wrong = "0".repeat(64);
+            let server = release(
+                format!("{wrong}  {name}\n"),
+                &[(name.as_str(), "the installer")],
+            )
+            .await;
+            let origin = github::Origin::at(&Url::parse(&server.uri()).unwrap());
+            let _ = state::change(&files, |s| s.staged = None);
+            assert!(
+                stage_for(&files, &origin, version, &Method::Installer, &exe, &|_| {})
+                    .await
+                    .is_err()
+            );
+            assert_eq!(state::load(&files).staged, None);
+        }
+
+        #[tokio::test]
+        async fn a_release_without_the_installer_is_taken_from_its_archive() {
+            let version = Version::parse(NEWER).unwrap();
+            let (_, zip) = Edition::Desktop.archive(version).unwrap();
+            let server = release(String::new(), &[]).await;
+            let root = tempfile::tempdir().unwrap();
+            let exe = desktop(root.path());
+            let files = Files::at(&root.path().join("data"));
+            let origin = github::Origin::at(&Url::parse(&server.uri()).unwrap());
+            let missing = stage_for(&files, &origin, version, &Method::Installer, &exe, &|_| {})
+                .await
+                .unwrap_err();
+            assert_eq!(
+                missing.to_string(),
+                format!("{zip} is not listed in SHA256SUMS")
+            );
+        }
+
+        #[tokio::test]
+        async fn the_command_line_alone_never_downloads_the_installer() {
+            let version = Version::parse(NEWER).unwrap();
+            let (_, zip) = Edition::Cli.archive(version).unwrap();
+            let name = format!(
+                "snob-desktop-v{NEWER}-{}-setup.exe",
+                edition::APP_TARGET.unwrap()
+            );
+            let sum = "0".repeat(64);
+            let server = release(
+                format!("{sum}  {name}\n"),
+                &[(name.as_str(), "the installer")],
+            )
+            .await;
+            let root = tempfile::tempdir().unwrap();
+            let exe = desktop(root.path());
+            std::fs::remove_file(exe.with_file_name(edition::APP)).unwrap();
+            let files = Files::at(&root.path().join("data"));
+            let origin = github::Origin::at(&Url::parse(&server.uri()).unwrap());
+            let missing = stage_for(&files, &origin, version, &Method::Installer, &exe, &|_| {})
+                .await
+                .unwrap_err();
+            assert_eq!(
+                missing.to_string(),
+                format!("{zip} is not listed in SHA256SUMS")
+            );
+        }
     }
 
     #[test]

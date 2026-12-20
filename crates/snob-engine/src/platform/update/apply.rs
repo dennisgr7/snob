@@ -134,11 +134,90 @@ fn replace_all_with(
     swapped
 }
 
-#[cfg(windows)]
 fn old_of(exe: &Path) -> PathBuf {
     let mut name = exe.file_name().unwrap_or_default().to_os_string();
     name.push(".old");
     exe.with_file_name(name)
+}
+
+pub(crate) trait Setup {
+    fn run(&self, setup: &Path, into: &Path, log: &Path) -> anyhow::Result<()>;
+}
+
+pub(crate) struct Inno;
+
+impl Setup for Inno {
+    #[cfg(windows)]
+    fn run(&self, setup: &Path, into: &Path, log: &Path) -> anyhow::Result<()> {
+        use std::os::windows::process::CommandExt;
+        let into = crate::platform::system::exe::without_verbatim(into.to_path_buf());
+        let status = Command::new(setup)
+            .args([
+                "/VERYSILENT",
+                "/SUPPRESSMSGBOXES",
+                "/NORESTART",
+                "/SP-",
+                "/NOCLOSEAPPLICATIONS",
+            ])
+            .raw_arg(format!("/DIR=\"{}\"", into.display()))
+            .raw_arg(format!("/LOG=\"{}\"", log.display()))
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .map_err(|e| anyhow::anyhow!("the installer could not run: {e}"))?;
+        anyhow::ensure!(
+            status.success(),
+            "the installer failed ({status}); see {}",
+            log.display()
+        );
+        Ok(())
+    }
+
+    #[cfg(not(windows))]
+    fn run(&self, _: &Path, _: &Path, _: &Path) -> anyhow::Result<()> {
+        anyhow::bail!("the installer runs on Windows alone")
+    }
+}
+
+pub(crate) fn install(
+    binaries: &[PathBuf],
+    setup: &Path,
+    into: &Path,
+    runner: &dyn Setup,
+) -> anyhow::Result<()> {
+    let mut aside = Vec::new();
+    let mut set_aside = || -> std::io::Result<()> {
+        for binary in binaries.iter().filter(|binary| binary.exists()) {
+            let old = old_of(binary);
+            if old.exists() {
+                std::fs::remove_file(&old)?;
+            }
+            std::fs::rename(binary, &old)?;
+            aside.push((binary.clone(), old.clone()));
+            std::fs::copy(&old, binary)?;
+        }
+        Ok(())
+    };
+    let installed = set_aside()
+        .map_err(anyhow::Error::from)
+        .and_then(|()| runner.run(setup, into, &setup.with_extension("log")))
+        .and_then(|()| {
+            anyhow::ensure!(
+                into.join(EXE).is_file(),
+                "the installer left no {EXE} in {}",
+                into.display()
+            );
+            Ok(())
+        });
+    for (binary, old) in &aside {
+        if installed.is_ok() {
+            let _ = std::fs::remove_file(old);
+        } else if !binary.exists() {
+            let _ = std::fs::rename(old, binary);
+        }
+    }
+    installed
 }
 
 pub(crate) fn sweep_old(exe: &Path) {

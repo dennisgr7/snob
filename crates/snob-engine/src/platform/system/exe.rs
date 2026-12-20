@@ -252,7 +252,7 @@ fn ancestor(path: &Path, levels: usize) -> Option<&Path> {
     (0..levels).try_fold(path, |path, _| path.parent())
 }
 
-fn without_verbatim(path: PathBuf) -> PathBuf {
+pub(crate) fn without_verbatim(path: PathBuf) -> PathBuf {
     let Some(rest) = path.to_str().and_then(|text| text.strip_prefix(r"\\?\")) else {
         return path;
     };

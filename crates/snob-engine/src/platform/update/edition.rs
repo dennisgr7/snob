@@ -64,6 +64,12 @@ impl Edition {
         let name = format!("{top}.{}", if cfg!(windows) { "zip" } else { "tar.gz" });
         Ok((top, name))
     }
+
+    pub(crate) fn setup(self, version: Version) -> Option<String> {
+        APP_TARGET
+            .filter(|_| cfg!(windows) && self == Edition::Desktop)
+            .map(|target| format!("snob-desktop-v{version}-{target}-setup.exe"))
+    }
 }
 
 pub(crate) fn app_beside(exe: &Path) -> PathBuf {
@@ -104,6 +110,18 @@ mod tests {
             assert!(top.starts_with("snob-desktop-v9.9.9-"), "{top}");
             assert!(!top.contains("musl"), "{top}");
             assert!(name.starts_with(&top), "{name}");
+        }
+    }
+
+    #[test]
+    fn only_the_desktop_edition_on_windows_updates_through_the_installer() {
+        let version = Version::parse("9.9.9").unwrap();
+        assert_eq!(Edition::Cli.setup(version), None);
+        let named = Edition::Desktop.setup(version);
+        assert_eq!(named.is_some(), cfg!(windows) && APP_TARGET.is_some());
+        if let Some(name) = named {
+            let (top, _) = Edition::Desktop.archive(version).unwrap();
+            assert_eq!(name, format!("{top}-setup.exe"));
         }
     }
 }

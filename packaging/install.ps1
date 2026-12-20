@@ -40,16 +40,18 @@ try {
     }
 
     $desktop = "snob-desktop-v$version-$arch"
+    $setup = "$desktop-setup.exe"
+    $hasDesktop = (Listed $setup) -or (Listed "$desktop.zip")
     $edition = $env:SNOB_EDITION
     switch ($edition) {
         'desktop' {
-            if (-not (Listed "$desktop.zip")) {
+            if (-not $hasDesktop) {
                 throw "snob $version has no desktop app for this machine; SNOB_EDITION=cli installs the command line"
             }
         }
         'cli' {}
         { -not $_ } {
-            if (Listed "$desktop.zip") { $edition = 'desktop' }
+            if ($hasDesktop) { $edition = 'desktop' }
             else {
                 $edition = 'cli'
                 Write-Host "snob $version has no desktop app for this machine: installing the command line and the MCP server"
@@ -59,17 +61,19 @@ try {
     }
     if ($edition -eq 'desktop') {
         $name = $desktop
+        $file = if (Listed $setup) { $setup } else { "$name.zip" }
         Write-Host "Downloading snob $version, the desktop app, for $arch"
     } else {
         $name = "snob-v$version-$arch"
+        $file = "$name.zip"
         Write-Host "Downloading snob $version for $arch"
     }
-    $zip = Join-Path $work "$name.zip"
-    Invoke-WebRequest -UseBasicParsing "$base/$name.zip" -OutFile $zip
+    $downloaded = Join-Path $work $file
+    Invoke-WebRequest -UseBasicParsing "$base/$file" -OutFile $downloaded
 
-    $expected = Listed "$name.zip"
-    if (-not $expected) { throw "$name.zip is not listed in SHA256SUMS" }
-    $actual = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLower()
+    $expected = Listed $file
+    if (-not $expected) { throw "$file is not listed in SHA256SUMS" }
+    $actual = (Get-FileHash $downloaded -Algorithm SHA256).Hash.ToLower()
     if ($expected -ne $actual) { throw "checksum mismatch: expected $expected, got $actual" }
 
     $canAttest = $false
@@ -88,42 +92,56 @@ try {
     if ($canAttest) {
         $parts = @($version.Split('.') | ForEach-Object { [int]($_ -replace '\D.*', '') })
         $signer = if ($parts[0] -eq 0 -and ($parts[1] -lt 9 -or ($parts[1] -eq 9 -and $parts[2] -eq 0))) { 'dennisgr7/snob-cli' } else { $repo }
-        & gh attestation verify $zip --repo $signer `
+        & gh attestation verify $downloaded --repo $signer `
             --signer-workflow "$signer/.github/workflows/release.yml" | Out-Null
         if ($LASTEXITCODE -ne 0) {
-            throw "$name.zip does not carry a valid build provenance from $signer's release workflow"
+            throw "$file does not carry a valid build provenance from $signer's release workflow"
         }
         Write-Host "Build provenance verified"
     } else {
         Write-Host "note: gh is missing, older than 2.49 or not logged in, so the build provenance was not verified (the checksum was)."
     }
 
-    Expand-Archive $zip -DestinationPath $work -Force
-    New-Item -ItemType Directory -Force $installDir | Out-Null
-
     $exe = Join-Path $installDir 'snob.exe'
-    $binaries = @('snob.exe')
-    if ($edition -eq 'desktop') { $binaries = @('ffmpeg.exe', 'snob-desktop.exe') + $binaries }
-    $asides = @{}
-    foreach ($binary in $binaries) {
-        $path = Join-Path $installDir $binary
-        Get-ChildItem $installDir -Filter "$binary.old-*" -ErrorAction SilentlyContinue |
-            Remove-Item -Force -ErrorAction SilentlyContinue
-        if (Test-Path $path) {
-            Remove-Item $path -Force -ErrorAction SilentlyContinue
+    if ($file -eq $setup) {
+        $log = Join-Path ([System.IO.Path]::GetTempPath()) "snob-setup-$([System.Guid]::NewGuid()).log"
+        $process = Start-Process -FilePath $downloaded -PassThru -ArgumentList @(
+            '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/SP-',
+            "/DIR=`"$installDir`"", "/LOG=`"$log`""
+        )
+        $null = $process.Handle
+        $process.WaitForExit()
+        if ($process.ExitCode -ne 0) {
+            throw "the installer failed (exit code $($process.ExitCode)); its log is $log"
         }
-        if (Test-Path $path) {
-            $asides[$path] = Join-Path $installDir "$binary.old-$([System.Guid]::NewGuid())"
-            Move-Item $path $asides[$path] -Force
+        Remove-Item $log -Force -ErrorAction SilentlyContinue
+    } else {
+        Expand-Archive $downloaded -DestinationPath $work -Force
+        New-Item -ItemType Directory -Force $installDir | Out-Null
+
+        $binaries = @('snob.exe')
+        if ($edition -eq 'desktop') { $binaries = @('ffmpeg.exe', 'snob-desktop.exe') + $binaries }
+        $asides = @{}
+        foreach ($binary in $binaries) {
+            $path = Join-Path $installDir $binary
+            Get-ChildItem $installDir -Filter "$binary.old-*" -ErrorAction SilentlyContinue |
+                Remove-Item -Force -ErrorAction SilentlyContinue
+            if (Test-Path $path) {
+                Remove-Item $path -Force -ErrorAction SilentlyContinue
+            }
+            if (Test-Path $path) {
+                $asides[$path] = Join-Path $installDir "$binary.old-$([System.Guid]::NewGuid())"
+                Move-Item $path $asides[$path] -Force
+            }
         }
-    }
-    try {
-        Copy-Item (Join-Path $work "$name\*") $installDir -Force
-    } catch {
-        foreach ($path in $asides.Keys) {
-            if (-not (Test-Path $path)) { Move-Item $asides[$path] $path -Force }
+        try {
+            Copy-Item (Join-Path $work "$name\*") $installDir -Force
+        } catch {
+            foreach ($path in $asides.Keys) {
+                if (-not (Test-Path $path)) { Move-Item $asides[$path] $path -Force }
+            }
+            throw
         }
-        throw
     }
 
     Write-Host "Installed $(& $exe --version) to $installDir"

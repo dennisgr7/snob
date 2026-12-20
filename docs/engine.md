@@ -160,6 +160,22 @@ How snob was installed decides how it is updated, and an install is updated as t
 it is: `platform/update/` (`how.rs`, `edition.rs`, `apply.rs`) holds the rules, and `app.rs`
 the desktop app's part.
 
+**On Windows the desktop edition updates through the release's installer**
+(`snob-desktop-v<version>-<target>-setup.exe`), checked against `SHA256SUMS` as an archive
+is, and run silently with `/DIR` set to the directory snob lives in, so a copy
+`install.ps1` put elsewhere is updated where it is (and is the installer's from then on).
+The release stops shipping the desktop zip, and the installer keeps what an archive cannot:
+the entry in the person's installed apps, the Start menu, the PATH. A release without the
+installer for the target is still taken from its zip. Before the installer runs, each of
+`snob.exe`, `snob-desktop.exe` and `ffmpeg.exe` is renamed to `.old` and a copy put back in
+its place: a running program's file cannot be written over, the installer would otherwise
+close the very copy waiting for it (`/NOCLOSEAPPLICATIONS` as well), and it keeps the app
+on an upgrade only when it finds `snob-desktop.exe`. A failed run puts back what it took
+away; the `.old` files go at the next start. What runs the installer is `apply::Setup`, so
+tests never start one. `install.ps1` installs the desktop edition the same way. The
+command line alone, and Linux, keep their archives, whose names are a contract
+(docs/release.md).
+
 ## The desktop app's settings
 
 The engine is their one owner (`api::app::Settings`): `app.json`, moved once from the

@@ -37,6 +37,8 @@ pub struct Staged {
     pub ffmpeg: Option<StagedApp>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub share: Option<PathBuf>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub setup: Option<StagedApp>,
     pub at: i64,
 }
 
@@ -198,6 +200,10 @@ mod tests {
                     sha256: "ef".into(),
                 }),
                 share: Some("/x/share".into()),
+                setup: Some(StagedApp {
+                    file: "/x/snob-desktop-setup.exe".into(),
+                    sha256: "01".into(),
+                }),
                 at: 7,
             });
         })
