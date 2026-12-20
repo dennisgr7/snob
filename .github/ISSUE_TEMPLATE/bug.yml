@@ -38,7 +38,7 @@ body:
     attributes:
       label: Version
       description: "`snob --version`, or the app's Settings › About."
-      placeholder: snob 1.0.0
+      placeholder: snob 1.0.2
     validations:
       required: true
   - type: input

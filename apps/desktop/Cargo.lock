@@ -7540,7 +7540,7 @@ dependencies = [
 
 [[package]]
 name = "snob-core"
-version = "1.0.0"
+version = "1.0.2"
 dependencies = [
  "hmac 0.13.0",
  "jiff",
@@ -7555,7 +7555,7 @@ dependencies = [
 
 [[package]]
 name = "snob-desktop"
-version = "1.0.0"
+version = "1.0.2"
 dependencies = [
  "anyhow",
  "block2 0.6.2",
@@ -7602,7 +7602,7 @@ dependencies = [
 
 [[package]]
 name = "snob-engine"
-version = "1.0.0"
+version = "1.0.2"
 dependencies = [
  "anyhow",
  "apple-native-keyring-store",
@@ -7634,7 +7634,7 @@ dependencies = [
 
 [[package]]
 name = "snob-fake-ig"
-version = "1.0.0"
+version = "1.0.2"
 dependencies = [
  "base64 0.23.1",
  "reqwest",
@@ -7647,7 +7647,7 @@ dependencies = [
 
 [[package]]
 name = "snob-ig"
-version = "1.0.0"
+version = "1.0.2"
 dependencies = [
  "base64 0.23.1",
  "fastrand",

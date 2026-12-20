@@ -7,7 +7,7 @@
 # change because an app exists. Build it from this directory.
 [package]
 name = "snob-desktop"
-version = "1.0.0"
+version = "1.0.2"
 edition = "2024"
 license = "MIT"
 publish = false
