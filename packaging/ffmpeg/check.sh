@@ -32,8 +32,11 @@ said() {
   "$ffmpeg" -hide_banner "$@" 2>&1 | tr -d '\r'
 }
 
+[ "${SOURCES_REF##*:}" = "sources-ffmpeg-$FFMPEG_VERSION-dav1d-$DAV1D_VERSION" ] \
+  || fail "is not what source.env's SOURCES_REF names: $SOURCES_REF"
 for pinned in "FFmpeg $FFMPEG_VERSION" "$FFMPEG_URL" "$FFMPEG_SHA256" \
-  "dav1d $DAV1D_VERSION" "$DAV1D_URL" "$DAV1D_SHA256"; do
+  "dav1d $DAV1D_VERSION" "$DAV1D_URL" "$DAV1D_SHA256" "oras pull $SOURCES_REF" \
+  "ffmpeg-$FFMPEG_VERSION.tar.xz dav1d-$DAV1D_VERSION.tar.xz"; do
   grep -qF -- "$pinned" "$script_dir/FFMPEG-SOURCE.txt" \
     || fail "is not what FFMPEG-SOURCE.txt says: it has no \"$pinned\""
 done

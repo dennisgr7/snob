@@ -672,6 +672,7 @@ fn crashes_section(out: &mut String, read: &[Read]) {
             match symbolicate(*os, *arch, app, &snob, offset) {
                 Some(how) => {
                     let _ = writeln!(out, "    {} in {}", how.archive, how.asset);
+                    let _ = writeln!(out, "      {}", how.pull);
                     let _ = writeln!(out, "      {}", how.command);
                     if let Some(note) = how.note {
                         let _ = writeln!(out, "      {note}");
@@ -696,6 +697,7 @@ fn crashes_section(out: &mut String, read: &[Read]) {
 
 struct Symbolicate {
     asset: String,
+    pull: String,
     archive: String,
     command: String,
     note: Option<&'static str>,
@@ -716,6 +718,7 @@ fn symbolicate(os: Os, arch: Arch, app: bool, snob: &Version, offset: u64) -> Op
     let v = format!("{}.{}.{}", snob.major, snob.minor, snob.patch);
     let ext = if os == Os::Windows { "zip" } else { "tar.gz" };
     let asset = format!("snob-v{v}-symbols.tar");
+    let pull = format!("oras pull ghcr.io/dennisgr7/snob:symbols-{v}");
     let archive = format!("{edition}-v{v}-{triple}.symbols.{ext}");
     let (command, note) = match os {
         Os::Linux => (
@@ -742,6 +745,7 @@ fn symbolicate(os: Os, arch: Arch, app: bool, snob: &Version, offset: u64) -> Op
     };
     Some(Symbolicate {
         asset,
+        pull,
         archive,
         command,
         note,
@@ -1158,6 +1162,10 @@ mod tests {
             "{report}"
         );
         assert!(
+            report.contains("oras pull ghcr.io/dennisgr7/snob:symbols-0.40.1"),
+            "{report}"
+        );
+        assert!(
             report.contains("addr2line -C -f -i -e snob.debug 0x42a10"),
             "{report}"
         );
@@ -1173,6 +1181,7 @@ mod tests {
         };
         let mac = symbolicate(Os::Macos, Arch::Arm64, false, &v, 0x42a10).unwrap();
         assert_eq!(mac.asset, "snob-v1.2.3-symbols.tar");
+        assert_eq!(mac.pull, "oras pull ghcr.io/dennisgr7/snob:symbols-1.2.3");
         assert_eq!(
             mac.archive,
             "snob-v1.2.3-aarch64-apple-darwin.symbols.tar.gz"

@@ -81,13 +81,43 @@ SignPath Foundation, or not at all.
 
 `gh workflow run Release --ref <branch> -f rehearsal=true` builds and packages everything
 a release would and publishes nothing; the header of `release.yml` says what it relaxes.
+What the page would carry stays as the artifact `release`, and what the registry would
+hold as `symbols` and `ffmpeg-sources`.
 
-### Debug symbols
+### Debug symbols and the ffmpeg sources
+
+**The release page carries what installs and updates read, and `SHA256SUMS` lists
+exactly those files**: the cli archives and `.deb`s, the desktop edition's archives,
+`.dmg` and installers. `assemble` refuses any other file before `publish` uploads them.
+The debug symbols (about 300 MB a release) and the source archives of the `ffmpeg` the
+desktop edition ships are not that, and made most of the page: `release.yml`'s job
+`registry` pushes them instead, once `publish` has succeeded and never in a rehearsal, as
+OCI artifacts into the container image's own package, `ghcr.io/dennisgr7/snob`, which the
+workflow's token can already write and anyone can read. ORAS pushes them, pinned with its
+SHA-256 in `packaging/oras.env`.
+
+- **`symbols-<version>`**: `snob-v<version>-symbols.tar`, each target's `.symbols`
+  archive inside as it was built (a tar, since those are compressed already), attested
+  like the image. `oras pull ghcr.io/dennisgr7/snob:symbols-1.2.3` fetches it;
+  `gh attestation verify oci://ghcr.io/dennisgr7/snob:symbols-1.2.3 --repo
+  dennisgr7/snob` says where it was built. `telemetry-summary` names the tag and the
+  archive inside it for each native crash.
+- **`sources-ffmpeg-<ffmpeg>-dav1d-<dav1d>`**: the two upstream archives pinned in
+  `packaging/ffmpeg/source.env`, checked against their SHA-256 again before the push. The
+  tag is `SOURCES_REF` there, named for what it holds rather than for the release: the
+  LGPL's offer, `FFMPEG-SOURCE.txt`, is a file each desktop archive carries as it is, so
+  it names that tag, the `oras pull` that fetches it and the SHA-256s to check, and
+  `packaging/ffmpeg/check.sh` fails the build when it and `source.env` disagree. Every
+  release that ships the same two pushes the same files to the same tag.
+
+**The tags begin with a word, so they cannot collide with the image's**: those are a
+version (`1.2.3`, which a pre-release tag could extend to `1.2.3-symbols`) and
+`latest`. Each file's SHA-256 is its layer's digest in the artifact's manifest, which
+`oras pull` checks, so the registry needs no checksum file of its own. Releases up to
+1.0.2 carried both on the release page, where they stay.
 
 No install, update or manifest reads the `.symbols` archives, and none of their names
-matches what those look for. The release publishes them as one asset,
-`snob-v<version>-symbols.tar`, each target's archive inside as it was built: a tar, since
-those are compressed already. The archives are copied with `cp -RL`: cargo leaves
+matches what those look for. The archives are copied with `cp -RL`: cargo leaves
 `target/<triple>/release/*.dSYM` as a link into its build directory, and macOS's `cp -R`
 would archive the dangling link.
 
