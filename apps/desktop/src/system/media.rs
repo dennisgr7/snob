@@ -1,3 +1,4 @@
+#[cfg(any(not(target_os = "macos"), test))]
 use std::io;
 use std::path::Path;
 
@@ -56,6 +57,7 @@ fn fit_decode(source: (u32, u32), decode: (u32, u32)) -> ((u32, u32), bool) {
     ((w, h), scaled)
 }
 
+#[cfg(any(not(target_os = "macos"), test))]
 fn pack_nv12(
     src: &[u8],
     stride: usize,

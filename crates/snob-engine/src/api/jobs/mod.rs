@@ -182,7 +182,8 @@ mod tests {
         let row = record::row(&seen, now);
         let read: Row = read_back(row.clone()).unwrap();
         assert_eq!(snob_core::doc::json(&read), row);
-        assert_eq!(read.created_at, Epoch::new((now - 60_000) / 1000));
+        let created = seen.job.as_ref().unwrap().created_at;
+        assert_eq!(read.created_at, Epoch::new(created / 1000));
         let shown = shown(&seen, false).unwrap();
         assert!(shown.ended.is_some_and(|ended| ended.contains("1 account")));
         assert!(shown.line.contains("succeeded"), "{}", shown.line);
