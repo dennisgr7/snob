@@ -48,6 +48,13 @@ export const INSTALL = [
     blocks: [{ commands: [`scoop bucket add snob ${SITE.repository}`, 'scoop install snob'] }],
   },
   {
+    id: 'installer',
+    name: 'Windows installer',
+    note: 'The setup.exe for your architecture, from the releases page: the app with the command line, or the command line alone, for your account and without administrator rights.',
+    blocks: [],
+    link: { label: 'Releases', href: RELEASES },
+  },
+  {
     id: 'deb',
     name: 'Debian · Ubuntu',
     note: 'The .deb for your architecture, downloaded from the releases page.',
@@ -412,7 +419,7 @@ export const DOWNLOAD = {
     id: 'ways',
     title: 'Every way',
     accent: 'to install it.',
-    lead: 'Homebrew, Scoop, the .deb and cargo install the command line, which carries the MCP server and the monitor. The install script installs the app with it where the release has one for your machine.',
+    lead: 'Homebrew, Scoop, the .deb and cargo install the command line, which carries the MCP server and the monitor. The Windows installer and the install script install the app with it where the release has one for your machine.',
   },
 } as const;
 
