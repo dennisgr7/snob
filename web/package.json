@@ -24,7 +24,7 @@
   "dependencies": {
     "@astrojs/sitemap": "3.7.8",
     "@tailwindcss/vite": "4.3.5",
-    "astro": "7.5.1",
+    "astro": "7.5.2",
     "tailwindcss": "4.3.5"
   },
   "devDependencies": {
