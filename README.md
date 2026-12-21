@@ -109,6 +109,13 @@ Then ask it things like:
 
 An agent reads freely, asks you before it reads another account's lists or goes past the day's budget, and writes (follow, unfollow, a reel's like) only when you allow writes, each after your yes. It never signs in for you. [AI agents](docs/user/agents.md) has every tool, the settings, and serving to an agent on another machine.
 
+**Plugins and skills.** snob's plugin for Claude Code, Codex, Cursor and Grok Build, the steps for Grok Bot's custom connector, and the agent skills that teach an agent to set snob up and use it live in their own repository, [dennisgr7/snob-plugins](https://github.com/dennisgr7/snob-plugins), with how to install them on each:
+
+- Claude Code: `/plugin marketplace add dennisgr7/snob-plugins`, then `/plugin install snob@snob`.
+- Codex: `codex plugin marketplace add dennisgr7/snob-plugins`, then `codex plugin add snob@snob`.
+- Cursor and Grok Build: a team admin imports `https://github.com/dennisgr7/snob-plugins` as a team marketplace.
+- Grok Bot: add snob as a custom connector, as its [Grok Bot guide](https://github.com/dennisgr7/snob-plugins/blob/main/plugins/snob/skills/snob-setup/references/grok-bot.md) says.
+
 ## The command line
 
 ```bash
@@ -146,7 +153,7 @@ snob sells nothing. There is no account to make and no server of mine in between
 - [Watching accounts and webhooks](docs/user/watch.md)
 - [Use it with care](docs/user/care.md)
 
-The documents for working on snob itself are in [`docs/`](docs), indexed in [AGENTS.md](AGENTS.md).
+The documents for working on snob itself are in [`docs/`](docs), indexed in [AGENTS.md](AGENTS.md). The marketplace connectors (Grok Bot, Cursor, Claude, Codex) and the agent skills are in [snob-plugins](https://github.com/dennisgr7/snob-plugins): a change to a command or an MCP tool is checked there too ([plugins](docs/plugins.md)).
 
 ## Contributing
 

@@ -14,6 +14,8 @@ snob mcp config claude-code      # or claude-desktop, codex, cursor, vscode, agy
 
 It prints what to add to that client's configuration. After upgrading snob, reconnect the server in your client.
 
+Or install snob's plugin, which brings the server and the skills that teach your agent to set snob up and use it. It lives in [dennisgr7/snob-plugins](https://github.com/dennisgr7/snob-plugins), with the steps for Claude Code, Codex, Cursor and Grok Build, and for Grok Bot as a custom connector.
+
 ## What you can ask
 
 > **"Who doesn't follow me back?"**

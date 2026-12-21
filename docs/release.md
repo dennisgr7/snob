@@ -14,8 +14,9 @@ Platform code compiles only on that OS's CI job. The engine's is under
 ## Release and packaging
 
 1. A release commit sets the version (subject `Snob CLI X.Y.Z`), in the workspace's
-   `Cargo.toml` and in the plugin's three manifests (`plugins/snob`, docs/plugins.md,
-   "Plugins"), which a test holds to it; `dev` goes to `main` by pull request. **`packaging/render.sh`'s description of what
+   `Cargo.toml`; `dev` goes to `main` by pull request. The plugin's manifests carry a
+   version of their own, in <https://github.com/dennisgr7/snob-plugins> (docs/plugins.md): a release that
+   changes a command or a tool the skills use is followed there by a pull request. **`packaging/render.sh`'s description of what
    snob writes is the `.deb`'s** (docs/instagram.md, "Hard lines"): CI renders the
    manifests of the version in `Cargo.toml` once it is released and fails on any
    difference, so a change to that text goes in a release commit, and the manifests of an

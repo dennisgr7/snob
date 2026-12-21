@@ -26,7 +26,7 @@ Thank you for helping. This page tells you how to set up, what a change must kee
 | the desktop app (`apps/desktop`) | [app](docs/app.md) |
 | the app icon | [icons](docs/icons.md) |
 | the website (`web/`) | [web](docs/web.md) |
-| the agent skills and plugin (`plugins/`) | [plugins](docs/plugins.md) |
+| a command or a tool the agent skills use (they live in [snob-plugins](https://github.com/dennisgr7/snob-plugins)) | [plugins](docs/plugins.md) |
 | tests, CI, a checkout | [testing](docs/testing.md) |
 | packaging and releases | [release](docs/release.md) |
 

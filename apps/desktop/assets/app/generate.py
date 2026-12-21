@@ -10,7 +10,7 @@ need that file. Every raster is this drawing, supersampled and shrunk.
 
 Writes the master SVGs, the Windows .ico, the macOS .icns and Icon
 Composer document, the Linux hicolor tree, the tray pictures, the
-website favicons, the MCP server's 32 pixel icon and the agent plugin's icon.
+website favicons and the MCP server's 32 pixel icon.
 """
 
 import io
@@ -347,7 +347,6 @@ def main() -> None:
     (public / "favicon.ico").write_bytes(ico([frames[16], frames[32], frames[48]]))
 
     write_png(ROOT / "crates" / "snob-mcp" / "src" / "icon-32.png", frames[32])
-    write_png(ROOT / "plugins" / "snob" / "assets" / "icon.png", frames[512])
 
     tray = HERE.parent / "tray"
     write_png(tray / "color-64.png", frames[64])

@@ -291,6 +291,14 @@ it, and with the flag a server with no key starts.
 - **An agent is offered none of it**: `mcp_grants` and `mcp_grant_change` are the
   command line's and the app's.
 
+## Plugins and skills
+
+The plugin that connects Claude Code, Codex, Cursor and Grok Build to this server, the
+steps for Grok Bot's custom connector, and the skills that teach an agent to use the
+tools live in <https://github.com/dennisgr7/snob-plugins>. They name the tools by their names
+and start `snob mcp`: **a tool renamed, removed or changed in meaning is checked against
+them and followed there by a pull request** (docs/plugins.md).
+
 ## What is recorded
 
 `crates/snob-mcp/src/telemetry.rs` maps the server's use to the vocabulary of

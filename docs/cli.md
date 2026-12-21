@@ -30,6 +30,12 @@ What the command line says and records of itself is `crates/snob-cli/src/telemet
 `snob flags` is `api::flags` (docs/engine.md, "Flags"); `crates/snob-cli/tests/parity/flags.rs`
 holds its exits.
 
+## The agent skills
+
+The skills in <https://github.com/dennisgr7/snob-plugins> hand agents commands of this command line
+(`snob-cli`, `snob-setup`): **a command or flag renamed, removed or hidden is checked
+against them and followed there by a pull request** (docs/plugins.md).
+
 ## What agents may do
 
 `snob mcp settings --permission ACTION=STATE` (repeated) keeps what agents may do

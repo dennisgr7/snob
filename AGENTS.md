@@ -1,10 +1,14 @@
 # AGENTS.md
 
-Docs, read the one your change touches before you start: [engine](docs/engine.md) (any action or rule, the door, use cases, the fronts' exceptions, the crates and the engine's parts, storage, secrets, the monitor, automations, updates, telemetry, development flags) · [instagram](docs/instagram.md) (anything sent to Instagram: transport, allowlist, pace, push-back, consent, the writes, stored lists, known walls, open questions) · [cli](docs/cli.md) (commands, the output contract, exit codes, the terminal views, the hidden workers) · [mcp](docs/mcp.md) (protocol revisions, tools, settings, the yes, the card, limits, jobs and tasks, HTTP) · [app](docs/app.md) (`apps/desktop`: its screens, how it is put together, its harness) · [icons](docs/icons.md) (the app icon, and what each system does with it) · [web](docs/web.md) (`web/`) · [plugins](docs/plugins.md) (`plugins/`: the Agent Skills, what a skill must say, their guard, the plugin's manifests, MCP files and marketplaces) · [testing](docs/testing.md) (the flows, setting up a checkout, CI, the guards, the rules every test keeps) · [release](docs/release.md) (platforms, packaging, releasing, git, comments and language).
+Docs, read the one your change touches before you start: [engine](docs/engine.md) (any action or rule, the door, use cases, the fronts' exceptions, the crates and the engine's parts, storage, secrets, the monitor, automations, updates, telemetry, development flags) · [instagram](docs/instagram.md) (anything sent to Instagram: transport, allowlist, pace, push-back, consent, the writes, stored lists, known walls, open questions) · [cli](docs/cli.md) (commands, the output contract, exit codes, the terminal views, the hidden workers) · [mcp](docs/mcp.md) (protocol revisions, tools, settings, the yes, the card, limits, jobs and tasks, HTTP) · [app](docs/app.md) (`apps/desktop`: its screens, how it is put together, its harness) · [icons](docs/icons.md) (the app icon, and what each system does with it) · [web](docs/web.md) (`web/`) · [plugins](docs/plugins.md) (the plugins and skills, which live in snob-plugins: what a change to a command or a tool owes them, their cross-check, what this repository loads for its own agents) · [testing](docs/testing.md) (the flows, setting up a checkout, CI, the guards, the rules every test keeps) · [release](docs/release.md) (platforms, packaging, releasing, git, comments and language).
 
 snob is a native Instagram client for the desktop with its tools beside it: the `snob`
 command line, the MCP server for AI agents and the monitor. It signs in as the user and
 speaks Instagram's web API from a headless browser on a profile of its own.
+
+The marketplace connectors (Grok Bot, Cursor, Claude, Codex) and the agent skills live in
+their own repository, <https://github.com/dennisgr7/snob-plugins>. A change to a CLI command or an MCP
+tool is checked against it and followed there by a pull request (docs/plugins.md).
 
 `snob-cli -> snob-mcp -> snob-engine -> snob-ig -> snob-core`; `apps/desktop` is a
 workspace of its own on `snob-engine` and `snob-core`. To know what code does, read the
