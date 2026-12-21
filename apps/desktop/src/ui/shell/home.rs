@@ -1003,9 +1003,4 @@ impl Shell {
             cx,
         );
     }
-
-    pub(crate) fn scan_from_home(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.scans
-            .update(cx, |scans, cx| scans.press_scan_of_the_own(window, cx));
-    }
 }

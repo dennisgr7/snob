@@ -455,6 +455,14 @@ with what the app shows instead:
   on the graphics card, so those drawn on neither are let go of a moment after a screen
   is entered, and a screen come back to draws its own again from the files of the
   account's cache, nothing asked of Instagram. An account's own picture stays.
+- **What the window's shell is updating, nothing it holds reads back at once**: GPUI
+  lends an entity out while it is updated and ends the process (the release build aborts
+  on a panic) when it is read or updated again in that time. A press that starts in the
+  shell's own listener, the scan button of Home's last scan and of a scan's details
+  among them, has the shell find the account, the page and the band's pause and network
+  first and hands them to the part it updates (`Shell::press_scan`,
+  `Shell::press_scan_of_the_own`); a part reads the shell back only from a task of its
+  own or a moment deferred.
 - **An engine's sentence is never shown as it is written**, in English inside an app that
   may speak another: the backend answers why in a word of the app's (`RunRefused`,
   `NotKept`), the page says it in its own words, and the engine's sentence goes to the

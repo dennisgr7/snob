@@ -694,7 +694,7 @@ fn last_scan(
             .flex_1()
             .min_h(px(shape::MIN_TARGET))
             .on_click(cx.listener(|shell, _, window, cx| {
-                shell.scan_from_home(window, cx);
+                shell.press_scan_of_the_own(window, cx);
             })),
         );
     }

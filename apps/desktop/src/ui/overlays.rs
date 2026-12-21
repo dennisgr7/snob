@@ -592,7 +592,7 @@ fn scan_details(
             .tooltip(parts::tip(name))
             .on_click(cx.listener(move |shell, _, window, cx| {
                 shell.close_the_scan_details(window, cx);
-                scans.update(cx, |scans, cx| scans.press_scan(window, cx));
+                shell.press_scan(window, cx);
             }))
             .into_any_element(),
         );
