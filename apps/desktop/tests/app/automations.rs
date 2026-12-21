@@ -818,6 +818,7 @@ async fn a_cards_menu_offers_run_now_first_then_rename_the_editor_and_delete(
     );
     let items = [
         ("automation-menu-run", "Run now"),
+        ("automation-menu-pause", "Pause"),
         ("automation-menu-rename", "Rename"),
         ("automation-menu-edit", "Open editor"),
         ("automation-menu-notify", "Notifications: on"),

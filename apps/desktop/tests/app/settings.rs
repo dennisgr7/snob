@@ -203,12 +203,8 @@ async fn one_section_is_shown_and_its_category_is_the_one_marked(cx: &mut TestAp
                 "About",
             ]
         );
-        for group in [
-            "settings-group-appearance",
-            "settings-group-background",
-            "settings-group-updates",
-        ] {
-            assert_eq!(window.find(group).role(), Some(Role::Heading), "{group}");
+        for group in ["settings-group-appearance", "settings-group-updates"] {
+            assert!(window.try_find(group).is_none(), "{group}: no heading");
         }
         for elsewhere in ["settings-mcp", "settings-storage", "settings-about"] {
             assert!(window.try_find(elsewhere).is_none(), "{elsewhere}");

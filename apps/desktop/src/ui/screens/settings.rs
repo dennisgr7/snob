@@ -16,7 +16,7 @@ use crate::backend::Telemetry;
 use crate::backend::{AccountStorage, ChatYes, McpChange, McpClient, McpSettings, Storage};
 use crate::state::about::{self, Credit};
 use crate::state::prefs::ThemeChoice;
-use crate::state::settings::{self as listed, Group, Row, Section};
+use crate::state::settings::{self as listed, Row, Section};
 use crate::state::storage;
 use crate::state::updates::{Press, Stand};
 use crate::theme::tokens::{Scheme, frame, shape};
@@ -115,27 +115,6 @@ fn heading_id(section: Section) -> &'static str {
         Section::Diagnostics => "settings-diagnostics",
         Section::About => "settings-about",
         Section::Thanks => "settings-thanks",
-    }
-}
-
-fn group_heading(group: Group) -> Option<&'static str> {
-    match group {
-        Group::Appearance => Some("settings-group-appearance"),
-        Group::Background => Some("settings-group-background"),
-        Group::Privacy => Some("settings-group-privacy"),
-        Group::Updates => Some("settings-group-updates"),
-        Group::Server
-        | Group::Apps
-        | Group::Limits
-        | Group::Diagnostics
-        | Group::Disk
-        | Group::Kept
-        | Group::Accounts
-        | Group::Snob
-        | Group::Developer
-        | Group::Thanks
-        | Group::Credits
-        | Group::Whole => None,
     }
 }
 
@@ -454,7 +433,6 @@ fn words(row: Row, storage: Option<&Storage>, look: &Look) -> String {
             "settings-diagnostics-keywords",
         ]),
         Row::Update => all(&[
-            "settings-group-updates",
             "settings-update-check",
             "settings-update-fetch",
             "settings-update-restart",
@@ -3176,15 +3154,9 @@ pub fn modal(
                     .find(|(each, _)| *each == section)
                     .map(|(_, rows)| rows.as_slice())
                     .unwrap_or_default();
-                for (group, rows) in listed::grouped(rows) {
+                for (_, rows) in listed::grouped(rows) {
                     let held = card(shell, &page_entity, &rows, look, window, cx);
-                    body.push(
-                        match group_heading(group) {
-                            Some(name) => headed(name, look.tr(name), held, look),
-                            None => held,
-                        }
-                        .into_any_element(),
-                    );
+                    body.push(held.into_any_element());
                 }
             }
             None => {
