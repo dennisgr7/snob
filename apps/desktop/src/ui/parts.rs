@@ -1119,8 +1119,13 @@ pub fn stepper<V: 'static>(
 
 pub fn ring(size: f32, look: &Look, window: &mut Window) -> AnyElement {
     static STARTED: OnceLock<Instant> = OnceLock::new();
-    crate::ui::frames::spin(window);
-    let turned = turn_at(STARTED.get_or_init(Instant::now).elapsed());
+    let turns = window.is_window_active() && !look.settings.saving_battery;
+    let turned = if turns {
+        crate::ui::frames::spin(window);
+        turn_at(STARTED.get_or_init(Instant::now).elapsed())
+    } else {
+        0.0
+    };
     let ink = color(look.palette.accent);
     canvas(
         |_, _, _| {},

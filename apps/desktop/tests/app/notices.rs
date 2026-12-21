@@ -77,6 +77,7 @@ async fn following(
             Arc::new(app.backend.clone()),
             Rc::new(move |_| looking.get()),
             Rc::new(|_| false),
+            Rc::new(|_| {}),
             cx,
         )
     });

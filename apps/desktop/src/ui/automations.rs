@@ -220,6 +220,7 @@ pub(crate) struct AutomationsPage {
     pub search: Entity<InputState>,
     pub automations: Vec<Automation>,
     pub loaded: bool,
+    pub unreadable: bool,
     pub library_showing: crate::state::profile::Showing,
     pub running: Vec<String>,
     pub quiet: Vec<String>,
@@ -378,6 +379,7 @@ impl AutomationsPage {
             search,
             automations: Vec::new(),
             loaded: false,
+            unreadable: false,
             library_showing: crate::state::profile::Showing::Grid,
             running: Vec::new(),
             quiet: Vec::new(),
@@ -418,7 +420,13 @@ impl AutomationsPage {
         let backend = self.backend.clone();
         let reading = backend.automations();
         cx.spawn_in(window, async move |this, cx| {
-            let Ok(all) = reading.await else {
+            let Ok(Some(all)) = reading.await else {
+                this.update(cx, |this, cx| {
+                    this.unreadable = true;
+                    this.loaded = true;
+                    cx.notify();
+                })
+                .ok();
                 return;
             };
             let mut running = Vec::new();
@@ -431,6 +439,7 @@ impl AutomationsPage {
             let quiet = backend.quiet_automations().await.unwrap_or_default();
             this.update(cx, |this, cx| {
                 this.automations = all;
+                this.unreadable = false;
                 this.running = running;
                 this.quiet = quiet;
                 this.loaded = true;
@@ -668,6 +677,15 @@ impl AutomationsPage {
         let Some(id) = self.open.as_ref().map(|open| open.id.clone()) else {
             return;
         };
+        let going = self.running.contains(&id)
+            || self
+                .open
+                .as_ref()
+                .and_then(|open| open.runs.as_ref())
+                .is_some_and(|runs| runs.first().is_some_and(|run| run.running));
+        if going {
+            return;
+        }
         act!(cx, self.backend, AppAction::AutomationRun);
         let runs = self.open.as_ref().and_then(|open| open.runs.as_ref());
         let awaited = Awaited {
@@ -704,10 +722,13 @@ impl AutomationsPage {
         act!(cx, self.backend, AppAction::AutomationCreate);
         let asking = self.backend.new_automation_id();
         cx.spawn_in(window, async move |this, cx| {
-            let Ok(id) = asking.await else {
-                return;
-            };
+            let id = asking.await.unwrap_or_default();
             this.update_in(cx, |this, window, cx| {
+                if id.is_empty() {
+                    let said = Look::now(cx).tr("automation-not-created");
+                    this.shell.update(cx, |shell, cx| shell.tell(said, cx)).ok();
+                    return;
+                }
                 let name = crate::state::automations::UNNAMED;
                 this.open_the_editor(Automation::new(id, name), true, window, cx);
             })

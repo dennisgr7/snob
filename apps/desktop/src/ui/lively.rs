@@ -33,7 +33,7 @@ pub struct Lively {
 
 impl Lively {
     pub fn on_panel(palette: &Palette) -> Self {
-        Self::of(color(palette.frame), color_at(palette.text, 0.1))
+        Self::of(color(palette.hover), color_at(palette.text, 0.1))
     }
 
     pub fn on_accent(palette: &Palette) -> Self {

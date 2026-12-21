@@ -67,6 +67,7 @@ pub fn flow(event: &Event) -> FlowEvent {
         Event::OpenProfile(_) => FlowEvent::OpenProfile,
         Event::OpenList { .. } => FlowEvent::OpenList,
         Event::OpenSet { .. } => FlowEvent::OpenSet,
+        Event::Resumed => FlowEvent::Resumed,
     }
 }
 

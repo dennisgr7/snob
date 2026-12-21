@@ -67,7 +67,7 @@ impl Shell {
                 })
                 .ok();
                 let said = said(&who, was, &answer, &look);
-                shell.announce(said, cx);
+                shell.tell(said, cx);
             })
             .ok();
         })

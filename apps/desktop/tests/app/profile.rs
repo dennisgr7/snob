@@ -801,6 +801,13 @@ async fn the_options_copy_the_username_the_link_and_the_id_and_say_so(cx: &mut T
         app.click(cx, id);
         assert_eq!(app.system.clipboard().as_deref(), Some(copied), "{id}");
         assert!(app.label_of(cx, "announcements").contains(said), "{id}");
+        assert_eq!(
+            app.shell
+                .read_with(cx, |shell, _| shell.toasted().map(str::to_string)),
+            Some(said.to_string()),
+            "{id}: shown too"
+        );
+        assert!(shown(&app, cx, "toast"), "{id}");
         assert!(!shown(&app, cx, "profile-menu"), "{id}");
         assert!(focused(&app, cx, "profile-options"), "{id}: focus is back");
     }
@@ -2583,4 +2590,58 @@ async fn a_follow_instagram_would_hold_goes_back_saying_when(cx: &mut TestAppCon
     .await;
     assert_eq!(follow_words(&app, cx), "Follow back", "as it was");
     assert_eq!(follows_asked(&backend), [true]);
+}
+
+#[gpui_kit::test]
+async fn a_profile_that_could_not_be_read_is_read_again_on_a_press(cx: &mut TestAppContext) {
+    let backend = me();
+    backend.script(|script| {
+        script.profile_fails(1);
+    });
+    let app = at_home(cx, backend.clone()).await;
+    app.click(cx, "account");
+    app.click(cx, "menu-profile");
+    app.until(cx, |window, _| window.try_find("profile-again").is_some())
+        .await;
+    let own_reads = |backend: &Scripted| {
+        backend
+            .asked()
+            .into_iter()
+            .filter(|asked| *asked == Asked::Profile(Pk::new(42)))
+            .count()
+    };
+    assert_eq!(own_reads(&backend), 1);
+    app.click(cx, "profile-again");
+    app.until(cx, |window, _| {
+        window.try_find(("profile-tile", 0usize)).is_some()
+    })
+    .await;
+    assert!(!shown(&app, cx, "profile-again"));
+    assert_eq!(own_reads(&backend), 2, "read again once, on the press");
+}
+
+#[gpui_kit::test]
+async fn a_tab_that_could_not_be_read_is_read_again_on_a_press(cx: &mut TestAppContext) {
+    let backend = me();
+    backend.script(|script| {
+        script.tiles_fail(1);
+    });
+    let app = at_home(cx, backend.clone()).await;
+    app.click(cx, "account");
+    app.click(cx, "menu-profile");
+    app.until(cx, |window, _| {
+        window.try_find("profile-tab-again").is_some()
+    })
+    .await;
+    app.click(cx, "profile-tab-again");
+    app.until(cx, |window, _| {
+        window.try_find(("profile-tile", 0usize)).is_some()
+    })
+    .await;
+    let reads = backend
+        .asked()
+        .into_iter()
+        .filter(|asked| *asked == Asked::Tiles(Pk::new(42), Tab::Posts))
+        .count();
+    assert_eq!(reads, 2);
 }

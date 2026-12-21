@@ -1030,7 +1030,6 @@ impl PostPage {
         if !self.alive || self.keeping {
             return;
         }
-        let look = Look::now(cx).clone();
         let paused = self
             .shell
             .upgrade()
@@ -1039,8 +1038,25 @@ impl PostPage {
             return self.say_paused(paused, window, cx);
         }
         let Some(folder) = self.system.downloads() else {
-            return self.say(look.tr("reels-no-downloads"), window, cx);
+            let choosing = self.system.choose_folder(cx);
+            cx.spawn_in(window, async move |this, cx| {
+                let Ok(Some(folder)) = choosing.await else {
+                    return;
+                };
+                this.update_in(cx, |page, window, cx| page.keep_in(folder, window, cx))
+                    .ok();
+            })
+            .detach();
+            return;
         };
+        self.keep_in(folder, window, cx);
+    }
+
+    fn keep_in(&mut self, folder: std::path::PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.alive || self.keeping {
+            return;
+        }
+        let look = Look::now(cx).clone();
         self.keeping = true;
         self.say(look.tr("home-post-saving"), window, cx);
         let saving = self

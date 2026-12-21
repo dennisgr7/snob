@@ -24,6 +24,9 @@ pub fn render(
     let palette = look.palette;
     let said = failure(why, retry, shell.failed_until, &look);
     let open = shell.details_open;
+    let now = crate::ui::now::of(cx);
+    let held =
+        matches!(why, Failure::PushedBack) && shell.failed_until.is_some_and(|until| until > now);
 
     let details = (!id.is_empty()).then(|| {
         div()
@@ -92,7 +95,7 @@ pub fn render(
                         "error-retry",
                         look.tr("error-retry"),
                         Kind::Primary,
-                        true,
+                        !held,
                         &look,
                     )
                     .on_click(cx.listener(|shell, _, window, cx| {
@@ -106,6 +109,17 @@ pub fn render(
                         }),
                     ),
                 ),
+        )
+        .child(
+            parts::small_button(
+                "error-copy-report",
+                look.tr("settings-copy-report"),
+                true,
+                &look,
+            )
+            .on_click(cx.listener(|shell, _, window, cx| {
+                shell.copy_the_report(window, cx);
+            })),
         )
         .children(details)
         .into_any_element()

@@ -50,10 +50,14 @@ pub fn page(
         .and_then(|problems| problems.first())
         .map(|problem| problem_words(problem, automation, look));
 
+    let running = page.running.contains(&automation.id)
+        || runs
+            .as_ref()
+            .is_some_and(|runs| runs.first().is_some_and(|run| run.running));
     let run_now = parts::small_button(
         "automation-run",
         look.tr("automation-run"),
-        unfinished.is_none(),
+        unfinished.is_none() && !running,
         look,
     )
     .on_click(cx.listener(|page, _, window, cx| page.run_the_automation(window, cx)));
@@ -576,10 +580,10 @@ fn history(runs: Option<Vec<Run>>, now: Epoch, look: &Look) -> AnyElement {
                     Some(requests) => format!("{when}. {outcome}. {requests}"),
                     None => format!("{when}. {outcome}"),
                 };
-                let ink = if run.outcome.as_deref() == Some("ok") {
-                    palette.text
-                } else {
-                    palette.secondary
+                let ink = match run.outcome.as_deref() {
+                    Some("ok") => palette.text,
+                    Some("interrupted") | None => palette.secondary,
+                    Some(_) => palette.error,
                 };
                 let outcome = if run.running {
                     parts::username(look).font_weight(FontWeight::MEDIUM)

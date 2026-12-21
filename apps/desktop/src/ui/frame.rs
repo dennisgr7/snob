@@ -250,6 +250,7 @@ pub fn render(
         .child(band)
         .children(lifting)
         .children(over)
+        .children(super::toast::render(shell, &look, window))
         .child(
             div()
                 .id("announcements")
@@ -409,6 +410,7 @@ fn band(
             )
         })
         .children(account(shell, look, cx))
+        .children(settings_before_signing_in(shell, look, cx))
         .children(caption_buttons(look, &shell.system, window));
 
     div()
@@ -492,6 +494,46 @@ fn back(shell: &Shell, look: &Look, cx: &mut Context<Shell>) -> Option<AnyElemen
                     })),
             )
             .on_click(cx.listener(|shell, _, window, cx| shell.go_back(window, cx)))
+            .into_any_element(),
+    )
+}
+
+fn settings_before_signing_in(
+    shell: &Shell,
+    look: &Look,
+    cx: &mut Context<Shell>,
+) -> Option<AnyElement> {
+    if shell.has_a_menu() || !shell.settings_reachable() {
+        return None;
+    }
+    let palette = look.palette;
+    let label = look.tr("account-settings");
+    Some(
+        Button::new("band-settings")
+            .accessibility_label(label.clone())
+            .aria_keyshortcuts(super::keys::SETTINGS.aria)
+            .occlude()
+            .flex_none()
+            .mr(px(if cfg!(target_os = "macos") {
+                frame::SIDE
+            } else {
+                10.
+            }))
+            .size(px(shape::MIN_TARGET + 6.))
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(px(shape::CONTROL_RADIUS))
+            .cursor_pointer()
+            .focus_visible(parts::focus_ring(&palette))
+            .child(Lively::tint(&palette, 0.07))
+            .tooltip(parts::tip_with_keys(label, super::keys::SETTINGS))
+            .child(
+                icon(assets::SETTINGS, 16.)
+                    .size(px(16.))
+                    .text_color(color(palette.text)),
+            )
+            .on_click(cx.listener(|shell, _, window, cx| shell.open_settings(window, cx)))
             .into_any_element(),
     )
 }

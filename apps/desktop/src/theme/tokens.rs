@@ -49,6 +49,7 @@ pub enum Scheme {
 pub struct Palette {
     pub panel: Rgb,
     pub frame: Rgb,
+    pub hover: Rgb,
     pub text: Rgb,
     pub secondary: Rgb,
     pub line: Rgb,
@@ -87,6 +88,7 @@ impl Palette {
             (Scheme::Light, false) => Self {
                 panel: Rgb::hex(0xffffff),
                 frame: Rgb::hex(0xeeeeee),
+                hover: Rgb::hex(0xeeeeee),
                 text: Rgb::hex(0x111111),
                 secondary: Rgb::hex(0x52525b),
                 line: Rgb::hex(0xe4e4e7),
@@ -108,6 +110,7 @@ impl Palette {
             (Scheme::Dark, false) => Self {
                 panel: Rgb::hex(0x000000),
                 frame: Rgb::hex(0x1a1e24),
+                hover: Rgb::hex(0x1a1e24),
                 text: Rgb::hex(0xe6e8ec),
                 secondary: Rgb::hex(0x9aa1ab),
                 line: Rgb::hex(0x23272f),
@@ -129,6 +132,7 @@ impl Palette {
             (Scheme::Light, true) => Self {
                 panel: Rgb::hex(0xffffff),
                 frame: Rgb::hex(0xffffff),
+                hover: Rgb::hex(0xe4e4e7),
                 text: Rgb::hex(0x000000),
                 secondary: Rgb::hex(0x1f1f23),
                 line: Rgb::hex(0x000000),
@@ -150,6 +154,7 @@ impl Palette {
             (Scheme::Dark, true) => Self {
                 panel: Rgb::hex(0x000000),
                 frame: Rgb::hex(0x000000),
+                hover: Rgb::hex(0x2e3138),
                 text: Rgb::hex(0xffffff),
                 secondary: Rgb::hex(0xe6e8ec),
                 line: Rgb::hex(0xffffff),
@@ -619,6 +624,15 @@ mod tests {
         for palette in [light, dark] {
             assert_eq!(palette.accent, PINK);
             assert_eq!(palette.on_accent, Rgb::hex(0x0b0d10));
+        }
+    }
+
+    #[test]
+    fn a_hovered_control_stands_apart_from_the_panel_in_every_theme() {
+        for (name, p) in every() {
+            assert_ne!(p.hover, p.panel, "{name}: no hover shows on the panel");
+            let ratio = contrast(p.text, p.hover);
+            assert!(ratio >= TEXT, "{name}: text on a hover is {ratio:.2}:1");
         }
     }
 

@@ -167,6 +167,7 @@ fn event_name(event: &Event) -> &'static str {
         Event::OpenProfile(_) => "open_profile",
         Event::OpenList { .. } => "open_list",
         Event::OpenSet { .. } => "open_set",
+        Event::Resumed => "resumed",
     }
 }
 
@@ -192,6 +193,8 @@ pub struct Shell {
     pub(crate) failed_until: Option<Epoch>,
     pub(crate) details_open: bool,
     pub announced: SharedString,
+    pub(crate) toast: Option<super::toast::Toast>,
+    toast_gen: u64,
     #[cfg(feature = "testing")]
     pub said: Vec<SharedString>,
     pub(crate) notice: Option<SharedString>,
@@ -365,9 +368,7 @@ impl Shell {
                 this.look_again(window, cx);
                 this.look_at_the_runs_again(window, cx);
             }
-            if this.automations.is_some() || this.profile_page().is_some() {
-                cx.notify();
-            }
+            cx.notify();
         })
         .detach();
 
@@ -423,6 +424,8 @@ impl Shell {
             failed_until: None,
             details_open: false,
             announced: SharedString::default(),
+            toast: None,
+            toast_gen: 0,
             #[cfg(feature = "testing")]
             said: Vec::new(),
             notice: None,
@@ -1045,9 +1048,23 @@ impl Shell {
                 .is_some_and(|page| page.read(cx).has_an_automation_open())
         {
             self.close_the_automation(window, cx);
+        } else if self.menu.is_none() && self.settings.is_none() && self.backs_out_of_signing_in() {
+            self.happened(Event::Back, window, cx);
         } else {
             self.close_the_menu(window, cx);
         }
+    }
+
+    pub(crate) fn backs_out_of_signing_in(&self) -> bool {
+        let settled = name(&self.shown) == name(self.flow.screen());
+        settled
+            && matches!(
+                self.flow.screen(),
+                Screen::Browser
+                    | Screen::Paste
+                    | Screen::Failed { .. }
+                    | Screen::Start { back: true, .. }
+            )
     }
 
     pub(crate) fn list_the_other_accounts(&mut self, cx: &mut Context<Self>) {
@@ -1075,6 +1092,9 @@ impl Shell {
             };
             this.update_in(cx, |this, window, cx| {
                 this.accounts = accounts;
+                if !this.is_signed_in() {
+                    this.happened(Event::Resumed, window, cx);
+                }
                 this.quiet(Band::clear_pause, cx);
                 this.read_the_pause(window, cx);
                 this.check_the_session(window, cx);
@@ -1084,7 +1104,7 @@ impl Shell {
                         "account-switched",
                         &[("account", &screens::handle(&active.named))],
                     );
-                    this.announce(said, cx);
+                    this.tell(said, cx);
                 }
             })
             .ok();
@@ -1107,8 +1127,12 @@ impl Shell {
         self.happened(Event::Go(place), window, cx);
     }
 
+    pub(crate) fn settings_reachable(&self) -> bool {
+        self.has_a_menu() || (self.shown.signing_in() && self.flow.screen().signing_in())
+    }
+
     pub(crate) fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.has_a_menu() {
+        if !self.settings_reachable() {
             return;
         }
         act!(cx, self.backend, AppAction::OpenSettings);
@@ -1196,7 +1220,7 @@ impl Shell {
         if let Some(report) = self.crash.clone() {
             self.system.copy(&report, cx);
             let said = Look::now(cx).tr("crash-copied");
-            self.announce(said, cx);
+            self.tell(said, cx);
         }
     }
 
@@ -1334,7 +1358,7 @@ impl Shell {
                     }
                     _ => look.tr("telemetry-not-exported"),
                 };
-                this.announce(said, cx);
+                this.tell(said, cx);
                 cx.notify();
             })
             .ok();
@@ -1382,7 +1406,7 @@ impl Shell {
                 } else {
                     look.tr("settings-start-with-system-refused")
                 };
-                this.announce(said, cx);
+                this.tell(said, cx);
                 cx.notify();
             })
             .ok();
@@ -1991,6 +2015,15 @@ impl Shell {
             Some(SignIn::GaveUp) => self.happened(Event::GaveUp, window, cx),
             Some(SignIn::Failed { why, id, until }) => {
                 self.failed_until = until;
+                if let Some(until) = until {
+                    let left = until.get().saturating_sub(snob_core::clock::now().get());
+                    let left = Duration::from_secs(u64::try_from(left).unwrap_or(0) + 1);
+                    cx.spawn(async move |this, cx| {
+                        cx.background_executor().timer(left).await;
+                        this.update(cx, |_, cx| cx.notify()).ok();
+                    })
+                    .detach();
+                }
                 self.details_open = false;
                 self.happened(Event::Failed { why, id }, window, cx);
             }
@@ -2244,6 +2277,44 @@ impl Shell {
             self.said.push(self.announced.clone());
         }
         cx.notify();
+    }
+
+    pub fn toasted(&self) -> Option<&str> {
+        self.toast
+            .as_ref()
+            .filter(|toast| toast.leaving.is_none())
+            .map(|toast| toast.text.as_ref())
+    }
+
+    pub(crate) fn tell(&mut self, said: impl Into<SharedString>, cx: &mut Context<Self>) {
+        let said: SharedString = said.into();
+        self.toast = Some(super::toast::Toast::new(said.clone()));
+        self.toast_gen += 1;
+        let asked = self.toast_gen;
+        self.announce(said, cx);
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(super::toast::STAYS).await;
+            let leaves = this.update(cx, |shell, cx| {
+                let ours = shell.toast_gen == asked;
+                if ours && let Some(toast) = &mut shell.toast {
+                    toast.leaving = Some(Instant::now());
+                    cx.notify();
+                }
+                ours
+            });
+            if !matches!(leaves, Ok(true)) {
+                return;
+            }
+            cx.background_executor().timer(motion::EXIT).await;
+            this.update(cx, |shell, cx| {
+                if shell.toast_gen == asked {
+                    shell.toast = None;
+                    cx.notify();
+                }
+            })
+            .ok();
+        })
+        .detach();
     }
 
     pub(crate) fn engine_asked(&mut self, cx: &mut Context<Self>) {

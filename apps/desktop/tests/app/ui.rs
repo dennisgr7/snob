@@ -1080,3 +1080,38 @@ async fn reconnecting_after_an_offline_start_runs_the_deferred_update_check_once
         "deferred update check runs once"
     );
 }
+
+#[gpui_kit::test]
+async fn escape_and_the_keys_that_go_back_leave_a_method_chosen(cx: &mut TestAppContext) {
+    let app = open(cx, Scripted::with(Vec::new()));
+    app.until_screen(cx, start()).await;
+
+    app.click(cx, "start-paste");
+    app.until_screen(cx, |screen| *screen == Screen::Paste)
+        .await;
+    app.press(cx, "escape");
+    app.until_screen(cx, start()).await;
+
+    app.click(cx, "start-paste");
+    app.until_screen(cx, |screen| *screen == Screen::Paste)
+        .await;
+    app.press(cx, snob_desktop::ui::keys::BACK.binding);
+    app.until_screen(cx, start()).await;
+}
+
+#[gpui_kit::test]
+async fn the_settings_open_before_anyone_signs_in(cx: &mut TestAppContext) {
+    let app = open(cx, Scripted::with(Vec::new()));
+    app.until_screen(cx, start()).await;
+    assert_eq!(app.label_of(cx, "band-settings"), "Settings");
+    app.click(cx, "band-settings");
+    app.until(cx, |window, _| window.try_find("settings").is_some())
+        .await;
+    app.press(cx, "escape");
+    app.until(cx, |window, _| window.try_find("settings").is_none())
+        .await;
+    assert!(matches!(
+        app.shell.read_with(cx, |shell, _| shell.shown().clone()),
+        Screen::Start { .. }
+    ));
+}

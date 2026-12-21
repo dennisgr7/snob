@@ -40,7 +40,17 @@ impl Command {
 
 pub fn offered(screen: &Screen, others: &[Pk], sections: &[Place]) -> Vec<Command> {
     if matches!(screen, Screen::Start { .. }) {
-        return vec![Command::SignInBrowser, Command::SignInPaste];
+        let mut commands = vec![
+            Command::SignInBrowser,
+            Command::SignInPaste,
+            Command::Settings,
+        ];
+        commands.extend(others.iter().copied().map(Command::SwitchTo));
+        commands.extend([Command::OpenLogs, Command::CopyReport]);
+        return commands;
+    }
+    if matches!(screen, Screen::Failed { .. }) {
+        return vec![Command::Settings, Command::OpenLogs, Command::CopyReport];
     }
     if !screen.signed_in() {
         return Vec::new();
@@ -206,7 +216,14 @@ mod tests {
                 &[other],
                 SHIPPED
             ),
-            [Command::SignInBrowser, Command::SignInPaste]
+            [
+                Command::SignInBrowser,
+                Command::SignInPaste,
+                Command::Settings,
+                Command::SwitchTo(other),
+                Command::OpenLogs,
+                Command::CopyReport,
+            ]
         );
         assert_eq!(
             offered(&Screen::Home, &[other], SHIPPED),
@@ -395,17 +412,22 @@ mod tests {
                 assert!(groups.is_sorted(), "{screen:?}: {groups:?}");
             }
         }
-        assert!(
-            offered(
-                &Screen::Start {
-                    expired: None,
-                    back: false
-                },
-                &[],
-                SHIPPED
-            )
-            .into_iter()
-            .all(|command| command.group() == Group::SignIn)
+        let start: Vec<Group> = offered(
+            &Screen::Start {
+                expired: None,
+                back: false,
+            },
+            &[other],
+            SHIPPED,
+        )
+        .into_iter()
+        .map(Command::group)
+        .collect();
+        assert!(start.is_sorted(), "{start:?}");
+        assert_eq!(
+            start.first(),
+            Some(&Group::SignIn),
+            "signing in comes first"
         );
     }
 }

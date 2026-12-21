@@ -399,6 +399,7 @@ FlowEvent
   open_profile
   open_list
   open_set
+  resumed
 AppAction
   add_account
   automation_configure
@@ -521,6 +522,7 @@ AppAction
   restart_to_update
   open_about_link
   close_settings
+  profile_retry
 EventKind
   started
   ended
