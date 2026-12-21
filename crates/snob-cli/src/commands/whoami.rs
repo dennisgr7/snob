@@ -3,6 +3,7 @@ use snob_core::doc::whoami::{Checked, NotChecked, Whoami};
 use snob_core::outcome::Outcome;
 use snob_engine::api;
 use snob_engine::api::Document;
+use snob_engine::foundations::exit::ExitError;
 
 use crate::cli::WhoamiArgs;
 use crate::report;
@@ -15,6 +16,11 @@ pub async fn run(args: WhoamiArgs) -> Result<Outcome> {
         None,
     )
     .await?;
+    if args.output.json
+        && let Some(error) = &checked.doc.error
+    {
+        return Err(refused(error));
+    }
     tell(&checked);
     if args.output.json {
         crate::case::print_json(&checked)?;
@@ -23,6 +29,19 @@ pub async fn run(args: WhoamiArgs) -> Result<Outcome> {
     }
     Ok(checked.outcome())
 }
+
+fn refused(error: &snob_core::doc::whoami::SessionError) -> anyhow::Error {
+    let mut refused = ExitError::new(error.code, error.message.clone());
+    if error.code == Outcome::NoSession {
+        refused = refused.with_hint(LOG_IN);
+    }
+    if let Some(url) = &error.url {
+        refused = refused.with_url(url.clone());
+    }
+    refused.into()
+}
+
+const LOG_IN: &str = "run \"snob login\"";
 
 fn tell(checked: &Checked) {
     let doc = &checked.doc;

@@ -149,17 +149,22 @@ pub async fn run(
     if partial.exists() {
         rename_patiently(&partial, &file(&dir, "out.json"))?;
     }
-    let status = status_for(exited, killed, state.cancel);
+    let reason = show::told_reason(&dir);
+    let status = status_for(exited, reason.as_deref(), killed, state.cancel);
     end(&dir, state, status, exited, None)
 }
 
-fn status_for(exited: Option<i32>, killed: bool, cancel: bool) -> Status {
+fn status_for(exited: Option<i32>, reason: Option<&str>, killed: bool, cancel: bool) -> Status {
+    let interrupted = exited.is_some_and(|number| {
+        crate::foundations::exit::outcome_told(number, reason) == Some(Outcome::Interrupted)
+    });
     match exited {
         Some(0) => Status::Succeeded,
         _ if killed && cancel => Status::Canceled,
         _ if killed => Status::Stopped,
-        Some(130) | None if cancel => Status::Canceled,
-        Some(130) => Status::Stopped,
+        None if cancel => Status::Canceled,
+        _ if interrupted && cancel => Status::Canceled,
+        _ if interrupted => Status::Stopped,
         _ => Status::Failed,
     }
 }
@@ -233,16 +238,38 @@ mod tests {
     #[test]
     fn a_walk_killed_past_its_grace_ended_as_it_was_asked_to() {
         for left_with in [Some(1), None, Some(137)] {
-            assert_eq!(status_for(left_with, true, true), Status::Canceled);
-            assert_eq!(status_for(left_with, true, false), Status::Stopped);
+            assert_eq!(status_for(left_with, None, true, true), Status::Canceled);
+            assert_eq!(status_for(left_with, None, true, false), Status::Stopped);
         }
-        assert_eq!(status_for(Some(0), true, true), Status::Succeeded);
-        assert_eq!(status_for(Some(0), false, false), Status::Succeeded);
-        assert_eq!(status_for(Some(130), false, true), Status::Canceled);
-        assert_eq!(status_for(None, false, true), Status::Canceled);
-        assert_eq!(status_for(Some(130), false, false), Status::Stopped);
-        assert_eq!(status_for(Some(1), false, true), Status::Failed);
-        assert_eq!(status_for(None, false, false), Status::Failed);
+        assert_eq!(status_for(Some(0), None, true, true), Status::Succeeded);
+        assert_eq!(status_for(Some(0), None, false, false), Status::Succeeded);
+        assert_eq!(status_for(Some(130), None, false, true), Status::Canceled);
+        assert_eq!(status_for(None, None, false, true), Status::Canceled);
+        assert_eq!(status_for(Some(130), None, false, false), Status::Stopped);
+        assert_eq!(status_for(Some(1), None, false, true), Status::Failed);
+        assert_eq!(status_for(None, None, false, false), Status::Failed);
+    }
+
+    #[test]
+    fn a_walk_that_wanted_a_yes_or_patience_stopped_as_an_interrupted_one_did() {
+        assert_eq!(status_for(Some(6), None, false, false), Status::Stopped);
+        assert_eq!(
+            status_for(Some(6), Some("consent_required"), false, false),
+            Status::Stopped
+        );
+        assert_eq!(
+            status_for(Some(5), Some("budget_wait"), false, false),
+            Status::Stopped
+        );
+        assert_eq!(
+            status_for(Some(5), Some("budget_wait"), false, true),
+            Status::Canceled
+        );
+        assert_eq!(status_for(Some(5), None, false, false), Status::Failed);
+        assert_eq!(
+            status_for(Some(2), Some("usage"), false, false),
+            Status::Failed
+        );
     }
 
     #[test]

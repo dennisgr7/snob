@@ -4,7 +4,7 @@ use serde_json::{Value, json};
 use wiremock::MockServer;
 
 use crate::client::{
-    McpClient, PK, Row, agree, exit_token, fake_instagram, json, log_in, snob, stdout,
+    McpClient, PK, Row, agree, exit_token, fake_instagram, json, log_in, snob, stderr, stdout,
 };
 
 pub const DIFFERS: &[Row] = &[];
@@ -104,12 +104,20 @@ async fn status_agrees(root: &Path, instagram: &MockServer, client: &mut McpClie
     cli
 }
 
+async fn status_fails(root: &Path, instagram: &MockServer, client: &mut McpClient) -> Value {
+    let out = snob(root, Some(instagram), &["status", "--json"]);
+    assert_eq!(exit_token(&out), "no_session", "{}", stderr(&out));
+    let answer = client.call("snob_status", json!({})).await;
+    assert_eq!(answer["isError"], false, "{answer}");
+    crate::client::told_as_a_failure(&out, &answer["structuredContent"])
+}
+
 #[tokio::test]
 async fn a_cli_and_an_mcp_status_agree_in_every_state() {
     let tmp = tempfile::tempdir().unwrap();
     let instagram = fake_instagram(3, 2).await;
     let mut client = McpClient::start(tmp.path(), &instagram, &[]).await;
-    let nobody = status_agrees(tmp.path(), &instagram, &mut client).await;
+    let nobody = status_fails(tmp.path(), &instagram, &mut client).await;
     assert_eq!(nobody["error"]["code"], "no_session", "{nobody}");
 
     log_in(tmp.path(), &instagram);
@@ -142,7 +150,7 @@ async fn a_cli_and_an_mcp_status_agree_in_every_state() {
     assert_eq!(named, ["budget", "lists", "viewer"], "{cli}");
 
     paths.sign_out().unwrap();
-    let signed_out = status_agrees(tmp.path(), &instagram, &mut client).await;
+    let signed_out = status_fails(tmp.path(), &instagram, &mut client).await;
     assert_eq!(signed_out["error"]["code"], "no_session", "{signed_out}");
 }
 
@@ -203,10 +211,14 @@ async fn snob_status_carries_update() {
     let tmp = tempfile::tempdir().unwrap();
     let instagram = fake_instagram(3, 2).await;
     let mut client = McpClient::start(tmp.path(), &instagram, &[]).await;
-    for signed_in in [false, true] {
-        if signed_in {
-            log_in(tmp.path(), &instagram);
-        }
+    let nobody = client.call("snob_status", json!({})).await;
+    assert!(
+        nobody["structuredContent"]["update"].is_object(),
+        "{nobody}"
+    );
+    status_fails(tmp.path(), &instagram, &mut client).await;
+    log_in(tmp.path(), &instagram);
+    {
         let cli = status_agrees(tmp.path(), &instagram, &mut client).await;
         let update = &cli["update"];
         assert!(update.is_object(), "{cli}");

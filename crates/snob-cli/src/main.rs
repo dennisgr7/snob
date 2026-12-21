@@ -21,15 +21,15 @@ async fn main() -> std::process::ExitCode {
         Err(e) if e.kind() == clap::error::ErrorKind::MissingSubcommand => {
             return no_command(began);
         }
-        Err(e) => e.exit(),
+        Err(e) => usage_refused(e),
     };
     let cli = Cli::from_arg_matches(&matches)
         .map_err(|e| e.format(&mut Cli::command()))
-        .unwrap_or_else(|e| e.exit());
+        .unwrap_or_else(|e| usage_refused(e));
     let used = snob_cli::telemetry::Used::of(&matches);
     drop(matches);
     if let Err(refused) = cli.validate() {
-        refused.exit();
+        usage_refused(refused);
     }
     init_tracing(cli.verbose, matches!(cli.command, Command::BrowserOwner));
     restore_terminal_on_panic();
@@ -54,10 +54,21 @@ async fn main() -> std::process::ExitCode {
             snob_engine::telemetry::failed(&e);
             snob_cli::telemetry::finish(used, code, began.elapsed());
             snob_cli::telemetry::after_failure(&e, &process, wording);
-            code
+            return std::process::ExitCode::from(snob_engine::foundations::exit::exit_number(&e));
         }
     };
     std::process::ExitCode::from(snob_engine::foundations::exit::code(code))
+}
+
+fn usage_refused(error: clap::Error) -> ! {
+    if !error.use_stderr() || !snob_cli::report::asks_for_json(std::env::args_os()) {
+        error.exit();
+    }
+    eprintln!(
+        "{}",
+        snob_cli::report::usage_json(&error.render().to_string())
+    );
+    std::process::exit(i32::from(snob_core::doc::error::USAGE));
 }
 
 #[cfg(feature = "mcp")]

@@ -75,7 +75,7 @@ impl UseCase for JobStart {
                         Failure::of(anyhow::anyhow!("{DOING} found no snob to start"))
                     }))
                 }
-                Err(NotStarted::Refused(refused)) => Err(Failure::of(refused.into())),
+                Err(NotStarted::Refused(refused)) => Err(Failure::of((*refused).into())),
             }
         })
     }

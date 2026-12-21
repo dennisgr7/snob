@@ -60,7 +60,7 @@ pub struct Started {
 #[derive(Debug)]
 pub enum NotStarted {
     NoSnob,
-    Refused(ExitError),
+    Refused(Box<ExitError>),
 }
 
 pub fn start(
@@ -71,7 +71,8 @@ pub fn start(
     if !crate::platform::system::exe::has_snob() {
         return Err(NotStarted::NoSnob);
     }
-    let failed = |message: String| NotStarted::Refused(ExitError::new(Outcome::Error, message));
+    let failed =
+        |message: String| NotStarted::Refused(Box::new(ExitError::new(Outcome::Error, message)));
     let program = crate::platform::system::exe::program()
         .map_err(|e| failed(format!("could not find snob to start the scan: {e}")))?;
     let command = scan.command();
@@ -126,13 +127,14 @@ pub fn start(
     match status {
         Some(status) if status.success() => started(account, &said)
             .ok_or_else(|| failed("the scan's start answered with no job".into())),
-        Some(_) => Err(NotStarted::Refused(refusal(&told).unwrap_or_else(|| {
-            ExitError::new(Outcome::Error, "the scan could not be started")
-        }))),
-        None => Err(NotStarted::Refused(ExitError::new(
+        Some(_) => Err(NotStarted::Refused(Box::new(
+            refusal(&told)
+                .unwrap_or_else(|| ExitError::new(Outcome::Error, "the scan could not be started")),
+        ))),
+        None => Err(NotStarted::Refused(Box::new(ExitError::new(
             Outcome::Interrupted,
             "the scan's start did not answer in time; nothing was started",
-        ))),
+        )))),
     }
 }
 
@@ -179,7 +181,7 @@ fn refusal(told: &str) -> Option<ExitError> {
     let code = error["exit"]
         .as_i64()
         .and_then(|number| i32::try_from(number).ok())
-        .and_then(crate::foundations::exit::outcome_of)
+        .and_then(|number| crate::foundations::exit::outcome_told(number, error["reason"].as_str()))
         .unwrap_or(Outcome::Error);
     let message = error["message"]
         .as_str()
@@ -385,7 +387,12 @@ impl Ended {
         let error = finished.error.as_ref().and_then(|e| e.get("error"));
         let exit = finished
             .exit_number
-            .and_then(crate::foundations::exit::outcome_of)
+            .and_then(|number| {
+                crate::foundations::exit::outcome_told(
+                    number,
+                    error.and_then(|e| e["reason"].as_str()),
+                )
+            })
             .unwrap_or(Outcome::Error);
         Self {
             exit,
@@ -405,7 +412,9 @@ impl Ended {
         let exit = finished["exit_number"]
             .as_i64()
             .and_then(|number| i32::try_from(number).ok())
-            .and_then(crate::foundations::exit::outcome_of)
+            .and_then(|number| {
+                crate::foundations::exit::outcome_told(number, error["reason"].as_str())
+            })
             .unwrap_or(Outcome::Error);
         Self {
             exit,

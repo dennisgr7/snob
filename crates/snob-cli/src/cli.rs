@@ -42,7 +42,7 @@ pub struct Cli {
     /// Stop rather than wait longer than this for the request budget
     ///
     /// A list stopped this way is kept and continues where it left off, a
-    /// follow is not sent, and the run exits 130 with the wait in the message.
+    /// follow is not sent, and the run exits 5 with the wait in the message.
     /// The pace's own steps and the rest after a long stretch of pages are
     /// never cut short.
     #[arg(
@@ -306,10 +306,13 @@ Exit codes:
       again unchanged will not help
   3   no session, or the stored one no longer works -- run \"snob login\"
   4   Instagram wants the account verified -- open the address it prints
-  5   Instagram is throttling, or the account is in cooldown and nothing was
-      sent -- wait; \"snob status\" says until when
-  130 stopped by you: Ctrl+C, or a confirmation not given -- including with
-      no terminal to ask at, where -y confirms in advance
+  5   Instagram is throttling, the account is in cooldown, or the budget
+      would make it wait longer than --max-wait; nothing more was sent --
+      wait; \"snob status\" says until when
+  6   it needs a confirmation and there is no terminal to ask at (or
+      --no-input): -y confirms in advance; nothing was done
+  101 snob itself crashed: a bug, worth reporting
+  130 stopped by you: Ctrl+C, or a confirmation you did not give
 
 Environment:
   NO_COLOR          no styling, whatever the terminal supports

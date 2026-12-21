@@ -684,3 +684,32 @@ fn a_populated_error_object_serializes_to_the_contract_shape() {
         serde_json::to_string(&pinned).unwrap()
     );
 }
+
+#[test]
+fn a_line_asks_for_json_by_the_flag_or_the_format() {
+    let asks = |line: &[&str]| asks_for_json(line.iter().map(std::ffi::OsString::from));
+    assert!(asks(&["snob", "status", "--json"]));
+    assert!(asks(&["snob", "followers", "--format", "json"]));
+    assert!(asks(&["snob", "followers", "--format=ndjson"]));
+    assert!(!asks(&["snob", "followers", "--format", "csv"]));
+    assert!(!asks(&["snob", "followers", "json"]));
+    assert!(!asks(&["snob", "fetch", "--", "--json"]));
+}
+
+#[test]
+fn a_usage_error_is_the_error_object_exiting_2() {
+    let printed = usage_json(
+        "error: unexpected argument '--bogus' found\n\nUsage: snob followers [OPTIONS]\n\n\
+         For more information, try '--help'.\n",
+    );
+    let error = &printed["error"];
+    assert_eq!(error["message"], "unexpected argument '--bogus' found");
+    assert_eq!(error["code"], "error");
+    assert_eq!(error["reason"], "usage");
+    assert_eq!(error["exit"], 2);
+    assert_eq!(
+        error["hint"],
+        "Usage: snob followers [OPTIONS]\nFor more information, try '--help'."
+    );
+    assert_eq!(printed["viewer"], serde_json::Value::Null);
+}

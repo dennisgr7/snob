@@ -27,7 +27,10 @@ pub fn finished_of(doc: &Value) -> Option<Finished> {
         .and_then(Value::as_i64)
         .and_then(|number| i32::try_from(number).ok());
     let code = match number {
-        Some(number) => crate::exit::outcome_of(number).unwrap_or(Outcome::Error),
+        Some(number) => {
+            crate::exit::outcome_told(number, finished["error"]["error"]["reason"].as_str())
+                .unwrap_or(Outcome::Error)
+        }
         None if matches!(
             doc.get("status").and_then(Value::as_str),
             Some("canceled" | "stopped")
