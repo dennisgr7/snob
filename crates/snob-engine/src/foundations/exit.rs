@@ -10,9 +10,15 @@ pub fn code(outcome: Outcome) -> u8 {
 }
 
 pub fn outcome_of(number: i32) -> Option<Outcome> {
-    Outcome::ALL
-        .into_iter()
-        .find(|outcome| i32::from(code(*outcome)) == number)
+    snob_core::doc::error::outcome_told(number, None)
+}
+
+pub fn outcome_told(number: i32, reason: Option<&str>) -> Option<Outcome> {
+    snob_core::doc::error::outcome_told(number, reason.and_then(Reason::parse))
+}
+
+pub fn exit_number(error: &anyhow::Error) -> u8 {
+    Failure::read(error).exit()
 }
 
 pub fn from_ig_error(e: &IgError) -> Outcome {
@@ -86,6 +92,7 @@ pub struct ExitError {
     reason: Option<&'static str>,
     cooldown_until: Option<EpochMs>,
     retry_at: Option<EpochMs>,
+    url: Option<String>,
 }
 
 impl ExitError {
@@ -97,7 +104,18 @@ impl ExitError {
             reason: None,
             cooldown_until: None,
             retry_at: None,
+            url: None,
         }
+    }
+
+    #[must_use]
+    pub fn with_url(mut self, url: impl Into<String>) -> Self {
+        self.url = Some(url.into());
+        self
+    }
+
+    pub fn url(&self) -> Option<&str> {
+        self.url.as_deref()
     }
 
     #[must_use]
@@ -153,6 +171,7 @@ impl ExitError {
             reason: self.reason,
             cooldown_until: self.cooldown_until,
             retry_at: self.retry_at,
+            url: self.url.clone(),
         }
     }
 }
@@ -205,9 +224,14 @@ impl Failure {
             message,
             causes,
             hint: ours.and_then(ExitError::hint).map(filtered),
-            url: instagram
-                .and_then(IgError::challenge_url)
-                .map(str::to_string),
+            url: ours
+                .and_then(ExitError::url)
+                .map(str::to_string)
+                .or_else(|| {
+                    instagram
+                        .and_then(IgError::challenge_url)
+                        .map(str::to_string)
+                }),
             cooldown_until,
             retry_at: ours
                 .and_then(ExitError::retry_at)

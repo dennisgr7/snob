@@ -24,6 +24,14 @@ pub async fn run(args: StatusArgs) -> Result<Outcome> {
     )
     .await?;
     if let Some(error) = &report.doc.error {
+        if args.output.json {
+            return Err(snob_engine::foundations::exit::ExitError::new(
+                error.code,
+                error.message.clone(),
+            )
+            .with_hint("run \"snob login\"")
+            .into());
+        }
         eprintln!("{}. Run \"snob login\".", report::opening(&error.message));
     }
     if args.output.json {

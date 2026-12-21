@@ -37,6 +37,7 @@ pub enum Reason {
     AppNotInstalled,
     BrowserOnly,
     BlockedForAgents,
+    Usage,
 }
 
 impl Reason {
@@ -71,6 +72,7 @@ impl Reason {
         Self::AppNotInstalled,
         Self::BrowserOnly,
         Self::BlockedForAgents,
+        Self::Usage,
     ];
 
     pub const fn as_str(self) -> &'static str {
@@ -105,6 +107,7 @@ impl Reason {
             Self::AppNotInstalled => "app_not_installed",
             Self::BrowserOnly => "browser_only",
             Self::BlockedForAgents => "blocked_for_agents",
+            Self::Usage => "usage",
         }
     }
 
@@ -131,7 +134,7 @@ pub struct ErrorDoc {
 
 impl ErrorDoc {
     pub const fn exit(&self) -> u8 {
-        exit_number(self.code)
+        exit_number_of(self.code, self.reason)
     }
 
     pub fn printed(&self, viewer: serde_json::Value) -> serde_json::Value {
@@ -167,6 +170,29 @@ pub const fn exit_number(outcome: Outcome) -> u8 {
         Outcome::Challenge => 4,
         Outcome::RateLimited => 5,
         Outcome::Interrupted => 130,
+    }
+}
+
+pub const NEEDS_YES: u8 = 6;
+
+pub const USAGE: u8 = 2;
+
+pub const fn exit_number_of(outcome: Outcome, reason: Option<Reason>) -> u8 {
+    match reason {
+        Some(Reason::Usage) => USAGE,
+        Some(Reason::ConsentRequired) => NEEDS_YES,
+        Some(Reason::BudgetWait) => exit_number(Outcome::RateLimited),
+        _ => exit_number(outcome),
+    }
+}
+
+pub fn outcome_told(number: i32, reason: Option<Reason>) -> Option<Outcome> {
+    match reason {
+        Some(Reason::ConsentRequired | Reason::BudgetWait) => Some(Outcome::Interrupted),
+        _ if number == i32::from(NEEDS_YES) => Some(Outcome::Interrupted),
+        _ => Outcome::ALL
+            .into_iter()
+            .find(|outcome| i32::from(exit_number(*outcome)) == number),
     }
 }
 
@@ -250,6 +276,43 @@ mod tests {
     fn every_outcome_exits_with_its_documented_number() {
         let numbers: Vec<u8> = Outcome::ALL.into_iter().map(exit_number).collect();
         assert_eq!(numbers, [0, 1, 3, 4, 5, 130]);
+    }
+
+    #[test]
+    fn a_refusal_for_want_of_a_yes_or_of_patience_has_a_number_of_its_own() {
+        let stopped = |reason| exit_number_of(Outcome::Interrupted, reason);
+        assert_eq!(stopped(None), 130, "stopped by the person");
+        assert_eq!(stopped(Some(Reason::Declined)), 130, "the person said no");
+        assert_eq!(
+            stopped(Some(Reason::ConsentRequired)),
+            6,
+            "-y would have done it"
+        );
+        assert_eq!(
+            stopped(Some(Reason::BudgetWait)),
+            5,
+            "--max-wait ran out: wait"
+        );
+        assert_eq!(exit_number_of(Outcome::Error, Some(Reason::Busy)), 1);
+        assert_eq!(exit_number_of(Outcome::Error, Some(Reason::Usage)), 2);
+    }
+
+    #[test]
+    fn a_number_read_back_with_its_reason_is_the_outcome_it_was_told_as() {
+        for reason in [Reason::ConsentRequired, Reason::BudgetWait] {
+            let number = i32::from(exit_number_of(Outcome::Interrupted, Some(reason)));
+            assert_eq!(
+                outcome_told(number, Some(reason)),
+                Some(Outcome::Interrupted)
+            );
+        }
+        assert_eq!(outcome_told(6, None), Some(Outcome::Interrupted));
+        assert_eq!(outcome_told(5, None), Some(Outcome::RateLimited));
+        for outcome in Outcome::ALL {
+            let number = i32::from(exit_number(outcome));
+            assert_eq!(outcome_told(number, None), Some(outcome));
+        }
+        assert_eq!(outcome_told(42, None), None);
     }
 
     #[test]

@@ -238,6 +238,33 @@ pub fn json(output: &Output) -> Value {
         .unwrap_or_else(|e| panic!("not JSON ({e}): {}{}", stdout(output), stderr(output)))
 }
 
+pub fn told_as_a_failure(out: &Output, agent: &Value) -> Value {
+    assert_eq!(
+        stdout(out),
+        "",
+        "a failure prints nothing on standard output"
+    );
+    let said = stderr(out);
+    let last = said
+        .lines()
+        .rev()
+        .find(|line| !line.trim().is_empty())
+        .unwrap_or_default();
+    let envelope: Value = serde_json::from_str(last)
+        .unwrap_or_else(|e| panic!("the last line is not the error object ({e}): {said}"));
+    assert_eq!(
+        said.trim(),
+        last.trim(),
+        "the error object is all standard error says"
+    );
+    let error = &envelope["error"];
+    for field in ["code", "message"] {
+        assert_eq!(error[field], agent["error"][field], "{envelope} {agent}");
+    }
+    assert_eq!(error["exit"], out.status.code().unwrap(), "{envelope}");
+    envelope
+}
+
 pub fn exit_token(output: &Output) -> &'static str {
     match output.status.code() {
         Some(0) => "ok",
@@ -245,7 +272,7 @@ pub fn exit_token(output: &Output) -> &'static str {
         Some(3) => "no_session",
         Some(4) => "challenge",
         Some(5) => "rate_limited",
-        Some(130) => "interrupted",
+        Some(6 | 130) => "interrupted",
         other => panic!("not an exit snob says as a token: {other:?}"),
     }
 }

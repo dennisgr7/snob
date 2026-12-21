@@ -91,7 +91,7 @@ async fn post_reads(server: &MockServer) -> usize {
 }
 
 #[tokio::test]
-async fn likers_without_a_terminal_or_y_exit_130_and_send_nothing() {
+async fn likers_without_a_terminal_or_y_exit_6_and_send_nothing() {
     let tmp = tempfile::tempdir().unwrap();
     let instagram = fake_instagram(3, 2).await;
     with_a_post(&instagram).await;
@@ -104,6 +104,7 @@ async fn likers_without_a_terminal_or_y_exit_130_and_send_nothing() {
         Some(&instagram),
         &["likers", &link, "--format", "json"],
     );
+    assert_eq!(out.status.code(), Some(6), "{}", stderr(&out));
     assert_eq!(exit_token(&out), "interrupted", "{}", stderr(&out));
     let said = stderr(&out);
     let error: Value = serde_json::from_str(said.trim().lines().last().unwrap_or_default())

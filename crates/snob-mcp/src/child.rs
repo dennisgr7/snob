@@ -222,7 +222,12 @@ fn read(code: Option<i32>, out: &[u8], err: &str) -> Finished {
         None => text.into_owned(),
     };
     Finished {
-        code: code.map_or(Outcome::Interrupted, from_number),
+        code: code.map_or(Outcome::Interrupted, |number| {
+            from_number(
+                number,
+                error.as_ref().and_then(|e| e["error"]["reason"].as_str()),
+            )
+        }),
         json,
         text,
         error,
@@ -231,8 +236,8 @@ fn read(code: Option<i32>, out: &[u8], err: &str) -> Finished {
     }
 }
 
-fn from_number(number: i32) -> Outcome {
-    crate::exit::outcome_of(number).unwrap_or(Outcome::Error)
+fn from_number(number: i32, reason: Option<&str>) -> Outcome {
+    crate::exit::outcome_told(number, reason).unwrap_or(Outcome::Error)
 }
 
 #[cfg(test)]
@@ -359,8 +364,14 @@ mod tests {
 
     #[test]
     fn a_number_no_code_has_is_a_failure() {
-        assert_eq!(from_number(130), Outcome::Interrupted);
-        assert_eq!(from_number(2), Outcome::Error);
-        assert_eq!(from_number(-1), Outcome::Error);
+        assert_eq!(from_number(130, None), Outcome::Interrupted);
+        assert_eq!(from_number(2, None), Outcome::Error);
+        assert_eq!(from_number(-1, None), Outcome::Error);
+        assert_eq!(
+            from_number(6, Some("consent_required")),
+            Outcome::Interrupted
+        );
+        assert_eq!(from_number(5, Some("budget_wait")), Outcome::Interrupted);
+        assert_eq!(from_number(5, None), Outcome::RateLimited);
     }
 }

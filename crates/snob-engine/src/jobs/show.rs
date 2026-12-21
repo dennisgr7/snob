@@ -103,6 +103,14 @@ pub fn newest_progress(dir: &Path) -> Option<Value> {
         .find(|progress| progress["event"] != "served")
 }
 
+pub fn told_reason(dir: &Path) -> Option<String> {
+    let tail = tail_of(&file(dir, "err.log"), TAIL)?;
+    tail.lines()
+        .rev()
+        .filter_map(|line| serde_json::from_str::<Value>(line.trim()).ok())
+        .find_map(|value| value["error"]["reason"].as_str().map(str::to_string))
+}
+
 fn tail_of(path: &Path, bytes: u64) -> Option<String> {
     let mut file = std::fs::File::open(path).ok()?;
     let length = file.metadata().ok()?.len();
@@ -347,10 +355,6 @@ pub fn finished(seen: &Seen) -> Option<Value> {
         return None;
     }
     let exit_number = seen.state.as_ref().and_then(|s| s.exit_number);
-    let exit = match exit_number {
-        Some(number) => crate::foundations::exit::outcome_of(number).unwrap_or(Outcome::Error),
-        None => Outcome::Error,
-    };
     let past = snob_core::clock::now_ms()
         .get()
         .saturating_sub(seen.ended_at())
@@ -386,6 +390,14 @@ pub fn finished(seen: &Seen) -> Option<Value> {
             .unwrap_or(said.len());
         said = said[from..].to_string();
     }
+    let exit = match exit_number {
+        Some(number) => crate::foundations::exit::outcome_told(
+            number,
+            error.as_ref().and_then(|e| e["error"]["reason"].as_str()),
+        )
+        .unwrap_or(Outcome::Error),
+        None => Outcome::Error,
+    };
     Some(json!({
         "exit": exit.as_str(),
         "exit_number": exit_number,

@@ -17,6 +17,15 @@ change is a contract change, fields added and never removed or redefined. A fail
 person wrote goes through `snob_core::model::printable` before a terminal, a JSON list or
 a report.
 
+- **A failure asked for in JSON is the error object alone**: nothing on standard output,
+  and one line on standard error, `{"error":{...,"exit":N,"reason":...},"viewer":...}`;
+  `status --json` and `whoami --json` without a session too (a cooldown is a report, not a
+  failure: its document on standard output, exit 5). A command line clap refuses is that
+  object too when the line has `--json` or `--format json|ndjson` (reason `usage`, exit 2).
+- **The exit number is the outcome's, but for two reasons** (`exit_number_of`):
+  `consent_required` exits 6, where `-y` would have done it, and `budget_wait` (past
+  `--max-wait`) exits 5, while their `code` stays `interrupted`. Whoever reads a number
+  back reads it with the reason beside it (`outcome_told`): a job's, an MCP child's.
 - **No at sign in a command handed over to be typed back**: PowerShell eats an unquoted
   one, and the command answers about the user's own account.
 

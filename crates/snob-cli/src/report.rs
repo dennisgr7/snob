@@ -26,6 +26,51 @@ pub(crate) fn print_error_as(error: &anyhow::Error, wording: Wording, viewer: Op
     }
 }
 
+pub fn asks_for_json(line: impl IntoIterator<Item = std::ffi::OsString>) -> bool {
+    let mut after_format = false;
+    for word in line {
+        let word = word.to_string_lossy();
+        if word == "--" {
+            return false;
+        }
+        let format = if after_format {
+            Some(word.as_ref())
+        } else {
+            word.strip_prefix("--format=")
+        };
+        if word == "--json" || matches!(format, Some("json" | "ndjson")) {
+            return true;
+        }
+        after_format = word == "--format";
+    }
+    false
+}
+
+pub fn usage_json(rendered: &str) -> serde_json::Value {
+    let mut lines = rendered
+        .lines()
+        .map(str::trim_end)
+        .filter(|line| !line.trim().is_empty());
+    let message = lines
+        .next()
+        .unwrap_or_default()
+        .trim_start_matches("error:")
+        .trim()
+        .to_string();
+    let hint = lines.collect::<Vec<_>>().join("\n");
+    snob_core::doc::error::ErrorDoc {
+        code: Outcome::Error,
+        message,
+        causes: Vec::new(),
+        hint: (!hint.is_empty()).then_some(hint),
+        url: None,
+        cooldown_until: None,
+        retry_at: None,
+        reason: Some(snob_core::doc::error::Reason::Usage),
+    }
+    .printed(serde_json::Value::Null)
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Wording {
     Prose,

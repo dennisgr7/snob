@@ -3,7 +3,9 @@ use std::path::Path;
 use serde_json::Value;
 use wiremock::MockServer;
 
-use crate::client::{McpClient, PK, Row, agree, exit_token, fake_instagram, json, log_in, snob};
+use crate::client::{
+    McpClient, PK, Row, agree, exit_token, fake_instagram, log_in, snob, told_as_a_failure,
+};
 
 pub const DIFFERS: &[Row] = &[];
 
@@ -22,12 +24,11 @@ async fn a_cli_and_an_mcp_whoami_agree_with_no_session() {
     let answer = client.call("snob_whoami", serde_json::json!({})).await;
     assert_eq!(answer["isError"], false, "{answer}");
 
-    agree(
-        "snob_whoami",
-        &json(&out),
-        exit_token(&out),
-        AGENT_DROPS,
-        &answer["structuredContent"],
+    let envelope = told_as_a_failure(&out, &answer["structuredContent"]);
+    assert_eq!(envelope["error"]["code"], "no_session", "{envelope}");
+    assert_eq!(
+        answer["structuredContent"]["exit"], "no_session",
+        "{answer}"
     );
 }
 
@@ -81,7 +82,11 @@ async fn a_cli_and_an_mcp_whoami_agree_signed_in_in_a_cooldown_and_signed_out_he
     assert_eq!(held["not_checked"], "cooldown", "{held}");
 
     paths.sign_out().unwrap();
-    let gone = whoami_agrees(tmp.path(), &instagram, &mut client, false).await;
+    let out = snob(tmp.path(), Some(&instagram), &["whoami", "--json"]);
+    assert_eq!(exit_token(&out), "no_session");
+    let answer = client.call("snob_whoami", serde_json::json!({})).await;
+    let gone = &answer["structuredContent"];
     assert_eq!(gone["not_checked"], "signed_out", "{gone}");
-    assert_eq!(gone["error"]["code"], "no_session", "{gone}");
+    let envelope = told_as_a_failure(&out, gone);
+    assert_eq!(envelope["error"]["code"], "no_session", "{envelope}");
 }

@@ -98,6 +98,23 @@ fn json(output: &Output) -> serde_json::Value {
         .unwrap_or_else(|e| panic!("not JSON ({e}): {}{}", stdout(output), stderr(output)))
 }
 
+fn failure(output: &Output) -> serde_json::Value {
+    assert_eq!(
+        stdout(output),
+        "",
+        "a failure prints nothing on standard output"
+    );
+    let said = stderr(output);
+    let told: serde_json::Value = serde_json::from_str(said.trim())
+        .unwrap_or_else(|e| panic!("not the error object alone ({e}): {said}"));
+    assert_eq!(
+        told["error"]["exit"],
+        output.status.code().unwrap(),
+        "{told}"
+    );
+    told
+}
+
 fn here(tmp: &tempfile::TempDir) -> std::path::PathBuf {
     let here = tmp.path().join("here");
     std::fs::create_dir(&here).unwrap();
@@ -2603,7 +2620,7 @@ async fn with_its_likers(server: &MockServer) {
 }
 
 #[tokio::test]
-async fn likers_without_a_terminal_or_y_exit_130_and_send_nothing() {
+async fn likers_without_a_terminal_or_y_exit_6_and_send_nothing() {
     let tmp = tempfile::tempdir().unwrap();
     let instagram = fake_instagram(3, 2).await;
     with_a_post(&instagram).await;
@@ -2615,7 +2632,7 @@ async fn likers_without_a_terminal_or_y_exit_130_and_send_nothing() {
         .unwrap_or_default()
         .len();
     let out = snob(tmp.path(), Some(&instagram), &["likers", POST_CODE]);
-    assert_eq!(out.status.code(), Some(130), "{}", stderr(&out));
+    assert_eq!(out.status.code(), Some(6), "{}", stderr(&out));
     assert!(stderr(&out).contains("Pass -y"), "{}", stderr(&out));
     let after = instagram
         .received_requests()
@@ -3312,7 +3329,7 @@ async fn the_whole_tool_end_to_end() {
     let out = run(&["purge"]);
     assert_eq!(
         out.status.code(),
-        Some(130),
+        Some(6),
         "a question nobody could answer is not a yes: {}",
         stderr(&out)
     );
@@ -3670,7 +3687,7 @@ async fn a_write_nobody_could_confirm_is_not_made() {
     let out = snob(tmp.path(), Some(&instagram), &["follow", "someone"]);
     assert_eq!(
         out.status.code(),
-        Some(130),
+        Some(6),
         "{}{}",
         stdout(&out),
         stderr(&out)
@@ -3680,7 +3697,7 @@ async fn a_write_nobody_could_confirm_is_not_made() {
         Some(&instagram),
         &["follow", "someone", "--json"],
     );
-    assert_eq!(out.status.code(), Some(130), "{}", stderr(&out));
+    assert_eq!(out.status.code(), Some(6), "{}", stderr(&out));
     let told: serde_json::Value =
         serde_json::from_str(stderr(&out).lines().last().unwrap_or_default())
             .expect("the last line of standard error is JSON");
@@ -4273,7 +4290,7 @@ async fn logging_one_account_out_leaves_the_other() {
 
     let out = snob(tmp.path(), None, &["whoami", "--offline", "--json"]);
     assert_eq!(out.status.code(), Some(3), "{}", stderr(&out));
-    let said = json(&out);
+    let said = failure(&out);
     assert_eq!(said["viewer"]["pk"], OTHER.get(), "{said}");
 
     let out = snob(tmp.path(), None, &["logout", "--all"]);
@@ -4407,19 +4424,13 @@ async fn purging_one_account_leaves_the_other() {
 #[test]
 fn status_with_no_session_exits_three() {
     let tmp = tempfile::tempdir().unwrap();
-    let out = snob(tmp.path(), None, &["status", "--json"]);
-    assert_eq!(out.status.code(), Some(3), "{}", stderr(&out));
-    let said = json(&out);
-    assert_eq!(said["error"]["code"], "no_session");
-    for section in ["session", "budget", "cooldown", "lists", "watch"] {
-        assert_eq!(said[section], serde_json::Value::Null, "{said}");
+    for args in [&["status", "--json"][..], &["status", "--budget", "--json"]] {
+        let out = snob(tmp.path(), None, args);
+        assert_eq!(out.status.code(), Some(3), "{}", stderr(&out));
+        let said = failure(&out);
+        assert_eq!(said["error"]["code"], "no_session", "{said}");
+        assert_eq!(said["error"]["hint"], "run \"snob login\"", "{said}");
     }
-    let out = snob(tmp.path(), None, &["status", "--budget", "--json"]);
-    let said = json(&out);
-    assert!(
-        said.get("budget").is_some() && said.get("lists").is_none(),
-        "{said}"
-    );
 }
 
 #[tokio::test]
@@ -4434,21 +4445,20 @@ async fn a_session_signed_out_of_here_is_said_as_such_and_sends_nothing() {
     let before = instagram.received_requests().await.unwrap().len();
     let here = |said: &str| said.contains("signed out on this computer");
 
-    let out = snob(tmp.path(), Some(&instagram), &["status", "--json"]);
+    for args in [&["status", "--json"][..], &["whoami", "--json"]] {
+        let out = snob(tmp.path(), Some(&instagram), args);
+        assert_eq!(out.status.code(), Some(3), "{}", stderr(&out));
+        let said = failure(&out);
+        assert_eq!(said["error"]["code"], "no_session", "{said}");
+        assert!(here(said["error"]["message"].as_str().unwrap()), "{said}");
+    }
+    let out = snob(tmp.path(), Some(&instagram), &["whoami"]);
     assert_eq!(out.status.code(), Some(3), "{}", stderr(&out));
-    let said = json(&out);
-    assert_eq!(said["error"]["code"], "no_session", "{said}");
-    assert!(here(said["error"]["message"].as_str().unwrap()), "{said}");
-    assert_eq!(said["session"], serde_json::Value::Null, "{said}");
-
-    let out = snob(tmp.path(), Some(&instagram), &["whoami", "--json"]);
-    assert_eq!(out.status.code(), Some(3), "{}", stderr(&out));
-    let said = json(&out);
-    assert_eq!(said["pk"], PK.get(), "{said}");
-    assert_eq!(said["alive"], false, "{said}");
-    assert_eq!(said["not_checked"], "signed_out", "{said}");
-    assert_eq!(said["error"]["code"], "no_session", "{said}");
-    assert!(here(said["error"]["message"].as_str().unwrap()), "{said}");
+    assert!(
+        stdout(&out).contains("signed out on this computer"),
+        "{}",
+        stdout(&out)
+    );
 
     let out = snob(tmp.path(), Some(&instagram), &["followers", "--refresh"]);
     assert_eq!(out.status.code(), Some(3), "{}", stderr(&out));
@@ -5954,7 +5964,8 @@ async fn the_mcp_status_says_whether_an_update_waits_as_the_command_line_does() 
     let nobody = client.call("snob_status", serde_json::json!({})).await;
     let update = &nobody["structuredContent"]["update"];
     assert!(update.is_object(), "{nobody}");
-    assert_eq!(*update, typed(tmp.path()), "{nobody}");
+    let out = snob(tmp.path(), None, &["status", "--json"]);
+    assert_eq!(failure(&out)["error"]["code"], "no_session");
     drop(client);
 
     log_in(tmp.path(), &instagram);
@@ -8548,7 +8559,7 @@ async fn a_list_walked_in_the_background_is_a_job_and_asks_first() {
         Some(&instagram),
         &["followers", "someone", "--background"],
     );
-    assert_eq!(out.status.code(), Some(130), "{}", stderr(&out));
+    assert_eq!(out.status.code(), Some(6), "{}", stderr(&out));
     assert!(jobs.dirs().is_empty(), "nothing was made");
 
     let out = snob(tmp.path(), Some(&instagram), &["followers", "--background"]);
@@ -12038,7 +12049,7 @@ async fn snob_update_replaces_a_script_install_with_the_latest_release() {
     assert_eq!(release.version(), THIS_VERSION, "--check changed nothing");
 
     let out = release.command(&root).arg("update").output().unwrap();
-    assert_eq!(out.status.code(), Some(130), "{}", stderr(&out));
+    assert_eq!(out.status.code(), Some(6), "{}", stderr(&out));
 
     let out = release
         .command(&root)
@@ -13175,4 +13186,31 @@ async fn asked_to_ask_nothing_a_view_asked_for_is_refused_by_name() {
         "{}",
         stderr(&out)
     );
+}
+
+#[test]
+fn a_command_line_refused_is_the_error_object_when_json_was_asked() {
+    let tmp = tempfile::tempdir().unwrap();
+    for args in [
+        &["followers", "--format", "json", "--bogus"][..],
+        &["status", "--json", "--bogus"],
+    ] {
+        let out = snob(tmp.path(), None, args);
+        assert_eq!(out.status.code(), Some(2), "{args:?}: {}", stderr(&out));
+        assert_eq!(stdout(&out), "", "{args:?}");
+        let told: serde_json::Value = serde_json::from_str(stderr(&out).trim())
+            .unwrap_or_else(|e| panic!("{args:?}: not JSON ({e}): {}", stderr(&out)));
+        assert_eq!(told["error"]["reason"], "usage", "{told}");
+        assert_eq!(told["error"]["exit"], 2, "{told}");
+        assert!(
+            told["error"]["message"]
+                .as_str()
+                .unwrap()
+                .contains("--bogus"),
+            "{told}"
+        );
+    }
+    let out = snob(tmp.path(), None, &["followers", "--bogus"]);
+    assert_eq!(out.status.code(), Some(2));
+    assert!(stderr(&out).starts_with("error:"), "{}", stderr(&out));
 }
