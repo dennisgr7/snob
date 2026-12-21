@@ -220,6 +220,10 @@ pub trait ScansBackend: Send + Sync + 'static {
     fn scans(&self, viewer: Pk) -> Answer<Vec<ScanRow>>;
 
     fn remember_filters_open(&self, open: bool);
+
+    fn asks_before_own_scan(&self) -> Answer<bool>;
+
+    fn remember_asks_before_own_scan(&self, ask: bool);
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]

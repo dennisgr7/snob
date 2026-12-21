@@ -229,6 +229,10 @@ rules of a run.
 - **While the desktop app is open it tells of every run itself**, so it says so each
   minute (`notify::app_tells`) and "Notify me" shows no notification of its own beside
   the app's (`notify::left_to_the_app`).
+- **A paused automation keeps its steps and its schedule** (`Automation::paused`) and
+  is never due (`next_run` says `Never`) until it resumes; a run started by hand still
+  goes. Only a paused file says so, so an older snob reads every other one, and
+  `watch.toml` is never paused: its schedule is the file's.
 
 ## The system timer
 

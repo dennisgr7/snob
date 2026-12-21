@@ -166,6 +166,12 @@ only starts `snob watch once --when-due` (`background::Asks`).
   with its icon and offers the log.
 - **Leaving an automation as it was opened asks nothing**, whatever it lacks
   (`state::editing::Editing::leaving`); a change that leaves it unable to run asks first.
+- **A card and its page open the same "⋯" menu** (`screens::automation_menu`): Run now,
+  Pause or Resume, Rename, Open editor, Notifications and Delete; the page has no trash
+  and no arrow of its own, the band's goes back. **Pause keeps the automation as it is**
+  and stops its schedule (docs/engine.md, "Automations"): the card says Paused and the
+  page that it runs only when started. `watch.toml`'s schedule is the file's, so it has
+  neither Pause nor Delete.
 
 ### Notifications
 
@@ -225,6 +231,11 @@ the start what failed or was left waiting while the app was closed.
   so the yes would spend the day's accounts on a scan that shows nothing. `snob scan`, a
   job's `scan` and `snob_scan` walk it, their dry run says so, and what was read is
   served as cut short.
+- **A scan of the own account may go unasked**: its question offers "Don't ask again for
+  my account" (`Prefs::asks_before_own_scan`, turned back on in Settings > General), and
+  then the press starts it, unless the question would warn of something
+  (`Question::goes_unasked`): a cap, days of waiting, a read here or elsewhere, a pause
+  or a cost unknown. Another account's scan always asks.
 - **A profile's lists are one line that keeps its height**: the two counts, the scan's
   button or how far the scan is with its Stop, and "More details". What a scan crossed,
   where it is and how it ended are in its details (`overlays::scan_details`), so nothing

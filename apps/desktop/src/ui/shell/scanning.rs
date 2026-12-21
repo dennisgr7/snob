@@ -26,6 +26,7 @@ pub(crate) struct ScanAsk {
     pub from: Option<FocusHandle>,
     pub scroll: ScrollHandle,
     pub lines: FocusHandle,
+    pub stop_asking: bool,
 }
 
 pub(crate) struct ScanFocus {
@@ -185,11 +186,16 @@ impl ScanTracker {
         self.counting = Some(owner.pk);
         self.refused = None;
         let costing = self.backend.scan_cost(owner.clone(), viewer);
+        let asks = (owner.pk == viewer).then(|| self.backend.asks_before_own_scan());
         cx.notify();
         cx.spawn_in(window, async move |this, cx| {
             let cost = costing
                 .await
                 .unwrap_or_else(|_| Err(Unread::Failed(String::new())));
+            let asks = match asks {
+                Some(asks) => asks.await.unwrap_or(true),
+                None => true,
+            };
             this.update_in(cx, |this, window, cx| {
                 if this.counting != Some(owner.pk) {
                     return;
@@ -226,6 +232,7 @@ impl ScanTracker {
                 let from = window.focused(cx);
                 let (focus, cancel) = (cx.focus_handle(), cx.focus_handle());
                 window.focus(&cancel, cx);
+                let unasked = question.goes_unasked(asks);
                 this.asking = Some(ScanAsk {
                     question,
                     focus,
@@ -233,12 +240,24 @@ impl ScanTracker {
                     from,
                     scroll: ScrollHandle::new(),
                     lines: cx.focus_handle().tab_stop(true),
+                    stop_asking: false,
                 });
+                if unasked {
+                    this.start_the_scan(window, cx);
+                    return;
+                }
                 cx.notify();
             })
             .ok();
         })
         .detach();
+    }
+
+    pub(crate) fn stop_asking_for_the_own(&mut self, cx: &mut Context<Self>) {
+        if let Some(asked) = self.asking.as_mut() {
+            asked.stop_asking = !asked.stop_asking;
+            cx.notify();
+        }
     }
 
     pub(crate) fn keep_from_scanning(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -261,6 +280,9 @@ impl ScanTracker {
         if !asked.question.can_go {
             cx.notify();
             return;
+        }
+        if asked.question.own && asked.stop_asking {
+            self.backend.remember_asks_before_own_scan(false);
         }
         let (owner, viewer) = (asked.question.owner, asked.question.viewer);
         act!(

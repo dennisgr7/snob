@@ -147,6 +147,7 @@ pub(crate) struct SettingsPage {
     pub start_said: Option<bool>,
     pub keeps_in_tray: Option<bool>,
     pub incognito: Option<bool>,
+    pub asks_before_own_scan: Option<bool>,
     _watching: Subscription,
 }
 
@@ -218,6 +219,7 @@ impl SettingsPage {
             start_said: None,
             keeps_in_tray: None,
             incognito: None,
+            asks_before_own_scan: None,
             _watching: watching,
         };
         page.measure(window, cx);
@@ -248,14 +250,17 @@ impl SettingsPage {
         let starts = self.backend.starts_with_system();
         let keeps = self.backend.keeps_in_tray();
         let incognito = self.backend.incognito();
+        let asks = self.backend.asks_before_own_scan();
         cx.spawn_in(window, async move |this, cx| {
             let starts = starts.await.ok();
             let keeps = keeps.await.ok();
             let incognito = incognito.await.ok();
+            let asks = asks.await.ok();
             this.update(cx, |this, cx| {
                 this.starts_with_system = starts;
                 this.keeps_in_tray = keeps;
                 this.incognito = incognito;
+                this.asks_before_own_scan = asks;
                 cx.notify();
             })
             .ok();
@@ -289,6 +294,12 @@ impl SettingsPage {
     pub(crate) fn keep_in_tray(&mut self, on: bool, cx: &mut Context<Self>) {
         self.backend.remember_keeps_in_tray(on);
         self.keeps_in_tray = Some(on);
+        cx.notify();
+    }
+
+    pub(crate) fn ask_before_own_scan(&mut self, ask: bool, cx: &mut Context<Self>) {
+        self.backend.remember_asks_before_own_scan(ask);
+        self.asks_before_own_scan = Some(ask);
         cx.notify();
     }
 

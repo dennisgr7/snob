@@ -54,6 +54,7 @@ pub struct Listed {
     pub next: Next,
     pub runs: Vec<AutomationRun>,
     pub scheduler_alive: bool,
+    pub paused: bool,
 }
 
 pub fn list(paths: &AppPaths, now: Epoch) -> Result<AutomationsSnapshot> {
@@ -204,6 +205,7 @@ impl Listed {
             next,
             runs: runs(paths, &automation.id, NEWEST_RUNS, now)?,
             scheduler_alive: super::scheduler_alive(paths, now),
+            paused: automation.paused,
         })
     }
 
@@ -215,6 +217,7 @@ impl Listed {
             problems: self.problems.clone(),
             next: doc_next(self.next),
             scheduler_alive: self.scheduler_alive,
+            paused: self.paused,
             runs: self.runs.iter().map(doc_run).collect(),
         }
     }
@@ -300,6 +303,7 @@ mod tests {
             next: Next::ByHand,
             runs: Vec::new(),
             scheduler_alive: false,
+            paused: false,
         }
     }
 

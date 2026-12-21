@@ -239,6 +239,7 @@ pub(crate) struct AutomationsPage {
     pub deleting: Option<Deleting>,
     pub renaming: Option<Renaming>,
     pub cards_drawn: Rc<std::cell::RefCell<std::collections::HashMap<String, Bounds<Pixels>>>>,
+    pub page_menu_drawn: Rc<std::cell::Cell<Bounds<Pixels>>>,
     _watching: Subscription,
 }
 
@@ -398,6 +399,7 @@ impl AutomationsPage {
             deleting: None,
             renaming: None,
             cards_drawn: Rc::default(),
+            page_menu_drawn: Rc::default(),
             _watching: watching,
         }
     }
@@ -662,14 +664,6 @@ impl AutomationsPage {
             true
         } else {
             false
-        }
-    }
-
-    pub(crate) fn close_the_automation(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.close_open_automation(cx) {
-            self.shell
-                .update(cx, |shell, cx| window.focus(&shell.title, cx))
-                .ok();
         }
     }
 

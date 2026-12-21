@@ -351,7 +351,7 @@ async fn pressing_a_notification_of_a_run_opens_its_automation_and_a_button_its_
         assert!(window.find("automation-body").visible(), "its history");
     });
 
-    app.click(cx, "automation-back");
+    app.click(cx, "band-back");
     app.click(cx, "rail-home");
     app.until_screen(cx, |screen| *screen == Screen::Home).await;
     app.system.say(Event::Opened {

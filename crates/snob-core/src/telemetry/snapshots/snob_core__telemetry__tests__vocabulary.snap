@@ -483,6 +483,8 @@ AppAction
   dismiss_export_offer
   automation_delete
   automation_rename
+  automation_pause
+  automation_resume
   open_mcp_connect
   new_mcp_key
   revoke_mcp_key

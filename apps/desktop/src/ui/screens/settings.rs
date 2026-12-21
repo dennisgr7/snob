@@ -348,6 +348,7 @@ fn words(row: Row, storage: Option<&Storage>, look: &Look) -> String {
             "settings-start-with-system-keywords",
         ]),
         Row::KeepInTray => all(&["settings-keep-in-tray", "settings-keep-in-tray-keywords"]),
+        Row::AskOwnScan => all(&["settings-ask-own-scan", "settings-ask-own-scan-keywords"]),
         Row::Incognito => all(&[
             "settings-incognito",
             "settings-incognito-on",
@@ -1512,6 +1513,32 @@ fn row(
                 )
                 .on_click(move |_, _, cx| {
                     page.update(cx, |page, cx| page.set_incognito(!on, cx));
+                }),
+            )
+            .into_any_element()
+        }),
+        Row::AskOwnScan => apart(|| {
+            let known = page_entity.read(cx).asks_before_own_scan;
+            let on = known.unwrap_or(true);
+            let page = page_entity.clone();
+            line(
+                "settings-ask-own-scan-label",
+                look.tr("settings-ask-own-scan"),
+                Some(look.tr("settings-ask-own-scan-note")),
+                first,
+                look,
+            )
+            .child(
+                toggle(
+                    "settings-ask-own-scan",
+                    look.tr("settings-ask-own-scan"),
+                    on && known.is_some(),
+                    look,
+                )
+                .on_click(move |_, _, cx| {
+                    if known.is_some() {
+                        page.update(cx, |page, cx| page.ask_before_own_scan(!on, cx));
+                    }
                 }),
             )
             .into_any_element()

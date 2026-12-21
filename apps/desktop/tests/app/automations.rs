@@ -738,22 +738,29 @@ fn open_the_menu(app: &App, cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-async fn the_trash_of_an_automations_page_asks_first_and_deleting_goes_back_to_the_list(
+async fn an_automations_page_deletes_from_its_menu_asking_first_and_goes_back_to_the_list(
     cx: &mut TestAppContext,
 ) {
     let (app, backend) = listing(cx, vec![kept("a1", "Daily lists"), kept("a2", "Weekly")]).await;
     app.in_window(cx, |window, cx| window.click(("automation", 0usize), cx));
     settle(&app, cx);
     app.in_window(cx, |window, _| {
-        let trash = window.find("automation-delete");
-        assert_eq!(trash.role(), Some(Role::Button));
-        assert_eq!(trash.label(), Some("Delete the automation"));
-        let (pencil, trash) = (window.find("automation-edit").bounds(), trash.bounds());
-        assert!(pencil.right() <= trash.origin.x, "beside the pencil");
-        assert!((pencil.center().y - trash.center().y).abs() < px(1.));
+        assert!(window.try_find("automation-delete").is_none(), "no loose trash");
+        assert!(window.try_find("automation-back").is_none(), "the band's arrow goes back");
+        let options = window.find("automation-options");
+        assert_eq!(options.role(), Some(Role::Button));
+        assert_eq!(options.label(), Some("Options"));
+        let (pencil, options) = (window.find("automation-edit").bounds(), options.bounds());
+        assert!(pencil.right() <= options.origin.x, "beside the pencil");
+        assert!((pencil.center().y - options.center().y).abs() < px(1.));
     });
+    fn delete(app: &App, cx: &mut TestAppContext) {
+        app.click(cx, "automation-options");
+        settle(app, cx);
+        app.click(cx, "automation-menu-delete");
+    }
 
-    app.click(cx, "automation-delete");
+    delete(&app, cx);
     settle(&app, cx);
     app.in_window(cx, |window, _| {
         let question = window.find("automation-delete-question");
@@ -770,7 +777,7 @@ async fn the_trash_of_an_automations_page_asks_first_and_deleting_goes_back_to_t
     assert!(!shown(&app, cx, "automation-delete-question"));
     assert!(shown(&app, cx, "automation-body"), "still on its page");
 
-    app.click(cx, "automation-delete");
+    delete(&app, cx);
     settle(&app, cx);
     app.click(cx, "automation-delete-cancel");
     settle(&app, cx);
@@ -779,7 +786,7 @@ async fn the_trash_of_an_automations_page_asks_first_and_deleting_goes_back_to_t
     assert!(!removed(&backend), "nothing deleted");
     assert_eq!(ids(&backend), ["a1", "a2"]);
 
-    app.click(cx, "automation-delete");
+    delete(&app, cx);
     settle(&app, cx);
     app.click(cx, "automation-delete-confirm");
     settle(&app, cx);
@@ -931,7 +938,7 @@ async fn each_item_of_a_cards_menu_does_its_thing(cx: &mut TestAppContext) {
     );
     assert!(shown(&app, cx, "automation-body"));
     assert_eq!(app.title(cx).0, "Daily lists");
-    app.click(cx, "automation-back");
+    app.click(cx, "band-back");
     settle(&app, cx);
 
     open_the_menu(&app, cx);
@@ -991,7 +998,7 @@ async fn each_item_of_a_cards_menu_does_its_thing(cx: &mut TestAppContext) {
     app.click(cx, "editor-back");
     settle(&app, cx);
     assert!(shown(&app, cx, "automation-body"), "its page");
-    app.click(cx, "automation-back");
+    app.click(cx, "band-back");
     settle(&app, cx);
 
     open_the_menu(&app, cx);
@@ -1036,4 +1043,47 @@ async fn watch_tomls_automation_is_neither_renamed_nor_deleted_from_the_app(
     settle(&app, cx);
     assert!(shown(&app, cx, "automation-edit"));
     assert!(!shown(&app, cx, "automation-delete"), "no trash");
+    app.click(cx, "automation-options");
+    settle(&app, cx);
+    assert!(!shown(&app, cx, "automation-menu-delete"));
+    assert!(!shown(&app, cx, "automation-menu-pause"), "its schedule is the file's");
+}
+
+#[gpui_kit::test]
+async fn pausing_keeps_the_automation_paused_and_its_card_says_so_until_it_resumes(
+    cx: &mut TestAppContext,
+) {
+    let (app, backend) = listing(cx, vec![kept("a1", "Daily lists")]).await;
+    let paused_saves = |backend: &Scripted| {
+        backend
+            .asked()
+            .into_iter()
+            .filter_map(|asked| match asked {
+                Asked::SaveAutomation(saved) => Some(saved.paused),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    open_the_menu(&app, cx);
+    app.in_window(cx, |window, _| {
+        assert_eq!(window.find("automation-menu-pause").label(), Some("Pause"));
+    });
+    app.click(cx, "automation-menu-pause");
+    settle(&app, cx);
+    assert_eq!(paused_saves(&backend), [true]);
+    app.in_window(cx, |window, _| {
+        let card = window.find(("automation", 0usize));
+        assert!(card.label().unwrap().ends_with("Paused"), "{:?}", card.label());
+    });
+
+    app.in_window(cx, |window, cx| window.click(("automation", 0usize), cx));
+    settle(&app, cx);
+    app.click(cx, "automation-options");
+    settle(&app, cx);
+    app.in_window(cx, |window, _| {
+        assert_eq!(window.find("automation-menu-pause").label(), Some("Resume"));
+    });
+    app.click(cx, "automation-menu-pause");
+    settle(&app, cx);
+    assert_eq!(paused_saves(&backend), [true, false]);
 }

@@ -675,6 +675,7 @@ pub fn card_steps_words(automation: &Automation, look: &Look) -> String {
 pub fn card_when_words(automation: &Automation, look: &Look) -> String {
     use crate::state::automations::{Runs, card_runs};
     match card_runs(automation) {
+        Runs::On(_) if automation.paused => look.tr("automation-paused"),
         Runs::On(specs) => specs
             .into_iter()
             .map(|spec| schedule_words(spec, look))

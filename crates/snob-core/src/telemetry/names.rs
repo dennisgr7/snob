@@ -518,6 +518,8 @@ closed! {
         DismissExportOffer = "dismiss_export_offer",
         AutomationDelete = "automation_delete",
         AutomationRename = "automation_rename",
+        AutomationPause = "automation_pause",
+        AutomationResume = "automation_resume",
         OpenMcpConnect = "open_mcp_connect",
         NewMcpKey = "new_mcp_key",
         RevokeMcpKey = "revoke_mcp_key",

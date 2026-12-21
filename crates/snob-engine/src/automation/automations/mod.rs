@@ -224,6 +224,9 @@ pub fn next_run(
     if program.schedules.is_empty() {
         return Ok((Next::ByHand, None));
     }
+    if automation.paused {
+        return Ok((Next::Never, None));
+    }
     let (last_run, asked_since) = match Shared::read_existing(paths)? {
         Some(shared) => {
             if let Some(started) = shared.newest_run_offline(&automation.id)? {

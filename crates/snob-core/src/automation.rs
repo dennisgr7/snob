@@ -23,6 +23,8 @@ pub struct Automation {
     pub nodes: Vec<Node>,
     #[serde(default)]
     pub edges: Vec<Edge>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub paused: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -458,6 +460,7 @@ impl Automation {
             name: name.into(),
             nodes: Vec::new(),
             edges: Vec::new(),
+            paused: false,
         }
     }
 
@@ -1018,6 +1021,18 @@ mod tests {
             automation.problems(),
             [Problem::NothingToFilter { node: filter }]
         );
+    }
+
+    #[test]
+    fn a_pause_is_written_only_while_it_holds_and_an_older_file_reads_as_going() {
+        let (mut automation, _) = finished();
+        let going = serde_json::to_string(&automation).unwrap();
+        assert!(!going.contains("paused"));
+        assert!(!serde_json::from_str::<Automation>(&going).unwrap().paused);
+        automation.paused = true;
+        let paused = serde_json::to_string(&automation).unwrap();
+        assert!(paused.contains("\"paused\":true"));
+        assert!(serde_json::from_str::<Automation>(&paused).unwrap().paused);
     }
 
     #[test]

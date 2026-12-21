@@ -8,7 +8,6 @@ use snob_core::Epoch;
 use snob_core::automation::Automation;
 use snob_engine::automation::automations::found;
 
-use super::automations::tool_button;
 use super::words::{
     automation_name, found_lines, moment_words, next_run_words, outcome_words, problem_words,
     stage_name, step_detail, step_name,
@@ -71,26 +70,25 @@ pub fn page(
     .w(sp(30.))
     .h(sp(30.))
     .on_click(cx.listener(|page, _, window, cx| page.edit_the_automation(window, cx)));
-    let trash = crate::ui::automations_menu::is_the_persons_own(&automation.id).then(|| {
+    let menu_open = page
+        .card_menu
+        .as_ref()
+        .is_some_and(|menu| menu.id == automation.id);
+    let options = parts::drawn_at(
+        &page.page_menu_drawn,
+        menu_open,
         parts::icon_button(
-            "automation-delete",
-            look.tr("automation-delete"),
-            assets::TRASH,
+            "automation-options",
+            look.tr("automation-options"),
+            assets::MORE,
             true,
             look,
         )
         .w(sp(30.))
         .h(sp(30.))
-        .on_click(cx.listener(|page, _, window, cx| page.ask_to_delete_the_open(window, cx)))
-    });
-    let back = tool_button(
-        "automation-back",
-        look.tr("automation-back"),
-        assets::BACK,
-        true,
-        look,
-    )
-    .on_click(cx.listener(|page, _, window, cx| page.close_the_automation(window, cx)));
+        .aria_expanded(menu_open)
+        .on_click(cx.listener(|page, _, window, cx| page.open_the_page_menu(window, cx))),
+    );
 
     let stays =
         crate::ui::scroll::stays("automation-heading", window, cx).at_the_panel_top(page.panel_top);
@@ -103,7 +101,6 @@ pub fn page(
         .px(sp(page::SIDE))
         .pt(sp(page::TOP))
         .pb(sp(16.))
-        .child(back)
         .child(
             div()
                 .flex_1()
@@ -113,7 +110,7 @@ pub fn page(
         )
         .child(run_now)
         .child(pencil)
-        .children(trash);
+        .child(options);
 
     let said = match started {
         Some(Ok(())) => Some(("automation-started", look.tr("automation-started"))),
@@ -756,6 +753,9 @@ fn flow(
         .collect();
     let card = card("automation-flow", look.tr("automation-flow"), look);
     let after = next.map(|next| {
+        if automation.paused && matches!(next, Next::Never) {
+            return look.tr("automation-paused-note");
+        }
         let mut when = next_run_words(&next, now, look);
         if matches!(next, Next::Now | Next::At(_)) && alive == Some(false) {
             when = look.tr_with("next-run-when-running", &[("when", &when)]);

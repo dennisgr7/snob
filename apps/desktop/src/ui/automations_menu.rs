@@ -37,6 +37,8 @@ pub(crate) struct Renaming {
     _typing: Subscription,
 }
 
+pub(crate) const MENU_WIDTH: f32 = 240.0;
+
 pub(crate) fn is_the_persons_own(id: &str) -> bool {
     id != WATCH_TOML
 }
@@ -144,6 +146,50 @@ impl AutomationsPage {
         cx.notify();
     }
 
+    pub(crate) fn pause_or_resume_from_the_menu(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(menu) = self.take_the_card_menu(cx) else {
+            return;
+        };
+        let copy = self
+            .automations
+            .iter()
+            .find(|one| one.id == menu.id && is_the_persons_own(&one.id))
+            .cloned();
+        if let Some(mut copy) = copy {
+            copy.paused = !copy.paused;
+            act!(
+                cx,
+                self.backend(),
+                if copy.paused {
+                    AppAction::AutomationPause
+                } else {
+                    AppAction::AutomationResume
+                }
+            );
+            if let Some(kept) = self.automations.iter_mut().find(|one| one.id == copy.id) {
+                kept.paused = copy.paused;
+            }
+            self.shell()
+                .update(cx, |shell, cx| shell.keep_automation(copy, cx))
+                .ok();
+        }
+        self.give_focus_back(menu.back, window, cx);
+        cx.notify();
+    }
+
+    pub(crate) fn open_the_page_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(id) = self.open.as_ref().map(|open| open.id.clone()) else {
+            return;
+        };
+        let drawn = self.page_menu_drawn.get();
+        let at = point(drawn.right() - px(MENU_WIDTH), drawn.bottom() + px(4.));
+        self.open_the_card_menu(id, Some(at), window, cx);
+    }
+
     pub(crate) fn edit_from_the_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(menu) = self.take_the_card_menu(cx) else {
             return;
@@ -234,14 +280,6 @@ impl AutomationsPage {
             return;
         };
         self.ask_to_delete(menu.id, menu.back, window, cx);
-    }
-
-    pub(crate) fn ask_to_delete_the_open(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(id) = self.open.as_ref().map(|open| open.id.clone()) else {
-            return;
-        };
-        let back = window.focused(cx);
-        self.ask_to_delete(id, back, window, cx);
     }
 
     fn ask_to_delete(

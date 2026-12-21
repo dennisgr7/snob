@@ -847,4 +847,14 @@ impl ScansBackend for Engine {
     fn remember_filters_open(&self, open: bool) {
         self.remember(move |prefs| prefs.filters_open = open);
     }
+
+    fn asks_before_own_scan(&self) -> Answer<bool> {
+        let paths = self.paths.clone();
+        self.runtime
+            .run(move || async move { crate::state::prefs::Prefs::load(&paths).asks_before_own_scan })
+    }
+
+    fn remember_asks_before_own_scan(&self, ask: bool) {
+        self.remember(move |prefs| prefs.asks_before_own_scan = ask);
+    }
 }

@@ -193,6 +193,11 @@ impl Script<'_> {
         self
     }
 
+    pub fn asks_before_own_scan(&mut self, ask: bool) -> &mut Self {
+        self.0.asks_before_own_scan = ask;
+        self
+    }
+
     pub fn list_size(&mut self, size: usize) -> &mut Self {
         self.0.list_size = size;
         self
@@ -582,5 +587,15 @@ impl ScansBackend for Scripted {
         let mut state = self.state();
         state.asked.push(Asked::RememberFiltersOpen(open));
         state.filters_open = open;
+    }
+
+    fn asks_before_own_scan(&self) -> Answer<bool> {
+        crate::backend::answered(self.state().asks_before_own_scan)
+    }
+
+    fn remember_asks_before_own_scan(&self, ask: bool) {
+        let mut state = self.state();
+        state.asked.push(Asked::RememberAsksBeforeOwnScan(ask));
+        state.asks_before_own_scan = ask;
     }
 }
