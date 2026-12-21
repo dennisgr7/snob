@@ -43,16 +43,7 @@ fn planned(args: &Map<String, Value>) -> Result<Found, String> {
         return Ok(super::stored_scan::found(target, common.filter));
     }
 
-    let mut line = common.line("scan", target.as_deref());
-    if let Some(pages) = common.max_pages {
-        line.extend(["--max-pages".to_string(), pages.to_string()]);
-    }
-    if let Some((age, _)) = &common.max_age {
-        line.push(format!("--max-age={age}"));
-    }
-    if common.same_day {
-        line.push("--same-day".into());
-    }
+    let line = common.line("scan", target.as_deref());
     let request = api::lists::scan::Request {
         walk: common.walk(target),
         filter: common.filter.clone(),

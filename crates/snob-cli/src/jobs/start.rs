@@ -62,7 +62,7 @@ pub async fn start(
         let account = account.clone();
         let found = tokio::task::spawn_blocking(move || {
             let now = snob_core::clock::now_ms();
-            let found = jobs::check_ahead(&account, &checked.walk(), now.get())?;
+            let found = jobs::check_ahead(&account, &checked.line, now.get())?;
             refused_in_cooldown(&account, &checked, now)?;
             Ok::<_, anyhow::Error>(found)
         })
@@ -76,7 +76,7 @@ pub async fn start(
         &secrets,
         account,
         &crate::commands::common::query(&checked.typed, &checked.walk),
-        checked.kinds,
+        checked.line.kinds,
         snob_engine::foundations::ig::a_client_would_use_a_page(),
     )
     .ok()
@@ -96,7 +96,7 @@ pub async fn start(
             .as_deref()
             .map(|tool| snob_core::model::printable(tool).chars().take(64).collect()),
         arguments,
-        argv: checked.args.clone(),
+        argv: checked.line.args.clone(),
         globals: globals
             .iter()
             .map(|arg| arg.to_string_lossy().into_owned())
@@ -154,7 +154,7 @@ fn refused_in_cooldown(
     now: snob_core::EpochMs,
 ) -> Result<()> {
     let query = crate::commands::common::query(&checked.typed, &checked.walk);
-    snob_engine::actions::lists::cooldown::refused_if_held(account, checked.kinds, &query, now)
+    snob_engine::actions::lists::cooldown::refused_if_held(account, checked.line.kinds, &query, now)
 }
 
 fn make(
@@ -178,7 +178,7 @@ fn make(
     }
     let now = snob_core::clock::now_ms().get();
     jobs::sweep(account, now);
-    if let Found::Reuse(id) = jobs::vet(&jobs::all(account, now)?, &checked.walk(), now)? {
+    if let Found::Reuse(id) = jobs::vet(&jobs::all(account, now)?, &checked.line, now)? {
         return Ok(Made::Reused(id));
     }
 
