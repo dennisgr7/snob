@@ -161,12 +161,17 @@ Why the code in `platform/system/` and `store/` that calls the system is shaped 
   goes after two minutes: longer than `HOME_FRESH`, so a home page read again so late is
   loaded again anyway and the closing costs no document, and longer than the slowest step
   between two pages, so a slowed read of the feed keeps the document its cursor came from.
+  The clock is looked at once a minute, so it is three minutes at most.
   With somebody there it goes when an unused browser would (`IDLE`), which matters while a
   walk keeps the browser open. The next read that needs the tab opens it.
 - **A tab goes to `about:blank` before it is closed.** A page sends its last requests as it
   is left, and closing the target ends snob's hold on them: a beacon the guard refuses in a
   living tab reached the test server when the tab was closed outright (Chrome 159 on
   Windows, December 2026).
+- **The caches the browser makes again are removed past 96 MiB**, before it starts and
+  under its profile's lock (`headless/caches.rs`). Nothing of the session is in the list: no
+  cookies, no storage, no service worker. The pages' own cache is held to 100 MiB by
+  `--disk-cache-size`.
 - `cargo test --release -p snob-engine --lib what_the_browser_costs -- --ignored
   --nocapture`, on Linux, measures it (`headless/measure.rs`).
 

@@ -112,6 +112,9 @@ fn launch_in(
     #[cfg(unix)]
     clear_a_lock_left_by_another_host(profile);
 
+    if windowless {
+        crate::browser::headless::caches::trim(profile);
+    }
     let _ = std::fs::remove_file(profile.join("DevToolsActivePort"));
     keep_passwords_unsaved(profile);
 

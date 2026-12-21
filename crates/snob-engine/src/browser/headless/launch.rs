@@ -338,6 +338,7 @@ fn windowless_flags(user_agent: &str) -> Vec<String> {
         "--blink-settings=primaryPointerType=4,availablePointerTypes=4,\
          primaryHoverType=2,availableHoverTypes=2"
             .to_string(),
+        format!("--disk-cache-size={}", super::caches::PAGES_BYTES),
     ]
 }
 
@@ -504,6 +505,19 @@ mod tests {
             .map(|(kind, id)| json!({ "type": kind, "targetId": id }))
             .collect();
         json!({ "targetInfos": infos })
+    }
+
+    #[test]
+    fn the_pages_cache_is_bounded_and_the_graphics_card_stays_on() {
+        let flags = windowless_flags("a browser");
+        assert!(
+            flags.contains(&"--disk-cache-size=104857600".to_string()),
+            "{flags:?}"
+        );
+        assert!(
+            flags.iter().all(|flag| !flag.contains("gpu")),
+            "drawing in software changes what a page reads of the machine: {flags:?}"
+        );
     }
 
     #[test]
