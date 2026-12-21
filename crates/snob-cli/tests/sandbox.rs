@@ -13137,3 +13137,42 @@ async fn a_job_is_recorded_from_start_to_end() {
         assert!(roles.iter().any(|r| r == role), "{role} in {roles:?}");
     }
 }
+
+#[tokio::test]
+async fn asked_to_ask_nothing_a_view_asked_for_is_refused_by_name() {
+    let tmp = tempfile::tempdir().unwrap();
+    let instagram = fake_instagram(3, 2).await;
+    log_in(tmp.path(), &instagram);
+    let none: &[(&str, &str)] = &[];
+    for (env, args) in [
+        (none, &["--no-input", "unfollowers", "-i"][..]),
+        (&[("SNOB_NO_INPUT", "1")], &["unfollowers", "-i"]),
+        (&[("CI", "true")], &["profile", "someone", "-i"]),
+    ] {
+        let out = snob_with(tmp.path(), Some(&instagram), env, args);
+        assert_eq!(
+            out.status.code(),
+            Some(1),
+            "{env:?} {args:?}: {}",
+            stderr(&out)
+        );
+        assert!(
+            stderr(&out).contains("--no-input (or SNOB_NO_INPUT, or CI) asks for none"),
+            "{env:?} {args:?}: {}",
+            stderr(&out)
+        );
+    }
+
+    let out = command(tmp.path(), Some(&instagram))
+        .env_remove("CI")
+        .env("SNOB_NO_INPUT", "0")
+        .args(["unfollowers", "-i"])
+        .output()
+        .expect("the binary runs");
+    assert_eq!(out.status.code(), Some(1), "{}", stderr(&out));
+    assert!(
+        stderr(&out).contains("needs a terminal to draw on"),
+        "{}",
+        stderr(&out)
+    );
+}

@@ -211,6 +211,9 @@ pub fn claim_fullscreen(hint: &str) -> anyhow::Result<Tui> {
     use snob_core::outcome::Outcome;
     use snob_engine::foundations::exit::ExitError;
 
+    if crate::ui::no_input() {
+        return Err(crate::ui::people::no_view_asked_for(hint));
+    }
     if !console::Term::stderr().is_term() {
         return Err(
             ExitError::new(Outcome::Error, "--interactive needs a terminal to draw on")

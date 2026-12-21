@@ -1,4 +1,5 @@
 use std::io::{BufRead, IsTerminal, Write};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use anyhow::{Context, Result, bail};
 use zeroize::Zeroizing;
@@ -11,10 +12,19 @@ const MAX_ASTERISKS: usize = 40;
 pub fn prompt_secret(prompt: &str) -> Result<Zeroizing<String>> {
     let term = console::Term::stderr();
 
-    if !can_mask(
-        std::io::stdin().is_terminal(),
-        term.features().is_attended(),
-    ) {
+    if no_input() && std::io::stdin().is_terminal() {
+        bail!(
+            "{} asks nothing, and the value is read from standard input, which is a \
+             terminal; pipe it in instead",
+            NO_INPUT_SOURCES
+        );
+    }
+    if no_input()
+        || !can_mask(
+            std::io::stdin().is_terminal(),
+            term.features().is_attended(),
+        )
+    {
         let mut line = Zeroizing::new(String::with_capacity(SECRET_CAPACITY));
         std::io::stdin()
             .lock()
@@ -79,12 +89,37 @@ fn mask(value: &str) -> String {
     format!("{}{tail} ({total})", "*".repeat(hidden))
 }
 
+static NO_INPUT: AtomicBool = AtomicBool::new(false);
+
+pub const NO_INPUT_VARIABLES: [&str; 2] = ["SNOB_NO_INPUT", "CI"];
+
+pub const NO_INPUT_SOURCES: &str = "--no-input (or SNOB_NO_INPUT, or CI)";
+
+pub fn ask_nothing() {
+    NO_INPUT.store(true, Ordering::SeqCst);
+}
+
+pub fn no_input() -> bool {
+    NO_INPUT.load(Ordering::SeqCst)
+        || NO_INPUT_VARIABLES
+            .iter()
+            .any(|name| snob_engine::platform::system::env::flag(name))
+}
+
 pub fn can_be_asked() -> bool {
-    std::io::stdin().is_terminal()
+    !no_input()
+        && answerable(
+            std::io::stdin().is_terminal(),
+            std::io::stderr().is_terminal(),
+        )
 }
 
 pub fn can_show_a_menu() -> bool {
-    std::io::stdin().is_terminal() && std::io::stderr().is_terminal()
+    can_be_asked()
+}
+
+fn answerable(stdin_is_terminal: bool, stderr_is_terminal: bool) -> bool {
+    stdin_is_terminal && stderr_is_terminal
 }
 
 pub fn a_human_would_watch_the_listing_scroll_by() -> bool {
@@ -242,7 +277,10 @@ pub fn looks_like_console_dump(text: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{can_be_asked, can_mask, can_show_a_menu, looks_like_console_dump, mask};
+    use super::{
+        answerable, ask_nothing, can_be_asked, can_mask, can_show_a_menu, looks_like_console_dump,
+        mask, no_input,
+    };
 
     #[test]
     fn the_login_menu_follows_the_seat() {
@@ -319,6 +357,26 @@ mod tests {
     #[test]
     fn a_menu_asks_about_the_stream_it_draws_on() {
         assert!(!can_show_a_menu() || can_be_asked());
+    }
+
+    #[test]
+    fn a_question_needs_the_keyboard_and_the_screen_it_is_shown_on() {
+        assert!(answerable(true, true));
+        assert!(
+            !answerable(true, false),
+            "standard error redirected: the question would wait unseen"
+        );
+        assert!(!answerable(false, true), "nobody types into a pipe");
+        assert!(!answerable(false, false));
+    }
+
+    #[test]
+    fn asked_to_ask_nothing_no_question_and_no_view_is_offered() {
+        ask_nothing();
+        assert!(no_input());
+        assert!(!can_be_asked());
+        assert!(!can_show_a_menu());
+        assert!(!super::a_human_would_watch_the_listing_scroll_by());
     }
 
     #[test]

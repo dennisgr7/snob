@@ -20,6 +20,17 @@ a report.
 - **No at sign in a command handed over to be typed back**: PowerShell eats an unquoted
   one, and the command answers about the user's own account.
 
+## Asking nothing
+
+`--no-input`, `SNOB_NO_INPUT=1` or `CI` (any value but an off word, as `env::flag` reads it)
+make the run ask nothing and open no view, whatever terminals it has: a question takes the
+answer it takes with no terminal (a walk or a write not confirmed with `-y` is refused,
+`consent_required`), a listing prints, and `-i` is refused by name. A question is asked
+only where standard input and standard error are both terminals (`ui::can_be_asked`): with
+standard error redirected it would wait for an answer to a question nobody sees. A value
+read from standard input (`login --paste`, a header in `watch setup`) is read from a pipe
+under `--no-input` and refused from a terminal.
+
 ## What snob records
 
 What the command line says and records of itself is `crates/snob-cli/src/telemetry.rs`;

@@ -265,6 +265,9 @@ async fn run(
     wording: snob_cli::report::Wording,
     process: snob_core::telemetry::Process,
 ) -> anyhow::Result<Outcome> {
+    if cli.no_input {
+        snob_cli::ui::ask_nothing();
+    }
     let trust = trust_from(&cli)?;
     let (paths, no_keyring, keyring_namespace) = wiring(&cli)?;
     snob_engine::telemetry::begin(&paths, process.clone());
