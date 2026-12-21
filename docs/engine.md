@@ -154,6 +154,22 @@ Why the code in `platform/system/` and `store/` that calls the system is shaped 
 - **A decrypted blob is wiped before `LocalFree`** (`store/secrets.rs`): on the decrypt path
   it is the session in the clear, and the heap gets it back as it is.
 
+## What the browser costs
+
+- **A tab nobody uses is closed** (`headless/idle_tabs.rs`), the home tab and the reels
+  tab each on its own clock; the account's tab stays. With nobody waiting on the browser it
+  goes after two minutes: longer than `HOME_FRESH`, so a home page read again so late is
+  loaded again anyway and the closing costs no document, and longer than the slowest step
+  between two pages, so a slowed read of the feed keeps the document its cursor came from.
+  With somebody there it goes when an unused browser would (`IDLE`), which matters while a
+  walk keeps the browser open. The next read that needs the tab opens it.
+- **A tab goes to `about:blank` before it is closed.** A page sends its last requests as it
+  is left, and closing the target ends snob's hold on them: a beacon the guard refuses in a
+  living tab reached the test server when the tab was closed outright (Chrome 159 on
+  Windows, December 2026).
+- `cargo test --release -p snob-engine --lib what_the_browser_costs -- --ignored
+  --nocapture`, on Linux, measures it (`headless/measure.rs`).
+
 ## Updates
 
 How snob was installed decides how it is updated, and an install is updated as the edition

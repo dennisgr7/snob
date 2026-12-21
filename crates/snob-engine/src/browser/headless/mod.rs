@@ -14,6 +14,7 @@ use crate::platform::system::sync::lock;
 mod answer;
 mod guard;
 mod identity;
+mod idle_tabs;
 pub(crate) mod launch;
 mod listen;
 mod live;
@@ -54,6 +55,8 @@ const LETTING_GO_PAUSES: (Duration, Duration) =
 const APP_CALLS_PATIENCE: Duration = Duration::from_secs(8);
 
 const APP_CALLS_POLL: Duration = Duration::from_millis(250);
+
+const LOOKED_AT_EVERY: Duration = Duration::from_secs(60);
 
 const APP_CALLS_QUIET: Duration = Duration::from_secs(1);
 
@@ -256,7 +259,7 @@ impl Headless {
                 let next = headless.reap(|open| open.idle >= IDLE).await.next;
                 drop(headless);
                 match next {
-                    Some(wait) => tokio::time::sleep(wait).await,
+                    Some(wait) => tokio::time::sleep(wait.min(LOOKED_AT_EVERY)).await,
                     None => started.notified().await,
                 }
             }
@@ -384,10 +387,10 @@ impl Headless {
         for (pk, account) in self.every_account() {
             let Ok(mut slot) = account.live.try_lock() else {
                 open += 1;
-                sooner(IDLE);
+                sooner(idle_tabs::UNATTENDED);
                 continue;
             };
-            let Some(live) = slot.as_ref() else {
+            let Some(live) = slot.as_mut() else {
                 continue;
             };
             let state = Open {
@@ -401,6 +404,9 @@ impl Headless {
             } else {
                 open += 1;
                 sooner(IDLE.saturating_sub(state.idle));
+                if let Some(wait) = idle_tabs::close(live, self.mode_of(pk)).await {
+                    sooner(wait);
+                }
             }
         }
         Reaped { open, next }
@@ -485,6 +491,9 @@ impl Headless {
             let live = slot.as_mut().expect("a browser was started above");
             let tab = tab(live);
             let ready = self.ready(live, session, origin, tab).await;
+            if let Some(used) = live.tab_state_mut(tab) {
+                used.used = std::time::Instant::now();
+            }
             let ready =
                 ready.map_err(|e| live.listened.latch.get().map_or(e, PageError::PushedBack));
             match ready {
