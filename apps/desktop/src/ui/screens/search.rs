@@ -1,7 +1,7 @@
 use std::time::Instant;
 
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, Context, Div, FontWeight, PowerMode, Window, div, px};
+use gpui_kit::{AnyElement, Context, Div, FontWeight, Window, div, px};
 
 use crate::state::search;
 use crate::theme::tokens::Scheme;
@@ -46,12 +46,12 @@ pub fn render(
     let off_center = shell.panel_off_center(cx);
     let resting = shell.is_resting();
     let now = cx.background_executor().now();
-    let saving = look.settings.saving_battery || cx.power_mode() == PowerMode::LowPower;
-    let moving = window.is_window_active() && !resting && !saving && !look.settings.reduce_motion;
+    let ambient = crate::ui::frames::ambient(&look, resting, window, cx);
+    let moving = ambient != crate::ui::frames::Ambient::Still && !look.settings.reduce_motion;
     let born = window.use_keyed_state("search-born", cx, |_, _| Born(now));
     let seconds = now.saturating_duration_since(born.read(cx).0).as_secs_f32();
     if moving {
-        crate::ui::frames::pace(window, cx);
+        crate::ui::frames::keep(ambient, window, cx);
     }
     let soon = div()
         .id("search-soon")

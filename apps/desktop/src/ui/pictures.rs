@@ -4,7 +4,9 @@ use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use gpui_kit::{App, Asset, Img, ImgResourceLoader, RenderImage, Resource, Window, img};
+use std::time::Instant;
+
+use gpui_kit::{App, Asset, ElementId, Img, ImgResourceLoader, RenderImage, Resource, Window, img};
 
 use crate::state::pictures::Drawn;
 
@@ -40,6 +42,32 @@ fn decoded(file: &Path, at_most: u32) -> Option<Arc<RenderImage>> {
         pixel.swap(0, 2);
     }
     crate::player::render_image(rgba.width(), rgba.height(), rgba.into_raw())
+}
+
+pub fn arriving(
+    key: impl Into<ElementId>,
+    ready: bool,
+    look: &crate::ui::look::Look,
+    window: &mut Window,
+    cx: &mut App,
+) -> f32 {
+    let came = window.use_keyed_state(key, cx, |_, _| ready.then_some(None::<Instant>));
+    let since = came.update(cx, |came, _| {
+        if ready && came.is_none() {
+            *came = Some(Some(Instant::now()));
+        }
+        *came
+    });
+    match since {
+        None => 0.0,
+        Some(None) => 1.0,
+        Some(Some(since)) => {
+            let lasts = look
+                .moved(crate::theme::motion::PICTURE_ARRIVES, 0.0, 1.0)
+                .lasts;
+            crate::ui::shell::eased(since, lasts, window)
+        }
+    }
 }
 
 pub fn saw(path: &Path) {

@@ -2,7 +2,7 @@ use std::cell::Cell;
 use std::ops::Range;
 use std::rc::Rc;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use gpui_kit::base::{
     Align, Button, ElementExt as _, POPUP_PRIORITY, Placement, Scrollbar, ScrollbarMode,
@@ -57,9 +57,6 @@ const SHADE: Rgb = Rgb(0x00, 0x00, 0x00);
 const STACKED_WIDTH: f32 = 980.0;
 
 const WIDEST_TILE: f32 = 260.0;
-
-const TILE_STAGGER: Duration = Duration::from_millis(28);
-const TILE_STAGGER_MOST: Duration = Duration::from_millis(340);
 
 const STATUS_PAD: f32 = 48.0;
 
@@ -875,8 +872,7 @@ fn popup_menu(
         .popup
         .as_ref()
         .filter(|popup| popup.kind == kind)?;
-    let moved = look.moved(motion::INTERACTION, 6.0, 1.0);
-    let came = eased(popup.since, moved.lasts, window);
+    let opening = crate::ui::arrive::menu_since("profile-menu", Some(popup.since), look, window);
     let item = |id: &'static str, label: String, drawing: &'static str| {
         parts::menu_item(id, label, drawing, look)
     };
@@ -967,8 +963,8 @@ fn popup_menu(
         }),
     )
     .relative()
-    .top(px(-moved.travels * (1.0 - came)))
-    .opacity(came)
+    .top(px(opening.off()))
+    .when(opening.shown() < 1.0, |menu| menu.opacity(opening.shown()))
     .child(parts::menu_items("profile-menu-items", items, &popup.focus));
     let align = match kind {
         PopupKind::Picture => Align::Start,
@@ -1443,7 +1439,7 @@ fn highlights(
         .iter()
         .enumerate()
         .map(|(at, highlight)| {
-            let delay = Duration::from_millis(40) * at.min(10) as u32;
+            let delay = look.stagger(at);
             let here = shown.highlights_since.map_or(1.0, |since| {
                 let since = since + delay;
                 if Instant::now() < since {
@@ -1637,7 +1633,11 @@ fn posts(
         look.moved(motion::INTERACTION, 1.0, 1.0).lasts,
         window,
     );
-    let from = at(shown.tab_from.0);
+    let (from, underline) = if look.settings.reduce_motion {
+        (at(shown.tab), slid)
+    } else {
+        (at(shown.tab_from.0), 1.0)
+    };
     let under = from + (at(shown.tab) - from) * slid;
     let count = Tab::ALL.len() as f32;
 
@@ -1722,7 +1722,7 @@ fn posts(
                 .left(relative(under / count))
                 .w(relative(1.0 / count))
                 .h(px(2.))
-                .bg(color(palette.underline)),
+                .bg(color_at(palette.underline, underline)),
         );
 
     let moved = look.moved(motion::ENTER, 8.0, 1.0);
@@ -1949,7 +1949,7 @@ impl Since<'_> {
 }
 
 fn tile_in(at: usize, since: Instant, look: &Look, window: &mut Window) -> f32 {
-    let delay = (TILE_STAGGER * at as u32).min(TILE_STAGGER_MOST);
+    let delay = look.stagger(at);
     let starts = since + delay;
     if Instant::now() < starts {
         crate::ui::frames::ask(window);
@@ -2045,6 +2045,13 @@ fn thumb(
         .thumb
         .as_deref()
         .and_then(|path| crate::ui::pictures::scaled(path, at_most, window, cx));
+    let arrived = crate::ui::pictures::arriving(
+        gpui_kit::SharedString::from(format!("profile-thumb-arrives-{}", tile.code)),
+        loaded.is_some(),
+        look,
+        window,
+        cx,
+    );
     let square = div()
         .id(("profile-thumb", at))
         .test_support()
@@ -2052,6 +2059,10 @@ fn thumb(
         .overflow_hidden()
         .rounded(px(shape::TILE_RADIUS))
         .bg(color_at(palette.text, 0.06))
+        .relative()
+        .when(loaded.is_some() && arrived < 1.0, |square| {
+            square.child(empty().absolute().inset_0())
+        })
         .child(match (&tile.thumb, &loaded) {
             (Some(_), Some(image)) => img(Arc::clone(image))
                 .size_full()
@@ -2060,6 +2071,7 @@ fn thumb(
                 .with_fallback(move || empty().into_any_element())
                 .id(("profile-thumb-picture", at))
                 .test_support()
+                .when(arrived < 1.0, |picture| picture.opacity(arrived))
                 .into_any_element(),
             (Some(_), None) => empty()
                 .id(("profile-thumb-picture", at))
@@ -2083,6 +2095,7 @@ struct Spot {
     focus: FocusHandle,
     drawn: Rc<Cell<Bounds<Pixels>>>,
     over_since: Option<Instant>,
+    left_since: Option<Instant>,
     blur: Option<Arc<RenderImage>>,
 }
 
@@ -2092,6 +2105,7 @@ fn spot_of(page: &ProfilePage, tab: Tab, tile: &Tile, cx: &App) -> Spot {
         focus: page.tile_button(tab, &tile.code, cx),
         drawn: page.tile_drawn(tab, &tile.code),
         over_since: page.over_since(tab, &tile.code),
+        left_since: page.left_since(tab, &tile.code),
         blur: tile.thumb.as_deref().and_then(|thumb| page.blur_of(thumb)),
     }
 }
@@ -2210,14 +2224,14 @@ fn grid(
 ) -> AnyElement {
     let palette = look.palette;
     let scale = look.settings.text_scale();
-    let moved = look.moved(motion::ENTER, 10.0, 0.96);
+    let moved = look.moved(motion::ENTER, 10.0, 1.0);
     let columns = columns.max(1);
     let share = 1.0 / columns as f32;
     let tab = shown.tab;
     let shape = tab.tile_shape();
     let at_most = grid_at_most(window);
     let fades = if look.settings.reduce_motion {
-        Duration::ZERO
+        motion::FADE
     } else {
         motion::INTERACTION
     };
@@ -2273,14 +2287,16 @@ fn grid(
                                 .bg(color_at(palette.text, 0.55))
                                 .child(icon(drawing, 12.).text_color(color(palette.panel)))
                         });
-                        let over = spot.over_since.map(|since| {
-                            tile_over(
-                                profile::over(tile, tab),
-                                at,
-                                eased(since, fades, window),
-                                spot.blur.clone(),
-                                look,
-                            )
+                        let over_shown = match (spot.over_since, spot.left_since) {
+                            (Some(since), _) => Some(eased(since, fades, window)),
+                            (None, Some(left)) => {
+                                let gone = eased(left, fades, window);
+                                (gone < 1.0).then_some(1.0 - gone)
+                            }
+                            (None, None) => None,
+                        };
+                        let over = over_shown.map(|shown| {
+                            tile_over(profile::over(tile, tab), at, shown, spot.blur.clone(), look)
                         });
                         let hover = {
                             let page = shown.page.clone();

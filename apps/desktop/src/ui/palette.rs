@@ -190,9 +190,9 @@ fn row(
                 })
                 .child(parts::selected_bar(look))
         })
-        .hover(move |style| style.bg(wash))
         .focus_visible(parts::focus_ring(&colors))
         .cursor_pointer()
+        .when(!selected, |row| row.child(parts::glass::lively(look)))
         .child(
             div()
                 .flex_none()

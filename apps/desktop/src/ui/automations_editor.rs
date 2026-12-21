@@ -36,6 +36,7 @@ pub(crate) struct NodeMenu {
     pub focus: FocusHandle,
     pub first: FocusHandle,
     pub scroll: ScrollHandle,
+    pub since: std::time::Instant,
 }
 
 pub(crate) struct Leave {
@@ -479,14 +480,11 @@ impl AutomationsPage {
         self.shell()
             .update(cx, |shell, cx| window.focus(&shell.title, cx))
             .ok();
-        cx.spawn_in(window, async move |this, cx| {
-            cx.background_executor()
-                .timer(std::time::Duration::from_millis(40))
-                .await;
+        let this = cx.entity().downgrade();
+        window.on_next_frame(move |_, cx| {
             this.update(cx, |this, cx| this.fit_the_canvas_if_untouched(cx))
                 .ok();
-        })
-        .detach();
+        });
         cx.notify();
     }
 
@@ -693,6 +691,7 @@ impl AutomationsPage {
                 focus,
                 first,
                 scroll: ScrollHandle::new(),
+                since: std::time::Instant::now(),
             });
             cx.notify();
         }

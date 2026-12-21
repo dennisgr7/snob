@@ -20,6 +20,7 @@ use crate::state::stories::age;
 use crate::theme::tokens::{Rgb, shape};
 use crate::ui::assets;
 use crate::ui::glow::{Fit, Key, Picture};
+use crate::ui::lively::Lively;
 use crate::ui::look::{Look, color, color_at, sp};
 use crate::ui::parts::{self, icon};
 use crate::ui::shell::FeedPress;
@@ -321,7 +322,8 @@ fn tray_arrow(scroll: &ScrollHandle, side: Side, look: &Look) -> impl IntoElemen
                 .shadow_md()
                 .focus_visible(parts::focus_ring(&palette))
                 .cursor_pointer()
-                .hover(|style| style.bg(color_at(palette.text, shape::HOVER_TINT)))
+                .relative()
+                .child(Lively::tint(&palette, shape::HOVER_TINT).round())
                 .child(
                     svg()
                         .path(assets::CHEVRON)
@@ -561,19 +563,34 @@ fn card(
         .thumb
         .as_deref()
         .and_then(|path| crate::ui::pictures::scaled(path, at_most, window, cx));
+    let arrived = crate::ui::pictures::arriving(
+        gpui_kit::SharedString::from(format!("home-post-arrives-{}", post.tile.code)),
+        loaded.is_some(),
+        look,
+        window,
+        cx,
+    );
     let picture = match (&post.tile.thumb, loaded) {
         (Some(path), Some(image)) => shell
             .glow
             .under(
-                div().w_full().aspect_ratio(shape).overflow_hidden().child(
-                    img(Arc::clone(&image))
-                        .size_full()
-                        .aspect_ratio(shape)
-                        .object_fit(ObjectFit::Cover)
-                        .with_fallback(placeholder)
-                        .id(("home-post-picture", at))
-                        .test_support(),
-                ),
+                div()
+                    .w_full()
+                    .aspect_ratio(shape)
+                    .overflow_hidden()
+                    .when(arrived < 1.0, |frame| {
+                        frame.bg(color_at(palette.text, 0.06))
+                    })
+                    .child(
+                        img(Arc::clone(&image))
+                            .size_full()
+                            .aspect_ratio(shape)
+                            .object_fit(ObjectFit::Cover)
+                            .with_fallback(placeholder)
+                            .id(("home-post-picture", at))
+                            .test_support()
+                            .when(arrived < 1.0, |picture| picture.opacity(arrived)),
+                    ),
                 Key::post(path, at),
                 Picture::Drawn(image),
                 Fit::Cover,
@@ -658,6 +675,7 @@ fn card(
             assets::HEART
         },
         if liked { palette.liked } else { palette.text },
+        Some(liked),
         !pressed.paused,
         look,
     )
@@ -686,6 +704,7 @@ fn card(
             assets::BOOKMARK
         },
         palette.text,
+        None,
         !pressed.paused,
         look,
     )
@@ -714,6 +733,7 @@ fn card(
         } else {
             palette.text
         },
+        None,
         !pressed.paused,
         look,
     )
@@ -734,6 +754,7 @@ fn card(
         &who,
         assets::MORE,
         palette.text,
+        None,
         true,
         look,
     )
@@ -817,12 +838,17 @@ fn card(
     article
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "a post action's id, words, account, drawing, ink, state, whether it may be pressed and the look"
+)]
 fn action(
     id: impl Into<gpui_kit::ElementId>,
     label: String,
     who: &str,
     drawing: &'static str,
     ink: Rgb,
+    on: Option<bool>,
     enabled: bool,
     look: &Look,
 ) -> Button {
@@ -840,16 +866,18 @@ fn action(
         .justify_center()
         .rounded(px(shape::CONTROL_RADIUS))
         .focus_visible(parts::focus_ring(&palette))
+        .relative()
+        .when(enabled, |button| button.cursor_pointer())
         .when(enabled, |button| {
-            button
-                .cursor_pointer()
-                .hover(|style| style.bg(color_at(palette.text, shape::HOVER_TINT)))
+            let lively = Lively::tint(&palette, shape::HOVER_TINT).glyph(drawing, 22., color(ink));
+            button.child(match on {
+                Some(on) => lively.on(on),
+                None => lively,
+            })
         })
-        .child(icon(drawing, 22.).text_color(color(if enabled {
-            ink
-        } else {
-            palette.disabled_text
-        })))
+        .when(!enabled, |button| {
+            button.child(icon(drawing, 22.).text_color(color(palette.disabled_text)))
+        })
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -997,8 +1025,7 @@ pub fn menu(
             home.keeping.contains(&code),
         )
     };
-    let moved = look.moved(crate::theme::motion::MENU_ENTER, 6.0, 1.0);
-    let came = crate::ui::shell::eased(since, moved.lasts, window);
+    let opening = crate::ui::arrive::menu_since("home-post-menu", Some(since), look, window);
     let item = |id: (&'static str, usize), label: String, drawing: &'static str, enabled: bool| {
         parts::menu_row_of(id, label.clone(), drawing, enabled, look)
             .child(div().flex_1().min_w_0().child(label))
@@ -1065,8 +1092,8 @@ pub fn menu(
         }),
     )
     .relative()
-    .top(px(-moved.travels * (1.0 - came)))
-    .opacity(came)
+    .top(px(opening.off()))
+    .when(opening.shown() < 1.0, |menu| menu.opacity(opening.shown()))
     .child(items.focus_trap("home-post-menu-items", &focus));
     let backdrop = parts::menu_backdrop("home-post-menu-backdrop")
         .on_mouse_down(

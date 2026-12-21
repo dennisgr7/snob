@@ -103,9 +103,11 @@ impl Morph {
                 let coming = motion::ease_out(share(elapsed, starts, motion::RAIL_ICON_ENTER));
                 carried.max(coming)
             }
-            (false, true) => 0.0,
+            (false, true) => carried * (1.0 - share(elapsed, Duration::ZERO, motion::FADE)),
             (false, false) => {
-                carried * (1.0 - share(elapsed, Duration::ZERO, motion::RAIL_ICON_LEAVE))
+                carried
+                    * (1.0
+                        - motion::ease_in(share(elapsed, Duration::ZERO, motion::RAIL_ICON_LEAVE)))
             }
         };
         if self.reduce {
@@ -131,7 +133,7 @@ impl Morph {
                     + motion::RAIL_ICON_STAGGER * (sections.max(1) as u32 - 1)
                     + motion::RAIL_ICON_ENTER
             }
-            (false, true) => Duration::ZERO,
+            (false, true) => motion::FADE,
             (false, false) => motion::RAIL_ICON_LEAVE,
         };
         let settled = self.icons_from.iter().all(|carried| *carried == self.to);
@@ -212,11 +214,11 @@ pub fn pill(
             row: from as f32 + (to as f32 - from as f32) * at,
             presence: 1.0,
         }),
-        (_, Some(to)) if from == Some(to) || from.is_some() => Some(Pill {
+        (_, Some(to)) if from == Some(to) => Some(Pill {
             row: to as f32,
             presence: 1.0,
         }),
-        (None, Some(to)) => Some(Pill {
+        (_, Some(to)) => Some(Pill {
             row: to as f32,
             presence: at,
         }),
@@ -334,7 +336,8 @@ mod tests {
         assert!(
             leaving
                 .iter()
-                .all(|presence| (*presence - 0.5).abs() < 1e-3)
+                .all(|presence| *presence == leaving[0] && *presence > 0.5),
+            "together, gathering speed as they go: {leaving:?}"
         );
         assert_eq!(closing.icon(3, motion::RAIL_ICON_LEAVE).presence, 0.0);
     }
@@ -350,7 +353,12 @@ mod tests {
 
         let closing = Morph::still(Shape::Open).toward(Shape::Closed, Duration::ZERO, true);
         assert_eq!(closing.openness(Duration::ZERO), 0.0);
-        assert_eq!(closing.icon(0, Duration::ZERO).presence, 0.0);
+        assert_eq!(closing.icon(0, Duration::ZERO).presence, 1.0);
+        let fading = closing.icon(0, motion::FADE / 2);
+        assert!((fading.presence - 0.5).abs() < 1e-3);
+        assert_eq!((fading.shift, fading.scale), (0.0, 1.0));
+        assert_eq!(closing.icon(0, motion::FADE).presence, 0.0);
+        assert!(!closing.moving(motion::FADE, SECTIONS));
     }
 
     #[test]
@@ -430,9 +438,17 @@ mod tests {
             pill(Some(0), Some(2), Duration::ZERO, true),
             Some(Pill {
                 row: 2.0,
-                presence: 1.0
+                presence: 0.0
             }),
             "with less motion it does not slide"
+        );
+        assert_eq!(
+            pill(Some(0), Some(2), motion::FADE, true),
+            Some(Pill {
+                row: 2.0,
+                presence: 1.0
+            }),
+            "it fades in where it goes"
         );
         let coming = pill(None, Some(1), half, false).unwrap();
         assert!(coming.presence > 0.0 && coming.presence < 1.0);

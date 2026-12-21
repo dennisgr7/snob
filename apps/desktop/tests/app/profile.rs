@@ -1189,7 +1189,14 @@ async fn keyboard_focus_on_a_post_shows_what_the_pointer_over_it_would(cx: &mut 
         window.try_find(("profile-tile-over", 1usize)).is_some()
     })
     .await;
-    assert!(!drawn(&app, cx, "profile-tile-over", 0), "focus left it");
+    app.until(cx, |window, _| {
+        window.try_find(("profile-tile-over", 0usize)).is_none()
+    })
+    .await;
+    assert!(
+        !drawn(&app, cx, "profile-tile-over", 0),
+        "focus left it, fading"
+    );
     assert_eq!(app.backend.asked(), asked, "nothing is asked on focus");
 }
 

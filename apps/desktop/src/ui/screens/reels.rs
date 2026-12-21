@@ -1000,8 +1000,7 @@ fn share_menu(
     cx: &mut Context<Shell>,
 ) -> AnyElement {
     let palette = look.palette;
-    let moved = look.moved(motion::ENTER, 1.0, 4.0);
-    let came = since.map_or(1.0, |since| eased(since, moved.lasts, window));
+    let opening = crate::ui::arrive::menu_since("reels-share-menu", since, look, window);
 
     let menu_item = |id: &'static str, label: String, drawing: &'static str, enabled: bool| {
         parts::menu_row_of(id, label.clone(), drawing, enabled, look)
@@ -1086,8 +1085,8 @@ fn share_menu(
     )
     .max_w(px(avail))
     .relative()
-    .top(px(moved.travels * (1.0 - came)))
-    .opacity(came)
+    .top(px(opening.off()))
+    .when(opening.shown() < 1.0, |menu| menu.opacity(opening.shown()))
     .child(items.focus_trap("reels-share-items", trap));
 
     parts::menu_beside(

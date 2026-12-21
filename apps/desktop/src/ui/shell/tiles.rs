@@ -21,6 +21,7 @@ pub(crate) type TileKey = (Tab, String);
 pub(crate) struct TilesOver {
     hovered: Option<(TileKey, Instant)>,
     focused: Option<(TileKey, Instant)>,
+    left: Option<(TileKey, Instant)>,
     blurs: HashMap<PathBuf, Arc<RenderImage>>,
     blurring: HashSet<PathBuf>,
     era: u64,
@@ -59,6 +60,22 @@ impl ProfilePage {
         }
     }
 
+    pub(crate) fn left_since(&self, tab: Tab, code: &str) -> Option<Instant> {
+        self.over
+            .left
+            .as_ref()
+            .filter(|((on, at), _)| *on == tab && at == code)
+            .map(|(_, since)| *since)
+    }
+
+    fn leave(&mut self, key: TileKey) {
+        let still =
+            |over: &Option<(TileKey, Instant)>| over.as_ref().is_some_and(|(on, _)| *on == key);
+        if !still(&self.over.hovered) && !still(&self.over.focused) {
+            self.over.left = Some((key, Instant::now()));
+        }
+    }
+
     pub(crate) fn blur_of(&self, file: &Path) -> Option<Arc<RenderImage>> {
         self.over.blurs.get(file).cloned()
     }
@@ -75,6 +92,7 @@ impl ProfilePage {
         let key = (tab, code.to_owned());
         let now = self.over.hovered.as_ref().is_some_and(|(on, _)| *on == key);
         if hovered && !now {
+            self.over.left = None;
             self.over.hovered = Some((key, Instant::now()));
             if let Some(thumb) = thumb {
                 self.blur(thumb, window, cx);
@@ -82,6 +100,7 @@ impl ProfilePage {
             cx.notify();
         } else if !hovered && now {
             self.over.hovered = None;
+            self.leave(key);
             cx.notify();
         }
     }
@@ -108,7 +127,13 @@ impl ProfilePage {
         {
             self.blur(thumb, window, cx);
         }
-        self.over.focused = focused.map(|key| (key, Instant::now()));
+        let was = std::mem::replace(
+            &mut self.over.focused,
+            focused.map(|key| (key, Instant::now())),
+        );
+        if let Some((was, _)) = was {
+            self.leave(was);
+        }
         cx.notify();
     }
 
@@ -158,6 +183,7 @@ impl ProfilePage {
         self.over.blurring.clear();
         self.over.hovered = None;
         self.over.focused = None;
+        self.over.left = None;
         for (_, image) in self.over.blurs.drain() {
             window.drop_image(image).ok();
         }

@@ -154,8 +154,9 @@ fn browsers(
             .justify_start()
             .text_size(sp(14.))
             .text_color(color(palette.text))
+            .relative()
             .when(!chosen, |row| {
-                row.hover(move |style| style.bg(color_at(palette.text, 0.08)))
+                row.child(crate::ui::lively::Lively::tint(&palette, 0.08))
             })
             .focus_visible(parts::focus_ring(&palette))
             .cursor_pointer()

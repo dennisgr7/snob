@@ -633,7 +633,7 @@ impl Drift {
         let gone = (now - self.turned).max(0.0);
         let u = gone / ramp;
         let (eased, integral) = if u < 1.0 {
-            (u * u * (3.0 - 2.0 * u), u.powi(3) - u.powi(4) / 2.0)
+            (motion::smoothstep(u), motion::smoothstep_travel(u))
         } else {
             (1.0, 0.5 + (u - 1.0))
         };

@@ -8,7 +8,7 @@ use gpui_kit::component::input::Input;
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, Bounds, ContentMask, Context, Corners, Div, FocusHandle, FontWeight, KeyDownEvent,
-    MouseButton, MouseDownEvent, PowerMode, Role, Window, canvas, div, fill, point, px, size,
+    MouseButton, MouseDownEvent, Role, Window, canvas, div, fill, point, px, size,
 };
 
 use crate::state::automations::{self as state, Stage};
@@ -110,15 +110,20 @@ fn render_page(
     let fading = page.left == Some(Stage::Intro) && came.presence < 1.0;
     let grid = (stage == Stage::Intro || fading).then(|| {
         let clock = now.saturating_duration_since(page.born);
-        let saving = look.settings.saving_battery || cx.power_mode() == PowerMode::LowPower;
-        let looked = stage == Stage::Intro && window.is_window_active() && !resting && !saving;
+        let ambient = crate::ui::frames::ambient(look, resting, window, cx);
+        let looked = stage == Stage::Intro && ambient != crate::ui::frames::Ambient::Still;
         let drifted = if look.settings.reduce_motion {
             page.drift.halt(clock)
         } else {
             page.drift.at(clock, looked)
         };
         if drifted.moving() {
-            crate::ui::frames::pace(window, cx);
+            let ambient = if ambient == crate::ui::frames::Ambient::Full {
+                ambient
+            } else {
+                crate::ui::frames::Ambient::Paced
+            };
+            crate::ui::frames::keep(ambient, window, cx);
         }
         let shown = if stage == Stage::Intro {
             phase.presence

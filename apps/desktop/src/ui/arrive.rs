@@ -64,14 +64,35 @@ pub fn dialog(key: &'static str, look: &Look, window: &Window) -> Arrival {
     arrival
 }
 
-pub fn menu(key: impl Into<ElementId>, look: &Look, window: &mut Window, cx: &mut App) -> Arrival {
-    dropping(key.into(), look.settings.reduce_motion, window, cx)
+pub fn menu(key: &'static str, look: &Look, window: &mut Window, cx: &mut App) -> Arrival {
+    let came = *window
+        .use_keyed_state((key, 0usize), cx, |_, _| Instant::now())
+        .read(cx);
+    menu_since(key, Some(came), look, window)
+}
+
+pub fn menu_since(
+    key: &'static str,
+    since: Option<Instant>,
+    look: &Look,
+    window: &Window,
+) -> Arrival {
+    let id = window.window_handle().window_id().as_u64();
+    stays(id, key, since.unwrap_or_else(Instant::now));
+    let Some(since) = since else {
+        return along(1.0, 0.0, 0.0);
+    };
+    dropped(since, look.settings.reduce_motion, window)
 }
 
 fn dropping(key: ElementId, reduce: bool, window: &mut Window, cx: &mut App) -> Arrival {
     let came = *window
         .use_keyed_state(key, cx, |_, _| Instant::now())
         .read(cx);
+    dropped(came, reduce, window)
+}
+
+fn dropped(came: Instant, reduce: bool, window: &Window) -> Arrival {
     let moved = motion::moved(reduce, motion::MENU_ENTER, -MENU_DROPS, 1.0);
     let at = motion::progress(came.elapsed(), moved.lasts);
     let arrival = along(at, moved.travels, 0.0);
@@ -194,6 +215,29 @@ fn came(window: u64, key: &'static str, now: Instant) -> Instant {
     })
 }
 
+fn stays(window: u64, key: &'static str, since: Instant) {
+    OPEN.with_borrow_mut(|open| {
+        match open
+            .iter_mut()
+            .find(|menu| menu.window == window && menu.key == key)
+        {
+            Some(menu) => {
+                menu.drawn = true;
+                menu.came = since;
+            }
+            None => open.push(Open {
+                window,
+                key,
+                came: since,
+                veil: None,
+                glass: None,
+                frost: None,
+                drawn: true,
+            }),
+        }
+    });
+}
+
 fn note(window: u64, key: &'static str, color: Hsla) {
     OPEN.with_borrow_mut(|open| {
         if let Some(dialog) = open
@@ -230,7 +274,7 @@ pub fn frosted(key: &'static str, frost: Option<Arc<RenderImage>>, window: &Wind
 }
 
 struct Gone {
-    veil: Hsla,
+    veil: Option<Hsla>,
     glass: Option<(Bounds<Pixels>, Glass)>,
     frost: Option<Arc<RenderImage>>,
 }
@@ -242,11 +286,13 @@ fn gone(window: u64) -> Vec<Gone> {
             if dialog.window != window || std::mem::take(&mut dialog.drawn) {
                 return true;
             }
-            gone.extend(dialog.veil.map(|veil| Gone {
-                veil,
-                glass: dialog.glass,
-                frost: dialog.frost.take(),
-            }));
+            if dialog.veil.is_some() || dialog.glass.is_some() {
+                gone.push(Gone {
+                    veil: dialog.veil,
+                    glass: dialog.glass,
+                    frost: dialog.frost.take(),
+                });
+            }
             false
         });
         gone
@@ -321,7 +367,7 @@ pub fn lifting(look: &Look, window: &mut Window) -> Vec<Div> {
                         div()
                             .absolute()
                             .inset_0()
-                            .bg(veil.gone.veil.opacity(left))
+                            .when_some(veil.gone.veil, |lifted, veil| lifted.bg(veil.opacity(left)))
                             .children(glass),
                     );
                     true
@@ -407,7 +453,10 @@ mod tests {
         assert!(gone(73).is_empty(), "drawn this frame");
         let left = gone(73);
         assert_eq!(left.len(), 1);
-        assert_eq!((left[0].veil, left[0].glass), (veil, Some((bounds, glass))));
+        assert_eq!(
+            (left[0].veil, left[0].glass),
+            (Some(veil), Some((bounds, glass)))
+        );
         assert!(left[0].frost.is_none(), "none was painted");
         assert_eq!(ghost_left(Duration::ZERO), Some(1.0));
         let half = ghost_left(motion::MODAL_EXIT / 2).unwrap();
@@ -416,6 +465,37 @@ mod tests {
         assert!(
             motion::MODAL_EXIT < motion::VEIL_LIFTS,
             "gone before its veil"
+        );
+    }
+
+    #[test]
+    fn a_menu_closed_leaves_its_glass_without_a_veil() {
+        let bounds = Bounds::new(
+            gpui_kit::point(px(4.), px(8.)),
+            gpui_kit::size(px(240.), px(160.)),
+        );
+        let glass = Glass::of(tokens::Scheme::Light);
+        let first = Instant::now();
+        stays(74, "menu", first);
+        stays(74, "unpainted", first);
+        OPEN.with_borrow_mut(|open| {
+            let menu = open
+                .iter_mut()
+                .find(|menu| menu.window == 74 && menu.key == "menu")
+                .unwrap();
+            menu.glass = Some((bounds, glass));
+        });
+        assert!(gone(74).is_empty(), "drawn this frame");
+        let later = first + Duration::from_secs(1);
+        stays(74, "menu", later);
+        assert!(gone(74).is_empty(), "drawn again");
+        let left = gone(74);
+        assert_eq!(
+            left.iter()
+                .map(|gone| (gone.veil, gone.glass))
+                .collect::<Vec<_>>(),
+            vec![(None, Some((bounds, glass)))],
+            "its glass only, the one never painted leaves nothing"
         );
     }
 
@@ -440,7 +520,7 @@ mod tests {
             left.iter()
                 .map(|gone| (gone.veil, gone.glass))
                 .collect::<Vec<_>>(),
-            vec![(veil, None)],
+            vec![(Some(veil), None)],
             "not drawn: gone"
         );
         assert!(gone(71).is_empty(), "said once");

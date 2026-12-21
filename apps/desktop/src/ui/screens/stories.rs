@@ -30,8 +30,6 @@ use crate::ui::parts::{self, Kind, icon};
 use crate::ui::shell::{Shell, StoriesPage, card_place, column_in, eased, place_of, stage};
 
 const BESIDE_DIMMED: f32 = shape::DIMMED;
-const ONE_AFTER_THE_OTHER: Duration = Duration::from_millis(45);
-const SEGMENT_FRAME: Duration = Duration::from_millis(16);
 const SEGMENT_FRAME_AT_MOST: Duration = Duration::from_millis(250);
 
 const MENU_PRIORITY: usize = gpui_kit::base::POPUP_PRIORITY;
@@ -359,7 +357,7 @@ pub fn leaving(shell: &mut Shell, look: &Look, window: &mut Window) -> Option<An
 }
 
 fn staggered(since: Instant, nth: u32, lasts: Duration, look: &Look, window: &mut Window) -> f32 {
-    let since = since + ONE_AFTER_THE_OTHER * nth;
+    let since = since + look.stagger(nth as usize);
     if Instant::now() < since {
         frames::ask(window);
         0.0
@@ -693,11 +691,15 @@ fn above(
         if !look.settings.reduce_motion {
             let (place, _) = card_place(window);
             let wide = place.w * window.scale_factor() / fills.len().max(1) as f32;
+            let refresh = window
+                .refresh_interval(app)
+                .filter(|refresh| !refresh.is_zero())
+                .unwrap_or(pace::PACED);
             let half_a_pixel = state
                 .lasts()
-                .map_or(SEGMENT_FRAME, |lasts| lasts.div_f32((wide * 2.0).max(1.0)));
+                .map_or(refresh, |lasts| lasts.div_f32((wide * 2.0).max(1.0)));
             let saving = look.settings.saving_battery || app.power_mode() == PowerMode::LowPower;
-            let least = if saving { pace::PACED } else { SEGMENT_FRAME };
+            let least = if saving { pace::PACED } else { refresh };
             frames::ask_in(
                 half_a_pixel.clamp(least, SEGMENT_FRAME_AT_MOST),
                 window,
@@ -1308,10 +1310,7 @@ fn menu(drawn: &Drawn, window: &mut Window, cx: &Context<Shell>) -> AnyElement {
     } = *drawn;
     let palette = look.palette;
     let state = &page.state;
-    let moved = look.moved(motion::MENU_ENTER, 6.0, 1.0);
-    let came = page
-        .menu_since
-        .map_or(1.0, |since| eased(since, moved.lasts, window));
+    let opening = crate::ui::arrive::menu_since("stories-menu", page.menu_since, look, window);
 
     let row = |id: &'static str, label: String, drawing: &'static str, enabled: bool| {
         parts::menu_row_of(id, label, drawing, enabled, look)
@@ -1515,8 +1514,8 @@ fn menu(drawn: &Drawn, window: &mut Window, cx: &Context<Shell>) -> AnyElement {
         }),
     )
     .relative()
-    .top(px(-moved.travels * (1.0 - came)))
-    .opacity(came)
+    .top(px(opening.off()))
+    .when(opening.shown() < 1.0, |menu| menu.opacity(opening.shown()))
     .child(items.focus_trap("stories-menu-items", &page.menu_focus));
 
     parts::menu_beside(

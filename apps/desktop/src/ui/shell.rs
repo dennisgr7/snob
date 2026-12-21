@@ -2081,7 +2081,7 @@ impl Shell {
         if self.leaving.is_some() {
             return;
         }
-        let exit = Look::now(cx).moved(motion::EXIT, 0.0, 1.0).lasts;
+        let exit = Look::now(cx).moved(motion::SCREEN_EXIT, 0.0, 1.0).lasts;
         self.leaving = Some(Instant::now());
         cx.notify();
         cx.spawn_in(window, async move |this, cx| {
@@ -2248,7 +2248,7 @@ impl Shell {
         let splash = self.shown == Screen::Splash;
         let (through, moved, leaving) = match self.leaving {
             Some(since) => {
-                let moved = look.moved(motion::EXIT, 0.0, if splash { 0.94 } else { 1.0 });
+                let moved = look.moved(motion::SCREEN_EXIT, 0.0, if splash { 0.94 } else { 1.0 });
                 (since.elapsed(), moved, true)
             }
             None => {
@@ -2270,7 +2270,11 @@ impl Shell {
         if at < 1.0 {
             crate::ui::frames::ask(window);
         }
-        let eased = motion::ease_out(at);
+        let eased = if leaving {
+            motion::ease_in(at)
+        } else {
+            motion::ease_out(at)
+        };
         let through = if splash || matches!(self.shown, Screen::Welcome(_)) {
             0.0
         } else {

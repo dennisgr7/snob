@@ -35,7 +35,29 @@ whether or not it is enabled.
   and the keys that go back leave those screens as their Back does.
 - **The loading ring turns only while the window is in front and battery saving is off**
   (`parts::ring`); elsewhere it stands still, so a window looked away from asks for no
-  frame. Reduced motion keeps it turning, as a system's own spinner does.
+  frame. Reduced motion keeps it turning, as a system's own spinner does. It is a view of
+  its own, asking for its frames at 30 a second (`frames::pace`), so its turn draws the
+  ring alone and not the screen around it.
+- **What moves by itself has one rule** (`frames::ambient`, `state::pace::ambient`): it
+  stands still with the window not looked at or while saving battery, moves at 30 frames
+  a second on battery, and at every refresh only plugged in. Only Windows says it is
+  plugged in (`system::Settings::plugged_in`); elsewhere it stays at 30.
+- **One screen gives way to the next in about 420 ms** (`Shell::phase`): the one leaving
+  fades in 120 ms (`motion::SCREEN_EXIT`), speeding up as it goes (`motion::ease_in`), to
+  0.15 (`motion::THROUGH`), and the next comes from there in 300 ms, rising, braking at
+  its end. A dialog's veil and glass keep their own exit, braking at its end.
+- **Every menu drops in and leaves its glass behind** (`arrive::menu_since`): 6 px in
+  `MENU_ENTER`, and on closing its empty glass sinks and fades as a dialog's does
+  (`MODAL_EXIT`). Under reduced motion a menu is there at once and leaves nothing.
+- **A hover fades in and out** (`lively::Lively`): rows, the palette's results, the
+  feed's actions and the tiles' counts wash in and out rather than switch; the window's
+  own buttons keep the system's instant hover. A heart turned on pops wherever it is.
+- **A picture decoded late fades in** (`pictures::arriving`, `PICTURE_ARRIVES`) on Home
+  and a profile's grid; one already there when its place is drawn is simply there.
+- **Reduced motion fades what would slide or wait**: the profile's tab underline, the
+  switches, the rail's icons and its selection fade where they are, and nothing comes one
+  after the other (`Look::stagger`). Everything else that comes one after the other waits
+  `motion::stagger`: the same step, up to a ceiling.
 - **Home's crash card holds the export question after a crash**
   (`Shell::crash_card_offers_the_export`): "Export…" sits with the report, and Dismiss
   answers both. The question asks in a dialog of its own (`ui/offer.rs`) only after a
@@ -96,7 +118,8 @@ whether or not it is enabled.
   ships on, so it is on the rail and in the palette. It is laid out as the automations'
   introduction: a "Coming soon" pill over its title, centered over rings that widen from
   the middle and fade (`state::search`), standing still under reduced motion, when saving
-  battery or while the window is not looked at; the harness pictures it as `search`.
+  battery or while the window is not looked at, and at every refresh only plugged in
+  (`frames::ambient`); the harness pictures it as `search`.
 
 ### Home
 

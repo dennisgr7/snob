@@ -19,6 +19,7 @@ pub(crate) struct CardMenu {
     pub focus: FocusHandle,
     pub first: FocusHandle,
     pub back: Option<FocusHandle>,
+    pub since: std::time::Instant,
 }
 
 pub(crate) struct Deleting {
@@ -75,6 +76,7 @@ impl AutomationsPage {
             focus,
             first,
             back,
+            since: std::time::Instant::now(),
         });
         cx.notify();
     }

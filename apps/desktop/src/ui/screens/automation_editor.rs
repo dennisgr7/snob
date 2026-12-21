@@ -36,8 +36,6 @@ fn panel_and_bar(width: f32, look: &Look) -> (f32, f32) {
     (panel, (width - panel - 3.0 * INSET).max(0.0))
 }
 
-const STEP_STAGGER: Duration = Duration::from_millis(40);
-
 fn steps_heading(steps: Steps, look: &Look) -> (&'static str, String) {
     let id = match steps {
         Steps::Triggers => "editor-triggers",
@@ -897,7 +895,7 @@ fn coming_in(
     let starts = if reduce {
         Duration::ZERO
     } else {
-        STEP_STAGGER * at as u32
+        motion::stagger(at)
     };
     let through = elapsed.saturating_sub(starts).as_secs_f32() / lasts.as_secs_f32();
     if through < 1.0 {
@@ -1176,7 +1174,8 @@ fn item_row(
         .when(!soon, |button| {
             button
                 .cursor_pointer()
-                .hover(move |style| style.bg(color_at(palette.text, 0.05)))
+                .relative()
+                .child(Lively::tint(&palette, 0.05))
                 .on_click(cx.listener(move |page, _, window, cx| {
                     page.insert_a_step(item.clone(), window, cx);
                 }))
