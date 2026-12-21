@@ -538,6 +538,12 @@ with what the app shows instead:
   pictures taken later. What differs from a whole run's is a caret's blink and a spinner.
   `--approve` leaves an approved picture alone when the new one is of its size and within
   the tolerance of it, so a run writes only the pictures that changed.
+- **The pictures the fake Instagram serves are 1080 px**, the size Instagram's are, so
+  every one is drawn shrunk. GPUI packs pictures into one atlas with no space between them
+  and samples it linearly: a picture drawn larger than it is blends its edge with its
+  neighbor's, and which neighbor it has follows the order the pictures decoded in, which
+  differs from run to run on CI. At 96 px the tiles' top edges did, by up to 23 pixels in
+  10 000.
 - **The suites that measure nothing run side by side** on Windows with the windows hidden,
   on 8 threads or more (`examples/harness/beside.rs`): `logic` then `behavior` then
   `privacy`'s scenarios in one harness, beside one for `visual` and one for `accessibility`,

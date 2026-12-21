@@ -2164,7 +2164,7 @@ impl wiremock::Respond for Pictures {
             COLORS[first],
             COLORS[(first + 1 + seed / COLORS.len() % (COLORS.len() - 1)) % COLORS.len()],
         );
-        const SIDE: u32 = 96;
+        const SIDE: u32 = 1080;
         let picture = image::RgbImage::from_fn(SIDE, SIDE, |x, y| {
             let along = (x + y) as f32 / (2 * SIDE - 2) as f32;
             image::Rgb(std::array::from_fn(|at| {
