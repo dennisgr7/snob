@@ -1,5 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
-import { APP, DOWNLOAD, RECORDING, SYSTEMS, TRAILER } from '@/lib/content';
+import { APP, DOWNLOAD, INSTALL, RECORDING, SYSTEMS, TRAILER } from '@/lib/content';
 import { detectPlatform } from '@/lib/platform';
 
 const AGENTS = {
@@ -73,9 +73,17 @@ test('a phone is told snob runs on a computer, and no system is marked', async (
 test('the install tabs open on the one for this system', async ({ page }) => {
   await pretendToBe(page, AGENTS.windows);
   await page.goto('/download/#ways');
-  await expect(page.getByRole('tab', { name: 'Windows' })).toHaveAttribute('aria-selected', 'true');
+  await expect(page.getByRole('tab', { name: 'Windows', exact: true })).toHaveAttribute('aria-selected', 'true');
   await expect(page.getByRole('tabpanel')).toHaveCount(1);
-  await expect(page.getByRole('tabpanel')).toContainText('scoop install snob');
+  await expect(page.getByRole('tabpanel')).toContainText('setup.exe');
+});
+
+test('the .deb commands name no version, so they install the one downloaded', async ({ page }) => {
+  await page.goto('/download/');
+  const panel = page.locator('#panel-deb');
+  await expect(panel).toContainText('sudo apt install ./snob-v*-x86_64-unknown-linux-musl.deb');
+  await expect(panel).toContainText('sudo apt install ./snob-v*-aarch64-unknown-linux-musl.deb');
+  await expect(panel).not.toContainText(/snob-v\d/);
 });
 
 test('the install tabs move with the arrow keys', async ({ page }) => {
@@ -150,7 +158,7 @@ test.describe('without JavaScript', () => {
     await expect(page.locator('[data-yours]:visible')).toHaveCount(0);
     await expect(page.locator('[data-on-a-phone]')).toBeHidden();
     await expect(page.getByRole('tablist')).toBeHidden();
-    await expect(page.locator('[data-panel]:visible')).toHaveCount(5);
+    await expect(page.locator('[data-panel]:visible')).toHaveCount(INSTALL.length);
     await expect(page.getByRole('heading', { name: 'From source' })).toBeVisible();
     await expect(page.locator('button[data-copy]:visible')).toHaveCount(0);
   });
