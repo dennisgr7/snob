@@ -1,7 +1,0 @@
-{
-  "mcpServers": {
-    "snob": {
-      "url": "${SNOB_PUBLIC_URL}/mcp"
-    }
-  }
-}
