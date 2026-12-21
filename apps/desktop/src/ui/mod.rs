@@ -1,6 +1,7 @@
 use gpui_kit::component::input as typed;
 use gpui_kit::{App, KeyBinding, Menu, MenuItem, OsAction, Window, actions};
 
+use crate::system::tray::Words;
 use look::Look;
 
 pub mod arrive;
@@ -120,6 +121,26 @@ pub fn set_menus(look: &Look, cx: &mut App) {
     cx.set_menus(menus(look));
     #[cfg(target_os = "macos")]
     crate::system::name_the_window_menu(&look.tr("menu-window"));
+}
+
+pub fn tray_words(look: &Look) -> Words {
+    Words {
+        tooltip: look.tr("tray-tooltip"),
+        open: look.tr("tray-open"),
+        quit: look.tr("tray-quit"),
+    }
+}
+
+pub fn follow_the_tray_words(say: impl Fn(&Words) + 'static, cx: &mut App) {
+    let mut said = tray_words(Look::now(cx));
+    cx.observe_global::<Look>(move |cx| {
+        let words = tray_words(Look::now(cx));
+        if words != said {
+            say(&words);
+            said = words;
+        }
+    })
+    .detach();
 }
 
 pub fn menus(look: &Look) -> [Menu; 4] {

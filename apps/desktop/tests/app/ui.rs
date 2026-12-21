@@ -10,6 +10,7 @@ use gpui_kit::{Role, TestAppContext, Window, px, size};
 use snob_desktop::backend::SignIn;
 use snob_desktop::backend::scripted::{Asked, Scripted, account};
 use snob_desktop::state::flow::{Method, Screen, Update, Updating};
+use snob_desktop::state::profile::Side;
 use snob_desktop::state::status::Status;
 use snob_desktop::system::{Event, Settings};
 use snob_desktop::theme::tokens::frame::{RAIL, SIDE};
@@ -1190,19 +1191,12 @@ async fn no_browser_holds_try_again_and_offers_the_session_id(cx: &mut TestAppCo
         .await;
 }
 
-#[gpui_kit::test]
-async fn a_window_opened_again_shows_the_screen_it_was_closed_on(cx: &mut TestAppContext) {
-    let backend = Scripted::with(vec![account(42, "me", true)]);
-    let app = open(cx, backend.clone());
-    app.until_screen(cx, |screen| *screen == Screen::Home).await;
-    app.click(cx, "rail-automations");
-    app.until_screen(cx, |screen| *screen == Screen::Automations)
-        .await;
+fn opened_again(app: App, cx: &mut TestAppContext) -> App {
     let App {
         window,
         shell,
+        backend,
         system,
-        ..
     } = app;
     drop(shell);
     cx.update(|cx| window.update(cx, |_, window, _| window.remove_window()))
@@ -1220,12 +1214,145 @@ async fn a_window_opened_again_shows_the_screen_it_was_closed_on(cx: &mut TestAp
         snob_desktop::ui::window::come_back_to_what_was_left(&opened.1, cx);
         opened
     });
-    let app = App {
+    App {
         window,
         shell,
         backend,
         system,
+    }
+}
+
+#[gpui_kit::test]
+async fn a_window_closed_on_a_list_opens_on_it_as_it_is_kept_and_reads_nothing(
+    cx: &mut TestAppContext,
+) {
+    let followers = |screen: &Screen| {
+        matches!(
+            screen,
+            Screen::People {
+                side: Side::Followers,
+                ..
+            }
+        )
     };
+    let backend = Scripted::with(vec![account(42, "me", true)]);
+    backend.script(|script| {
+        script.kept_list(42, Side::Followers, 30).list_size(30);
+    });
+    let app = open(cx, backend.clone());
+    app.until_screen(cx, |screen| *screen == Screen::Home).await;
+    app.click(cx, "account");
+    app.click(cx, "menu-profile");
+    app.until(cx, |window, _| {
+        window.try_find(("profile-tile", 0usize)).is_some()
+    })
+    .await;
+    app.click(cx, "profile-followers");
+    app.until_screen(cx, followers).await;
+    let read = || {
+        backend
+            .asked()
+            .into_iter()
+            .filter(|asked| matches!(asked, Asked::List(..)))
+            .count()
+    };
+    cx.run_until_parked();
+    assert_eq!(read(), 1);
+
+    let app = opened_again(app, cx);
+    app.until_screen(cx, followers).await;
+    app.until(cx, |window, _| {
+        window.try_find(("person", 0usize)).is_some()
+    })
+    .await;
+    cx.run_until_parked();
+    assert_eq!(read(), 1, "opening the window again reads no list");
+
+    app.click(cx, "band-back");
+    app.until(cx, |window, _| {
+        window.try_find(("profile-tile", 0usize)).is_some()
+    })
+    .await;
+    app.click(cx, "profile-followers");
+    app.until_screen(cx, followers).await;
+    cx.run_until_parked();
+    assert_eq!(read(), 2, "asked for by the person, it is read again");
+}
+
+#[gpui_kit::test]
+async fn a_window_closed_on_a_list_never_kept_opens_on_the_page_it_came_from(
+    cx: &mut TestAppContext,
+) {
+    let backend = Scripted::with(vec![account(42, "me", true)]);
+    let app = open(cx, backend.clone());
+    app.until_screen(cx, |screen| *screen == Screen::Home).await;
+    app.click(cx, "account");
+    app.click(cx, "menu-profile");
+    app.until(cx, |window, _| {
+        window.try_find(("profile-tile", 0usize)).is_some()
+    })
+    .await;
+    backend.hold_the_work();
+    app.click(cx, "profile-followers");
+    app.until_screen(cx, |screen| matches!(screen, Screen::People { .. }))
+        .await;
+    cx.run_until_parked();
+
+    let app = opened_again(app, cx);
+    app.until_screen(cx, |screen| matches!(screen, Screen::Profile(_)))
+        .await;
+    cx.run_until_parked();
+    let read = backend
+        .asked()
+        .into_iter()
+        .filter(|asked| matches!(asked, Asked::List(..)))
+        .count();
+    assert_eq!(read, 1, "only the one that was cut short");
+}
+
+#[gpui_kit::test]
+async fn the_icon_next_to_the_clock_follows_the_language_chosen(cx: &mut TestAppContext) {
+    let app = open(cx, Scripted::with(vec![account(42, "me", true)]));
+    app.until_screen(cx, |screen| *screen == Screen::Home).await;
+    let said = Rc::new(RefCell::new(Vec::new()));
+    let heard = Rc::clone(&said);
+    cx.update(|cx| {
+        snob_desktop::ui::follow_the_tray_words(
+            move |words| heard.borrow_mut().push(words.clone()),
+            cx,
+        );
+    });
+    let speak = |cx: &mut TestAppContext, language: &str| {
+        cx.update(|cx| {
+            let mut chosen = Look::now(cx).chosen.clone();
+            chosen.language = Some(language.to_string());
+            let look = Look::chosen(Look::now(cx).settings.clone(), chosen, true);
+            snob_desktop::ui::look::wear(look, cx);
+        });
+        cx.run_until_parked();
+    };
+    speak(cx, "en");
+    assert!(
+        said.borrow().is_empty(),
+        "the same words are not said again"
+    );
+    speak(cx, "es");
+    speak(cx, "es");
+    let said = said.borrow();
+    assert_eq!(said.len(), 1);
+    assert_eq!(said[0].open, "Abrir snob");
+    assert_eq!(said[0].quit, "Salir de snob");
+}
+
+#[gpui_kit::test]
+async fn a_window_opened_again_shows_the_screen_it_was_closed_on(cx: &mut TestAppContext) {
+    let backend = Scripted::with(vec![account(42, "me", true)]);
+    let app = open(cx, backend.clone());
+    app.until_screen(cx, |screen| *screen == Screen::Home).await;
+    app.click(cx, "rail-automations");
+    app.until_screen(cx, |screen| *screen == Screen::Automations)
+        .await;
+    let app = opened_again(app, cx);
     app.until_screen(cx, |screen| *screen != Screen::Splash)
         .await;
     assert_eq!(

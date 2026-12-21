@@ -728,8 +728,11 @@ At rest the app asks for no frame and holds about 85 MiB.
   with it, the app rests (`background::rests`), and clicking the tray icon, a notification,
   or launching a second copy opens a fresh window at Home. **On macOS it opens on the
   screen it was closed on**, with its way back (`ui::window::come_back_to_what_was_left`),
-  if the same account is in use: a list of people is left out, since opening it reads it,
-  and the page it was opened from is shown.
+  if the same account is in use. A list of people comes back as it is stored, with nothing
+  asked of Instagram: it is read again when the person opens it, and one with nothing
+  stored gives way to the page it was opened from (`Pages::come_back_to`).
+- **The icon's menu speaks the language chosen**, also when it changes while snob runs
+  (`ui::follow_the_tray_words`).
 - **On macOS a closed window leaves the app in the Dock**, with its menu bar, as the system's
   apps do. Leaving both for the menu bar icon alone is a setting ("Show only in the menu bar
   when the window closes"), kept apart (`Stored::menu_bar_alone`) from `keep_in_tray`, which

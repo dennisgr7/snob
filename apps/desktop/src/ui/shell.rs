@@ -1518,6 +1518,15 @@ impl Shell {
             && signed_in == Some(left.viewer)
             && self.flow.come_back(left.way)
         {
+            self.pages.come_back_to = self
+                .flow
+                .way_here()
+                .into_iter()
+                .filter_map(|screen| match screen {
+                    Screen::People { owner, side } => Some((owner.pk, side)),
+                    _ => None,
+                })
+                .collect();
             tracing::info!(
                 screen = name(self.flow.screen()),
                 "back to the screen the window was closed on"
