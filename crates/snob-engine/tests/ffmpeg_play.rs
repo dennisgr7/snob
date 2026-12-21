@@ -168,12 +168,7 @@ fn a_pair_started_ahead_decodes_in_the_layout_it_names() {
     let dir = tempfile::tempdir().unwrap();
     let source = clip(&ffmpeg, dir.path(), 1.0, 1.0);
     let mut video = ffmpeg.video(&source, 0, SIZE, When::Ahead).unwrap();
-    let expected = if cfg!(windows) {
-        Layout::Nv12
-    } else {
-        Layout::I420
-    };
-    assert_eq!(video.picture.layout, expected);
+    assert_eq!(video.picture.layout, Layout::I420);
     let (indexes, first) = frames_of(&mut video);
     assert_eq!(indexes.len(), 30);
     gray(&first, SIZE.0, SIZE.1);
