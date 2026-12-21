@@ -1432,6 +1432,13 @@ pub struct LogoutArgs {
     #[arg(long)]
     pub all: bool,
 
+    #[command(flatten)]
+    pub consent: ConsentArgs,
+
+    /// Say who would be logged out, and log nobody out
+    #[arg(long, conflicts_with = "yes")]
+    pub dry_run: bool,
+
     /// Does nothing any more: logout always deletes the browser profile, which
     /// holds the session snob sends its requests with. Hidden and accepted, so
     /// a script written for it still runs.
@@ -2878,6 +2885,10 @@ pub struct FollowArgs {
     #[command(flatten)]
     pub consent: ConsentArgs,
 
+    /// Say what would be done, from what is stored here, and send nothing
+    #[arg(long, conflicts_with = "yes")]
+    pub dry_run: bool,
+
     #[command(flatten)]
     pub output: StatusOutputArgs,
 }
@@ -2890,6 +2901,10 @@ pub struct LikeArgs {
 
     #[command(flatten)]
     pub consent: ConsentArgs,
+
+    /// Say what would be done, from what is stored here, and send nothing
+    #[arg(long, conflicts_with = "yes")]
+    pub dry_run: bool,
 
     #[command(flatten)]
     pub output: StatusOutputArgs,

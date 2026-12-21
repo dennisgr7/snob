@@ -50,6 +50,7 @@ fn one(args: &Map<String, Value>, offer: Offer<'_>) -> Result<Found, Unplannable
     let (action, mut plan) = case::new::<api::accounts::SignOut>(
         api::accounts::sign_out::Request {
             leaving: Leaving::One(Some(account)),
+            dry_run: false,
         },
         Shape::Whole,
     );
@@ -65,6 +66,7 @@ fn every(name: &str, args: &Map<String, Value>, offer: Offer<'_>) -> Result<Foun
     Ok(case::new::<api::accounts::SignOut>(
         api::accounts::sign_out::Request {
             leaving: Leaving::All,
+            dry_run: false,
         },
         Shape::Whole,
     ))

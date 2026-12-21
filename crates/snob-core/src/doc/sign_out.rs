@@ -19,6 +19,19 @@ pub struct SignedOut {
 impl SignedOut {
     pub const NOTHING_ALLOWED: &'static str = "Nothing was signed out: the person has not allowed agents to use any account signed in here.";
 
+    pub const DRY_RUN: &'static str = "Nothing was signed out: this was a dry run.";
+
+    pub fn would(accounts: &[String]) -> String {
+        if accounts.is_empty() {
+            return format!("There is no account to sign out here.\n{}", Self::DRY_RUN);
+        }
+        format!(
+            "Would sign out {}: the stored session and the browser profile go.\n{}",
+            accounts.join(", "),
+            Self::DRY_RUN
+        )
+    }
+
     pub fn said(had_session: bool, profiles_deleted: bool, every_profile: bool) -> String {
         let mut lines = vec![if had_session {
             "Session deleted."

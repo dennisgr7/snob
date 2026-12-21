@@ -13340,3 +13340,86 @@ fn mcp_key_says_where_it_is_read_from_as_json_and_never_the_key() {
         assert_eq!(failure(&out)["error"]["reason"], "usage", "{refused:?}");
     }
 }
+
+#[tokio::test]
+async fn a_dry_run_says_what_a_write_or_a_sign_out_would_do_and_does_none() {
+    let tmp = tempfile::tempdir().unwrap();
+    let instagram = fake_instagram(3, 2).await;
+    log_in_writing(tmp.path(), &instagram);
+    let requests_before = posted(&instagram).await.len();
+
+    let out = snob(
+        tmp.path(),
+        Some(&instagram),
+        &["follow", "someone", "--dry-run"],
+    );
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert!(
+        stdout(&out).starts_with("Would follow @someone."),
+        "{}",
+        stdout(&out)
+    );
+    assert!(
+        stderr(&out).contains("Nothing was sent"),
+        "{}",
+        stderr(&out)
+    );
+
+    let out = snob(
+        tmp.path(),
+        Some(&instagram),
+        &["unfollow", "someone", "--dry-run", "--json"],
+    );
+    assert!(out.status.success(), "{}", stderr(&out));
+    let card = json(&out);
+    assert_eq!(
+        (card["action"].clone(), card["account"]["username"].clone()),
+        ("unfollow".into(), "someone".into()),
+        "{card}"
+    );
+
+    let out = snob(
+        tmp.path(),
+        Some(&instagram),
+        &["like", "DAbcdefghij", "--dry-run", "--json"],
+    );
+    assert!(out.status.success(), "{}", stderr(&out));
+    let card = json(&out);
+    assert_eq!(
+        (card["action"].clone(), card["reel"]["code"].clone()),
+        ("like".into(), "DAbcdefghij".into()),
+        "{card}"
+    );
+
+    let both = snob(tmp.path(), None, &["follow", "someone", "--dry-run", "-y"]);
+    assert_eq!(both.status.code(), Some(2), "{}", stderr(&both));
+
+    let out = snob(tmp.path(), None, &["logout", "--dry-run"]);
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert!(
+        stdout(&out).starts_with("Would sign out @me"),
+        "{}",
+        stdout(&out)
+    );
+    let out = snob(
+        tmp.path(),
+        None,
+        &["logout", "--all", "--dry-run", "--json"],
+    );
+    assert!(out.status.success(), "{}", stderr(&out));
+    let said = json(&out);
+    assert_eq!(said["accounts"], serde_json::json!([PK.get()]), "{said}");
+    assert_eq!(said["profiles_deleted"], false, "{said}");
+
+    let whoami = snob(tmp.path(), None, &["whoami", "--offline"]);
+    assert!(
+        whoami.status.success(),
+        "a dry run signed out: {}",
+        stderr(&whoami)
+    );
+    assert_eq!(
+        posted(&instagram).await.len(),
+        requests_before,
+        "a dry run sends nothing"
+    );
+}
