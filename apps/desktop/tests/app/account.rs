@@ -1390,6 +1390,29 @@ async fn the_report_of_a_crash_is_offered_until_it_is_dismissed(cx: &mut TestApp
 }
 
 #[gpui_kit::test]
+async fn the_crash_card_holds_the_export_offer_and_dismissing_it_answers_both(
+    cx: &mut TestAppContext,
+) {
+    let backend = Scripted::with(vec![account(42, "me", true)]);
+    backend.script(|script| {
+        script.crash("panicked at src/main.rs:12\nsomething went wrong");
+        script.offer_waiting(snob_core::telemetry::OfferAfter::Crash);
+    });
+    let app = at_home(cx, backend.clone()).await;
+    app.until(cx, |window, _| window.try_find("crash-export").is_some())
+        .await;
+    assert!(!shown(&app, cx, "offer"), "no dialog of its own");
+    assert_eq!(app.label_of(cx, "crash-export"), "Export…");
+
+    app.click(cx, "crash-dismiss");
+    assert!(!shown(&app, cx, "crash-title"));
+    assert!(!shown(&app, cx, "offer"), "the offer went with the card");
+    let asked = backend.asked();
+    assert!(asked.contains(&Asked::CrashShown));
+    assert!(asked.contains(&Asked::OfferDismissed));
+}
+
+#[gpui_kit::test]
 async fn no_two_controls_of_a_screen_share_a_name(cx: &mut TestAppContext) {
     let app = at_home(cx, two_accounts()).await;
     let unique = |app: &App, cx: &mut TestAppContext, what: &str| {

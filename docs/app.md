@@ -36,8 +36,10 @@ whether or not it is enabled.
 - **The loading ring turns only while the window is in front and battery saving is off**
   (`parts::ring`); elsewhere it stands still, so a window looked away from asks for no
   frame. Reduced motion keeps it turning, as a system's own spinner does.
-- **Home's crash card stays beside the export question** (`ui/offer.rs`): the card is the
-  report, the question is the record.
+- **Home's crash card holds the export question after a crash**
+  (`Shell::crash_card_offers_the_export`): "Export…" sits with the report, and Dismiss
+  answers both. The question asks in a dialog of its own (`ui/offer.rs`) only after a
+  failure, or a crash whose report is gone.
 - **GPUI blurs nothing inside the window**, so what scrolls shows through a veil of
   plain color, opaque where the system asks for more contrast or less transparency. A
   heading that stays over its list (`ui::scroll::Stays`) is drawn after it, so a screen

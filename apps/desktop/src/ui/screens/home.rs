@@ -36,6 +36,7 @@ pub(super) fn crash(shell: &mut Shell, look: &Look, cx: &mut Context<Shell>) -> 
     let palette = look.palette;
     let report = shell.crash.clone()?;
     let open = shell.crash_open;
+    let exports = shell.crash_card_offers_the_export();
     Some(
         card(look)
             .border_color(color(palette.control_line))
@@ -103,6 +104,19 @@ pub(super) fn crash(shell: &mut Shell, look: &Look, cx: &mut Context<Shell>) -> 
                         parts::small_button("crash-copy", look.tr("crash-copy"), true, look)
                             .on_click(cx.listener(|shell, _, _, cx| shell.copy_the_crash(cx))),
                     )
+                    .when(exports, |row| {
+                        row.child(
+                            parts::small_button(
+                                "crash-export",
+                                look.tr("offer-export"),
+                                !shell.exporting_after_failure,
+                                look,
+                            )
+                            .on_click(cx.listener(|shell, _, window, cx| {
+                                shell.export_after_failure(window, cx);
+                            })),
+                        )
+                    })
                     .child(
                         parts::small_button("crash-dismiss", look.tr("crash-dismiss"), true, look)
                             .on_click(cx.listener(|shell, _, window, cx| {

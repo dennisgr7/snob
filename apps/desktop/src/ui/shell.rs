@@ -1245,6 +1245,11 @@ impl Shell {
 
     pub(crate) fn dismiss_the_crash(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         act!(cx, self.backend, AppAction::DismissCrashReport);
+        if self.crash_card_offers_the_export() {
+            self.export_offer = None;
+            self.offer_answered = true;
+            self.backend.offer_dismissed();
+        }
         self.crash = None;
         self.crash_open = false;
         self.backend.crash_shown();
@@ -1325,7 +1330,13 @@ impl Shell {
     }
 
     pub(crate) fn offer_is_asked(&self, cx: &App) -> bool {
-        self.export_offer.is_some() && !self.something_covers_the_screen(cx)
+        self.export_offer.is_some()
+            && !self.crash_card_offers_the_export()
+            && !self.something_covers_the_screen(cx)
+    }
+
+    pub(crate) fn crash_card_offers_the_export(&self) -> bool {
+        self.crash.is_some() && self.export_offer == Some(recorded::OfferAfter::Crash)
     }
 
     fn offer_an_export(&mut self, after: recorded::OfferAfter, cx: &mut Context<Self>) {
