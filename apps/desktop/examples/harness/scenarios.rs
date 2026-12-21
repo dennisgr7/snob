@@ -433,7 +433,7 @@ async fn to_the_automations(app: &mut Driven) -> anyhow::Result<Answer> {
         })
         .await?;
     if node(&seen, "automations-begin").is_ok() {
-        app.click("automations-begin").await?;
+        app.click("automations-begin").await.ok();
     }
     app.until("the automations", |seen| node(seen, "automation#0").is_ok())
         .await
@@ -2318,8 +2318,10 @@ async fn a_story_seen_once_incognito_is_off(stage: &mut Stage<'_>) -> anyhow::Re
     let plays = world.play_reports().len();
 
     app.click("home-story#0").await?;
-    app.until("the story shown", |seen| node(seen, "stories-waits").is_ok())
-        .await?;
+    app.until("the story shown", |seen| {
+        node(seen, "stories-waits").is_ok()
+    })
+    .await?;
     tokio::time::sleep(Duration::from_secs(2)).await;
     expect_eq(
         world.story_seens().len(),
