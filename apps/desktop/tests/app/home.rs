@@ -1145,3 +1145,40 @@ async fn home_shows_no_stack_when_nobody_moved(cx: &mut TestAppContext) {
         assert!(window.try_find(("changes-toggle", 1usize)).is_none());
     });
 }
+
+#[gpui_kit::test]
+async fn the_scan_button_on_the_last_scan_card_asks_the_cost_of_the_own_scan(
+    cx: &mut TestAppContext,
+) {
+    the_day_of_the_scan(cx);
+    let backend = me();
+    backend.script(|script| {
+        script.scans(vec![row(named(42, "me"), true)]);
+    });
+    let app = open(cx, backend.clone());
+    app.until_screen(cx, |screen| *screen == Screen::Home).await;
+    app.until(cx, |window, _| window.try_find("home-scan-own").is_some())
+        .await;
+    assert_eq!(
+        app.label_of(cx, "home-scan-own"),
+        "Scan your followers and following"
+    );
+
+    app.click(cx, "home-scan-own");
+    app.until(cx, |window, _| window.try_find("scan-question").is_some())
+        .await;
+    assert!(backend.asked().contains(&Asked::ScanCost(Pk::new(42))));
+    app.in_window(cx, |window, _| {
+        assert_eq!(
+            window.find("scan-question").label(),
+            Some("Scan your account?")
+        );
+    });
+    assert!(
+        !backend
+            .asked()
+            .iter()
+            .any(|asked| matches!(asked, Asked::StartScan(_))),
+        "nothing starts before a yes"
+    );
+}

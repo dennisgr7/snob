@@ -1479,9 +1479,9 @@ fn counters(
                 .track_focus(&button_focus)
                 .accessibility_label(label.clone())
                 .tooltip(parts::tip(label))
-                .on_click(move |_, window, cx| {
-                    scans.update(cx, |scans, cx| scans.press_scan(window, cx));
-                })
+                .on_click(cx.listener(|shell, _, window, cx| {
+                    shell.press_scan(window, cx);
+                }))
                 .into_any_element()
         }
     };

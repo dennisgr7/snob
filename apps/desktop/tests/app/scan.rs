@@ -1237,3 +1237,23 @@ async fn the_details_fold_what_changed_since_the_last_scan_until_they_are_opened
         assert!(window.try_find(("changes-list", 4usize)).is_some());
     });
 }
+
+#[gpui_kit::test]
+async fn the_scan_button_in_the_details_asks_the_cost_alone(cx: &mut TestAppContext) {
+    let app = open(cx, me());
+    own_profile(cx, &app).await;
+    open_details(&app, cx).await;
+
+    app.click(cx, "scan-details-scan");
+    app.until(cx, |window, _| window.try_find("scan-question").is_some())
+        .await;
+    assert!(app.backend.asked().contains(&Asked::ScanCost(Pk::new(42))));
+    app.in_window(cx, |window, _| {
+        assert!(window.try_find("scan-details").is_none());
+        assert_eq!(
+            window.find("scan-question").label(),
+            Some("Scan your account?")
+        );
+    });
+    assert!(!asked_to_start(&app.backend), "nothing starts before a yes");
+}

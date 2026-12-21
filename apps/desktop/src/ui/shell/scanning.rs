@@ -170,60 +170,7 @@ impl ScanTracker {
         }
     }
 
-    pub(crate) fn press_scan(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some((owner, viewer, row)) = self
-            .shell
-            .read_with(cx, |shell, cx| {
-                let page_entity = shell.profile_page()?;
-                let page = page_entity.read(cx);
-                let owner = page
-                    .profile
-                    .as_ref()
-                    .map_or_else(|| page.who.clone(), |profile| profile.named.clone());
-                let viewer = shell.active().map(|account| account.named.pk);
-                let row = self.scan_row(
-                    viewer,
-                    &owner,
-                    page.profile.as_ref(),
-                    page.scan.as_ref(),
-                    shell.band.paused_until(),
-                    shell.band.offline(),
-                );
-                Some((owner, viewer?, row))
-            })
-            .ok()
-            .flatten()
-        else {
-            return;
-        };
-        self.ask_the_cost(owner, viewer, row, window, cx);
-    }
-
-    pub(crate) fn press_scan_of_the_own(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some((owner, viewer, row)) = self
-            .shell
-            .read_with(cx, |shell, _| {
-                let owner = shell.active()?.named.clone();
-                let viewer = owner.pk;
-                let row = self.scan_row(
-                    Some(viewer),
-                    &owner,
-                    None,
-                    None,
-                    shell.band.paused_until(),
-                    shell.band.offline(),
-                );
-                Some((owner, viewer, row))
-            })
-            .ok()
-            .flatten()
-        else {
-            return;
-        };
-        self.ask_the_cost(owner, viewer, row, window, cx);
-    }
-
-    fn ask_the_cost(
+    pub(crate) fn ask_the_cost(
         &mut self,
         owner: Named,
         viewer: Pk,
@@ -735,6 +682,35 @@ impl Shell {
             self.band.paused_until(),
             self.band.offline(),
         )
+    }
+
+    pub(crate) fn press_scan(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(viewer) = self.active().map(|account| account.named.pk) else {
+            return;
+        };
+        let Some(page_entity) = self.profile_page() else {
+            return;
+        };
+        let page = page_entity.read(cx);
+        let owner = page
+            .profile
+            .as_ref()
+            .map_or_else(|| page.who.clone(), |profile| profile.named.clone());
+        let row = self.scan_row(&owner, page.profile.as_ref(), page.scan.as_ref(), cx);
+        self.scans.update(cx, |scans, cx| {
+            scans.ask_the_cost(owner, viewer, row, window, cx)
+        });
+    }
+
+    pub(crate) fn press_scan_of_the_own(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(owner) = self.active().map(|account| account.named.clone()) else {
+            return;
+        };
+        let viewer = owner.pk;
+        let row = self.scan_row(&owner, None, None, cx);
+        self.scans.update(cx, |scans, cx| {
+            scans.ask_the_cost(owner, viewer, row, window, cx)
+        });
     }
 
     pub(crate) fn claims(&self, pk: Pk, side: Side, cx: &gpui_kit::App) -> bool {
