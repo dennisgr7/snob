@@ -17,6 +17,7 @@ use super::screens::handle;
 use super::screens::profile::{as_account, grouped};
 use super::screens::words;
 use super::shell::{PictureDrawn, Shell, eased, viewer_fit};
+use crate::state::gestures;
 use crate::state::profile::{About, AboutRow, Side};
 use crate::theme::motion;
 use crate::theme::tokens::{Rgb, frame, media, shape};
@@ -1112,6 +1113,13 @@ fn viewer(
                     if !arrived {
                         return;
                     }
+                    if gestures::scrolled(gestures::MAC, event.modifiers.platform)
+                        == gestures::Scrolled::Moves
+                    {
+                        let by = event.delta.pixel_delta(px(20.));
+                        shell.move_the_picture((f32::from(by.x), f32::from(by.y)), size, cx);
+                        return;
+                    }
                     let notches = match event.delta {
                         ScrollDelta::Lines(lines) => lines.y,
                         ScrollDelta::Pixels(pixels) => f32::from(pixels.y) / 50.0,
@@ -1121,6 +1129,18 @@ fn viewer(
                         f32::from(event.position.y) - height / 2.0,
                     );
                     shell.zoom_the_picture(notches, at, size, cx);
+                }),
+            )
+            .on_pinch(
+                cx.listener(move |shell, event: &gpui_kit::PinchEvent, _, cx| {
+                    if !arrived {
+                        return;
+                    }
+                    let at = (
+                        f32::from(event.position.x) - width / 2.0,
+                        f32::from(event.position.y) - height / 2.0,
+                    );
+                    shell.pinch_the_picture(event.delta, at, size, cx);
                 }),
             )
             .child(picture)

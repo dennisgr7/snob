@@ -712,6 +712,29 @@ async fn the_options_copy_the_link_open_the_browser_and_keep_copies(cx: &mut Tes
             .contains(&StoriesAsked::Save(StoryId(1), chosen.clone()))
     })
     .await;
+
+    let mine = std::env::temp_dir().join("snob-chosen-story.jpg");
+    app.system.set_chosen_file(Some(mine));
+    app.press(cx, "s");
+    until_shown(&app, cx, "stories-menu").await;
+    app.click(cx, "stories-save");
+    until_shown(&app, cx, "stories-no-downloads").await;
+    app.click(cx, "stories-save");
+    app.until(cx, |_, _| {
+        let saves = stories
+            .asked()
+            .iter()
+            .filter(|asked| matches!(asked, StoriesAsked::Save(StoryId(1), _)))
+            .count();
+        saves == 4
+    })
+    .await;
+    let proposed = app.system.names_proposed();
+    assert_eq!(proposed.len(), 1);
+    assert!(
+        proposed[0].ends_with("-3800000000000000001.jpg"),
+        "{proposed:?}"
+    );
 }
 
 #[gpui_kit::test]

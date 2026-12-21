@@ -184,6 +184,7 @@ app's `desktop.json`, and the entry that starts the app with the system
 the app is installed, and why that check holds on each system, is in
 `local/app_settings.rs`. `incognito` is on unless `app.json` says `false`, a file that
 does not read included; only `looked/` acts on it, reading it again as each signal goes.
+`keep_in_tray` is off on macOS until somebody turns it on (docs/app.md, "At rest").
 
 ## Flags
 

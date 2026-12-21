@@ -160,6 +160,7 @@ pub enum Event {
     },
     Retry,
     Back,
+    Forward,
     Welcomed,
     Go(Place),
     AddAccount,
@@ -200,6 +201,7 @@ pub struct Flow {
     update: Update,
     signed_in: bool,
     trail: Vec<Screen>,
+    ahead: Vec<Screen>,
     flags: Flags,
 }
 
@@ -210,6 +212,7 @@ impl Default for Flow {
             update: Update::Unknown,
             signed_in: false,
             trail: Vec::new(),
+            ahead: Vec::new(),
             flags: Flags::shipped(Build::Released),
         }
     }
@@ -247,6 +250,44 @@ impl Flow {
         &self.trail
     }
 
+    pub fn can_go_forward(&self) -> bool {
+        self.screen.signed_in() && !self.ahead.is_empty()
+    }
+
+    pub fn ahead(&self) -> &[Screen] {
+        &self.ahead
+    }
+
+    pub fn way_here(&self) -> Vec<Screen> {
+        if !self.screen.signed_in() {
+            return Vec::new();
+        }
+        let mut way = self.trail.clone();
+        way.push(self.screen.clone());
+        way
+    }
+
+    pub fn come_back(&mut self, way: Vec<Screen>) -> bool {
+        if self.screen != Screen::Home || !self.trail.is_empty() {
+            return false;
+        }
+        let offered = self.offered();
+        let mut way: Vec<Screen> = way
+            .into_iter()
+            .filter(|screen| match Place::of(screen) {
+                Some(place) => offered.contains(&place),
+                None => matches!(screen, Screen::Profile(_) | Screen::Scan { .. }),
+            })
+            .collect();
+        way.dedup();
+        let Some(screen) = way.pop() else {
+            return false;
+        };
+        self.screen = screen;
+        self.trail = way;
+        true
+    }
+
     pub fn offered(&self) -> &'static [Place] {
         Place::shown(&self.flags)
     }
@@ -258,13 +299,19 @@ impl Flow {
             |screen: &Screen| Place::of(screen).is_some_and(|place| !offered.contains(&place));
         self.trail.retain(|screen| !hidden(screen));
         self.trail.dedup();
+        self.ahead.retain(|screen| !hidden(screen));
+        self.ahead.dedup();
         let away = hidden(&self.screen);
         if away {
             self.screen = Screen::Home;
             self.trail.clear();
+            self.ahead.clear();
         }
         while self.trail.last() == Some(&self.screen) {
             self.trail.pop();
+        }
+        while self.ahead.last() == Some(&self.screen) {
+            self.ahead.pop();
         }
         away
     }
@@ -325,6 +372,7 @@ impl Flow {
     }
 
     pub fn on(&mut self, event: Event) -> Vec<Effect> {
+        let along = matches!(event, Event::Back | Event::Forward);
         let (screen, effects) = match (&self.screen, event) {
             (Screen::Splash, Event::Loaded { found, resume }) => match (found, resume) {
                 (Found::SignedIn(_), _) => {
@@ -466,10 +514,23 @@ impl Flow {
                 }
             }
             (screen, Event::Back) if screen.signed_in() => match self.trail.pop() {
-                Some(before) => (before, Vec::new()),
-                None if screen.is_a_page() => (Screen::Home, Vec::new()),
+                Some(before) => {
+                    self.ahead.push(screen.clone());
+                    (before, Vec::new())
+                }
+                None if screen.is_a_page() => {
+                    self.ahead.push(screen.clone());
+                    (Screen::Home, Vec::new())
+                }
                 None => return Vec::new(),
             },
+            (screen, Event::Forward) if screen.signed_in() => {
+                let Some(next) = self.ahead.pop() else {
+                    return Vec::new();
+                };
+                self.trail.push(screen.clone());
+                (next, Vec::new())
+            }
 
             (screen, Event::Go(place)) if screen.signed_in() && self.offered().contains(&place) => {
                 if place.screen() == self.screen {
@@ -500,6 +561,9 @@ impl Flow {
 
             _ => return Vec::new(),
         };
+        if !along {
+            self.ahead.clear();
+        }
         self.screen = screen;
         effects
     }
@@ -943,6 +1007,58 @@ mod tests {
         flow.on(Event::Back);
         assert_eq!(flow.screen(), &Screen::Reels);
         assert!(!flow.can_go_back() && flow.trail().is_empty());
+    }
+
+    #[test]
+    fn a_step_back_can_be_taken_forward_until_another_way_is_taken() {
+        let (mut flow, _) = after([loaded(Found::SignedIn(me())), Event::OpenProfile(me())]);
+        flow.on(Event::OpenProfile(someone()));
+        assert!(!flow.can_go_forward());
+        assert!(flow.on(Event::Forward).is_empty());
+        flow.on(Event::Back);
+        flow.on(Event::Back);
+        assert_eq!(flow.screen(), &Screen::Home);
+        assert_eq!(flow.ahead().len(), 2);
+        flow.on(Event::Forward);
+        assert_eq!(flow.screen(), &Screen::Profile(me()));
+        flow.on(Event::Forward);
+        assert_eq!(flow.screen(), &Screen::Profile(someone()));
+        assert_eq!(flow.trail(), [Screen::Home, Screen::Profile(me())]);
+        assert!(!flow.can_go_forward());
+
+        flow.on(Event::Back);
+        flow.on(Event::Go(Place::Reels));
+        assert!(!flow.can_go_forward(), "a section starts the way anew");
+        flow.on(Event::OpenProfile(someone()));
+        flow.on(Event::Back);
+        flow.on(Event::SignedOut { next: None });
+        assert!(flow.ahead().is_empty());
+    }
+
+    #[test]
+    fn a_window_opened_again_comes_back_to_the_way_left_but_not_to_a_list() {
+        let (mut left, _) = after([loaded(Found::SignedIn(me()))]);
+        left.on(Event::Go(Place::Reels));
+        left.on(Event::OpenProfile(someone()));
+        left.on(Event::OpenList {
+            owner: someone(),
+            side: Side::Followers,
+        });
+        let way = left.way_here();
+        assert_eq!(way.len(), 3);
+
+        let (mut flow, _) = after([loaded(Found::SignedIn(me()))]);
+        assert!(flow.come_back(way.clone()));
+        assert_eq!(flow.screen(), &Screen::Profile(someone()));
+        assert_eq!(flow.trail(), [Screen::Reels]);
+        assert!(!flow.come_back(way), "once, from Home");
+
+        let (mut nobody, _) = after([loaded(Found::Nobody)]);
+        assert!(nobody.way_here().is_empty());
+        assert!(!nobody.come_back(vec![Screen::Reels]));
+        let (mut flow, _) = after([loaded(Found::SignedIn(me()))]);
+        assert!(!flow.come_back(Vec::new()));
+        assert_eq!(flow.screen(), &Screen::Home);
     }
 
     #[test]

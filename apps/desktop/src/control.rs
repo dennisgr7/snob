@@ -63,6 +63,7 @@ pub enum Pointing {
     Drag,
     Up,
     Wheel(f32),
+    Zoom(f32),
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -459,12 +460,18 @@ impl Driven {
                             modifiers,
                             click_count: 1,
                         }),
-                        Pointing::Wheel(by) => PlatformInput::Scroll(ScrollEvent {
-                            position,
-                            delta: ScrollDelta::Pixels(point(px(0.), px(-by))),
-                            modifiers,
-                            ..ScrollEvent::default()
-                        }),
+                        Pointing::Wheel(by) | Pointing::Zoom(by) => {
+                            PlatformInput::Scroll(ScrollEvent {
+                                position,
+                                delta: ScrollDelta::Pixels(point(px(0.), px(-by))),
+                                modifiers: Modifiers {
+                                    platform: crate::state::gestures::MAC
+                                        && matches!(act, Pointing::Zoom(_)),
+                                    ..modifiers
+                                },
+                                ..ScrollEvent::default()
+                            })
+                        }
                     };
                     window.dispatch_event(event, cx);
                     window.render_frame(cx);

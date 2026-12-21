@@ -119,7 +119,15 @@ impl Zoom {
         if !notches.is_finite() {
             return self;
         }
-        let scale = (self.scale * Self::NOTCH.powf(notches)).clamp(1.0, Self::MOST);
+        self.scaled(Self::NOTCH.powf(notches), at, size)
+    }
+
+    #[must_use]
+    pub fn scaled(self, factor: f32, at: (f32, f32), size: (f32, f32)) -> Self {
+        if !(factor.is_finite() && factor > 0.0) {
+            return self;
+        }
+        let scale = (self.scale * factor).clamp(1.0, Self::MOST);
         let (px, py) = ((at.0 - self.x) / self.scale, (at.1 - self.y) / self.scale);
         Self {
             scale,

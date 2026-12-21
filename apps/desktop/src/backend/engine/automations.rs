@@ -326,7 +326,7 @@ impl AutomationsBackend for EngineBackend {
     }
 
     fn keeps_in_tray(&self) -> Answer<bool> {
-        self.app_setting(|told| told.keep_in_tray, true)
+        self.app_setting(|told| told.keep_in_tray, crate::background::KEEPS_IN_TRAY)
     }
 
     fn remember_keeps_in_tray(&self, on: bool) {

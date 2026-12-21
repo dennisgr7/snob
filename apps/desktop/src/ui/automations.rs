@@ -21,6 +21,7 @@ use crate::state::automations::{
 };
 use crate::state::editing::Editing;
 use crate::state::flow::Screen;
+use crate::state::gestures;
 use crate::state::shelf::Shelf;
 use crate::state::steps::WebhookForm;
 
@@ -805,6 +806,38 @@ impl AutomationsPage {
         );
     }
 
+    pub(crate) fn scroll_the_canvas(
+        &mut self,
+        by: Point<Pixels>,
+        at: Point<Pixels>,
+        zooms: bool,
+        cx: &mut Context<Self>,
+    ) {
+        match gestures::scrolled(gestures::MAC, zooms) {
+            gestures::Scrolled::Zooms => self.wheel_the_canvas(f32::from(by.y), at, cx),
+            gestures::Scrolled::Moves => {
+                self.pan_the_canvas((f32::from(by.x), f32::from(by.y)), false, cx);
+            }
+        }
+    }
+
+    pub(crate) fn pinch_the_canvas(
+        &mut self,
+        delta: f32,
+        at: Point<Pixels>,
+        cx: &mut Context<Self>,
+    ) {
+        let factor = gestures::pinched(delta);
+        self.place_the_canvas(
+            |canvas, middle| {
+                let from = at - middle;
+                canvas.zoomed_at(factor, (f32::from(from.x), f32::from(from.y)))
+            },
+            false,
+            cx,
+        );
+    }
+
     pub(crate) fn pan_the_canvas(&mut self, by: (f32, f32), glides: bool, cx: &mut Context<Self>) {
         self.place_the_canvas(|canvas, _| canvas.panned(by), glides, cx);
     }
@@ -953,6 +986,25 @@ impl AutomationsPage {
             _typing: typing,
         });
         cx.notify();
+    }
+
+    pub(crate) fn find(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if self.is_editing() {
+            match &self.editor.search {
+                Some(search) => {
+                    let input = search.input.clone();
+                    input.update(cx, |input, cx| input.focus(window, cx));
+                }
+                None => self.toggle_the_search(window, cx),
+            }
+            return true;
+        }
+        if self.has_an_automation_open() {
+            return false;
+        }
+        let search = self.search.clone();
+        search.update(cx, |search, cx| search.focus(window, cx));
+        true
     }
 
     pub(crate) fn close_the_search(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {

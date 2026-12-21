@@ -3,12 +3,12 @@ use std::sync::Arc;
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyWindowHandle, App, Bounds, Entity, Global, Result, TitlebarOptions, Window, WindowBounds,
-    WindowDecorations, WindowOptions, point, px, size,
+    AnyWindowHandle, App, Bounds, Entity, Global, Result, TitlebarOptions, WeakEntity, Window,
+    WindowBounds, WindowDecorations, WindowOptions, point, px, size,
 };
 
 use super::look::Look;
-use super::shell::Shell;
+use super::shell::{Left, Shell};
 use crate::backend::Backend;
 use crate::state::prefs::{
     Appearance, FIRST_HEIGHT, FIRST_WIDTH, MIN_HEIGHT, MIN_WIDTH, Placement,
@@ -109,13 +109,58 @@ pub fn placement(window: &Window) -> Placement {
     }
 }
 
-struct Opened(AnyWindowHandle);
+struct Opened(AnyWindowHandle, WeakEntity<Shell>);
 
 impl Global for Opened {}
 
 pub fn placement_now(cx: &mut App) -> Option<Placement> {
     let opened = cx.try_global::<Opened>()?.0;
     opened.update(cx, |_, window, _| placement(window)).ok()
+}
+
+struct Reopens(Rc<dyn Fn(&mut App)>);
+
+impl Global for Reopens {}
+
+pub fn opens_again_with(open: impl Fn(&mut App) + 'static, cx: &mut App) {
+    cx.set_global(Reopens(Rc::new(open)));
+}
+
+pub fn open_settings(cx: &mut App) {
+    if !settings_in_the_window(cx)
+        && let Some(open) = cx.try_global::<Reopens>().map(|kept| Rc::clone(&kept.0))
+    {
+        open(cx);
+        settings_in_the_window(cx);
+    }
+}
+
+fn settings_in_the_window(cx: &mut App) -> bool {
+    let Some((handle, shell)) = cx
+        .try_global::<Opened>()
+        .and_then(|opened| Some((opened.0, opened.1.upgrade()?)))
+    else {
+        return false;
+    };
+    handle
+        .update(cx, |_, window, cx| {
+            shell.update(cx, |shell, cx| {
+                shell.system.bring_forward(window, cx);
+                shell.settings_once_shown(window, cx);
+            });
+        })
+        .is_ok()
+}
+
+struct LeftAt(Left);
+
+impl Global for LeftAt {}
+
+pub fn come_back_to_what_was_left(shell: &Entity<Shell>, cx: &mut App) {
+    if cx.has_global::<LeftAt>() {
+        let LeftAt(left) = cx.remove_global::<LeftAt>();
+        shell.update(cx, |shell, _| shell.comes_back_to(left));
+    }
 }
 
 pub fn open(
@@ -146,6 +191,15 @@ pub fn open(
         cx.new(|cx| Shell::new(backend, system, window, cx))
     })?;
     handle.update(cx, |_, window, cx| shows.put(window, at, cx))?;
-    cx.set_global(Opened(handle));
+    cx.set_global(Opened(handle, shell.downgrade()));
+    if cfg!(target_os = "macos") {
+        come_back_to_what_was_left(&shell, cx);
+    }
+    cx.observe_release(&shell, |shell, cx| {
+        if let Some(left) = shell.left() {
+            cx.set_global(LeftAt(left));
+        }
+    })
+    .detach();
     Ok((handle, shell))
 }

@@ -1,13 +1,13 @@
 use std::time::{Duration, Instant};
 
 use gpui_kit::base::{Button, TestSupportExt as _};
-use gpui_kit::component::input::Input;
+use gpui_kit::component::input::{Input, Redo, Undo};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, Bounds, ClickEvent, ContentMask, Context, Corners, CursorStyle, Div, FocusHandle,
-    FontWeight, KeyDownEvent, KeyUpEvent, MouseButton, MouseDownEvent, MouseMoveEvent,
-    MouseUpEvent, PathBuilder, Role, ScrollEvent, Stateful, Window, canvas, div, fill, point, px,
-    relative, size,
+    FontWeight, KeyDownEvent, KeyUpEvent, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent,
+    MouseUpEvent, PathBuilder, PinchEvent, Role, ScrollEvent, Stateful, Window, canvas, div, fill,
+    point, px, relative, size,
 };
 use snob_core::automation::{Node, NodeId, Stage};
 
@@ -17,6 +17,7 @@ use crate::state::automations::{
     ARROW_PANS, Bend, Canvas, NODE_H, NODE_W, PANEL_INSET, PANEL_WIDTH, comes_in_at, head, heading,
     inputs_for, leaves_at, panel_width, route,
 };
+use crate::state::gestures;
 use crate::state::shelf::has_a_trigger;
 use crate::theme::motion;
 use crate::theme::tokens::shape;
@@ -302,7 +303,7 @@ fn node_view(
         .on_mouse_down(
             MouseButton::Left,
             cx.listener(move |page, event: &MouseDownEvent, _, cx| {
-                if !event.modifiers.control && !page.space_is_held() {
+                if !moves(&event.modifiers) && !page.space_is_held() {
                     page.grab_a_step(id, event.position, cx);
                 }
             }),
@@ -496,10 +497,20 @@ fn start(canvas_now: Canvas, look: &Look) -> AnyElement {
                         .line_height(sp(17. * zoom))
                         .text_color(color(palette.secondary))
                         .text_center()
-                        .child(look.tr("editor-hint")),
+                        .child(look.tr(HINT)),
                 ),
         )
         .into_any_element()
+}
+
+const HINT: &str = if gestures::MAC {
+    "editor-hint-mac"
+} else {
+    "editor-hint"
+};
+
+fn moves(held: &Modifiers) -> bool {
+    gestures::drags(gestures::MAC, held.control, held.platform)
 }
 
 pub fn editor(
@@ -592,7 +603,7 @@ pub fn editor(
         .on_mouse_down(
             MouseButton::Left,
             cx.listener(|page, event: &MouseDownEvent, window, cx| {
-                page.press_on_the_canvas(event.position, event.modifiers.control, window, cx);
+                page.press_on_the_canvas(event.position, moves(&event.modifiers), window, cx);
             }),
         )
         .on_mouse_down(
@@ -602,7 +613,7 @@ pub fn editor(
             }),
         )
         .on_mouse_move(cx.listener(|page, event: &MouseMoveEvent, _, cx| {
-            page.point_on_the_canvas(event.position, event.modifiers.control, cx);
+            page.point_on_the_canvas(event.position, moves(&event.modifiers), cx);
         }))
         .on_mouse_up(
             MouseButton::Left,
@@ -629,10 +640,16 @@ pub fn editor(
             }),
         )
         .on_scroll(cx.listener(|page, event: &ScrollEvent, _, cx| {
-            let by = f32::from(event.delta.pixel_delta(px(20.)).y);
-            page.wheel_the_canvas(by, event.position, cx);
+            let by = event.delta.pixel_delta(px(20.));
+            page.scroll_the_canvas(by, event.position, event.modifiers.platform, cx);
             cx.stop_propagation();
         }))
+        .on_pinch(cx.listener(|page, event: &PinchEvent, _, cx| {
+            page.pinch_the_canvas(event.delta, event.position, cx);
+            cx.stop_propagation();
+        }))
+        .on_action(cx.listener(|page, _: &Undo, window, cx| page.undo_the_change(window, cx)))
+        .on_action(cx.listener(|page, _: &Redo, window, cx| page.redo_the_change(window, cx)))
         .on_key_down(cx.listener(|page, event: &KeyDownEvent, window, cx| {
             let keys = &event.keystroke;
             if keys.modifiers.control || keys.modifiers.platform {

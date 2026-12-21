@@ -10,6 +10,7 @@ pub mod flow;
 pub mod frame;
 pub mod frames;
 pub mod frost;
+pub mod gestures;
 pub mod glow;
 pub mod greeting;
 pub mod home;

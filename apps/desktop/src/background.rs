@@ -47,6 +47,8 @@ pub enum Closed {
     InDock,
 }
 
+pub const KEEPS_IN_TRAY: bool = !cfg!(target_os = "macos");
+
 pub fn when_closed(seen: bool, keeps: bool, macos: bool) -> Closed {
     match (seen && keeps, macos) {
         (true, _) => Closed::InTray,

@@ -63,7 +63,8 @@ whether or not it is enabled.
   answers both. The question asks in a dialog of its own (`ui/offer.rs`) only after a
   failure, or a crash whose report is gone.
 - **GPUI blurs nothing inside the window**, so what scrolls shows through a veil of
-  plain color, opaque where the system asks for more contrast or less transparency. A
+  plain color, opaque where the system asks for more contrast or less transparency. **The
+  band is opaque on macOS**: words crossing it read sharp behind the title there. A
   heading that stays over its list (`ui::scroll::Stays`) is drawn after it, so a screen
   reader meets it after the list; Tab still reaches it first.
 - **What scrolls meets an edge with no fade or shading**: a gradient over GPUI's two-stop
@@ -94,12 +95,26 @@ whether or not it is enabled.
   a header, a body and answers, since they ask nothing.
 - **Keys are shown, bound and announced (`aria-keyshortcuts`) from one table**,
   `ui::keys`, so a shortcut shown is the one bound. Ctrl+1 to 4 (⌘ on macOS) go to the
-  rail's sections in their order, and each rail button's tooltip names its key. macOS
-  has a menu bar of its own, the app's (Settings, Quit) and Window (Close Window), so
-  ⌘Q and ⌘W do what they do elsewhere there.
+  rail's sections in their order, and each rail button's tooltip names its key.
+- **macOS has a menu bar of its own** (`ui::menus`): the app's (Settings, Hide, Quit), Edit,
+  View (Reload, Back, Forward) and Window, each item an action the app answers. An item
+  whose action nothing in the window answers is greyed by GPUI. macOS lists the open
+  windows in the menu the app names (`system::appkit::name_the_window_menu`), since GPUI
+  names it only where it is called "Window" and ours is in the language chosen.
+  ⌘F goes to the search of what is shown (the settings', the automations', the editor's
+  steps) and opens the palette elsewhere (`Shell::find`). ⌘R reads again Home, a profile or
+  the automations (`Shell::reload`): one read at a time, none offline or while Instagram's
+  pause lasts, and never a list of people, which would walk it again.
+- **Closing and the settings are heard by the app, not only by its window**: ⌘W closes the
+  window in front, a list's own included, whatever holds the focus, and the settings asked
+  for from a list's window, or with no window open, open in the main one
+  (`ui::window::open_settings`).
 - **The way back is a section's own** (`state::flow`): going to a section from the rail,
   its key or the palette starts the way back anew, so a section's own screen is a root
-  and the band's Back arrow stands there, disabled, where it is always drawn.
+  and the band's Back arrow stands there, disabled, where it is always drawn. A step back
+  can be taken forward again (⌘] on macOS, Alt+Right elsewhere, a mouse's forward button)
+  until another way is taken; a profile is read again as on any visit, and a list of
+  someone else's is shown from what was read or asks as the first time.
 - **The way in counts no steps**: each of its screens says what it asks. The welcome gives
   way to Enter, Escape or a press before its time is up, and adding an account goes
   straight home without it (`state::flow`).
@@ -120,6 +135,16 @@ whether or not it is enabled.
   the middle and fade (`state::search`), standing still under reduced motion, when saving
   battery or while the window is not looked at, and at every refresh only plugged in
   (`frames::ambient`); the harness pictures it as `search`.
+
+- **On a Mac two fingers move the automation editor's canvas and the picture viewer's
+  picture, and a pinch or ⌘ + scroll zooms** (`state::gestures`); elsewhere the wheel zooms.
+  ⌘ + drag moves the canvas too, since macOS makes Ctrl + click a right click. The editor's
+  hint says each system's own.
+- **"Save as…" of one file asks for the file on macOS** (`system::appkit::ask_for_a_file`,
+  `NSSavePanel` as a sheet of the window), with the name snob would give it. The file is
+  saved to a folder apart and moved to the name chosen (`system::chosen`), so a save that
+  fails leaves a file being replaced as it was. Several files, and every save elsewhere,
+  ask for a folder, whose button says "Save here".
 
 ### Home
 
@@ -663,7 +688,8 @@ with what the app shows instead:
 - **Not tested**: a display scaled past 100% (every run of the harness draws at 100%);
   Windows ARM64, Linux ARM64, Wayland and macOS; the same material on macOS and Linux,
   where the app follows only the theme; staying in the Dock on macOS and opening the
-  window again from it, written and never run; a screen reader's own speech (Narrator,
+  window again from it, its menus, its gestures and its save panel, checked by the compiler
+  for macOS and never run by the harness; a screen reader's own speech (Narrator,
   VoiceOver, Orca), since the tree is checked by role and name; the list of several
   browsers under the field, drawn and audited from a test build told to list three and
   never seen with several installed.
@@ -700,7 +726,14 @@ At rest the app asks for no frame and holds about 85 MiB.
   rather than hidden so the D3D11 swapchain, 4× MSAA render target, sprite atlas, and
   `VSyncProvider` thread are torn down. Nothing of the screen is kept, what it played ends
   with it, the app rests (`background::rests`), and clicking the tray icon, a notification,
-  or launching a second copy opens a fresh window at Home.
+  or launching a second copy opens a fresh window at Home. **On macOS it opens on the
+  screen it was closed on**, with its way back (`ui::window::come_back_to_what_was_left`),
+  if the same account is in use: a list of people is left out, since opening it reads it,
+  and the page it was opened from is shown.
+- **On macOS a closed window leaves the app in the Dock**, with its menu bar, as the system's
+  apps do. Leaving both for the menu bar icon alone is a setting ("Show only in the menu bar
+  when the window closes"), kept apart (`Stored::menu_bar_alone`) from `keep_in_tray`, which
+  earlier versions wrote on at every start without anybody choosing it.
 - **Working-set trimming in the tray** (`background::TRIM_AFTER`, `system::memory::trim_working_set`):
   after 20 s in the tray with no window open, the app trims its process working set on
   Windows. Setting `SNOB_GPU_LOG=1` logs DXGI dedicated and shared video memory every 5 s
