@@ -280,6 +280,7 @@ impl Card {
     }
 }
 
+const SEARCH_FROM: usize = 6;
 const SEARCH_HEIGHT: f32 = 32.0;
 
 const CARD_WIDTH: f32 = 280.0;
@@ -306,6 +307,7 @@ fn list(
     .collect();
     let loaded = page.loaded;
     let none_at_all = page.automations.is_empty();
+    let searches = page.automations.len() >= SEARCH_FROM || !typed.trim().is_empty();
     let scroll = page.list_scroll.clone();
     let rem = window.rem_size();
     let columns = state::card_columns(
@@ -348,19 +350,21 @@ fn list(
                 .flex()
                 .child(parts::title(title, look.tr("automations-title"), look)),
         )
-        .child(
-            div()
-                .w(sp(300.))
-                .flex_shrink_1()
-                .min_w(sp(140.))
-                .h(sp(SEARCH_HEIGHT))
-                .child(
-                    Input::new(&search)
-                        .id("automations-search")
-                        .aria_label(look.tr("automations-search"))
-                        .prefix(icon(assets::SEARCH, 15.).text_color(color(palette.secondary))),
-                ),
-        )
+        .when(searches, |header| {
+            header.child(
+                div()
+                    .w(sp(300.))
+                    .flex_shrink_1()
+                    .min_w(sp(140.))
+                    .h(sp(SEARCH_HEIGHT))
+                    .child(
+                        Input::new(&search)
+                            .id("automations-search")
+                            .aria_label(look.tr("automations-search"))
+                            .prefix(icon(assets::SEARCH, 15.).text_color(color(palette.secondary))),
+                    ),
+            )
+        })
         .child(create);
 
     let body = if !loaded {
@@ -392,7 +396,7 @@ fn list(
                     .child(look.tr("automations-unreadable")),
             )
             .child(
-                parts::small_button("automations-again", look.tr("error-retry"), true, look)
+                parts::small_button("automations-again", look.tr("try-again"), true, look)
                     .on_click(cx.listener(|page, _, window, cx| {
                         page.load_the_automations(window, cx);
                     })),
@@ -404,7 +408,7 @@ fn list(
             (
                 "automations-empty",
                 look.tr("automations-empty"),
-                Some(look.tr("automations-empty-note")),
+                Some(look.tr("automations-intro")),
             )
         } else {
             let said = look.tr_with("automations-none", &[("typed", typed.trim())]);

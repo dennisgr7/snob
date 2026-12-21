@@ -144,7 +144,7 @@ pub(super) fn column(
                     parts::paragraph("home-feed-failed", unread_words(why, look), look).text_left(),
                 )
                 .child(
-                    parts::small_button("home-feed-again", look.tr("error-retry"), true, look)
+                    parts::small_button("home-feed-again", look.tr("try-again"), true, look)
                         .on_click(cx.listener(|shell, _, window, cx| {
                             shell.feed_again(window, cx);
                         })),
@@ -693,19 +693,6 @@ fn card(
     .on_click(cx.listener(move |shell, _, window, cx| {
         shell.press_feed_post(FeedPress::Bookmark, code.clone(), window, cx);
     }));
-    let code = post.tile.code.clone();
-    let comments = action(
-        ("home-post-comments", at),
-        look.tr("post-comments"),
-        &who,
-        assets::COMMENT,
-        palette.text,
-        true,
-        look,
-    )
-    .on_click(cx.listener(move |shell, _, window, cx| {
-        shell.open_a_feed_post(&code, window, cx);
-    }));
     let reposted = pressed.repost.shows();
     let code = post.tile.code.clone();
     let repost_label = if pressed.paused {
@@ -792,7 +779,6 @@ fn card(
                 .gap(sp(4.))
                 .ml(sp(-8.))
                 .child(like)
-                .child(comments)
                 .child(repost)
                 .child(bookmark)
                 .child(more)
@@ -886,11 +872,11 @@ fn further(
                 .gap(sp(12.))
                 .child(parts::paragraph(
                     "home-feed-more-failed",
-                    look.tr("home-feed-more-failed"),
+                    look.tr("more-posts-failed"),
                     look,
                 ))
                 .child(
-                    parts::small_button("home-feed-more-again", look.tr("error-retry"), true, look)
+                    parts::small_button("home-feed-more-again", look.tr("try-again"), true, look)
                         .on_click(cx.listener(|shell, _, window, cx| {
                             shell.feed_again(window, cx);
                         })),
@@ -901,7 +887,7 @@ fn further(
         return Some(parts::paragraph(
             "home-feed-resting",
             look.tr_with(
-                "home-feed-resting",
+                "paused-reading-until",
                 &[("until", &words::until_words(until, now, look))],
             ),
             look,
@@ -929,7 +915,7 @@ fn further(
                 .id("home-feed-more")
                 .test_support()
                 .role(Role::Status)
-                .aria_label(look.tr("home-feed-reading-more"))
+                .aria_label(look.tr("reading-more-posts"))
                 .w_full()
                 .py(sp(12.))
                 .flex()

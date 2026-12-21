@@ -24,9 +24,7 @@ use super::{frame, screens};
 use crate::backend::{Account, Backend, Loaded, SessionCheck, SessionChecked, SignIn};
 use crate::state::automations::Introduced;
 use crate::state::commands::{self, Command};
-use crate::state::flow::{
-    self, Effect, Event, Flow, Found, Method, Named, Place, Progress, Screen, Update,
-};
+use crate::state::flow::{Effect, Event, Flow, Found, Method, Named, Place, Screen, Update};
 use crate::state::frame::{self as shape, Icon, Morph, Pill, SECTIONS};
 use crate::state::frames::FrameMeter;
 use crate::state::paste::{self, Field};
@@ -781,10 +779,6 @@ impl Shell {
         &self.shown
     }
 
-    pub(crate) fn onboarding(&self) -> Option<Progress> {
-        flow::onboarding(&self.shown, self.flow.first(), self.telemetry_notice)
-    }
-
     pub fn screen_name(&self) -> &'static str {
         name(&self.shown)
     }
@@ -1045,10 +1039,7 @@ impl Shell {
                 .as_ref()
                 .is_some_and(|page| page.read(cx).is_editing())
         {
-            if !self.dismiss_an_editor_overlay(window, cx)
-                && !self.close_the_search(window, cx)
-                && !self.back_to_the_kinds(window, cx)
-            {
+            if !self.dismiss_an_editor_overlay(window, cx) && !self.close_the_search(window, cx) {
                 self.leave_the_editor(window, cx);
             }
         } else if self.menu.is_none()
@@ -1058,6 +1049,11 @@ impl Shell {
                 .is_some_and(|page| page.read(cx).has_an_automation_open())
         {
             self.close_the_automation(window, cx);
+        } else if self.menu.is_none()
+            && self.settings.is_none()
+            && matches!(self.flow.screen(), Screen::Welcome(_))
+        {
+            self.happened(Event::Welcomed, window, cx);
         } else if self.menu.is_none() && self.settings.is_none() && self.backs_out_of_signing_in() {
             self.happened(Event::Back, window, cx);
         } else {

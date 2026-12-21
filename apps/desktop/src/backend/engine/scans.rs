@@ -850,8 +850,9 @@ impl ScansBackend for Engine {
 
     fn asks_before_own_scan(&self) -> Answer<bool> {
         let paths = self.paths.clone();
-        self.runtime
-            .run(move || async move { crate::state::prefs::Prefs::load(&paths).asks_before_own_scan })
+        self.runtime.run(move || async move {
+            crate::state::prefs::Prefs::load(&paths).asks_before_own_scan
+        })
     }
 
     fn remember_asks_before_own_scan(&self, ask: bool) {

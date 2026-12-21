@@ -127,7 +127,10 @@ async fn the_story_opens_from_the_picture_in_one_read_and_shows_each_item_as_it_
         let viewer = window.find("stories-viewer");
         assert_eq!(viewer.role(), Some(Role::Dialog));
         assert_eq!(viewer.label(), Some("Stories of @someone"));
-        assert_eq!(window.find("stories-account").label(), Some("@someone"));
+        assert!(
+            window.try_find("stories-account").is_none(),
+            "the name is said once"
+        );
         assert_eq!(window.find("stories-name").label(), Some("someone"));
         assert_eq!(window.find("stories-age").label(), Some("3 h"));
         assert_eq!(
@@ -875,7 +878,7 @@ async fn a_read_that_fails_offers_to_ask_again_and_a_push_back_says_until_when(
     until_shown(&app, cx, "stories-failed").await;
     assert_eq!(
         label_of(&app, cx, "stories-failed"),
-        "These stories could not be loaded."
+        "These stories couldn't be loaded."
     );
 
     let until = Epoch::new(NEWEST + 7_200);

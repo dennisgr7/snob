@@ -828,10 +828,10 @@ mod tests {
         };
         let now = at("2026-09-22 00:55");
         for (locale, said) in [
-            ("en", "Scan resting as a person would, until 01:05"),
+            ("en", "Scan waiting to keep a safe pace, until 01:05"),
             (
                 "es",
-                "Escaneo en descanso, como haría una persona, hasta la 01:05", // i18n-allow
+                "Escaneo esperando para mantener un ritmo seguro, hasta la 01:05", // i18n-allow
             ),
         ] {
             let look = Look::of(

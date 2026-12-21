@@ -290,83 +290,8 @@ async fn the_notice_is_put_away_when_read(cx: &mut TestAppContext) {
     );
 }
 
-fn progress_said(app: &App, cx: &mut TestAppContext) -> Option<String> {
-    app.in_window(cx, |window, _| {
-        window.try_find("onboarding-progress").map(|bar| {
-            assert_eq!(bar.role(), Some(Role::ProgressIndicator));
-            assert_eq!(bar.label(), Some("Getting started"));
-            bar.value().unwrap_or_default().to_string()
-        })
-    })
-}
-
 #[gpui_kit::test]
-async fn a_first_way_in_says_how_far_it_has_come(cx: &mut TestAppContext) {
-    let backend = Scripted::with(Vec::new());
-    backend.script(|script| {
-        script.notice_due();
-    });
-    let app = open(cx, backend.clone());
-    app.until_screen(cx, |screen| matches!(screen, Screen::Start { .. }))
-        .await;
-    app.until(cx, |window, _| {
-        window
-            .try_find("onboarding-progress")
-            .is_some_and(|bar| bar.value() == Some("Step 1 of 3: Choose how to sign in"))
-    })
-    .await;
-    assert_eq!(app.title(cx).0, "Let's get started.");
-
-    backend.hold();
-    app.click(cx, "start-browser");
-    app.until_screen(cx, |screen| *screen == Screen::Browser)
-        .await;
-    assert_eq!(
-        progress_said(&app, cx).as_deref(),
-        Some("Step 2 of 3: Sign in")
-    );
-
-    backend.release();
-    app.until_screen(cx, |screen| *screen == Screen::Home).await;
-    app.until(cx, |window, _| window.try_find("notice-ok").is_some())
-        .await;
-    assert_eq!(
-        progress_said(&app, cx).as_deref(),
-        Some("Step 3 of 3: Read the notice")
-    );
-
-    app.click(cx, "notice-ok");
-    app.until(cx, |window, _| window.try_find("notice-ok").is_none())
-        .await;
-    assert_eq!(progress_said(&app, cx), None);
-}
-
-#[gpui_kit::test]
-async fn adding_an_account_shows_no_progress(cx: &mut TestAppContext) {
-    let backend = me();
-    backend.script(|script| {
-        script.notice_due();
-    });
-    let app = at_home(cx, backend).await;
-    app.until(cx, |window, _| window.try_find("notice-ok").is_some())
-        .await;
-    assert_eq!(progress_said(&app, cx), None);
-
-    app.click(cx, "account");
-    app.click(cx, "menu-add");
-    app.until_screen(cx, |screen| {
-        matches!(screen, Screen::Start { back: true, .. })
-    })
-    .await;
-    assert_eq!(progress_said(&app, cx), None);
-    app.click(cx, "start-paste");
-    app.until_screen(cx, |screen| *screen == Screen::Paste)
-        .await;
-    assert_eq!(progress_said(&app, cx), None);
-}
-
-#[gpui_kit::test]
-async fn a_session_that_expired_shows_no_progress(cx: &mut TestAppContext) {
+async fn a_session_that_expired_names_its_account(cx: &mut TestAppContext) {
     let backend = me();
     backend.script(|script| {
         script.notice_due();
@@ -376,7 +301,6 @@ async fn a_session_that_expired_shows_no_progress(cx: &mut TestAppContext) {
     app.until_screen(cx, |screen| matches!(screen, Screen::Start { .. }))
         .await;
     assert_eq!(app.label_of(cx, "expired-photo"), "Profile picture of @me");
-    assert_eq!(progress_said(&app, cx), None);
 }
 
 #[gpui_kit::test]

@@ -112,9 +112,11 @@ pub(super) fn crash(shell: &mut Shell, look: &Look, cx: &mut Context<Shell>) -> 
                                 !shell.exporting_after_failure,
                                 look,
                             )
-                            .on_click(cx.listener(|shell, _, window, cx| {
-                                shell.export_after_failure(window, cx);
-                            })),
+                            .on_click(cx.listener(
+                                |shell, _, window, cx| {
+                                    shell.export_after_failure(window, cx);
+                                },
+                            )),
                         )
                     })
                     .child(
@@ -232,12 +234,6 @@ pub fn home(
     );
     let page = page(shell, title, phase, &look)
         .children(crash(shell, &look, cx))
-        .children(shell.onboarding().map(|progress| {
-            div()
-                .w_full()
-                .max_w(sp(560.))
-                .child(super::progress::bar(progress, &look))
-        }))
         .children(notice(shell, &look, cx));
     if !with_feed {
         return page
@@ -735,15 +731,6 @@ fn last_scan(
             })),
         );
     }
-    buttons = buttons.child(
-        parts::small_button("home-see-changes", look.tr("home-see-changes"), true, look)
-            .accessibility_label(look.tr("home-see-changes-open"))
-            .flex_1()
-            .min_h(px(shape::MIN_TARGET))
-            .on_click(cx.listener(|shell, _, window, cx| {
-                shell.open_own_profile(window, cx);
-            })),
-    );
     card.child(buttons)
 }
 

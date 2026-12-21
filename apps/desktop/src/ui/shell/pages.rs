@@ -598,7 +598,7 @@ impl ProfilePage {
                 let paused = matches!(why, Unread::Paused(_));
                 let look = Look::now(cx).clone();
                 let said = match &why {
-                    Unread::Failed(_) => look.tr("profile-more-failed"),
+                    Unread::Failed(_) => look.tr("more-posts-failed"),
                     other => super::super::screens::profile::unread_words(other, &look),
                 };
                 further.failed = Some(why);
@@ -1475,7 +1475,6 @@ pub(crate) struct Pages {
     pub layout: Layout,
     pub showing: Showing,
     pub showing_from: Option<(Showing, Instant)>,
-    pub laid_out_at: Option<Instant>,
     pub detached: Vec<WeakEntity<PeopleList>>,
     pub parked: people::Parked<(Pk, Side)>,
     pub parked_lists: HashMap<(Pk, Side), Entity<PeopleList>>,
@@ -1750,13 +1749,6 @@ impl Shell {
         act!(cx, self.backend, AppAction::ShowPostsAs, ?showing);
         self.pages.showing_from = Some((self.pages.showing, Instant::now()));
         self.pages.showing = showing;
-        cx.notify();
-    }
-
-    pub(crate) fn change_the_layout(&mut self, cx: &mut Context<Self>) {
-        self.pages.layout = self.pages.layout.other();
-        act!(cx, self.backend, AppAction::ChangeProfileLayout, layout = ?self.pages.layout);
-        self.pages.laid_out_at = Some(Instant::now());
         cx.notify();
     }
 

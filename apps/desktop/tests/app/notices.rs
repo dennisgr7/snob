@@ -302,7 +302,7 @@ async fn the_start_says_once_what_failed_and_what_waits_since_the_app_was_closed
     assert_eq!(shown[0].title, "While snob was closed");
     assert_eq!(
         shown[0].body,
-        "Daily lists did not go well.\n\
+        "Daily lists didn't go well.\n\
          2 automations were due and run now: Daily lists, Weekly."
     );
 

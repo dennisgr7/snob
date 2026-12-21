@@ -857,10 +857,10 @@ pub(crate) fn not_started_words(why: &NotStarted, now: snob_core::Epoch, look: &
         NotStarted::Busy(None) => look.tr("profile-scan-busy"),
         NotStarted::Elsewhere(_) => look.tr("scan-question-elsewhere"),
         NotStarted::Held(Some(until)) => look.tr_with(
-            "profile-scan-held",
+            "paused-reading-until",
             &[("until", &words::until_words(*until, now, look))],
         ),
-        NotStarted::Held(None) => look.tr("profile-scan-held-unknown"),
+        NotStarted::Held(None) => look.tr("paused-reading"),
         NotStarted::NoSnob => look.tr("profile-scan-no-snob"),
         NotStarted::Hidden => look.tr("profile-scan-private"),
         NotStarted::NoSession => look.tr("profile-no-session"),

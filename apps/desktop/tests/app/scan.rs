@@ -65,7 +65,7 @@ fn said(app: &App, cx: &mut TestAppContext) -> String {
             .try_find("profile-scan-details")
             .and_then(|button| button.label().map(str::to_string))
             .and_then(|name| {
-                name.strip_prefix("The scan's details: its counts and their lists.")
+                name.strip_prefix("More details.")
                     .map(|said| said.trim_start().to_string())
             })
             .unwrap_or_default()
@@ -373,7 +373,7 @@ async fn a_scan_whose_job_cannot_be_read_for_a_moment_is_never_said_to_have_ende
             break;
         }
         assert!(
-            !said(&app, cx).contains("did not finish"),
+            !said(&app, cx).contains("didn't finish"),
             "{}",
             said(&app, cx)
         );
@@ -813,14 +813,14 @@ async fn a_scan_resting_or_waiting_for_the_day_is_drawn_still_and_asks_for_no_fr
 
     backend.release();
     until_said(&app, cx, |said| {
-        said.starts_with("Resting as a person would")
+        said.starts_with("Waiting to keep a safe pace")
     })
     .await;
     rests(&app, cx).await;
 
     backend.release();
     until_said(&app, cx, |said| {
-        said.starts_with("Waiting for the day's accounts")
+        said.starts_with("Waiting for the daily limit")
     })
     .await;
     rests(&app, cx).await;
@@ -982,14 +982,14 @@ async fn a_push_back_in_a_scan_puts_the_band_in_its_pause_and_the_button_says_wh
         script.paused_until(Some(until));
     });
     backend.release();
-    until_said(&app, cx, |said| said.starts_with("Instagram pushed back")).await;
+    until_said(&app, cx, |said| said.starts_with("Instagram paused snob")).await;
     app.until(cx, |window, _| {
         window
             .try_find("status")
             .and_then(|status| {
                 status
                     .label()
-                    .map(|said| said.starts_with("Instagram asked for a pause"))
+                    .map(|said| said.starts_with("Instagram paused snob"))
             })
             .unwrap_or(false)
     })
@@ -997,7 +997,7 @@ async fn a_push_back_in_a_scan_puts_the_band_in_its_pause_and_the_button_says_wh
     assert!(disabled(&app, cx, "profile-scan"));
     assert!(
         app.label_of(cx, "profile-scan")
-            .starts_with("Instagram asked snob to wait: nothing is read until "),
+            .starts_with("Instagram paused snob: nothing is read until "),
         "{}",
         app.label_of(cx, "profile-scan")
     );
@@ -1277,8 +1277,10 @@ async fn the_own_scan_offers_not_to_ask_again(cx: &mut TestAppContext) {
     });
     app.click(cx, "scan-question-stop-asking");
     app.click(cx, "scan-question-confirm");
-    app.until(cx, |window, _| window.try_find("profile-scan-stop").is_some())
-        .await;
+    app.until(cx, |window, _| {
+        window.try_find("profile-scan-stop").is_some()
+    })
+    .await;
     let asked = backend.asked();
     assert!(asked.contains(&Asked::RememberAsksBeforeOwnScan(false)));
     assert!(asked.contains(&Asked::StartScan(42.into())));
@@ -1294,8 +1296,10 @@ async fn told_not_to_ask_the_own_scan_starts_at_the_press(cx: &mut TestAppContex
     let app = open(cx, backend.clone());
     own_profile(cx, &app).await;
     app.click(cx, "profile-scan");
-    app.until(cx, |window, _| window.try_find("profile-scan-stop").is_some())
-        .await;
+    app.until(cx, |window, _| {
+        window.try_find("profile-scan-stop").is_some()
+    })
+    .await;
     app.in_window(cx, |window, _| {
         assert!(window.try_find("scan-question").is_none(), "nothing asked");
     });

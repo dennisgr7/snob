@@ -10,7 +10,7 @@ use gpui_kit::{
     WeakEntity, Window,
 };
 use snob_core::Pk;
-use snob_core::automation::{Account, Only, Read, Stage as Kind, Step};
+use snob_core::automation::{Account, Only, Read, Step};
 
 use super::assets;
 use super::look::Look;
@@ -40,42 +40,11 @@ pub enum Steps {
 impl Steps {
     pub const ALL: [Self; 4] = [Self::Triggers, Self::Actions, Self::Filters, Self::Outputs];
 
-    pub fn at(self) -> usize {
-        match self {
-            Self::Triggers => 0,
-            Self::Actions => 1,
-            Self::Filters => 2,
-            Self::Outputs => 3,
-        }
-    }
-
-    pub fn kind(self) -> Kind {
-        match self {
-            Self::Triggers => Kind::Trigger,
-            Self::Actions => Kind::Action,
-            Self::Filters => Kind::Filter,
-            Self::Outputs => Kind::Output,
-        }
-    }
-
-    pub fn of(kind: Kind) -> Self {
-        match kind {
-            Kind::Trigger => Self::Triggers,
-            Kind::Action => Self::Actions,
-            Kind::Filter => Self::Filters,
-            Kind::Output => Self::Outputs,
-        }
-    }
-
     pub fn items(self) -> Vec<Item> {
         match self {
             Self::Triggers => vec![Item::Schedule, Item::Manual],
             Self::Actions => Read::all().into_iter().map(Item::Read).collect(),
-            Self::Filters => Only::ALL
-                .into_iter()
-                .filter(|only| *only != Only::Changes)
-                .map(Item::Filter)
-                .collect(),
+            Self::Filters => vec![Item::Filter(Only::Verified)],
             Self::Outputs => vec![Item::Webhook, Item::Notify],
         }
     }
@@ -126,6 +95,13 @@ impl Item {
             },
             Self::Webhook => "output-webhook",
             Self::Notify => "output-notify",
+        }
+    }
+
+    pub fn shelf_id(&self) -> &'static str {
+        match self {
+            Self::Filter(_) => "filter-any",
+            _ => self.id(),
         }
     }
 
@@ -289,8 +265,6 @@ pub(crate) struct Editor {
     pub shelf_since: Option<Instant>,
     pub search: Option<Search>,
     pub search_closed: Option<Instant>,
-    pub kinds: [FocusHandle; 4],
-    pub shelf_back: FocusHandle,
     pub shelf_search: FocusHandle,
     pub shelf_scroll: gpui_kit::ScrollHandle,
     pub fitted: bool,
@@ -318,8 +292,6 @@ impl Editor {
             shelf_since: None,
             search: None,
             search_closed: None,
-            kinds: std::array::from_fn(|_| cx.focus_handle()),
-            shelf_back: cx.focus_handle(),
             shelf_search: cx.focus_handle(),
             shelf_scroll: gpui_kit::ScrollHandle::new(),
             fitted: true,
@@ -904,7 +876,12 @@ impl AutomationsPage {
         }
     }
 
-    pub(crate) fn let_go_of_the_canvas(&mut self, at: Point<Pixels>, cx: &mut Context<Self>) {
+    pub(crate) fn let_go_of_the_canvas(
+        &mut self,
+        at: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let mut changed = self.editor.dragging.take().is_some();
         let world = self.editor.under(at, cx);
         let Some(edit) = &mut self.edit else {
@@ -916,6 +893,15 @@ impl AutomationsPage {
         let (grab, wire) = (edit.grab.take(), edit.wire.take());
         changed |= grab.is_some() || wire.is_some();
         let mut saves = false;
+        let clicked = grab
+            .as_ref()
+            .filter(|grab| !grab.moved())
+            .map(|grab| grab.id)
+            .filter(|id| {
+                edit.state.automation().node(*id).is_some_and(|node| {
+                    !matches!(node.step, snob_core::automation::Step::Manual {})
+                })
+            });
         if let Some(grab) = grab.filter(Grab::moved) {
             saves |= edit.state.move_to(grab.id, grab.at);
         }
@@ -932,6 +918,9 @@ impl AutomationsPage {
         if saves {
             self.keep_the_copy(cx);
         }
+        if let Some(id) = clicked {
+            self.open_the_configuration_of(id, window, cx);
+        }
         if changed {
             cx.notify();
         }
@@ -942,43 +931,6 @@ impl AutomationsPage {
             self.editor.space = held;
             cx.notify();
         }
-    }
-
-    pub(crate) fn enter_the_steps(
-        &mut self,
-        steps: Steps,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let now = cx.background_executor().now();
-        let editor = &mut self.editor;
-        if editor.shelf.enter(steps.kind()) {
-            editor.shelf_since = Some(now);
-            editor.search = None;
-            window.focus(&editor.shelf_back, cx);
-            cx.notify();
-        }
-    }
-
-    pub(crate) fn back_to_the_kinds(
-        &mut self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> bool {
-        let now = cx.background_executor().now();
-        let editor = &mut self.editor;
-        let left = match editor.shelf.at() {
-            crate::state::shelf::At::In(kind) => Steps::of(kind),
-            crate::state::shelf::At::Kinds => return false,
-        };
-        if !editor.shelf.back() {
-            return false;
-        }
-        editor.shelf_since = Some(now);
-        editor.search = None;
-        window.focus(&editor.kinds[left.at()], cx);
-        cx.notify();
-        true
     }
 
     pub(crate) fn toggle_the_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1101,17 +1053,6 @@ impl Shell {
             return false;
         };
         page.update(cx, |page, cx| page.close_the_search(window, cx))
-    }
-
-    pub(crate) fn back_to_the_kinds(
-        &mut self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> bool {
-        let Some(page) = self.automations.clone() else {
-            return false;
-        };
-        page.update(cx, |page, cx| page.back_to_the_kinds(window, cx))
     }
 
     pub(crate) fn is_editing(&self) -> bool {

@@ -597,7 +597,7 @@ impl HomeFeed {
             Some(Err(why)) => {
                 let look = Look::now(cx).clone();
                 said = Some((
-                    look.tr("home-feed-more-failed"),
+                    look.tr("more-posts-failed"),
                     matches!(why, FeedUnread::Paused(_)),
                 ));
                 self.further.failed = Some(why);

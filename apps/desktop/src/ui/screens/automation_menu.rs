@@ -3,8 +3,8 @@ use gpui_kit::{AnyElement, Context, MouseButton, Role, Toggled, Window, div};
 
 use super::automation_dialogs::{item, item_said, labeled, modal};
 use super::words::automation_name;
-use crate::ui::automations::AutomationsPage;
 use crate::state::automations::{Runs, card_runs};
+use crate::ui::automations::AutomationsPage;
 use crate::ui::automations_menu::is_the_persons_own;
 use crate::ui::look::{Look, color, sp};
 use crate::ui::parts::dialog::{Dialog, paragraph};

@@ -126,6 +126,26 @@ fn menu(
         }
     };
     let mut items: Vec<Button> = Vec::new();
+    let configure = if matches!(node.step, Step::Schedule { .. }) {
+        "node-menu-configure-trigger"
+    } else {
+        "node-menu-configure"
+    };
+    let configurable = !matches!(node.step, Step::Manual {});
+    if configurable {
+        items.push(
+            item(
+                "node-menu-configure",
+                look.tr(configure),
+                assets::SETTINGS,
+                look,
+            )
+            .track_focus(&menu.first)
+            .on_click(cx.listener(|page, _, window, cx| {
+                page.open_the_configuration(window, cx);
+            })),
+        );
+    }
     let enabled = node.enabled;
     items.push(
         item(
@@ -138,29 +158,11 @@ fn menu(
             if enabled { assets::HIDE } else { assets::SHOW },
             look,
         )
-        .track_focus(&menu.first)
+        .when(!configurable, |first| first.track_focus(&menu.first))
         .on_click(cx.listener(move |page, _, window, cx| {
             page.enable_the_step(!enabled, window, cx);
         })),
     );
-    let configure = if matches!(node.step, Step::Schedule { .. }) {
-        "node-menu-configure-trigger"
-    } else {
-        "node-menu-configure"
-    };
-    if !matches!(node.step, Step::Manual {}) {
-        items.push(
-            item(
-                "node-menu-configure",
-                look.tr(configure),
-                assets::SETTINGS,
-                look,
-            )
-            .on_click(cx.listener(|page, _, window, cx| {
-                page.open_the_configuration(window, cx);
-            })),
-        );
-    }
     for other in &automation.nodes {
         let to = other.id;
         if joined_to(other) {
@@ -834,7 +836,7 @@ fn schedule_body(
         look.tr("schedule-frequency"),
         parts::segmented("schedule-frequency", look.tr("schedule-frequency"), look)
             .flex_wrap()
-            .children(Frequency::ALL.into_iter().map(|one| {
+            .children(Frequency::offered(frequency).into_iter().map(|one| {
                 let id = frequency_id(one);
                 parts::segment(id, look.tr(id), one == frequency, look).on_click(cx.listener(
                     move |page, _, window, cx| page.choose_the_frequency(one, window, cx),
@@ -917,7 +919,7 @@ fn schedule_body(
                         look.tr("schedule-unit"),
                         parts::segmented("schedule-unit", look.tr("schedule-unit"), look)
                             .flex_wrap()
-                            .children(Unit::ALL.into_iter().map(|unit| {
+                            .children(Unit::offered(choices.unit).into_iter().map(|unit| {
                                 let id = unit_id(unit);
                                 parts::segment(id, look.tr(id), unit == choices.unit, look)
                                     .on_click(cx.listener(move |page, _, _, cx| {
@@ -1564,11 +1566,6 @@ fn webhook_body(
                 )
                 .on_click(cx.listener(|page, _, _, cx| page.toggle_the_heartbeat(cx))),
             )
-            .child(small(
-                "webhook-heartbeat-note",
-                look.tr("webhook-heartbeat-note"),
-                look,
-            ))
             .into_any_element(),
     ];
     let rows = headers.iter().enumerate().map(|(at, row)| {

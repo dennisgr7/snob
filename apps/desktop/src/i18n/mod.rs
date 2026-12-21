@@ -208,8 +208,8 @@ mod tests {
 
     #[test]
     fn the_language_follows_the_system_and_falls_back_to_english() {
-        let spanish = "Empecemos."; // i18n-allow
-        let english = "Let's get started.";
+        let spanish = "Inicia sesión para usar snob"; // i18n-allow
+        let english = "Sign in to use snob";
         for (locale, language, title) in [
             ("es-ES", "es", spanish),
             ("es_MX.UTF-8", "es", spanish),

@@ -468,7 +468,10 @@ fn scan_details(
                 profile.and_then(|profile| profile.following),
             ),
         };
-        let what = look.tr(id);
+        let what = look.tr(match side {
+            Side::Followers => "set-followers",
+            Side::Following => "set-following",
+        });
         let claimed = row.claimed.contains(&side);
         let number = count.map_or_else(|| "\u{2014}".to_string(), |n| grouped(n, language));
         let label = if claimed {
@@ -494,22 +497,14 @@ fn scan_details(
         .flatten();
     let (friends, unfollowers) = if own {
         (
-            ("scan-details-friends", "profile-friends-open"),
-            ("scan-details-unfollowers", "profile-unfollowers-open"),
+            ("set-friends", "profile-friends-open"),
+            ("set-unfollowers", "profile-unfollowers-open"),
         )
     } else {
         (
-            ("scan-details-mutual", "profile-mutual-open"),
-            (
-                "scan-details-unfollowers-theirs",
-                "profile-unfollowers-theirs-open",
-            ),
+            ("set-mutual", "profile-mutual-open"),
+            ("set-unfollowers-theirs", "profile-unfollowers-theirs-open"),
         )
-    };
-    let fans = if own {
-        "scan-details-fans"
-    } else {
-        "scan-details-fans-theirs"
     };
     let mut crossings = Vec::new();
     for (id, set, count, (what, label)) in [
@@ -523,7 +518,7 @@ fn scan_details(
             "profile-fans",
             ScanSet::Fans,
             tally.as_ref().map(|tally| tally.fans),
-            (fans, "profile-fans-open"),
+            ("set-fans", "profile-fans-open"),
         ),
         (
             "profile-unfollowers",

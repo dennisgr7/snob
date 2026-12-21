@@ -113,7 +113,7 @@ pub fn render(
                 .child(
                     parts::button(
                         "error-retry",
-                        look.tr("error-retry"),
+                        look.tr("try-again"),
                         Kind::Primary,
                         !held,
                         &look,

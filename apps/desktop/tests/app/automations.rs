@@ -102,7 +102,10 @@ async fn get_started_is_remembered_for_the_account_and_the_introduction_never_co
         ("Automations".to_string(), true),
         "focus on it"
     );
-    assert!(shown(&app, cx, "automations-search"));
+    assert!(
+        !shown(&app, cx, "automations-search"),
+        "nothing to look through yet"
+    );
     assert!(shown(&app, cx, "automations-create"));
     assert!(!shown(&app, cx, "automations-begin"));
 
@@ -164,18 +167,35 @@ async fn the_list_has_its_title_at_the_top_left_and_says_what_a_search_did_not_f
     app.in_window(cx, |window, _| {
         let panel = window.find("panel").bounds();
         let title = window.find("title").bounds();
-        let search = window.find("automations-search").bounds();
         let create = window.find("automations-create").bounds();
         assert!(title.origin.x - panel.origin.x < px(40.), "at the left");
         assert!(title.origin.y - panel.origin.y < px(40.), "at the top");
-        assert!(title.right() < search.origin.x && search.right() < create.origin.x);
+        assert!(title.right() < create.origin.x);
         assert!(create.right() > panel.right() - px(40.), "at the right");
         assert_eq!(window.find("automations-create").label(), Some("Create"));
+        assert!(
+            window.try_find("automations-search").is_none(),
+            "none to search"
+        );
         let empty = window.find("automations-empty");
         assert_eq!(empty.role(), Some(Role::Heading));
         assert_eq!(empty.label(), Some("No automations yet"));
     });
 
+    let backend = Scripted::with(vec![account(42, "me", true)]);
+    backend.script(|script| {
+        script.introduced(42);
+        for at in 0..6 {
+            script.automation(Automation::new(format!("a{at}"), format!("Watch {at}")));
+        }
+    });
+    let app = in_automations(cx, backend, still()).await;
+    app.in_window(cx, |window, _| {
+        let title = window.find("title").bounds();
+        let search = window.find("automations-search").bounds();
+        let create = window.find("automations-create").bounds();
+        assert!(title.right() < search.origin.x && search.right() < create.origin.x);
+    });
     app.click(cx, "automations-search");
     app.in_window(cx, |window, cx| window.input("daily report", cx));
     cx.run_until_parked();
@@ -206,7 +226,6 @@ async fn create_opens_a_canvas_whose_zoom_has_bounds_and_escape_comes_back(
         assert_eq!(window.find("editor-canvas").role(), Some(Role::Group));
         assert_eq!(window.find("editor-zoom").role(), Some(Role::Toolbar));
         for id in [
-            "editor-back",
             "editor-undo",
             "editor-redo",
             "editor-zoom-out",
@@ -221,19 +240,25 @@ async fn create_opens_a_canvas_whose_zoom_has_bounds_and_escape_comes_back(
             let size = control.bounds().size;
             assert!(size.width >= px(24.) && size.height >= px(24.), "{id}");
         }
-        assert_eq!(window.find("editor-steps-title").label(), Some("Triggers"));
-        assert!(window.try_find("editor-shelf-back").is_none());
-        assert!(window.try_find("editor-triggers").is_none());
         assert_eq!(
-            window.find("editor-shelf-first").label(),
-            Some("Every automation starts with a trigger.")
+            window.find("editor-steps-title").label(),
+            Some("Add a step")
+        );
+        assert_eq!(window.find("editor-triggers").label(), Some("Triggers"));
+        assert!(
+            window.try_find("editor-actions").is_none(),
+            "only the triggers until one is added"
+        );
+        assert!(
+            window.try_find("editor-shelf-first").is_none(),
+            "said once, on the canvas"
         );
         let schedule = window.find(("trigger-schedule", 0usize));
         assert_eq!(schedule.role(), Some(Role::Button));
         assert_eq!(schedule.label(), Some("Add: On a schedule"));
         assert_eq!(
             window.find(("trigger-manual", 1usize)).label(),
-            Some("Add: Manually")
+            Some("Add: Manual")
         );
         assert!(
             window.try_find(("trigger-webhook", 2usize)).is_none(),
@@ -264,7 +289,7 @@ async fn create_opens_a_canvas_whose_zoom_has_bounds_and_escape_comes_back(
 }
 
 #[gpui_kit::test]
-async fn the_panel_goes_into_a_kind_and_back_once_there_is_a_trigger(cx: &mut TestAppContext) {
+async fn the_panel_lists_every_kind_of_step_once_there_is_a_trigger(cx: &mut TestAppContext) {
     let backend = Scripted::with(vec![account(42, "me", true)]);
     backend.script(|script| {
         script.introduced(42);
@@ -289,35 +314,25 @@ async fn the_panel_goes_into_a_kind_and_back_once_there_is_a_trigger(cx: &mut Te
             ("editor-outputs", "Outputs"),
         ] {
             let kind = window.find(id);
-            assert_eq!(kind.role(), Some(Role::Button), "{id}");
+            assert_eq!(kind.role(), Some(Role::Heading), "{id}");
             assert_eq!(kind.label(), Some(label));
         }
-    });
-    assert!(
-        focused(&app, cx, "editor-triggers"),
-        "focus on the first kind"
-    );
-
-    app.click(cx, "editor-outputs");
-    settle(&app, cx);
-    app.in_window(cx, |window, _| {
-        assert_eq!(window.find("editor-steps-title").label(), Some("Outputs"));
         let notify = window.find(("output-notify", 1usize));
         assert_eq!(notify.label(), Some("Add: Notify me"));
         assert_ne!(notify.disabled(), Some(true), "this system shows them");
         assert!(window.try_find(("output-api", 1usize)).is_none());
+        assert_eq!(
+            window.find(("filter-verified", 0usize)).label(),
+            Some("Add: Filter"),
+            "one filter, chosen in its configuration"
+        );
+        assert!(window.try_find(("filter-verified", 1usize)).is_none());
     });
-    assert!(focused(&app, cx, "editor-shelf-back"));
-    app.click(cx, "editor-shelf-back");
-    settle(&app, cx);
-    assert!(shown(&app, cx, "editor-actions"));
     assert!(
-        focused(&app, cx, "editor-outputs"),
-        "focus on the kind left"
+        focused(&app, cx, "editor-shelf-search"),
+        "focus stays in the panel"
     );
 
-    app.click(cx, "editor-actions");
-    settle(&app, cx);
     let title = app.in_window(cx, |window, _| window.find("editor-steps-title").bounds());
     app.click(cx, "editor-shelf-search");
     settle(&app, cx);
@@ -363,18 +378,15 @@ async fn the_panel_goes_into_a_kind_and_back_once_there_is_a_trigger(cx: &mut Te
         );
         assert_eq!(
             window.find("editor-steps-title").label(),
-            Some("Actions"),
+            Some("Add a step"),
             "the title back"
+        );
+        assert!(
+            window.try_find("editor-filters").is_some(),
+            "every kind again"
         );
     });
     assert!(focused(&app, cx, "editor-shelf-search"));
-    app.press(cx, "escape");
-    settle(&app, cx);
-    assert!(shown(&app, cx, "editor-filters"), "back at the kinds");
-    assert!(
-        focused(&app, cx, "editor-actions"),
-        "focus on the kind left"
-    );
     assert_eq!(app.title(cx).0, "Edit automation", "still in the editor");
 }
 
@@ -433,7 +445,10 @@ async fn a_press_outside_the_panel_closes_its_search_and_gives_the_title_back(
     press_at(&app, cx, canvas);
     assert!(!shown(&app, cx, "editor-shelf-field"), "closed");
     app.in_window(cx, |window, _| {
-        assert_eq!(window.find("editor-steps-title").label(), Some("Triggers"));
+        assert_eq!(
+            window.find("editor-steps-title").label(),
+            Some("Add a step")
+        );
     });
 
     app.click(cx, "editor-shelf-search");
@@ -631,7 +646,6 @@ async fn tab_reaches_every_control_of_the_editor(cx: &mut TestAppContext) {
     app.click(cx, "automations-create");
     settle(&app, cx);
     let mut wanted = vec![
-        "editor-back",
         "editor-zoom-out",
         "editor-zoom-reset",
         "editor-zoom-in",
@@ -745,8 +759,14 @@ async fn an_automations_page_deletes_from_its_menu_asking_first_and_goes_back_to
     app.in_window(cx, |window, cx| window.click(("automation", 0usize), cx));
     settle(&app, cx);
     app.in_window(cx, |window, _| {
-        assert!(window.try_find("automation-delete").is_none(), "no loose trash");
-        assert!(window.try_find("automation-back").is_none(), "the band's arrow goes back");
+        assert!(
+            window.try_find("automation-delete").is_none(),
+            "no loose trash"
+        );
+        assert!(
+            window.try_find("automation-back").is_none(),
+            "the band's arrow goes back"
+        );
         let options = window.find("automation-options");
         assert_eq!(options.role(), Some(Role::Button));
         assert_eq!(options.label(), Some("Options"));
@@ -995,8 +1015,8 @@ async fn each_item_of_a_cards_menu_does_its_thing(cx: &mut TestAppContext) {
     open_the_menu(&app, cx);
     app.click(cx, "automation-menu-edit");
     settle(&app, cx);
-    assert!(shown(&app, cx, "editor-back"), "the editor");
-    app.click(cx, "editor-back");
+    assert!(shown(&app, cx, "editor-canvas"), "the editor");
+    app.click(cx, "band-back");
     settle(&app, cx);
     assert!(shown(&app, cx, "automation-body"), "its page");
     app.click(cx, "band-back");
@@ -1047,7 +1067,10 @@ async fn watch_tomls_automation_is_neither_renamed_nor_deleted_from_the_app(
     app.click(cx, "automation-options");
     settle(&app, cx);
     assert!(!shown(&app, cx, "automation-menu-delete"));
-    assert!(!shown(&app, cx, "automation-menu-pause"), "its schedule is the file's");
+    assert!(
+        !shown(&app, cx, "automation-menu-pause"),
+        "its schedule is the file's"
+    );
 }
 
 #[gpui_kit::test]
@@ -1074,7 +1097,11 @@ async fn pausing_keeps_the_automation_paused_and_its_card_says_so_until_it_resum
     assert_eq!(paused_saves(&backend), [true]);
     app.in_window(cx, |window, _| {
         let card = window.find(("automation", 0usize));
-        assert!(card.label().unwrap().ends_with("Paused"), "{:?}", card.label());
+        assert!(
+            card.label().unwrap().ends_with("Paused"),
+            "{:?}",
+            card.label()
+        );
     });
 
     app.in_window(cx, |window, cx| window.click(("automation", 0usize), cx));

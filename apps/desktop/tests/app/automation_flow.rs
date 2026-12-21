@@ -283,7 +283,6 @@ async fn a_step_added_is_kept_at_once_and_undo_takes_it_back(cx: &mut TestAppCon
     });
     assert!(disabled(&app, cx, "editor-undo"), "nothing to undo yet");
 
-    app.click(cx, "editor-triggers");
     settle(&app, cx);
     click(&app, cx, ("trigger-schedule", 0usize));
     settle(&app, cx);
@@ -326,11 +325,11 @@ async fn the_menu_of_a_step_disables_joins_and_removes(cx: &mut TestAppContext) 
         );
     });
     app.press(cx, "down");
-    assert!(focused(&app, cx, "node-menu-enabled"), "the first item");
+    assert!(focused(&app, cx, "node-menu-configure"), "the first item");
     app.press(cx, "up");
     assert!(focused(&app, cx, "node-menu-remove"), "around to the last");
     app.press(cx, "down");
-    assert!(focused(&app, cx, "node-menu-enabled"), "and back");
+    assert!(focused(&app, cx, "node-menu-configure"), "and back");
     app.click(cx, "node-menu-enabled");
     settle(&app, cx);
     assert!(!backend.automations()[0].nodes[0].enabled);
@@ -590,7 +589,7 @@ async fn the_schedule_dialog_says_what_is_wrong_in_the_persons_words_and_saves_w
     app.in_window(cx, |window, cx| window.input("soon", cx));
     settle(&app, cx);
     assert!(disabled(&app, cx, "dialog-save"), "not a time");
-    let why = "\u{201c}soon\u{201d} is not a time of day; write it as 09:00.";
+    let why = "\u{201c}soon\u{201d} isn't a time of day; write it as 09:00.";
     assert_eq!(app.label_of(cx, "dialog-problems"), why);
     app.in_window(cx, |window, _| {
         assert_eq!(window.find("dialog-save").description(), Some(why));
@@ -748,7 +747,7 @@ async fn a_cron_automation_opens_in_advanced_and_is_saved_unchanged(cx: &mut Tes
         );
         assert_eq!(
             window.find("schedule-advanced-kept").label(),
-            Some("The choices cannot show this schedule, so it is kept here as it is written.")
+            Some("The choices can't show this schedule, so it is kept here as it is written.")
         );
         assert_eq!(window.find("schedule-every").focused(), Some(true));
     });
@@ -798,7 +797,7 @@ async fn leaving_what_cannot_run_asks_and_discarding_puts_it_back(cx: &mut TestA
     settle(&app, cx);
     assert_eq!(backend.automations()[0].nodes.len(), 1);
 
-    app.click(cx, "editor-back");
+    app.click(cx, "band-back");
     settle(&app, cx);
     app.in_window(cx, |window, _| {
         let question = window.find("leave-question");
@@ -872,7 +871,7 @@ async fn a_new_automation_is_kept_once_something_is_done_and_discarding_removes_
     assert_eq!(kept[0].name, "New automation");
     let id = kept[0].id.clone();
 
-    app.click(cx, "editor-back");
+    app.click(cx, "band-back");
     settle(&app, cx);
     app.in_window(cx, |window, _| {
         assert_eq!(
@@ -898,6 +897,20 @@ async fn the_keyboard_opens_a_steps_menu_and_undoes_and_redoes_what_was_done(
     let app = in_editor(cx, backend.clone()).await;
     click(&app, cx, ("node", 1usize));
     settle(&app, cx);
+    assert!(
+        shown(&app, cx, "step-dialog"),
+        "a click opens the configuration of the step"
+    );
+    app.press(cx, "escape");
+    settle(&app, cx);
+    for _ in 0..20 {
+        if app.in_window(cx, |window, _| {
+            window.find(("node", 1usize)).focused() == Some(true)
+        }) {
+            break;
+        }
+        app.press(cx, "tab");
+    }
     app.press(cx, "enter");
     settle(&app, cx);
     assert!(
@@ -947,7 +960,7 @@ async fn a_name_typed_renames_the_automation_and_an_empty_one_is_what_leaving_as
     });
     settle(&app, cx);
     assert_eq!(backend.automations()[0].name, "", "kept as it is typed");
-    app.click(cx, "editor-back");
+    app.click(cx, "band-back");
     settle(&app, cx);
     app.in_window(cx, |window, _| {
         assert_eq!(
@@ -972,11 +985,14 @@ async fn a_problem_named_on_leaving_goes_to_the_step_or_the_name_it_is_about(
         window.press("backspace", cx);
     });
     settle(&app, cx);
-    app.click(cx, "editor-back");
+    app.click(cx, "band-back");
     settle(&app, cx);
     let named = problems(&app, cx);
     assert_eq!(named.len(), 2, "{named:?}");
-    let to_the_name = named.iter().position(|said| said == "It has no name.").unwrap();
+    let to_the_name = named
+        .iter()
+        .position(|said| said == "It has no name.")
+        .unwrap();
     let to_the_step = 1 - to_the_name;
     app.in_window(cx, |window, _| {
         let problem = window.find(("leave-problem", to_the_step));
@@ -990,7 +1006,7 @@ async fn a_problem_named_on_leaving_goes_to_the_step_or_the_name_it_is_about(
     app.press(cx, "escape");
     settle(&app, cx);
 
-    app.click(cx, "editor-back");
+    app.click(cx, "band-back");
     settle(&app, cx);
     click(&app, cx, ("leave-problem", to_the_name));
     settle(&app, cx);
@@ -1005,7 +1021,6 @@ async fn a_failure_to_keep_is_said_under_the_canvas(cx: &mut TestAppContext) {
         script.save_fails();
     });
     let app = in_editor(cx, backend.clone()).await;
-    app.click(cx, "editor-triggers");
     settle(&app, cx);
     click(&app, cx, ("trigger-schedule", 0usize));
     settle(&app, cx);
@@ -1014,7 +1029,7 @@ async fn a_failure_to_keep_is_said_under_the_canvas(cx: &mut TestAppContext) {
         assert_eq!(said.role(), Some(Role::Status));
         assert_eq!(
             said.label(),
-            Some("The automation could not be kept. The log says why.")
+            Some("Couldn't save the automation. Details in the log.")
         );
     });
 }
@@ -1245,21 +1260,18 @@ async fn the_list_is_a_grid_of_cards_each_with_its_name_its_steps_and_when_it_ru
         );
         assert_eq!(
             second.label(),
-            Some("Fans by hand. Fans (@other) \u{2192} Only what changed. By hand")
+            Some("Fans by hand. Fans (@other) \u{2192} Only what changed. Manual")
         );
         let (one, two) = (first.bounds(), second.bounds());
         assert_eq!(one.origin.y, two.origin.y, "side by side");
         assert!(two.origin.x > one.right());
         assert_eq!(one.size.height, two.size.height, "a row is as tall");
 
-        let search = window.find("automations-search").bounds();
-        let create = window.find("automations-create").bounds();
         assert!(
-            (create.size.height - search.size.height).abs() <= px(1.),
-            "Create is {:?} tall, the search {:?}",
-            create.size.height,
-            search.size.height
+            window.try_find("automations-search").is_none(),
+            "two cards need no search"
         );
+        let create = window.find("automations-create").bounds();
         assert!(create.size.width < px(120.), "as wide as its label");
     });
 }
@@ -1280,7 +1292,7 @@ async fn a_card_says_its_steps_and_when_it_runs_in_the_apps_language(cx: &mut Te
         );
         assert_eq!(
             window.find(("automation", 1usize)).label(),
-            Some("Fans by hand. No les sigues (@other) \u{2192} Solo lo que cambi\u{f3}. A mano") // i18n-allow
+            Some("Fans by hand. No los sigues (@other) \u{2192} Solo lo que cambi\u{f3}. Manual") // i18n-allow
         );
     });
 }
@@ -1371,7 +1383,7 @@ async fn a_run_going_says_running_and_is_read_again_until_it_ends(cx: &mut TestA
     });
     assert_eq!(
         lines_of(&app, cx, 0).first().map(String::as_str),
-        Some("Followers \u{b7} Your account: 2 came, 1 went, 120 accounts in all.")
+        Some("Followers \u{b7} Your account: 2 new, 1 lost, 120 accounts in all.")
     );
     let ended = reads_of(&backend, "a1");
     cx.executor().advance_clock(Duration::from_secs(10));
@@ -1561,7 +1573,7 @@ async fn a_run_with_what_it_found_kept_is_said_in_the_apps_words_and_one_kept_be
     assert_eq!(
         lines_of(&app, cx, 0),
         [
-            "Followers \u{b7} Your account: 2 came, 1 went, 120 accounts in all.",
+            "Followers \u{b7} Your account: 2 new, 1 lost, 120 accounts in all.",
             "+ @new_friend",
             "+ @late_comer",
             "\u{2212} @gone_away",
@@ -1586,7 +1598,7 @@ async fn what_a_run_found_and_when_are_said_in_spanish_too(cx: &mut TestAppConte
     assert_eq!(
         lines_of(&app, cx, 0).first().map(String::as_str),
         Some(
-            "Seguidores \u{b7} Tu cuenta: entraron 2 y salieron 1; 120 cuentas en total." // i18n-allow
+            "Seguidores \u{b7} Tu cuenta: nuevas: 2, perdidas: 1; 120 cuentas en total." // i18n-allow
         )
     );
 }
@@ -2116,7 +2128,6 @@ async fn a_first_automation_on_a_schedule_offers_once_to_start_with_the_system(
     settle(&app, cx);
     click(&app, cx, ("trigger-schedule", 0usize));
     settle(&app, cx);
-    app.click(cx, "editor-actions");
     settle(&app, cx);
     click(&app, cx, ("read-lists", 0usize));
     settle(&app, cx);
@@ -2134,7 +2145,7 @@ async fn a_first_automation_on_a_schedule_offers_once_to_start_with_the_system(
     );
     settle(&app, cx);
     assert_eq!(backend.automations()[0].edges.len(), 1, "joined");
-    app.click(cx, "editor-back");
+    app.click(cx, "band-back");
     settle(&app, cx);
     assert_eq!(problems(&app, cx), Vec::<String>::new());
     assert!(
@@ -2299,7 +2310,7 @@ async fn an_unfinished_automation_left_as_it_was_opened_asks_nothing(cx: &mut Te
     unfinished.disconnect(1, 2);
     let backend = scripted(vec![unfinished.clone()]);
     let app = in_editor(cx, backend.clone()).await;
-    app.click(cx, "editor-back");
+    app.click(cx, "band-back");
     settle(&app, cx);
     assert!(!shown(&app, cx, "leave-question"), "nothing to discard");
     assert!(!shown(&app, cx, "editor-canvas"));

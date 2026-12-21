@@ -620,6 +620,7 @@ fn history(
                     .test_support()
                     .role(Role::ListItem)
                     .aria_label(said)
+                    .when_some(requests, |row, requests| row.tooltip(parts::tip(requests)))
                     .flex()
                     .flex_col()
                     .gap(px(2.))
@@ -644,12 +645,6 @@ fn history(
                             )
                             .child(outcome),
                     )
-                    .children(requests.map(|requests| {
-                        div()
-                            .text_size(sp(12.))
-                            .text_color(color(palette.secondary))
-                            .child(requests)
-                    }))
                     .children(lines.into_iter().enumerate().map(|(line_at, line)| {
                         let id = (
                             SharedString::from(format!("automation-run-{at}-said")),

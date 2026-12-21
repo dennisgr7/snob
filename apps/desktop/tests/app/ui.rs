@@ -34,7 +34,7 @@ async fn the_splash_gives_way_to_the_start_screen_when_nobody_is_signed_in(
 
     app.until_screen(cx, start()).await;
 
-    assert_eq!(app.title(cx), ("Let's get started.".to_string(), true));
+    assert_eq!(app.title(cx), ("Sign in to use snob".to_string(), true));
     app.in_window(cx, |window, _| {
         for (id, label) in [
             ("start-browser", "Sign in to Instagram"),
@@ -302,7 +302,7 @@ async fn the_theme_and_the_language_are_the_system_s_and_follow_it_at_once(
         },
     );
     app.until_screen(cx, start()).await;
-    assert_eq!(app.title(cx).0, "Empecemos."); // i18n-allow
+    assert_eq!(app.title(cx).0, "Inicia sesión para usar snob"); // i18n-allow
     assert_eq!(app.label_of(cx, "test-badge"), "PRUEBA"); // i18n-allow
     let palette = |cx: &mut TestAppContext| cx.update(|cx| Look::now(cx).palette);
     assert_eq!(palette(cx), Palette::of(Scheme::Light, false));
@@ -321,7 +321,7 @@ async fn the_theme_and_the_language_are_the_system_s_and_follow_it_at_once(
         Look::now(cx).palette == Palette::of(Scheme::Dark, true) && window.rem_size() == px(32.)
     })
     .await;
-    assert_eq!(app.title(cx).0, "Empecemos."); // i18n-allow
+    assert_eq!(app.title(cx).0, "Inicia sesión para usar snob"); // i18n-allow
 }
 
 #[gpui_kit::test]
@@ -354,7 +354,7 @@ async fn a_method_chosen_can_be_backed_out_of(cx: &mut TestAppContext) {
         .await;
     app.click(cx, "back");
     app.until_screen(cx, start()).await;
-    assert_eq!(app.title(cx), ("Let's get started.".to_string(), true));
+    assert_eq!(app.title(cx), ("Sign in to use snob".to_string(), true));
 }
 
 #[gpui_kit::test]
@@ -388,6 +388,45 @@ async fn signing_in_in_the_browser_window_is_welcomed_and_then_home(cx: &mut Tes
 }
 
 #[gpui_kit::test]
+async fn the_welcome_gives_way_to_enter_escape_or_a_click(cx: &mut TestAppContext) {
+    for key in ["escape", "click", "enter"] {
+        let app = open(cx, Scripted::with(Vec::new()));
+        app.until_screen(cx, start()).await;
+        app.click(cx, "start-browser");
+        app.until_screen(cx, |screen| matches!(screen, Screen::Welcome(_)))
+            .await;
+        if key == "click" {
+            app.click(cx, "welcome");
+        } else {
+            app.press(cx, key);
+        }
+        let shell = app.shell.clone();
+        gpui_kit::test::TestAppContextExt::wait_for(
+            cx,
+            app.window,
+            Duration::from_millis(1500),
+            move |_, cx| *shell.read(cx).shown() == Screen::Home,
+        )
+        .await;
+    }
+}
+
+#[gpui_kit::test]
+async fn adding_an_account_goes_home_without_a_welcome(cx: &mut TestAppContext) {
+    let backend = Scripted::with(vec![account(42, "me", true)]);
+    let app = open(cx, backend.clone());
+    app.until_screen(cx, |screen| *screen == Screen::Home).await;
+    app.click(cx, "account");
+    app.click(cx, "menu-add");
+    app.until_screen(cx, |screen| {
+        matches!(screen, Screen::Start { back: true, .. })
+    })
+    .await;
+    app.click(cx, "start-browser");
+    app.until_screen(cx, |screen| *screen == Screen::Home).await;
+}
+
+#[gpui_kit::test]
 async fn canceling_the_browser_login_closes_its_window_and_is_no_error(cx: &mut TestAppContext) {
     let backend = Scripted::with(Vec::new());
     let app = open(cx, backend.clone());
@@ -403,7 +442,7 @@ async fn canceling_the_browser_login_closes_its_window_and_is_no_error(cx: &mut 
 
     backend.release();
     cx.run_until_parked();
-    assert_eq!(app.title(cx).0, "Let's get started.");
+    assert_eq!(app.title(cx).0, "Sign in to use snob");
 }
 
 #[gpui_kit::test]
@@ -422,7 +461,7 @@ async fn a_failure_says_why_in_words_and_keeps_its_code_folded_away(cx: &mut Tes
     app.until_screen(cx, |screen| matches!(screen, Screen::Failed { .. }))
         .await;
 
-    assert_eq!(app.title(cx), ("That did not work".to_string(), true));
+    assert_eq!(app.title(cx), ("Couldn't sign in".to_string(), true));
     let why = "Instagram wants to confirm it is you. Sign in with the browser to complete it.";
     app.in_window(cx, |window, _| {
         let said = window.find("error-why");
@@ -532,7 +571,7 @@ async fn a_check_that_does_not_answer_is_waited_for_and_then_given_up_on(cx: &mu
         )
     })
     .await;
-    assert_eq!(app.title(cx), ("Checking for updates".to_string(), true));
+    assert_eq!(app.title(cx), ("Checking for updates…".to_string(), true));
 
     app.until_screen(cx, |screen| *screen == Screen::Paste)
         .await;

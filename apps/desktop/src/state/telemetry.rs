@@ -409,8 +409,10 @@ mod tests {
             by_hand.is_empty(),
             "an action logged without act!: {by_hand:?}"
         );
+        let retired = [recorded::AppAction::ChangeProfileLayout];
         let unused: Vec<_> = recorded::AppAction::ALL
             .iter()
+            .filter(|action| !retired.contains(action))
             .filter(|action| {
                 let named = format!("AppAction::{}", variant(action.as_str()));
                 !sources.iter().any(|(_, text)| text.contains(&named))

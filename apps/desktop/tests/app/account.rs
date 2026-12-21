@@ -252,7 +252,7 @@ async fn a_sign_out_that_did_not_happen_is_said_and_the_account_stays(cx: &mut T
             .unwrap_or_default()
             .to_string();
         assert!(
-            said.contains("still signed in") && said.contains("E7Q2"),
+            said.starts_with("Couldn't sign out") && said.contains("E7Q2"),
             "{said}"
         );
     });
@@ -519,19 +519,17 @@ async fn the_agents_section_changes_the_mcp_settings_and_copies_what_a_client_ne
             window.find("settings-mcp-may-follow-block").checked(),
             Some(true)
         );
-        assert_eq!(
-            window.find("settings-mcp-may-save-allow").checked(),
-            Some(true)
-        );
         assert!(
             window
                 .try_find("settings-mcp-may-like_reel-allow")
                 .is_some()
         );
-        assert_eq!(
-            window.find("settings-mcp-may-like_post-note").label(),
-            Some("Not yet available to agents; saved for when it is.")
-        );
+        for later in ["settings-mcp-may-like_post", "settings-mcp-may-save"] {
+            assert!(
+                window.try_find(later).is_none(),
+                "{later}: what agents cannot do yet is left out"
+            );
+        }
     });
     app.click(cx, "settings-mcp-may-follow-ask");
     app.until(cx, |window, _| {
@@ -1281,7 +1279,7 @@ async fn deleting_history_asks_first_and_a_no_deletes_nothing(cx: &mut TestAppCo
         app.label_of(cx, "forget-title"),
         "Delete the history of @gone?"
     );
-    assert!(app.label_of(cx, "forget-body").contains("cannot be undone"));
+    assert!(app.label_of(cx, "forget-body").contains("can't be undone"));
     assert!(
         focused(&app, cx, "forget-cancel"),
         "on what changes nothing"
@@ -1809,7 +1807,10 @@ async fn the_palette_lists_what_the_screen_can_do_and_finds_it_by_typing(cx: &mu
                 .find(("palette-command", row))
                 .description()
                 .map(str::to_string);
-            assert!(described.is_some_and(|said| !said.is_empty()), "row {row}");
+            assert!(
+                described.is_none_or(|said| !said.is_empty()),
+                "row {row}: a note is left out, never said empty"
+            );
         }
         let groups: Vec<_> = (0..4usize)
             .filter_map(|group| window.try_find(("palette-group", group)))

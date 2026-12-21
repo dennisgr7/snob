@@ -442,7 +442,7 @@ fn stage_of(
 
     let again = |id: &'static str| {
         let page = entity.clone();
-        parts::button(id, look.tr("reels-try-again"), Kind::Primary, true, look)
+        parts::button(id, look.tr("try-again"), Kind::Primary, true, look)
             .on_click(move |_, window, cx| page.update(cx, |page, cx| page.retry(window, cx)))
     };
     let said = |id: &'static str, text: String, button: Option<Button>| {
@@ -2023,7 +2023,7 @@ fn comments_of(
                 .child(
                     parts::button(
                         "post-comments-retry",
-                        look.tr("reels-try-again"),
+                        look.tr("try-again"),
                         Kind::Secondary,
                         true,
                         look,

@@ -164,10 +164,10 @@ pub fn button_reason(button: &Button, now: Epoch, look: &Look) -> Option<String>
         }
         Button::Busy(None) => look.tr("profile-scan-busy"),
         Button::Held { until: Some(until) } => look.tr_with(
-            "profile-scan-held",
+            "paused-reading-until",
             &[("until", &words::until_words(*until, now, look))],
         ),
-        Button::Held { until: None } => look.tr("profile-scan-held-unknown"),
+        Button::Held { until: None } => look.tr("paused-reading"),
         Button::Offline => look.tr("profile-scan-offline"),
         Button::NoSnob => look.tr("profile-scan-no-snob"),
         Button::Private => look.tr("profile-scan-private"),
@@ -335,14 +335,14 @@ mod tests {
             (
                 "en",
                 "Up to 1 account",
-                "About a day: it waits for the day's accounts once",
+                "About a day (daily limit)",
                 "1 account left to read today",
             ),
             (
                 "es",
-                "Hasta 1 cuenta", // i18n-allow
-                "Un día, más o menos: espera una vez a las cuentas del día", // i18n-allow
-                "Queda 1 cuenta por leer hoy", // i18n-allow
+                "Hasta 1 cuenta",                      // i18n-allow
+                "Un día, más o menos (límite diario)", // i18n-allow
+                "Queda 1 cuenta por leer hoy",         // i18n-allow
             ),
         ] {
             let look = speaking(locale);
@@ -361,7 +361,7 @@ mod tests {
         );
         assert_eq!(
             said_words(&Said::Days(5), now, &en),
-            "About 5 days: it waits for the day's accounts 5 times"
+            "About 5 days (daily limit)"
         );
     }
 
@@ -374,22 +374,22 @@ mod tests {
         };
         assert_eq!(
             phase_words(&waiting, now, &speaking("en")),
-            "Waiting for the day's accounts, until tomorrow at 09:30"
+            "Waiting for the daily limit, until tomorrow at 09:30"
         );
         assert_eq!(
             phase_words(&waiting, now, &speaking("es")),
-            "Esperando a las cuentas del día, hasta mañana a las 09:30" // i18n-allow
+            "Esperando al límite diario, hasta mañana a las 09:30" // i18n-allow
         );
         let resting = Phase::Resting {
             until: at("2026-09-22 01:05"),
         };
         assert_eq!(
             phase_words(&resting, now, &speaking("es")),
-            "Descansando como lo haría una persona, hasta mañana a la 01:05" // i18n-allow
+            "Esperando para mantener un ritmo seguro, hasta mañana a la 01:05" // i18n-allow
         );
         assert_eq!(
             phase_words(&resting, now, &speaking("en")),
-            "Resting as a person would, until tomorrow at 01:05"
+            "Waiting to keep a safe pace, until tomorrow at 01:05"
         );
     }
 

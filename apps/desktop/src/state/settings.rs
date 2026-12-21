@@ -302,7 +302,7 @@ mod tests {
             Row::DiagnosticsLevel => "Level Counts Failures Everything Stays on this computer",
             Row::DiagnosticsFiles => "Files Open folder See events Detailed logging",
             Row::DiagnosticsExport => "Export Copy the report",
-            Row::Update => "Version 1.4.2 Check for updates download install restart",
+            Row::Update => "Updates Check for updates download install restart",
             Row::About => "snob Version 1.4.2 MIT License",
             Row::Developer => "Developed by Dennis GitHub repository profile",
             Row::Thanks => "Acknowledgments thanks credits licenses",

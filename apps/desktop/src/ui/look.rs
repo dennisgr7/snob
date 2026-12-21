@@ -161,7 +161,7 @@ mod tests {
             true,
         );
         assert_eq!(look.palette, Palette::of(Scheme::Dark, true));
-        assert_eq!(look.tr("start-title"), "Empecemos.");
+        assert_eq!(look.tr("start-title"), "Inicia sesi\u{f3}n para usar snob"); // i18n-allow
         assert!(!look.translucent(), "more contrast is no transparency");
     }
 

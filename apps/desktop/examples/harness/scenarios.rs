@@ -319,7 +319,11 @@ async fn on_the_own_profile<'a>(
 
 async fn username_copied_by_keys(stage: &mut Stage<'_>) -> anyhow::Result<()> {
     let app = on_the_own_profile(stage, "username").await?;
-    tab_to(app, "profile-username").await?;
+    tab_to(app, "profile-options").await?;
+    app.press("enter").await?;
+    app.until("the options", |seen| node(seen, "profile-menu").is_ok())
+        .await?;
+    down_to(app, "profile-copy-username").await?;
     app.press("enter").await?;
     let seen = app
         .until("the username copied", |seen| seen.clipboard.is_some())
@@ -474,8 +478,6 @@ async fn monthly_schedule_saved(stage: &mut Stage<'_>) -> anyhow::Result<()> {
     app.until("the flow", |seen| node(seen, "node#1").is_ok())
         .await?;
     app.click("node#1").await?;
-    app.press("enter").await?;
-    app.click("node-menu-configure").await?;
     app.until("the dialog", |seen| node(seen, "step-dialog").is_ok())
         .await?;
     let seen = app.click("schedule-frequency-month").await?;
@@ -555,7 +557,7 @@ pub fn results_shown(seen: &Answer) -> bool {
         })
 }
 
-const SCAN_DETAILS: &str = "The scan's details: its counts and their lists.";
+const SCAN_DETAILS: &str = "More details.";
 
 pub fn scan_says(seen: &Answer, wanted: impl Fn(&str) -> bool) -> bool {
     label(seen, "profile-scan-details").is_ok_and(|name| {
@@ -1000,7 +1002,7 @@ async fn first_start(stage: &mut Stage<'_>) -> anyhow::Result<()> {
     let seen = app.until_screen("start").await?;
     expect_eq(
         label(&seen, "title")?.as_str(),
-        "Let's get started.",
+        "Sign in to use snob",
         "the title",
     )?;
     expect_eq(
@@ -1424,8 +1426,8 @@ async fn forgetting_history(stage: &mut Stage<'_>) -> anyhow::Result<()> {
         })
         .await?;
     expect(
-        label(&seen, "forget-body")?.contains("cannot be undone"),
-        || "the question does not say it cannot be undone".to_string(),
+        label(&seen, "forget-body")?.contains("can't be undone"),
+        || "the question does not say it can't be undone".to_string(),
     )?;
     app.press("escape").await?;
     let seen = app
@@ -1688,7 +1690,7 @@ async fn follows_the_system(stage: &mut Stage<'_>) -> anyhow::Result<()> {
     app.say(Said::Locale("es-ES".to_string())).await?;
     let seen = app
         .until("the words in Spanish", |seen| {
-            label(seen, "title").is_ok_and(|title| title == "Empecemos.") // i18n-allow
+            label(seen, "title").is_ok_and(|title| title == "Inicia sesión para usar snob") // i18n-allow
         })
         .await?;
     expect_eq(seen.screen.as_str(), "start", "the screen after the change")?;
@@ -2430,10 +2432,9 @@ async fn stories_and_highlights(stage: &mut Stage<'_>) -> anyhow::Result<()> {
     expect(node(&seen, "stories-previous").is_err(), || {
         "the first story offers one before it".to_string()
     })?;
-    expect(
-        label(&seen, "stories-account")?.contains("@someone"),
-        || "the viewer does not say whose stories these are".to_string(),
-    )?;
+    expect(label(&seen, "stories-name")?.contains("someone"), || {
+        "the viewer does not say whose stories these are".to_string()
+    })?;
 
     app.press("right").await?;
     let seen = app
