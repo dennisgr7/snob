@@ -22,6 +22,12 @@ a report.
   `status --json` and `whoami --json` without a session too (a cooldown is a report, not a
   failure: its document on standard output, exit 5). A command line clap refuses is that
   object too when the line has `--json` or `--format json|ndjson` (reason `usage`, exit 2).
+- **`--json` asks any command for its answer as JSON**: where `--format` chooses among
+  several, `--json` is `--format json` (a default clap fills, so `--json` beside a
+  `--format` is refused); `login`, `logout`, `purge`, `account use`, `watch unit` and
+  `mcp key` print their document. `mcp key` never prints the key there: `new --json` keeps
+  it in the system keyring or refuses. `stories`, `highlights` and `post` keep their
+  download `--json`, and `posts` its `--format`, until that one becomes `--report`.
 - **The exit number is the outcome's, but for two reasons** (`exit_number_of`):
   `consent_required` exits 6, where `-y` would have done it, and `budget_wait` (past
   `--max-wait`) exits 5, while their `code` stays `interrupted`. Whoever reads a number

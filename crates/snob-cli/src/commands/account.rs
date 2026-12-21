@@ -46,6 +46,10 @@ async fn make_active(args: &AccountUseArgs) -> Result<Outcome> {
         None,
     )
     .await?;
+    if args.output.json {
+        crate::case::print_json(&used)?;
+        return Ok(Outcome::Ok);
+    }
     let mut lines = used.text.lines();
     if let Some(first) = lines.next() {
         ui::say!("{first}");

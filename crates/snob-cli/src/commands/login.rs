@@ -66,6 +66,7 @@ pub async fn add_by_browser(store: SecretStore, paths: &AppPaths) -> Result<Outc
         csrftoken: None,
         add: true,
         keep_profile: false,
+        output: Default::default(),
     };
     run(args, store, paths, None, false).await
 }
@@ -197,6 +198,7 @@ async fn by_browser(
         "Which browser should snob open?"
     };
     let found = choose_browser(purpose, &installed)?;
+    let json = args.output.json;
     let request = Request {
         renewing: renewing.map(|account| account.pk.to_string()),
         place: if remote { Place::Link } else { Place::Window },
@@ -212,7 +214,7 @@ async fn by_browser(
     )
     .await;
     match ran {
-        Ok(done) => Ok(say(&done.0)),
+        Ok(done) => say(&done.0, json),
         Err(failure) if failure.error().downcast_ref::<login::Canceled>().is_some() => {
             ui::info("Login canceled.");
             Ok(Outcome::Interrupted)
@@ -260,6 +262,7 @@ async fn by_paste(args: LoginArgs, store: SecretStore, paths: &AppPaths) -> Resu
         bail!("no sessionid was entered");
     }
 
+    let json = args.output.json;
     let cancel = interrupt::install();
     let stored = login::by_paste(
         &sessionid,
@@ -271,10 +274,14 @@ async fn by_paste(args: LoginArgs, store: SecretStore, paths: &AppPaths) -> Resu
         crate::front::open_config(),
     )
     .await?;
-    Ok(say(&stored))
+    say(&stored, json)
 }
 
-fn say(stored: &Stored) -> Outcome {
+fn say(stored: &Stored, json: bool) -> Result<Outcome> {
+    if json {
+        crate::case::print_json(&stored.document())?;
+        return Ok(Outcome::Ok);
+    }
     let said = stored.said();
     crate::ui::say!("{}", said.stored);
     if let Some(why) = &said.unconfirmed {
@@ -289,7 +296,7 @@ fn say(stored: &Stored) -> Outcome {
 
     ui::info("Try \"snob scan\" for the whole picture, or \"snob unfollowers\".");
 
-    Outcome::Ok
+    Ok(Outcome::Ok)
 }
 
 fn resolve_user_agent() -> Result<Agent> {
@@ -363,6 +370,7 @@ mod tests {
             csrftoken: None,
             add: false,
             keep_profile: false,
+            output: Default::default(),
         }
     }
 

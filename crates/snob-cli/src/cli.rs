@@ -1,5 +1,6 @@
 use std::path::PathBuf;
 
+use clap::builder::ArgPredicate;
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use snob_core::doc::mcp::AgentKind;
 #[cfg(feature = "mcp")]
@@ -8,7 +9,7 @@ pub use snob_mcp::args::{
 };
 #[cfg(feature = "mcp-http")]
 pub use snob_mcp::args::{
-    McpGrantsArgs, McpGrantsCommand, McpKeyCommand, McpKeyNewArgs, McpKeyShowArgs,
+    McpGrantsArgs, McpGrantsCommand, McpKeyCommand, McpKeyNewArgs, McpKeyRevokeArgs, McpKeyShowArgs,
 };
 
 #[derive(Parser, Debug)]
@@ -1286,6 +1287,9 @@ pub struct LoginArgs {
     /// script written for it still runs.
     #[arg(long, requires = "browser", hide = true)]
     pub keep_profile: bool,
+
+    #[command(flatten)]
+    pub output: StatusOutputArgs,
 }
 
 #[derive(Args, Debug)]
@@ -1417,6 +1421,9 @@ pub struct AccountUseArgs {
     /// The account, by username or id
     #[arg(value_name = "USER")]
     pub name: String,
+
+    #[command(flatten)]
+    pub output: StatusOutputArgs,
 }
 
 #[derive(Args, Debug)]
@@ -1430,6 +1437,9 @@ pub struct LogoutArgs {
     /// a script written for it still runs.
     #[arg(long, hide = true)]
     pub purge_profile: bool,
+
+    #[command(flatten)]
+    pub output: StatusOutputArgs,
 }
 
 #[derive(Args, Debug)]
@@ -1440,6 +1450,9 @@ pub struct PurgeArgs {
     /// List what would be deleted and delete nothing
     #[arg(long, conflicts_with = "yes")]
     pub dry_run: bool,
+
+    #[command(flatten)]
+    pub output: StatusOutputArgs,
 }
 
 /// The options every command that prints a list of accounts takes.
@@ -1600,8 +1613,16 @@ pub struct FilterArgs {
 #[derive(Args, Debug, Clone, Default)]
 pub struct OutputArgs {
     /// Output format. Defaults to a table on a terminal and JSON in a pipe.
-    #[arg(long, value_enum)]
+    #[arg(
+        long,
+        value_enum,
+        default_value_if("json", ArgPredicate::IsPresent, Some("json"))
+    )]
     pub format: Option<Format>,
+
+    /// Same as --format json
+    #[arg(long, conflicts_with = "format")]
+    pub json: bool,
 
     /// Write the result to a file instead of standard output ("-" is
     /// standard output)
@@ -1735,9 +1756,9 @@ pub struct ProgressArgs {
 
 /// The status-object switch, for commands that report the state of things.
 ///
-/// `--json` is for a status object; `--format` is for a document. One
-/// definition holds the first half of that convention the way the narrowed
-/// format enums hold the second.
+/// `--json` asks every command for its answer as JSON: here, where the
+/// answer has one shape, it is the only switch; where `--format` chooses
+/// among several, `--json` is the same as `--format json`.
 #[derive(Args, Debug, Clone, Copy, Default)]
 pub struct StatusOutputArgs {
     /// Return the data as JSON
@@ -2201,6 +2222,9 @@ pub struct WatchUnitArgs {
     /// your Windows password and keeps it
     #[arg(long, requires = "install")]
     pub signed_out: bool,
+
+    #[command(flatten)]
+    pub output: StatusOutputArgs,
 }
 
 /// The schedulers `snob watch unit` prints for.
@@ -2302,8 +2326,16 @@ pub struct ProfileArgs {
     pub target: Option<String>,
 
     /// Output format. Defaults to a table on a terminal and JSON in a pipe.
-    #[arg(long, value_enum)]
+    #[arg(
+        long,
+        value_enum,
+        default_value_if("json", ArgPredicate::IsPresent, Some("json"))
+    )]
     pub format: Option<ProfileFormat>,
+
+    /// Same as --format json
+    #[arg(long, conflicts_with_all = ["format", "interactive"])]
+    pub json: bool,
 
     /// Write the result to a file instead of standard output ("-" is
     /// standard output)

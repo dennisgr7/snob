@@ -52,7 +52,7 @@ pub async fn run_on(
         request(false),
     )
     .await?;
-    finish(&purged)
+    finish(&purged, args.output.json)
 }
 
 fn whose(purged: &Purged) -> String {
@@ -63,15 +63,22 @@ fn whose(purged: &Purged) -> String {
 }
 
 fn ask(args: &PurgeArgs, surveyed: &Purged, someone_is_there: bool) -> Result<Option<Outcome>> {
+    let json = args.output.json;
+    if json && (surveyed.text == Purged::NOTHING_STORED || args.dry_run) {
+        crate::case::print_json(surveyed)?;
+        return Ok(Some(Outcome::Ok));
+    }
     if surveyed.text == Purged::NOTHING_STORED {
         crate::ui::say!("{}", Purged::NOTHING_STORED);
         report_the_binary();
         return Ok(Some(Outcome::Ok));
     }
 
-    crate::ui::say!("This will delete, from this computer:");
-    for line in &surveyed.removes {
-        crate::ui::say!("  {line}");
+    if !json {
+        crate::ui::say!("This will delete, from this computer:");
+        for line in &surveyed.removes {
+            crate::ui::say!("  {line}");
+        }
     }
 
     if args.dry_run {
@@ -92,7 +99,15 @@ fn ask(args: &PurgeArgs, surveyed: &Purged, someone_is_there: bool) -> Result<Op
         ));
     }
 
+    if !args.consent.yes && json {
+        for line in &surveyed.removes {
+            ui::info(&format!("  {line}"));
+        }
+    }
     if !args.consent.yes && !ui::confirm("\nDelete all of it?", false)? {
+        if json {
+            return Err(ExitError::new(Outcome::Interrupted, "nothing was deleted").into());
+        }
         crate::ui::say!("Nothing was deleted.");
         return Ok(Some(Outcome::Interrupted));
     }
@@ -100,7 +115,14 @@ fn ask(args: &PurgeArgs, surveyed: &Purged, someone_is_there: bool) -> Result<Op
     Ok(None)
 }
 
-fn finish(purged: &Purged) -> Result<Outcome> {
+fn finish(purged: &Purged, json: bool) -> Result<Outcome> {
+    if json {
+        if purged.not_removed > 0 {
+            return Err(ExitError::new(Outcome::Error, "some of it could not be removed").into());
+        }
+        crate::case::print_json(purged)?;
+        return Ok(Outcome::Ok);
+    }
     if purged.jobs_stopped > 0 {
         crate::ui::say!(
             "Stopped {} {} first.",

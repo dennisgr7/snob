@@ -9,7 +9,7 @@ use snob_engine::api;
 use snob_engine::api::mcp::key_change::Request;
 use snob_engine::foundations::exit::ExitError;
 
-use crate::cli::{McpKeyCommand, McpKeyNewArgs, McpKeyShowArgs};
+use crate::cli::{McpKeyCommand, McpKeyNewArgs, McpKeyRevokeArgs, McpKeyShowArgs};
 use crate::ui;
 
 fn may_print(print: bool, terminal: bool) -> bool {
@@ -21,7 +21,7 @@ pub async fn run(command: &McpKeyCommand) -> Result<Outcome> {
     match command {
         McpKeyCommand::New(args) => new(args, terminal).await,
         McpKeyCommand::Show(args) => show(args, terminal).await,
-        McpKeyCommand::Revoke => revoke().await,
+        McpKeyCommand::Revoke(args) => revoke(args).await,
     }
 }
 
@@ -40,6 +40,22 @@ async fn new(args: &McpKeyNewArgs, terminal: bool) -> Result<Outcome> {
     .await?;
     let made = changed.made.as_ref().expect("a new key is made");
     let replacing = changed.before == KeyringBefore::Key;
+    if args.json {
+        if !changed.kept {
+            return Err(ExitError::new(
+                Outcome::Error,
+                "there is no system keyring on this machine to keep the MCP key in, and \
+                 --json does not print it, so it was kept nowhere",
+            )
+            .with_hint(format!(
+                "run \"snob mcp key new --env\" in a terminal, and set {ENV} to what it \
+                 prints in the server's environment"
+            ))
+            .into());
+        }
+        crate::case::print_json(&changed)?;
+        return Ok(Outcome::Ok);
+    }
     if !changed.kept && !printable {
         return Err(ExitError::new(
             Outcome::Error,
@@ -116,6 +132,10 @@ async fn show(args: &McpKeyShowArgs, terminal: bool) -> Result<Outcome> {
         .into());
     }
     let told = crate::case::run::<api::mcp::Key>(api::mcp::key::Request, None).await?;
+    if args.json {
+        crate::case::print_json(&told)?;
+        return Ok(Outcome::Ok);
+    }
     let source = match told.held {
         KeyHeld::Environment => Source::Environment,
         KeyHeld::Keyring => Source::Keyring,
@@ -161,8 +181,12 @@ async fn show(args: &McpKeyShowArgs, terminal: bool) -> Result<Outcome> {
     Ok(Outcome::Ok)
 }
 
-async fn revoke() -> Result<Outcome> {
+async fn revoke(args: &McpKeyRevokeArgs) -> Result<Outcome> {
     let changed = change(Request::Revoke).await?;
+    if args.json {
+        crate::case::print_json(&changed)?;
+        return Ok(Outcome::Ok);
+    }
     match (changed.before, changed.was) {
         (KeyringBefore::Key, Some(fingerprint)) => {
             ui::say!("The MCP key, fingerprint {fingerprint}, was removed from the system keyring.")

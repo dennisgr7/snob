@@ -675,12 +675,14 @@ mod tests {
         let to_file = OutputArgs {
             format: None,
             path: Some(PathBuf::from("result.csv")),
+            json: false,
         };
         assert_eq!(destination(&to_file).unwrap().format(), Format::Csv);
 
         let binary = OutputArgs {
             format: Some(Format::Xlsx),
             path: None,
+            json: false,
         };
         assert!(destination(&binary).is_err());
     }

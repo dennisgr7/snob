@@ -172,7 +172,10 @@ fn wording_for(cli: &Cli) -> snob_cli::report::Wording {
         Command::HomeFeed(args) => args.output.json,
         Command::Status(args) => args.output.json,
         Command::Account(AccountCommand::List(args)) => args.output.json,
-        Command::Account(AccountCommand::Use(_)) | Command::Purge(_) => cli.stop_when_stdin_closes,
+        Command::Account(AccountCommand::Use(args)) => {
+            args.output.json || cli.stop_when_stdin_closes
+        }
+        Command::Purge(args) => args.output.json || cli.stop_when_stdin_closes,
         Command::Follow(args) | Command::Unfollow(args) => args.output.json,
         Command::Like(args) | Command::Unlike(args) => args.output.json,
         Command::Watch(args) => match &args.command {
@@ -181,17 +184,18 @@ fn wording_for(cli: &Cli) -> snob_cli::report::Wording {
             Some(WatchCommand::Check(check)) => check.output.json,
             Some(WatchCommand::Status(status)) => status.output.json,
             Some(WatchCommand::Deliver(deliver)) => deliver.output.json,
-            Some(WatchCommand::Unit(_)) => false,
+            Some(WatchCommand::Unit(unit)) => unit.output.json,
             Some(WatchCommand::Diff(diff)) => diff.output.json,
             Some(WatchCommand::Setup(_)) => false,
             Some(WatchCommand::Automations(listed)) => listed.output.json,
             Some(WatchCommand::Start(start)) => start.output.json,
             Some(WatchCommand::Library(library)) => library.output.json,
         },
-        Command::Login(_) | Command::BrowserOwner => false,
+        Command::Login(args) => args.output.json,
+        Command::BrowserOwner => false,
         Command::Pfp(args) => args.json,
         Command::Fetch(args) => args.json,
-        Command::Logout(args) => args.all && cli.stop_when_stdin_closes,
+        Command::Logout(args) => args.output.json || (args.all && cli.stop_when_stdin_closes),
         Command::Update(args) => args.json,
         Command::Telemetry(args) => match &args.command {
             None => args.output.json,
@@ -224,6 +228,12 @@ fn wording_for(cli: &Cli) -> snob_cli::report::Wording {
             Some(snob_cli::cli::McpCommand::Settings(settings)) => settings.json,
             #[cfg(feature = "mcp-http")]
             Some(snob_cli::cli::McpCommand::Grants(grants)) => grants.json,
+            #[cfg(feature = "mcp-http")]
+            Some(snob_cli::cli::McpCommand::Key(key)) => match key {
+                snob_cli::cli::McpKeyCommand::New(new) => new.json,
+                snob_cli::cli::McpKeyCommand::Show(show) => show.json,
+                snob_cli::cli::McpKeyCommand::Revoke(revoke) => revoke.json,
+            },
             _ => false,
         },
     };
