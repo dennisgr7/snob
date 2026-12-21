@@ -165,7 +165,9 @@ only starts `snob watch once --when-due` (`background::Asks`).
   with Try again, never as no automation. A run that failed is drawn in the error's color
   with its icon and offers the log.
 - **Leaving an automation as it was opened asks nothing**, whatever it lacks
-  (`state::editing::Editing::leaving`); a change that leaves it unable to run asks first.
+  (`state::editing::Editing::leaving`); a change that leaves it unable to run asks first,
+  and each problem the question names goes to the step it is about with its settings
+  open, or to the name (`go_to_the_problem`).
 - **A card and its page open the same "⋯" menu** (`screens::automation_menu`): Run now,
   Pause or Resume, Rename, Open editor, Notifications and Delete; the page has no trash
   and no arrow of its own, the band's goes back. **Pause keeps the automation as it is**

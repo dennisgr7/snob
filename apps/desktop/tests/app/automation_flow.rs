@@ -961,6 +961,44 @@ async fn a_name_typed_renames_the_automation_and_an_empty_one_is_what_leaving_as
 }
 
 #[gpui_kit::test]
+async fn a_problem_named_on_leaving_goes_to_the_step_or_the_name_it_is_about(
+    cx: &mut TestAppContext,
+) {
+    let backend = scripted(vec![on_another("someone", None)]);
+    let app = in_editor(cx, backend.clone()).await;
+    click(&app, cx, "editor-name");
+    app.in_window(cx, |window, cx| {
+        window.press(crate::common::SELECT_ALL, cx);
+        window.press("backspace", cx);
+    });
+    settle(&app, cx);
+    app.click(cx, "editor-back");
+    settle(&app, cx);
+    let named = problems(&app, cx);
+    assert_eq!(named.len(), 2, "{named:?}");
+    let to_the_name = named.iter().position(|said| said == "It has no name.").unwrap();
+    let to_the_step = 1 - to_the_name;
+    app.in_window(cx, |window, _| {
+        let problem = window.find(("leave-problem", to_the_step));
+        assert_eq!(problem.role(), Some(Role::Button));
+    });
+
+    click(&app, cx, ("leave-problem", to_the_step));
+    settle(&app, cx);
+    assert!(!shown(&app, cx, "leave-question"));
+    assert!(shown(&app, cx, "step-dialog"), "the step's settings open");
+    app.press(cx, "escape");
+    settle(&app, cx);
+
+    app.click(cx, "editor-back");
+    settle(&app, cx);
+    click(&app, cx, ("leave-problem", to_the_name));
+    settle(&app, cx);
+    assert!(!shown(&app, cx, "leave-question"));
+    assert!(focused(&app, cx, "editor-name"), "the name is typed in");
+}
+
+#[gpui_kit::test]
 async fn a_failure_to_keep_is_said_under_the_canvas(cx: &mut TestAppContext) {
     let backend = scripted(vec![daily()]);
     backend.script(|script| {

@@ -823,6 +823,35 @@ impl AutomationsPage {
             return;
         };
         self.close_the_node_menu(window, cx);
+        self.open_the_configuration_of(id, window, cx);
+    }
+
+    pub(crate) fn go_to_the_problem(
+        &mut self,
+        node: Option<NodeId>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.keep_editing(window, cx);
+        let Some(edit) = self.edit.as_ref() else {
+            return;
+        };
+        let Some(id) = node else {
+            let name = edit.name.clone();
+            name.update(cx, |input, cx| input.focus(window, cx));
+            return;
+        };
+        let Some(at) = edit.state.automation().node(id).map(|node| node.at) else {
+            return;
+        };
+        if let Some(edit) = self.edit_mut() {
+            edit.selected = Some(id);
+        }
+        self.show_a_step_put(at, cx);
+        self.open_the_configuration_of(id, window, cx);
+    }
+
+    fn open_the_configuration_of(&mut self, id: NodeId, window: &mut Window, cx: &mut Context<Self>) {
         let look = Look::now(cx).clone();
         let Some((step, told)) = self.edit_mut().and_then(|edit| {
             let automation = edit.state.automation();

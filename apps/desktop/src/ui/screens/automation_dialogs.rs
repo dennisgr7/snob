@@ -315,13 +315,20 @@ fn question(
         .enumerate()
         .map(|(at, problem)| {
             let words = problem_words(problem, edit_automation, look);
-            div()
-                .id(("leave-problem", at))
-                .test_support()
-                .role(Role::ListItem)
-                .aria_label(words.clone())
+            let node = problem.node();
+            gpui_kit::base::Button::new(("leave-problem", at))
+                .role(Role::Button)
+                .accessibility_label(words.clone())
+                .w_full()
                 .flex()
+                .items_start()
                 .gap(sp(8.))
+                .px(sp(8.))
+                .py(sp(6.))
+                .rounded(px(crate::theme::tokens::shape::CONTROL_RADIUS))
+                .cursor_pointer()
+                .child(parts::glass::lively(look))
+                .focus_visible(parts::focus_ring(&palette))
                 .text_size(sp(14.))
                 .line_height(sp(21.))
                 .text_color(color(palette.text))
@@ -330,7 +337,10 @@ fn question(
                         .mt(px(2.))
                         .text_color(color(palette.error)),
                 )
-                .child(words)
+                .child(div().flex_1().min_w_0().text_left().child(words))
+                .on_click(cx.listener(move |page, _, window, cx| {
+                    page.go_to_the_problem(node, window, cx);
+                }))
                 .into_any_element()
         })
         .collect();
