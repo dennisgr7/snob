@@ -208,6 +208,12 @@ impl Native {
         *self.tray.borrow_mut() = Some(tray);
     }
 
+    pub fn say_in_the_tray(&self, words: &super::tray::Words) {
+        if let Some(tray) = &*self.tray.borrow() {
+            tray.say(words);
+        }
+    }
+
     pub fn woke(&self) -> Arc<tokio::sync::Notify> {
         Arc::clone(&self.woke)
     }

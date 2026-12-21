@@ -434,19 +434,14 @@ fn main() -> anyhow::Result<()> {
         let tray_host = native.clone();
         let woke = native.as_ref().map(|native| native.woke());
         let tray = real_system.then(|| {
-            let look = ui::look::Look::now(cx);
-            let words = tray::Words {
-                tooltip: look.tr("tray-tooltip"),
-                open: look.tr("tray-open"),
-                quit: look.tr("tray-quit"),
-            };
-            Tray::show(words, asked.clone())
+            Tray::show(ui::tray_words(ui::look::Look::now(cx)), asked.clone())
                 .inspect_err(|e| tracing::warn!(error = %e, "no icon next to the clock"))
                 .ok()
         });
         let tray_up = match (tray.flatten(), tray_host) {
             (Some(tray), Some(host)) => {
                 host.set_tray(tray);
+                ui::follow_the_tray_words(move |words| host.say_in_the_tray(words), cx);
                 true
             }
             _ => false,

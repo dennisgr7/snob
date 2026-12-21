@@ -8,6 +8,7 @@ pub enum Asked {
     Quit,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Words {
     pub tooltip: String,
     pub open: String,
@@ -19,6 +20,8 @@ const QUIT: &str = "quit";
 
 pub struct Tray {
     icon: TrayIcon,
+    open: MenuItem,
+    quit: MenuItem,
 }
 
 fn picture() -> anyhow::Result<Icon> {
@@ -116,7 +119,15 @@ impl Tray {
             .with_menu(Box::new(menu))
             .with_menu_on_left_click(cfg!(target_os = "macos"))
             .build()?;
-        Ok(Self { icon })
+        Ok(Self { icon, open, quit })
+    }
+
+    pub fn say(&self, words: &Words) {
+        self.open.set_text(&words.open);
+        self.quit.set_text(&words.quit);
+        if let Err(e) = self.icon.set_tooltip(Some(&words.tooltip)) {
+            tracing::debug!(error = %e, "the icon next to the clock keeps its old words");
+        }
     }
 
     pub fn refresh_icon(&self) {

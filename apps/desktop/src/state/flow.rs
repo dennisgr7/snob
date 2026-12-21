@@ -276,7 +276,7 @@ impl Flow {
             .into_iter()
             .filter(|screen| match Place::of(screen) {
                 Some(place) => offered.contains(&place),
-                None => matches!(screen, Screen::Profile(_) | Screen::Scan { .. }),
+                None => screen.is_a_page(),
             })
             .collect();
         way.dedup();
@@ -1036,7 +1036,7 @@ mod tests {
     }
 
     #[test]
-    fn a_window_opened_again_comes_back_to_the_way_left_but_not_to_a_list() {
+    fn a_window_opened_again_comes_back_to_the_way_left_and_its_list() {
         let (mut left, _) = after([loaded(Found::SignedIn(me()))]);
         left.on(Event::Go(Place::Reels));
         left.on(Event::OpenProfile(someone()));
@@ -1049,8 +1049,7 @@ mod tests {
 
         let (mut flow, _) = after([loaded(Found::SignedIn(me()))]);
         assert!(flow.come_back(way.clone()));
-        assert_eq!(flow.screen(), &Screen::Profile(someone()));
-        assert_eq!(flow.trail(), [Screen::Reels]);
+        assert_eq!(flow.way_here(), way);
         assert!(!flow.come_back(way), "once, from Home");
 
         let (mut nobody, _) = after([loaded(Found::Nobody)]);

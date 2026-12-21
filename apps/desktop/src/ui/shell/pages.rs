@@ -746,6 +746,13 @@ pub struct PeopleList {
     shell: WeakEntity<Shell>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Reads {
+    Itself,
+    OnlyWhatIsKept,
+    Nothing,
+}
+
 pub struct ListMenu {
     pub focus: FocusHandle,
     pub since: Instant,
@@ -1480,6 +1487,7 @@ pub(crate) struct Pages {
     pub parked: people::Parked<(Pk, Side)>,
     pub parked_lists: HashMap<(Pk, Side), Entity<PeopleList>>,
     pub consented: Option<(Pk, Side, Pk)>,
+    pub come_back_to: HashSet<(Pk, Side)>,
     pub results: HashMap<Pk, Entity<PeopleList>>,
     pub parked_results: people::Parked<Pk>,
     pub parked_result_lists: HashMap<Pk, Entity<PeopleList>>,
@@ -1703,7 +1711,9 @@ impl Shell {
             Screen::People { owner, side } if !self.pages.lists.contains_key(&(owner.pk, side)) => {
                 self.find_the_scan(window, cx);
                 let claimed = self.claims(owner.pk, side, cx);
+                let came_back = self.pages.come_back_to.remove(&(owner.pk, side));
                 let may_read = !claimed
+                    && !came_back
                     && self.active().is_some_and(|viewer| {
                         let viewer = viewer.named.pk;
                         consented == Some((owner.pk, side, viewer))
@@ -1741,7 +1751,12 @@ impl Shell {
                         }
                     }
                     (None, None) => {
-                        self.open_the_list(owner, side, may_read, window, cx);
+                        let reads = match (may_read, came_back) {
+                            (true, _) => Reads::Itself,
+                            (false, true) => Reads::OnlyWhatIsKept,
+                            (false, false) => Reads::Nothing,
+                        };
+                        self.open_the_list(owner, side, reads, window, cx);
                         if let Some(list) = self.pages.lists.get(&key) {
                             list.update(cx, |list, _| list.claimed = claimed);
                         }
@@ -2395,6 +2410,7 @@ impl Shell {
             });
             cx.notify();
         } else {
+            self.pages.come_back_to.remove(&(profile.named.pk, side));
             self.happened(
                 Event::OpenList {
                     owner: profile.named,
@@ -2421,6 +2437,9 @@ impl Shell {
         if let Some(asked) = self.pages.asking.take() {
             act!(cx, self.backend, AppAction::ConsentToList);
             self.pages.consented = Some((asked.owner.pk, asked.side, asked.viewer));
+            self.pages
+                .come_back_to
+                .remove(&(asked.owner.pk, asked.side));
             self.happened(
                 Event::OpenList {
                     owner: asked.owner,
@@ -2436,7 +2455,7 @@ impl Shell {
         &mut self,
         owner: Named,
         side: Side,
-        may_read: bool,
+        reads: Reads,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -2447,10 +2466,11 @@ impl Shell {
         let pk = owner.pk;
         let list = cx.new(|cx| PeopleList::new(owner.clone(), side, viewer, backend, shell, cx));
         self.pages.lists.insert((owner.pk, side), list.clone());
-        let kept = self.backend.list_kept(owner, side, viewer);
+        let kept = self.backend.list_kept(owner.clone(), side, viewer);
         cx.spawn_in(window, async move |this, cx| {
             let kept = kept.await.ok().flatten();
             this.update_in(cx, |this, window, cx| {
+                let nothing_kept = kept.is_none();
                 if let Some(kept) = kept {
                     list.update(cx, |list, cx| list.show_kept(kept, cx));
                 }
@@ -2467,8 +2487,16 @@ impl Shell {
                         cx.notify();
                     });
                 }
-                if may_read && shown && unread && !claimed {
+                if reads == Reads::Itself && shown && unread && !claimed {
                     this.read_the_rows(&list, window, cx);
+                }
+                let here = Screen::People { owner, side };
+                if reads == Reads::OnlyWhatIsKept
+                    && nothing_kept
+                    && !claimed
+                    && *this.flow.screen() == here
+                {
+                    this.happened(Event::Back, window, cx);
                 }
             })
             .ok();
