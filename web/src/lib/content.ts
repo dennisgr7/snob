@@ -1,6 +1,5 @@
 import { SITE } from './site.ts';
 import type { TerminalLine } from './terminal.ts';
-import { VERSION } from './version.ts';
 
 
 export type Platform = 'windows' | 'macos' | 'linux' | 'mobile';
@@ -59,8 +58,8 @@ export const INSTALL = [
     name: 'Debian · Ubuntu',
     note: 'The .deb for your architecture, downloaded from the releases page.',
     blocks: [
-      { label: 'x86_64', commands: [`sudo apt install ./snob-v${VERSION}-x86_64-unknown-linux-musl.deb`] },
-      { label: 'ARM64', commands: [`sudo apt install ./snob-v${VERSION}-aarch64-unknown-linux-musl.deb`] },
+      { label: 'x86_64', commands: ['sudo apt install ./snob-v*-x86_64-unknown-linux-musl.deb'] },
+      { label: 'ARM64', commands: ['sudo apt install ./snob-v*-aarch64-unknown-linux-musl.deb'] },
     ],
     link: { label: 'Releases', href: RELEASES },
   },
