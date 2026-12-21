@@ -69,7 +69,18 @@ whether or not it is enabled.
   (`dialog::Card`: the veil, the glass, the arrival, the role) with two panes in place of
   a header, a body and answers, since they ask nothing.
 - **Keys are shown, bound and announced (`aria-keyshortcuts`) from one table**,
-  `ui::keys`, so a shortcut shown is the one bound.
+  `ui::keys`, so a shortcut shown is the one bound. Ctrl+1 to 4 (⌘ on macOS) go to the
+  rail's sections in their order, and each rail button's tooltip names its key. macOS
+  has a menu bar of its own, the app's (Settings, Quit) and Window (Close Window), so
+  ⌘Q and ⌘W do what they do elsewhere there.
+- **The way back is a section's own** (`state::flow`): going to a section from the rail,
+  its key or the palette starts the way back anew, so a section's own screen is a root
+  and the band's Back arrow stands there, disabled, where it is always drawn.
+- **One "⋯" menu holds what a post, a reel or a story offers beyond its marks**: the
+  feed's cards, the post viewer, the Reels section and the story viewer open it with the
+  same button, and `s` opens it in the viewers. Downloading, copying the link and opening
+  on Instagram are there; the story viewer's also has "Go on by itself" and incognito, which
+  leave the header room for the name.
 - **The reel playing is never read for the band's glow** (`Picture::AsLit`): it is 52 px
   under the band, out of the blur's 48 px, and reading a video each frame is a cost the
   glow does not pay.
@@ -81,11 +92,12 @@ whether or not it is enabled.
 
 ### Home
 
-- **Two columns where both fit whole** (`state::home::columns`): the feed takes the room
-  the summary, 320 at the page's right edge, leaves: the stories run its whole width from the
-  title's left edge, and the posts, up to 820, are centered under them; narrower, or under
-  larger text, the summary stands above the feed. While the tray and the feed cannot be
-  read Home is the summary alone, as wide as its cards were. The crash card, the way in's
+- **Two columns where both fit whole** (`state::home::columns`): the feed, up to 820, and
+  the summary, 320, beside it, the two together centered and no wider than
+  `state::home::WIDEST`; the stories and the posts start at the title's left edge.
+  Narrower, or under larger text, the summary is a strip of its cards side by side above
+  the feed, wrapping as the width asks. While the tray and the feed cannot be read Home
+  is the summary alone, as wide as its cards were. The crash card, the way in's
   progress and the telemetry notice stay over both columns; the other accounts' scans are
   listed under the summary's automations.
 - **The stories tray pages sideways by arrows** (`ui::screens::feed`): a round arrow sits at
@@ -299,12 +311,12 @@ highlight's cover opens it: the viewer lies over the page under the band
 it, or to the cover of the highlight it shows by then, which takes focus.
 
 - **Incognito, on as the app ships, keeps what it shows to itself**: nothing it sends
-  marks a story as seen, and the mask beside the heart says so. Turned off in the
-  settings, which the mask opens, a story of Home's tray is marked seen once a showing,
+  marks a story as seen, and its row in the "⋯" menu says so. Turned off in the
+  settings, which that row opens, a story of Home's tray is marked seen once a showing,
   once its first frame is on screen and the window is seen, and a video's play is
   reported after it (`crate::looked`, `backend::stories::Stories::looked_at`); once all of
   an account's are, its ring in the tray greys. A profile's stories and a highlight's
-  never are: the mask says nothing is sent from there. "Open on Instagram", a row of its
+  never are: the row says nothing is sent from there. "Open on Instagram", a row of its
   own, says that Instagram counts it as seen there: the person's browser is Instagram's
   own app.
 - **One request opens it, and the profile is not read again** (`api::media::StoryViewer`):
@@ -369,9 +381,15 @@ tooltip and in what a screen reader hears.
   viewer, signing out or switching accounts removes; at most six items' files are kept
   (`backend::posts::KEPT_FILES`). Nothing is read ahead.
 - **Nothing it sends marks anything as seen, and a reel played here reports no play**,
-  which the Reels section does. "Open on Instagram", a round button in the panel's
-  header beside "Copy link" and the way out, is the person's browser, where Instagram
-  counts the visit, and its tooltip says so. The panel has no foot.
+  which the Reels section does. "Open on Instagram", in the header's "⋯" menu beside
+  "Copy link" and the download, is the person's browser, where Instagram counts the
+  visit.
+- **`j` and `k`, or the header's arrows, open the next and the previous post** of what
+  it was opened from: Home's feed, or the profile's tab. Each is opened as a press on it
+  would: nothing is read ahead.
+- **A post opened from Home has its like, repost and save under the panel**, the
+  feed's own marks, sent on a press or `l` as in the feed (`ui::shell::home`); a post
+  opened from a profile has none, and its panel no foot.
 - **The card takes the shape of the item shown**, so beside the panel the media fills
   its dark stage: the item's own, held between 9:16 and 1.91:1
   (`state::post::layout`); a reel unsaid is 9:16 and a post square. Where an item's
@@ -520,6 +538,17 @@ with what the app shows instead:
   pictures taken later. What differs from a whole run's is a caret's blink and a spinner.
   `--approve` leaves an approved picture alone when the new one is of its size and within
   the tolerance of it, so a run writes only the pictures that changed.
+- **The pictures the fake Instagram serves are 1080 px**, the size Instagram's are, so
+  every one is drawn shrunk. GPUI packs pictures into one atlas with no space between them
+  and samples it linearly: a picture drawn larger than it is blends its edge with its
+  neighbor's, and which neighbor it has follows the order the pictures decoded in, which
+  differs from run to run on CI. At 96 px the tiles' top edges did, by up to 23 pixels in
+  10 000.
+- **A screen is pictured once it is still and every picture it drew has decoded**: a draw
+  answers with `pictures_waiting`, the pictures the screen drew whose decoding has not
+  finished, and the harness waits for none. A screen can be still with a row's picture
+  not decoded yet, and CI's runner decodes 1080 px ones slower than the pictures are
+  taken.
 - **The suites that measure nothing run side by side** on Windows with the windows hidden,
   on 8 threads or more (`examples/harness/beside.rs`): `logic` then `behavior` then
   `privacy`'s scenarios in one harness, beside one for `visual` and one for `accessibility`,

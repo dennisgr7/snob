@@ -302,6 +302,7 @@ impl Flow {
         let away = hidden(&self.screen);
         if away {
             self.screen = Screen::Home;
+            self.trail.clear();
         }
         while self.trail.last() == Some(&self.screen) {
             self.trail.pop();
@@ -512,10 +513,11 @@ impl Flow {
             },
 
             (screen, Event::Go(place)) if screen.signed_in() && self.offered().contains(&place) => {
-                match self.stepped(place.screen()) {
-                    Some(stepped) => stepped,
-                    None => return Vec::new(),
+                if place.screen() == self.screen {
+                    return Vec::new();
                 }
+                self.trail.clear();
+                (place.screen(), Vec::new())
             }
             (screen, Event::AddAccount) if screen.signed_in() => {
                 self.first = false;
@@ -896,20 +898,24 @@ mod tests {
     fn a_section_turned_off_is_left_for_home_and_forgotten_on_the_way_back() {
         let (mut flow, _) = after([loaded(Found::SignedIn(me()))]);
         flow.follow_flags(search(true));
-        flow.on(Event::Go(Place::Reels));
         flow.on(Event::Go(Place::Search));
-        flow.on(Event::Go(Place::Home));
-        flow.on(Event::Go(Place::Search));
-        assert_eq!(
-            flow.trail(),
-            [Screen::Home, Screen::Reels, Screen::Search, Screen::Home]
-        );
+        flow.on(Event::OpenProfile(me()));
+        flow.on(Event::OpenProfile(someone()));
+        assert_eq!(flow.trail(), [Screen::Search, Screen::Profile(me())]);
 
-        assert!(flow.follow_flags(search(false)));
-        assert_eq!(flow.screen(), &Screen::Home);
-        assert_eq!(flow.trail(), [Screen::Home, Screen::Reels]);
+        assert!(
+            !flow.follow_flags(search(false)),
+            "a profile is not the section"
+        );
+        assert_eq!(flow.screen(), &Screen::Profile(someone()));
+        assert_eq!(flow.trail(), [Screen::Profile(me())]);
         assert!(!flow.offered().contains(&Place::Search));
-        assert!(!flow.follow_flags(search(false)), "nothing more to leave");
+
+        flow.follow_flags(search(true));
+        flow.on(Event::Go(Place::Search));
+        assert!(flow.follow_flags(search(false)), "left for home");
+        assert_eq!(flow.screen(), &Screen::Home);
+        assert!(flow.trail().is_empty());
     }
 
     #[test]
@@ -960,7 +966,7 @@ mod tests {
         });
         flow.on(Event::OpenProfile(someone()));
         assert_eq!(flow.screen(), &Screen::Profile(someone()));
-        assert_eq!(flow.trail().len(), 4, "home, reels, a profile, a list");
+        assert_eq!(flow.trail().len(), 3, "reels, a profile, a list");
 
         flow.on(Event::Back);
         assert!(matches!(flow.screen(), Screen::People { .. }));
@@ -968,8 +974,6 @@ mod tests {
         assert_eq!(flow.screen(), &Screen::Profile(me()));
         flow.on(Event::Back);
         assert_eq!(flow.screen(), &Screen::Reels);
-        flow.on(Event::Back);
-        assert_eq!(flow.screen(), &Screen::Home);
         assert!(!flow.can_go_back() && flow.trail().is_empty());
     }
 
@@ -1065,36 +1069,24 @@ mod tests {
     }
 
     #[test]
-    fn the_same_screen_again_is_no_new_step_and_sections_go_back_too() {
+    fn the_same_screen_again_is_no_new_step_and_a_section_starts_the_way_back_anew() {
         let (mut flow, _) = after([loaded(Found::SignedIn(me())), Event::OpenProfile(me())]);
         flow.on(Event::OpenProfile(me()));
         assert_eq!(flow.trail(), [Screen::Home]);
         flow.on(Event::OpenProfile(someone()));
+        assert_eq!(flow.trail(), [Screen::Home, Screen::Profile(me())]);
+        flow.on(Event::Back);
+        assert_eq!(flow.screen(), &Screen::Profile(me()));
+
+        flow.on(Event::OpenProfile(someone()));
         flow.on(Event::Go(Place::Automations));
-        flow.on(Event::Go(Place::Automations));
+        assert!(flow.on(Event::Go(Place::Automations)).is_empty());
         assert_eq!(flow.screen(), &Screen::Automations);
         assert_eq!(flow.section(), Some(Place::Automations));
-        assert!(flow.can_go_back());
-        assert_eq!(
-            flow.trail(),
-            [
-                Screen::Home,
-                Screen::Profile(me()),
-                Screen::Profile(someone()),
-            ]
-        );
-
-        for before in [
-            Screen::Profile(someone()),
-            Screen::Profile(me()),
-            Screen::Home,
-        ] {
-            flow.on(Event::Back);
-            assert_eq!(flow.screen(), &before);
-        }
-        assert!(!flow.can_go_back());
+        assert!(!flow.can_go_back(), "a section is a root of its own");
+        assert!(flow.trail().is_empty());
         assert!(flow.on(Event::Back).is_empty());
-        assert_eq!(flow.screen(), &Screen::Home, "nowhere further back");
+        assert_eq!(flow.screen(), &Screen::Automations, "nowhere further back");
     }
 
     #[test]
@@ -1109,12 +1101,12 @@ mod tests {
     #[test]
     fn the_way_back_forgets_its_oldest_steps_past_its_length() {
         let (mut flow, _) = after([loaded(Found::SignedIn(me()))]);
-        for _ in 0..MOST_STEPS_BACK {
-            flow.on(Event::Go(Place::Reels));
-            flow.on(Event::Go(Place::Home));
+        for at in 0..MOST_STEPS_BACK * 2 {
+            let who = if at % 2 == 0 { me() } else { someone() };
+            flow.on(Event::OpenProfile(who));
         }
         assert_eq!(flow.trail().len(), MOST_STEPS_BACK);
-        assert_eq!(flow.screen(), &Screen::Home);
+        assert_eq!(flow.screen(), &Screen::Profile(someone()));
     }
 
     #[test]

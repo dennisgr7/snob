@@ -3,14 +3,15 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use gpui_kit::base::{Button, FocusTrapElement as _, TestSupportExt as _};
+use gpui_kit::base::{Align, Button, FocusTrapElement as _, Placement, TestSupportExt as _};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, Context, Div, Entity, FocusHandle, FontWeight, KeyDownEvent, MouseButton,
+    AnyElement, App, Context, Div, Entity, FocusHandle, FontWeight, KeyDownEvent, MouseButton,
     ObjectFit, RenderImage, Role, ScrollEvent, TextRun, Toggled, Window, div, img, point, px,
     relative, svg,
 };
 use snob_core::Pk;
+use snob_engine::actions::writes::like::HeartState;
 
 use super::comments::{self, label_node};
 use super::people::Open;
@@ -23,21 +24,145 @@ use crate::state::post::{self, DOTS_AT_MOST, KeyAction, Layout, Media, Phase, St
 use crate::state::profile::Rect;
 use crate::state::reels::Step;
 use crate::theme::motion;
-use crate::theme::tokens::{Rgb, frame};
+use crate::theme::tokens::media::{INK, SHADE, STAGE, SUBTLE};
+use crate::theme::tokens::{Rgb, frame, media, shape};
 use crate::ui::assets;
 use crate::ui::lively::Lively;
 use crate::ui::look::{Look, color, color_at, sp};
 use crate::ui::parts::{self, Kind, icon};
-use crate::ui::shell::{PostPage, Shell, column_of, eased, paused_words, placed};
+use crate::ui::shell::{FeedPress, PostPage, Shell, column_of, eased, paused_words, placed};
 
-const VEIL: Rgb = Rgb::hex(0x0b0b0f);
-const VEIL_AT_MOST: f32 = 0.78;
-const STAGE: Rgb = Rgb::hex(0x0b0b0f);
-const INK: Rgb = Rgb(0xff, 0xff, 0xff);
-const SUBTLE: Rgb = Rgb(0xd8, 0xd8, 0xe0);
-const SHADE: Rgb = Rgb(0x00, 0x00, 0x00);
-const CORNER: f32 = 12.0;
+const VEIL: Rgb = STAGE;
+const VEIL_AT_MOST: f32 = media::BACKDROP;
+const CORNER: f32 = shape::MEDIA_RADIUS;
 const ROUND: f32 = 32.0;
+
+pub(crate) struct Around {
+    before: bool,
+    after: bool,
+    writes: Option<Writes>,
+}
+
+#[derive(Clone, Copy)]
+struct Writes {
+    heart: HeartState,
+    bookmark: HeartState,
+    repost: HeartState,
+    paused: bool,
+}
+
+fn writes_of(shell: &Shell, page: &Entity<PostPage>, cx: &mut Context<Shell>) -> Option<Writes> {
+    let page = page.read(cx);
+    if !page.opened_from_home() {
+        return None;
+    }
+    let code = page.code.clone();
+    let home = shell.home.read(cx);
+    let state = |of: Option<&HeartState>| of.copied().unwrap_or_default();
+    Some(Writes {
+        heart: state(home.hearts.get(&code)),
+        bookmark: state(home.bookmarks.get(&code)),
+        repost: state(home.reposts.get(&code)),
+        paused: home.paused(crate::ui::now::of(cx)),
+    })
+}
+
+fn writes_bar(entity: &Entity<PostPage>, writes: Writes, look: &Look) -> AnyElement {
+    let palette = look.palette;
+    let toggled = |on: bool| if on { Toggled::True } else { Toggled::False };
+    let press = |what: FeedPress| {
+        let page = entity.clone();
+        move |_: &gpui_kit::ClickEvent, window: &mut Window, cx: &mut App| {
+            page.update(cx, |page, cx| page.press(what, window, cx));
+        }
+    };
+    let liked = writes.heart.shows();
+    let saved = writes.bookmark.shows();
+    let reposted = writes.repost.shows();
+    let words = |paused: &'static str, on: bool, off: &'static str, undo: &'static str| {
+        look.tr(if writes.paused {
+            paused
+        } else if on {
+            undo
+        } else {
+            off
+        })
+    };
+    let like = round_button_in(
+        "post-like",
+        words("reels-like-paused", liked, "reels-like", "home-unlike"),
+        words("reels-like-paused", liked, "reels-like", "home-unlike"),
+        if liked {
+            assets::HEART_FILLED
+        } else {
+            assets::HEART
+        },
+        if liked { palette.liked } else { palette.text },
+        !writes.paused,
+        look,
+    )
+    .aria_keyshortcuts(post::aria_of(KeyAction::ToggleLike))
+    .aria_toggled(toggled(liked))
+    .on_click(press(FeedPress::Heart));
+    let repost = round_button(
+        "post-repost",
+        words(
+            "home-repost-paused",
+            reposted,
+            "home-post-repost",
+            "home-post-unrepost",
+        ),
+        words(
+            "home-repost-paused",
+            reposted,
+            "home-post-repost",
+            "home-post-unrepost",
+        ),
+        assets::REPOST,
+        !writes.paused,
+        look,
+    )
+    .aria_toggled(toggled(reposted))
+    .on_click(press(FeedPress::Repost));
+    let bookmark = round_button(
+        "post-bookmark",
+        words(
+            "home-save-paused",
+            saved,
+            "home-post-bookmark",
+            "home-post-unbookmark",
+        ),
+        words(
+            "home-save-paused",
+            saved,
+            "home-post-bookmark",
+            "home-post-unbookmark",
+        ),
+        if saved {
+            assets::BOOKMARK_FILLED
+        } else {
+            assets::BOOKMARK
+        },
+        !writes.paused,
+        look,
+    )
+    .aria_toggled(toggled(saved))
+    .on_click(press(FeedPress::Bookmark));
+    div()
+        .id("post-writes")
+        .flex_none()
+        .flex()
+        .items_center()
+        .gap(px(2.))
+        .px(sp(10.))
+        .py(sp(6.))
+        .border_t_1()
+        .border_color(color(palette.line))
+        .child(like)
+        .child(repost)
+        .child(div().ml_auto().child(bookmark))
+        .into_any_element()
+}
 const INSET: f32 = 10.0;
 const DOT: f32 = 6.0;
 const DOT_SHOWN: f32 = 7.0;
@@ -64,6 +189,11 @@ pub fn render(
     let column = column_of(&layout, window);
     entity.update(cx, |page, _| page.column_measured(column));
     let now = crate::ui::now::of(cx);
+    let around = Around {
+        before: shell.post_beside(false, cx).is_some(),
+        after: shell.post_beside(true, cx).is_some(),
+        writes: writes_of(shell, &entity, cx),
+    };
     let cx: &Context<Shell> = cx;
     let page = entity.read(cx);
     let palette = look.palette;
@@ -73,7 +203,7 @@ pub fn render(
     let card = layout.card;
 
     let media = stage_of(page, &entity, &layout, look, window, cx);
-    let panel = panel_of(page, &entity, &layout, now, look, window, cx);
+    let panel = panel_of(page, &entity, &layout, &around, now, look, window, cx);
     let title = look.tr_with(
         if page.is_reel() {
             "post-title-reel"
@@ -167,7 +297,98 @@ pub fn render(
                     .child(card)
                     .focus_trap("post-viewer-trap", &page.focus),
             )
+            .children(page.menu_open.then(|| {
+                let closing = entity.clone();
+                parts::menu_backdrop("post-menu-backdrop").on_mouse_down(
+                    MouseButton::Left,
+                    move |_, window, cx| {
+                        closing.update(cx, |page, cx| page.close_menu(window, cx));
+                        cx.stop_propagation();
+                    },
+                )
+            }))
+            .children(
+                page.menu_open
+                    .then(|| menu(page, &entity, look, window, cx)),
+            )
             .into_any_element(),
+    )
+}
+
+fn menu(
+    page: &PostPage,
+    entity: &Entity<PostPage>,
+    look: &Look,
+    window: &mut Window,
+    cx: &Context<Shell>,
+) -> AnyElement {
+    let moved = look.moved(motion::MENU_ENTER, 6.0, 1.0);
+    let came = page
+        .menu_since
+        .map_or(1.0, |since| eased(since, moved.lasts, window));
+    let there = page.address().is_some();
+    let item = |id: &'static str,
+                label: String,
+                drawing: &'static str,
+                enabled: bool,
+                does: fn(&mut PostPage, &mut Window, &mut Context<PostPage>)| {
+        let page = entity.clone();
+        parts::menu_row_of(id, label.clone(), drawing, enabled, look)
+            .child(div().flex_1().min_w_0().child(label))
+            .on_click(move |_, window, cx| {
+                page.update(cx, |page, cx| {
+                    page.close_menu(window, cx);
+                    does(page, window, cx);
+                });
+            })
+    };
+    let items = div()
+        .flex()
+        .flex_col()
+        .gap(px(2.))
+        .child(item(
+            "post-save",
+            look.tr("home-post-save"),
+            assets::DOWNLOAD,
+            there && !page.keeping,
+            PostPage::keep,
+        ))
+        .child(item(
+            "post-copy-link",
+            look.tr("post-copy-link"),
+            assets::COPY,
+            there,
+            PostPage::copy_link,
+        ))
+        .child(parts::menu_separator(look))
+        .child(item(
+            "post-open-on-instagram",
+            look.tr("post-open-browser"),
+            assets::NEW_WINDOW,
+            there,
+            PostPage::open_in_browser,
+        ));
+    let menu = parts::menu("post-menu", look.tr("post-menu"), 260., look);
+    let menu = parts::menu_arrows(
+        menu,
+        cx.listener(|shell, _: &crate::ui::MenuUp, window, cx| {
+            shell.move_in_the_menu(false, window, cx);
+        }),
+        cx.listener(|shell, _: &crate::ui::MenuDown, window, cx| {
+            shell.move_in_the_menu(true, window, cx);
+        }),
+    )
+    .relative()
+    .top(px(-moved.travels * (1.0 - came)))
+    .opacity(came)
+    .child(items.focus_trap("post-menu-items", &page.menu_focus));
+    parts::menu_beside(
+        page.menu_drawn.get(),
+        Placement::Bottom,
+        Align::End,
+        8.,
+        gpui_kit::base::POPUP_PRIORITY,
+        menu,
     )
 }
 
@@ -255,7 +476,7 @@ fn stage_of(
             .items_center()
             .justify_center()
             .gap(sp(12.))
-            .child(parts::ring(28.0, look, window))
+            .child(parts::ring(shape::RING, look, window))
             .when(state.phase == Phase::Opening, |waiting| {
                 waiting.child(
                     div()
@@ -294,7 +515,7 @@ fn stage_of(
             div()
                 .absolute()
                 .inset_0()
-                .bg(color_at(SHADE, 0.55))
+                .bg(color_at(SHADE, media::SCRIM))
                 .child(said(
                     "post-no-ffmpeg",
                     look.tr_with("stories-no-ffmpeg", &[("command", command)]),
@@ -414,7 +635,7 @@ fn stage_of(
                 .px(sp(8.))
                 .py(sp(2.))
                 .rounded_full()
-                .bg(color_at(SHADE, 0.55))
+                .bg(color_at(SHADE, media::SCRIM))
                 .text_size(sp(12.))
                 .text_color(color(INK))
                 .child(format!("{} / {count}", state.at + 1))
@@ -506,7 +727,7 @@ fn stage_of(
                     .px(sp(12.))
                     .py(sp(6.))
                     .rounded(px(CORNER))
-                    .bg(color_at(SHADE, 0.78))
+                    .bg(color_at(SHADE, media::SCRIM_STRONG))
                     .text_size(sp(13.))
                     .text_color(color(INK))
                     .child(label_node("post-notice", notice.text.clone())),
@@ -810,10 +1031,12 @@ fn arrow(
         .into_any_element()
 }
 
+#[allow(clippy::too_many_arguments)]
 fn panel_of(
     page: &PostPage,
     entity: &Entity<PostPage>,
     layout: &Layout,
+    around: &Around,
     now: snob_core::Epoch,
     look: &Look,
     window: &mut Window,
@@ -906,7 +1129,7 @@ fn panel_of(
             }
         })
         .child(header(
-            page, entity, &others, open, &pictures, now, look, cx,
+            page, entity, around, &others, open, &pictures, now, look, cx,
         ))
         .children(list)
         .child(div().flex_1().min_h_0().relative().child(body).child(
@@ -917,6 +1140,7 @@ fn panel_of(
                 look,
             )),
         ))
+        .children(around.writes.map(|writes| writes_bar(entity, writes, look)))
         .children(fliers)
         .into_any_element()
 }
@@ -1081,7 +1305,7 @@ fn people_of(
                     .relative()
                     .focus_visible(parts::focus_ring(&palette))
                     .cursor_pointer()
-                    .child(Lively::tint(&palette, 0.06).radius(0.))
+                    .child(Lively::tint(&palette, shape::TINT).radius(0.))
                     .child(drawn)
                     .on_click(move |_, window, cx| open(who.clone(), window, cx))
                     .into_any_element()
@@ -1130,11 +1354,63 @@ fn people_of(
         .into_any_element()
 }
 
+fn step_button(
+    id: &'static str,
+    label: String,
+    forward: bool,
+    enabled: bool,
+    look: &Look,
+) -> Button {
+    let palette = look.palette;
+    let turn = if forward { 0.0 } else { std::f32::consts::PI };
+    Button::new(id)
+        .accessibility_label(label.clone())
+        .tooltip(parts::tip(label))
+        .disabled(!enabled)
+        .size(px(ROUND))
+        .flex_none()
+        .rounded_full()
+        .relative()
+        .flex()
+        .items_center()
+        .justify_center()
+        .focus_visible(parts::focus_ring(&palette))
+        .when(enabled, |button| {
+            button
+                .cursor_pointer()
+                .child(Lively::tint(&palette, shape::TINT).round())
+        })
+        .child(
+            svg()
+                .path(assets::CHEVRON)
+                .size(px(14.))
+                .flex_none()
+                .text_color(color(if enabled {
+                    palette.text
+                } else {
+                    palette.disabled_text
+                }))
+                .with_transformation(gpui_kit::Transformation::rotate(gpui_kit::radians(turn))),
+        )
+}
+
 fn round_button(
     id: &'static str,
     label: String,
     tip: String,
     drawing: &'static str,
+    enabled: bool,
+    look: &Look,
+) -> Button {
+    round_button_in(id, label, tip, drawing, look.palette.text, enabled, look)
+}
+
+fn round_button_in(
+    id: &'static str,
+    label: String,
+    tip: String,
+    drawing: &'static str,
+    ink: Rgb,
     enabled: bool,
     look: &Look,
 ) -> Button {
@@ -1152,10 +1428,10 @@ fn round_button(
             if enabled {
                 button
                     .cursor_pointer()
-                    .child(Lively::tint(&palette, 0.08).round().glyph(
+                    .child(Lively::tint(&palette, shape::TINT).round().glyph(
                         drawing,
                         14.,
-                        color(palette.text),
+                        color(ink),
                     ))
             } else {
                 button
@@ -1171,6 +1447,7 @@ fn round_button(
 fn header(
     page: &PostPage,
     entity: &Entity<PostPage>,
+    around: &Around,
     others: &[&Person],
     open: f32,
     pictures: &HashMap<Pk, (PathBuf, f32)>,
@@ -1199,45 +1476,41 @@ fn header(
         .map(|at| moment_words(at, now, look));
     let place = shown.and_then(|post| post.location.clone());
     let close_label = look.tr("post-close");
-    let there = page.address().is_some();
-    let browse = {
-        let page = entity.clone();
-        let label = look.tr("post-open-browser");
-        round_button(
-            "post-open-on-instagram",
-            label,
-            look.tr("post-open-browser-tip"),
-            assets::NEW_WINDOW,
-            there,
-            look,
-        )
-        .on_click(move |_, window, cx| page.update(cx, |page, cx| page.open_in_browser(window, cx)))
+    let step = |id: &'static str, label: String, forward: bool, enabled: bool| {
+        let keys = post::aria_of(if forward {
+            KeyAction::NextPost
+        } else {
+            KeyAction::PreviousPost
+        });
+        step_button(id, label, forward, enabled, look)
+            .aria_keyshortcuts(keys)
+            .on_click(cx.listener(move |shell, _, window, cx| {
+                shell.step_post(forward, window, cx);
+            }))
     };
-    let copy = {
-        let page = entity.clone();
-        let label = look.tr("post-copy-link");
-        round_button(
-            "post-copy-link",
-            label.clone(),
-            label,
-            assets::COPY,
-            there,
-            look,
-        )
-        .on_click(move |_, window, cx| page.update(cx, |page, cx| page.copy_link(window, cx)))
-    };
-    let keep = {
+    let before = step("post-before", look.tr("post-before"), false, around.before);
+    let after = step("post-after", look.tr("post-after"), true, around.after);
+    let options = {
         let page_entity = entity.clone();
-        let label = look.tr("home-post-save");
-        round_button(
-            "post-save",
-            label.clone(),
-            label,
-            assets::DOWNLOAD,
-            there && !page.keeping,
-            look,
+        let label = look.tr("stories-options");
+        parts::drawn_at(
+            &page.menu_drawn,
+            page.menu_open,
+            round_button(
+                "post-options",
+                label.clone(),
+                label,
+                assets::MORE,
+                true,
+                look,
+            )
+            .track_focus(&page.menu_button)
+            .aria_expanded(page.menu_open)
+            .aria_keyshortcuts(post::aria_of(KeyAction::OpenMenu))
+            .on_click(move |_, window, cx| {
+                page_entity.update(cx, |page, cx| page.toggle_menu(window, cx));
+            }),
         )
-        .on_click(move |_, window, cx| page_entity.update(cx, |page, cx| page.keep(window, cx)))
     };
     let words = |name: AnyElement, whole: String| {
         div()
@@ -1344,10 +1617,10 @@ fn header(
                 .ml(-sp(TOGGLE_PAD))
                 .px(sp(TOGGLE_PAD))
                 .py(sp(4.))
-                .rounded(px(8.))
+                .rounded(px(shape::CONTROL_RADIUS))
                 .focus_visible(parts::focus_ring(&palette))
                 .cursor_pointer()
-                .child(Lively::tint(&palette, 0.06).radius(8.))
+                .child(Lively::tint(&palette, shape::TINT).radius(8.))
                 .child(stack(avatar, others, open, pictures, look))
                 .child(
                     div()
@@ -1370,9 +1643,9 @@ fn header(
                 .flex()
                 .items_center()
                 .gap(px(2.))
-                .child(browse)
-                .child(copy)
-                .child(keep),
+                .child(before)
+                .child(after)
+                .child(options),
         )
         .child(
             Button::new("post-close")
@@ -1386,7 +1659,7 @@ fn header(
                 .relative()
                 .focus_visible(parts::focus_ring(&palette))
                 .cursor_pointer()
-                .child(Lively::tint(&palette, 0.08).round().glyph(
+                .child(Lively::tint(&palette, shape::TINT).round().glyph(
                     assets::CLOSE,
                     14.,
                     color(palette.text),
@@ -1726,7 +1999,7 @@ fn comments_of(
                 .py(sp(8.))
                 .flex()
                 .justify_center()
-                .child(parts::ring(18.0, look, window)),
+                .child(parts::ring(shape::RING_SMALL, look, window)),
         );
     } else if c.more_failed {
         let page = entity.clone();

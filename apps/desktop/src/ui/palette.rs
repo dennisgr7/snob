@@ -186,16 +186,7 @@ fn row(
                 .when(look.settings.more_contrast, |row| {
                     row.border_1().border_color(color(colors.text))
                 })
-                .child(
-                    div()
-                        .absolute()
-                        .left(px(0.))
-                        .top(sp(10.))
-                        .bottom(sp(10.))
-                        .w(px(3.))
-                        .rounded_r(px(2.))
-                        .bg(color(colors.accent)),
-                )
+                .child(parts::selected_bar(look))
         })
         .hover(move |style| style.bg(wash))
         .focus_visible(parts::focus_ring(&colors))

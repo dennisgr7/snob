@@ -62,6 +62,7 @@ pub struct Palette {
     pub disabled_fill: Rgb,
     pub disabled_text: Rgb,
     pub error: Rgb,
+    pub liked: Rgb,
     pub verified: Rgb,
     pub backdrop: Veiled,
 }
@@ -101,6 +102,7 @@ impl Palette {
                 disabled_fill: Rgb::hex(0xe4e4e7),
                 disabled_text: Rgb::hex(0x52525b),
                 error: Rgb::hex(0xb42318),
+                liked: Rgb::hex(0xff3040),
                 verified: VERIFIED,
                 backdrop: Veiled {
                     color: Rgb::hex(0xe6e6e6),
@@ -123,6 +125,7 @@ impl Palette {
                 disabled_fill: Rgb::hex(0x23272f),
                 disabled_text: Rgb::hex(0x9aa1ab),
                 error: Rgb::hex(0xff8a80),
+                liked: Rgb::hex(0xff3040),
                 verified: VERIFIED,
                 backdrop: Veiled {
                     color: Rgb::hex(0x1a1e24),
@@ -145,6 +148,7 @@ impl Palette {
                 disabled_fill: Rgb::hex(0xffffff),
                 disabled_text: Rgb::hex(0x52525b),
                 error: Rgb::hex(0x8f1409),
+                liked: Rgb::hex(0xc8102e),
                 verified: Rgb::hex(0x00569c),
                 backdrop: Veiled {
                     color: Rgb::hex(0xffffff),
@@ -167,6 +171,7 @@ impl Palette {
                 disabled_fill: Rgb::hex(0x000000),
                 disabled_text: Rgb::hex(0x9aa1ab),
                 error: Rgb::hex(0xffb4ab),
+                liked: Rgb::hex(0xff6b7a),
                 verified: Rgb::hex(0x7cc4ff),
                 backdrop: Veiled {
                     color: Rgb::hex(0x000000),
@@ -271,14 +276,61 @@ pub mod frame {
 pub mod shape {
     pub const CONTROL_RADIUS: f32 = 6.0;
     pub const CARD_RADIUS: f32 = 10.0;
+    pub const TILE_RADIUS: f32 = 4.0;
+    pub const POPUP_RADIUS: f32 = 8.0;
+    pub const MEDIA_RADIUS: f32 = 12.0;
+    pub const TINT: f32 = 0.07;
+    pub const HOVER_TINT: f32 = 0.06;
+    pub const PRESS_TINT: f32 = 0.1;
+    pub const ICON_BUTTON: f32 = 32.0;
+    pub const ICON_BUTTON_LARGE: f32 = 40.0;
+    pub const RING_SMALL: f32 = 14.0;
+    pub const RING: f32 = 26.0;
+    pub const SELECTED_BAR: f32 = 3.0;
+    pub const DIMMED: f32 = 0.45;
+    pub const DISABLED_OPACITY: f32 = 0.45;
     pub const FOCUS_RING: f32 = 3.0;
     pub const FOCUS_INNER: f32 = 1.0;
     pub const FOCUS_ROOM: f32 = FOCUS_INNER + FOCUS_RING;
     pub const MIN_TARGET: f32 = 24.0;
-    pub const BUTTON_HEIGHT: f32 = 36.0;
+    pub const BUTTON_HEIGHT: f32 = 40.0;
+    pub const MENU_ROW: f32 = 40.0;
+    pub const MENU_TEXT: f32 = 14.0;
     pub const MIN_TEXT: f32 = 12.0;
     pub const KEY: f32 = 20.0;
     pub const KEY_RADIUS: f32 = 4.0;
+}
+
+pub mod media {
+    use super::Rgb;
+
+    pub const STAGE: Rgb = Rgb::hex(0x0b0b0f);
+    pub const SURFACE: Rgb = Rgb::hex(0x141418);
+    pub const INK: Rgb = Rgb::hex(0xffffff);
+    pub const SUBTLE: Rgb = Rgb::hex(0xd8d8e0);
+    pub const SHADE: Rgb = Rgb::hex(0x000000);
+    pub const LIKED: Rgb = Rgb::hex(0xff3040);
+    pub const CONTROL_FILL: f32 = 0.12;
+    pub const CONTROL_HOVER: f32 = 0.22;
+    pub const SCRIM: f32 = 0.55;
+    pub const SCRIM_STRONG: f32 = 0.78;
+    pub const BACKDROP: f32 = 0.86;
+}
+
+pub mod text {
+    pub const TITLE: f32 = 26.0;
+    pub const HEADING: f32 = 17.0;
+    pub const BODY: f32 = 15.0;
+    pub const LABEL: f32 = 14.0;
+    pub const SMALL: f32 = 13.0;
+    pub const CAPTION: f32 = super::shape::MIN_TEXT;
+}
+
+pub mod page {
+    pub const TOP: f32 = 32.0;
+    pub const SIDE: f32 = 32.0;
+    pub const LIST: f32 = 760.0;
+    pub const ROW_PAD: f32 = 10.0;
 }
 
 pub mod glass {
@@ -624,6 +676,43 @@ mod tests {
         for palette in [light, dark] {
             assert_eq!(palette.accent, PINK);
             assert_eq!(palette.on_accent, Rgb::hex(0x0b0d10));
+        }
+    }
+
+    #[test]
+    fn a_heart_liked_stands_out_and_is_never_the_error() {
+        for (name, p) in every() {
+            assert_ne!(p.liked, p.error, "{name}");
+            for (what, on) in [("panel", p.panel), ("frame", p.frame)] {
+                let ratio = contrast(p.liked, on);
+                assert!(
+                    ratio >= MARK,
+                    "{name}: a liked heart on the {what} is {ratio:.2}:1"
+                );
+            }
+        }
+        let ratio = contrast(media::LIKED, media::STAGE);
+        assert!(
+            ratio >= MARK,
+            "a liked heart on a video's stage is {ratio:.2}:1"
+        );
+    }
+
+    #[test]
+    fn the_media_screens_words_read_on_their_dark_stage() {
+        for (what, text, on) in [
+            ("ink on the stage", media::INK, media::STAGE),
+            ("ink on a surface", media::INK, media::SURFACE),
+            ("subtle on the stage", media::SUBTLE, media::STAGE),
+            ("subtle on a surface", media::SUBTLE, media::SURFACE),
+            (
+                "ink on a control",
+                media::INK,
+                over(media::INK, media::CONTROL_HOVER, media::SURFACE),
+            ),
+        ] {
+            let ratio = contrast(text, on);
+            assert!(ratio >= TEXT, "{what} is {ratio:.2}:1");
         }
     }
 

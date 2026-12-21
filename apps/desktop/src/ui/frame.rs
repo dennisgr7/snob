@@ -165,6 +165,21 @@ pub fn render(
         .on_action(cx.listener(|shell, _: &super::GoBack, window, cx| {
             shell.go_back(window, cx);
         }))
+        .on_action(cx.listener(|_, _: &super::CloseWindow, window, _| {
+            window.remove_window();
+        }))
+        .on_action(cx.listener(|shell, _: &super::GoFirst, window, cx| {
+            shell.go_to_section(0, window, cx);
+        }))
+        .on_action(cx.listener(|shell, _: &super::GoSecond, window, cx| {
+            shell.go_to_section(1, window, cx);
+        }))
+        .on_action(cx.listener(|shell, _: &super::GoThird, window, cx| {
+            shell.go_to_section(2, window, cx);
+        }))
+        .on_action(cx.listener(|shell, _: &super::GoFourth, window, cx| {
+            shell.go_to_section(3, window, cx);
+        }))
         .on_mouse_down(
             MouseButton::Navigate(NavigationDirection::Back),
             cx.listener(|shell, _, window, cx| shell.go_back(window, cx)),
@@ -338,7 +353,7 @@ fn band(
         .flex()
         .items_center()
         .gap(sp(6.))
-        .text_size(sp(12.5))
+        .text_size(sp(13.))
         .text_color(color(palette.secondary))
         .when_some(status, |line, (drawing, said)| {
             line.child(icon(drawing, 14.).text_color(color(palette.secondary)))
@@ -400,7 +415,7 @@ fn band(
                     .ml(px(14.))
                     .mr(px(12.))
                     .px(px(6.))
-                    .rounded(px(4.))
+                    .rounded(px(shape::KEY_RADIUS))
                     .border_1()
                     .border_color(color(palette.control_line))
                     .font_weight(FontWeight::BOLD)
@@ -480,7 +495,9 @@ fn back(shell: &Shell, look: &Look, cx: &mut Context<Shell>) -> Option<AnyElemen
             .rounded(px(shape::CONTROL_RADIUS))
             .focus_visible(parts::focus_ring(&palette))
             .when(can, |button| {
-                button.cursor_pointer().child(Lively::tint(&palette, 0.07))
+                button
+                    .cursor_pointer()
+                    .child(Lively::tint(&palette, shape::TINT))
             })
             .aria_keyshortcuts(super::keys::BACK.aria)
             .tooltip(parts::tip_with_keys(tip, super::keys::BACK))
@@ -526,7 +543,7 @@ fn settings_before_signing_in(
             .rounded(px(shape::CONTROL_RADIUS))
             .cursor_pointer()
             .focus_visible(parts::focus_ring(&palette))
-            .child(Lively::tint(&palette, 0.07))
+            .child(Lively::tint(&palette, shape::TINT))
             .tooltip(parts::tip_with_keys(label, super::keys::SETTINGS))
             .child(
                 icon(assets::SETTINGS, 16.)

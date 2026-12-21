@@ -24,6 +24,14 @@ impl Drawn {
         self.screen += 1;
     }
 
+    pub fn shown(&self) -> Vec<PathBuf> {
+        self.last
+            .iter()
+            .filter(|(_, last)| **last == self.screen)
+            .map(|(path, _)| path.clone())
+            .collect()
+    }
+
     pub fn gone(&mut self) -> Vec<PathBuf> {
         let before = self.screen.saturating_sub(1);
         let mut gone = Vec::new();
@@ -63,6 +71,16 @@ mod tests {
         assert_eq!(drawn.gone(), [second.to_path_buf()]);
         drawn.turn();
         assert_eq!(drawn.gone(), [first.to_path_buf()]);
+    }
+
+    #[test]
+    fn the_pictures_shown_are_the_ones_this_screen_drew() {
+        let (before, now) = (Path::new("before"), Path::new("now"));
+        let mut drawn = Drawn::default();
+        drawn.saw(before);
+        drawn.turn();
+        drawn.saw(now);
+        assert_eq!(drawn.shown(), [now.to_path_buf()]);
     }
 
     #[test]

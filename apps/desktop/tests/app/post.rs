@@ -478,12 +478,14 @@ async fn the_post_is_copied_or_opened_on_instagram_at_its_own_address(cx: &mut T
     let backend = me();
     let app = own_profile(cx, backend.clone()).await;
     opened(&app, cx, 0).await;
+    app.click(cx, "post-options");
     app.click(cx, "post-copy-link");
     assert_eq!(
         app.system.clipboard().as_deref(),
         Some("https://www.instagram.com/p/C00invented/")
     );
     until_said(&app, cx, "Link copied").await;
+    app.click(cx, "post-options");
     app.click(cx, "post-open-on-instagram");
     assert_eq!(
         app.system.links().last().map(String::as_str),
@@ -493,10 +495,45 @@ async fn the_post_is_copied_or_opened_on_instagram_at_its_own_address(cx: &mut T
     until_gone(&app, cx, "post-viewer").await;
 
     opened(&app, cx, 2).await;
+    app.click(cx, "post-options");
     app.click(cx, "post-copy-link");
     assert_eq!(
         app.system.clipboard().as_deref(),
         Some("https://www.instagram.com/reel/C02invented/")
+    );
+}
+
+#[gpui_kit::test]
+async fn j_and_k_go_to_the_next_and_the_previous_post_of_the_grid(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    let backend = me();
+    let app = own_profile(cx, backend.clone()).await;
+    opened(&app, cx, 0).await;
+    assert_eq!(
+        app.in_window(cx, |window, _| window.find("post-before").disabled()),
+        Some(true),
+        "nothing before the first"
+    );
+    app.press(cx, "j");
+    cx.run_until_parked();
+    until_shown(&app, cx, "post-counts").await;
+    app.click(cx, "post-options");
+    app.click(cx, "post-copy-link");
+    assert!(
+        app.system
+            .clipboard()
+            .is_some_and(|link| link.contains("C01invented")),
+        "{:?}",
+        app.system.clipboard()
+    );
+    app.press(cx, "k");
+    cx.run_until_parked();
+    until_shown(&app, cx, "post-counts").await;
+    app.click(cx, "post-options");
+    app.click(cx, "post-copy-link");
+    assert_eq!(
+        app.system.clipboard().as_deref(),
+        Some("https://www.instagram.com/p/C00invented/")
     );
 }
 
@@ -516,6 +553,7 @@ async fn the_posts_files_are_kept_on_a_press_of_its_download_once_at_a_time(
             .count()
     };
     assert_eq!(kept(&backend), 0, "nothing is kept before a press");
+    app.click(cx, "post-options");
     app.click(cx, "post-save");
     until_said(&app, cx, "Saved as C00invented.jpg").await;
     assert_eq!(kept(&backend), 1);

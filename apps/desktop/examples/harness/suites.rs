@@ -1742,10 +1742,12 @@ async fn reach(stage: &mut Stage<'_>, screen: &str) -> anyhow::Result<()> {
             app.until("the tray read", |seen| node(seen, "home-story#0").is_ok())
                 .await?;
             app.click("home-story#0").await?;
-            app.until("the story held, Incognito off", |seen| {
+            app.until("the story held", |seen| node(seen, "stories-waits").is_ok())
+                .await?;
+            app.click("stories-options").await?;
+            app.until("Incognito off, in the story's options", |seen| {
                 label(seen, "stories-incognito")
                     .is_ok_and(|said| said.starts_with("Incognito is off"))
-                    && node(seen, "stories-waits").is_ok()
             })
             .await?;
             pictures_settled(stage).await;
@@ -2077,7 +2079,9 @@ async fn settled(app: &mut Driven) -> anyhow::Result<Answer> {
         let again = app.draw().await?;
         same = if alike(&seen, &again) { same + 1 } else { 0 };
         seen = again;
-        if (same >= 2 && !seen.moving) || since.elapsed() > SETTLE_AT_MOST {
+        if (same >= 2 && !seen.moving && seen.pictures_waiting == 0)
+            || since.elapsed() > SETTLE_AT_MOST
+        {
             return Ok(seen);
         }
     }

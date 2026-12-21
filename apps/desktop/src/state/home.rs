@@ -149,6 +149,7 @@ pub fn label(row: &Row) -> Vec<Part> {
 pub const FEED_WIDTH: f32 = 820.0;
 pub const SUMMARY_WIDTH: f32 = 320.0;
 pub const COLUMNS_GAP: f32 = 48.0;
+pub const WIDEST: f32 = FEED_WIDTH + COLUMNS_GAP + SUMMARY_WIDTH;
 const FEED_AT_LEAST: f32 = 420.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

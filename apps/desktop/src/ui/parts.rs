@@ -26,12 +26,12 @@ use super::assets;
 use super::keys::Keys;
 use super::lively::Lively;
 use super::look::{Look, color, color_at, sp};
-use super::turns::Shift;
+use super::turns::{Shift, Thumb};
 use super::{MenuDown, MenuUp};
 use crate::backend::Account;
 use crate::theme::fonts::SANS;
 use crate::theme::motion::RING_TURN;
-use crate::theme::tokens::{Palette, shape};
+use crate::theme::tokens::{Palette, Rgb, shape, text};
 
 pub fn said(id: impl Into<ElementId>, text: impl Into<SharedString>) -> Text {
     Text::new(id.into(), text.into())
@@ -59,6 +59,25 @@ pub fn focus_ring(palette: &Palette) -> impl Fn(StyleRefinement) -> StyleRefinem
         style.shadow(vec![
             contour(outer, shape::FOCUS_INNER + shape::FOCUS_RING),
             contour(inner, shape::FOCUS_INNER),
+        ])
+    }
+}
+
+pub fn focus_ring_inside(
+    palette: &Palette,
+) -> impl Fn(StyleRefinement) -> StyleRefinement + 'static {
+    let (outer, inner) = (color(palette.accent), color(palette.focus_inner));
+    move |style| {
+        let contour = |color, spread: f32| BoxShadow {
+            color,
+            offset: point(px(0.), px(0.)),
+            blur_radius: px(0.),
+            spread_radius: px(spread),
+            inset: true,
+        };
+        style.shadow(vec![
+            contour(inner, shape::FOCUS_INNER + shape::FOCUS_RING),
+            contour(outer, shape::FOCUS_RING),
         ])
     }
 }
@@ -225,7 +244,7 @@ pub fn close_button(
         .rounded(px(shape::CONTROL_RADIUS))
         .focus_visible(focus_ring(&palette))
         .cursor_pointer()
-        .child(Lively::tint(&palette, 0.07))
+        .child(Lively::tint(&palette, shape::TINT))
         .child(icon(assets::CLOSE, 14.).text_color(color(palette.secondary)))
 }
 
@@ -243,8 +262,8 @@ pub fn title(
         .aria_label(text.clone())
         .track_focus(focus)
         .font_weight(FontWeight::BOLD)
-        .text_size(sp(30.))
-        .line_height(sp(38.))
+        .text_size(sp(text::TITLE))
+        .line_height(sp(text::TITLE + 8.))
         .text_color(color(look.palette.text))
         .text_center()
         .child(text)
@@ -430,7 +449,7 @@ pub fn segment(
                 segment
                     .border_color(gpui_kit::transparent_black())
                     .text_color(color(palette.secondary))
-                    .child(Lively::tint(&palette, 0.06))
+                    .child(Lively::tint(&palette, shape::TINT))
             }
         })
         .child(label)
@@ -475,7 +494,7 @@ pub fn icon_segment(
             } else {
                 segment
                     .border_color(gpui_kit::transparent_black())
-                    .child(Lively::tint(&palette, 0.06))
+                    .child(Lively::tint(&palette, shape::TINT))
             }
         })
         .child(icon(drawing, 16.).text_color(color(ink)))
@@ -498,6 +517,26 @@ pub fn plain_button(
     })
 }
 
+pub fn working_button(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    kind: Kind,
+    look: &Look,
+    window: &mut Window,
+) -> Button {
+    let label = label.into();
+    let ink = match kind {
+        Kind::Primary => look.palette.on_accent,
+        Kind::Secondary => look.palette.text,
+        Kind::Danger => look.palette.error,
+    };
+    still_button(id, label.clone(), kind, true, look)
+        .disabled(true)
+        .cursor_default()
+        .child(ring_in(shape::RING_SMALL, ink, look, window))
+        .child(label)
+}
+
 fn still_button(
     id: impl Into<ElementId>,
     label: impl Into<SharedString>,
@@ -509,7 +548,7 @@ fn still_button(
     let button = Button::new(id)
         .accessibility_label(label)
         .disabled(!enabled)
-        .h(sp(shape::BUTTON_HEIGHT + 4.))
+        .h(sp(shape::BUTTON_HEIGHT))
         .min_w(px(shape::MIN_TARGET))
         .px(sp(20.))
         .gap(sp(8.))
@@ -638,7 +677,7 @@ pub fn chip(
                 chip.bg(color(palette.panel))
                     .border_color(color(palette.control_line))
                     .text_color(color(palette.secondary))
-                    .child(Lively::tint(&palette, 0.06).round())
+                    .child(Lively::tint(&palette, shape::TINT).round())
             }
         })
         .child(shown.into())
@@ -719,6 +758,84 @@ pub fn menu_row(
         .child(glass::lively(look))
 }
 
+pub fn switch_track(on: bool, look: &Look) -> Div {
+    let palette = look.palette;
+    div()
+        .flex()
+        .flex_none()
+        .w(sp(crate::ui::turns::THUMB * 2. + 6.))
+        .h(sp(crate::ui::turns::THUMB + 6.))
+        .p(sp(2.))
+        .rounded_full()
+        .border_1()
+        .border_color(color(palette.control_line))
+        .bg(color(if on { palette.accent } else { palette.panel }))
+        .child(Shift::new(on, color(palette.panel), color(palette.accent)))
+        .child(Thumb::new(on, &palette))
+}
+
+pub fn switch(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    on: bool,
+    look: &Look,
+) -> Button {
+    let palette = look.palette;
+    Button::new(id)
+        .role(Role::Switch)
+        .accessibility_label(label)
+        .aria_toggled(if on { Toggled::True } else { Toggled::False })
+        .flex_none()
+        .rounded_full()
+        .cursor_pointer()
+        .focus_visible(focus_ring(&palette))
+        .child(switch_track(on, look))
+}
+
+pub fn selected_bar(look: &Look) -> Div {
+    div()
+        .absolute()
+        .left_0()
+        .top(sp(8.))
+        .bottom(sp(8.))
+        .w(px(shape::SELECTED_BAR))
+        .rounded_r(px(shape::SELECTED_BAR - 1.))
+        .bg(color(look.palette.accent))
+}
+
+pub fn menu_row_of(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    drawing: &'static str,
+    enabled: bool,
+    look: &Look,
+) -> Button {
+    let palette = look.palette;
+    let ink = if enabled {
+        palette.text
+    } else {
+        palette.disabled_text
+    };
+    Button::new(id)
+        .role(Role::MenuItem)
+        .disabled(!enabled)
+        .accessibility_label(label)
+        .w_full()
+        .min_h(sp(shape::MENU_ROW))
+        .px(sp(10.))
+        .py(sp(6.))
+        .gap(sp(10.))
+        .justify_start()
+        .rounded(px(shape::CONTROL_RADIUS))
+        .text_size(sp(shape::MENU_TEXT))
+        .text_color(color(ink))
+        .when(enabled, |row| {
+            row.cursor_pointer().child(glass::lively(look))
+        })
+        .focus_visible(focus_ring(&palette))
+        .child(icon(drawing, 16.).flex_none().text_color(color(ink)))
+}
+
 pub fn menu_item(
     id: impl Into<ElementId>,
     label: impl Into<SharedString>,
@@ -726,7 +843,7 @@ pub fn menu_item(
     look: &Look,
 ) -> Button {
     let label = label.into();
-    menu_row(id, label.clone(), 40., 14., look)
+    menu_row(id, label.clone(), shape::MENU_ROW, shape::MENU_TEXT, look)
         .child(icon(drawing, 16.).text_color(color(look.palette.text)))
         .child(label)
 }
@@ -929,7 +1046,7 @@ pub fn suggestion(id: impl Into<ElementId>, label: impl Into<SharedString>, look
     option_row(id, label, look).hover(move |style| style.bg(color_at(palette.text, 0.08)))
 }
 
-fn option_row(id: impl Into<ElementId>, label: impl Into<SharedString>, look: &Look) -> Button {
+pub fn option_row(id: impl Into<ElementId>, label: impl Into<SharedString>, look: &Look) -> Button {
     let palette = look.palette;
     Button::new(id)
         .role(Role::ListBoxOption)
@@ -941,7 +1058,7 @@ fn option_row(id: impl Into<ElementId>, label: impl Into<SharedString>, look: &L
         .gap(sp(8.))
         .justify_start()
         .rounded(px(shape::CONTROL_RADIUS))
-        .text_size(sp(13.5))
+        .text_size(sp(14.))
         .text_color(color(palette.text))
         .focus_visible(focus_ring(&palette))
         .cursor_pointer()
@@ -1018,16 +1135,7 @@ pub fn select<V: 'static>(
                     row.relative()
                         .bg(color_at(palette.text, 0.06))
                         .font_weight(FontWeight::MEDIUM)
-                        .child(
-                            div()
-                                .absolute()
-                                .left_0()
-                                .top(sp(8.))
-                                .bottom(sp(8.))
-                                .w(px(3.))
-                                .rounded_r(px(2.))
-                                .bg(color(palette.text)),
-                        )
+                        .child(selected_bar(look))
                 })
                 .child(option.clone())
                 .on_click(cx.listener(move |view, _, window, cx| {
@@ -1118,6 +1226,10 @@ pub fn stepper<V: 'static>(
 }
 
 pub fn ring(size: f32, look: &Look, window: &mut Window) -> AnyElement {
+    ring_in(size, look.palette.accent, look, window)
+}
+
+pub fn ring_in(size: f32, ink: Rgb, look: &Look, window: &mut Window) -> AnyElement {
     static STARTED: OnceLock<Instant> = OnceLock::new();
     let turns = window.is_window_active() && !look.settings.saving_battery;
     let turned = if turns {
@@ -1126,7 +1238,7 @@ pub fn ring(size: f32, look: &Look, window: &mut Window) -> AnyElement {
     } else {
         0.0
     };
-    let ink = color(look.palette.accent);
+    let ink = color(ink);
     canvas(
         |_, _, _| {},
         move |bounds, (), window, _| {

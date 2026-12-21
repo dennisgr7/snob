@@ -19,7 +19,8 @@ use crate::state::profile::{self, Rect, Way};
 use crate::state::reels::{ScrollPhase, Step, WheelDelta};
 use crate::state::stories::{self, Age, Card, KeyAction, Media, Phase};
 use crate::theme::motion;
-use crate::theme::tokens::{Rgb, frame, shape};
+use crate::theme::tokens::media::{self, INK, LIKED, SHADE, STAGE, SUBTLE, SURFACE};
+use crate::theme::tokens::{frame, shape};
 use crate::ui::assets;
 use crate::ui::frame::clock;
 use crate::ui::frames;
@@ -28,18 +29,12 @@ use crate::ui::look::{Look, color, color_at, sp};
 use crate::ui::parts::{self, Kind, icon};
 use crate::ui::shell::{Shell, StoriesPage, card_place, column_in, eased, place_of, stage};
 
-const STAGE: Rgb = Rgb::hex(0x0b0b0f);
-const SURFACE: Rgb = Rgb(0x14, 0x14, 0x18);
-const INK: Rgb = Rgb(0xff, 0xff, 0xff);
-const SUBTLE: Rgb = Rgb(0xd8, 0xd8, 0xe0);
-const SHADE: Rgb = Rgb(0x00, 0x00, 0x00);
-
-const BESIDE_DIMMED: f32 = 0.45;
+const BESIDE_DIMMED: f32 = shape::DIMMED;
 const ONE_AFTER_THE_OTHER: Duration = Duration::from_millis(45);
 const SEGMENT_FRAME: Duration = Duration::from_millis(16);
 const SEGMENT_FRAME_AT_MOST: Duration = Duration::from_millis(250);
 
-const MENU_PRIORITY: usize = 10;
+const MENU_PRIORITY: usize = gpui_kit::base::POPUP_PRIORITY;
 
 struct Drawn<'a> {
     page: &'a StoriesPage,
@@ -191,6 +186,7 @@ pub fn render(
         .opacity(around)
         .child(
             Button::new("stories-close")
+                .cursor_pointer()
                 .accessibility_label(close_label.clone())
                 .tooltip(parts::tip(close_label))
                 .track_focus(&page.close_button)
@@ -556,7 +552,7 @@ fn shown_card(
             .items_center()
             .justify_center()
             .gap(sp(12.))
-            .child(parts::ring(28.0, look, window))
+            .child(parts::ring(shape::RING, look, window))
             .child(
                 div()
                     .text_size(sp(14.))
@@ -598,7 +594,7 @@ fn shown_card(
             div()
                 .absolute()
                 .inset_0()
-                .bg(color_at(SHADE, 0.55))
+                .bg(color_at(SHADE, media::SCRIM))
                 .child(said(
                     "stories-no-ffmpeg",
                     look.tr_with("stories-no-ffmpeg", &[("command", command)]),
@@ -776,6 +772,8 @@ fn above(
         ))
         .child(
             div()
+                .id("stories-name-box")
+                .tooltip(parts::tip(name.clone()))
                 .min_w_0()
                 .truncate()
                 .text_size(sp(13.))
@@ -801,6 +799,7 @@ fn above(
             glyph = glyph.on(on);
         }
         Button::new(id)
+            .cursor_pointer()
             .accessibility_label(label.clone())
             .aria_keyshortcuts(keys)
             .tooltip(parts::tip(label))
@@ -853,19 +852,6 @@ fn above(
         None,
     )
     .on_click(acts(StoriesPage::toggle_pause));
-    let advance = control(
-        "stories-advance",
-        look.tr("stories-advance"),
-        if state.advance {
-            assets::ADVANCE
-        } else {
-            assets::LOOP
-        },
-        "a",
-        Some(state.advance),
-    )
-    .aria_toggled(toggled(state.advance))
-    .on_click(acts(StoriesPage::toggle_advance));
     let heart = page.heart().map(|liked| {
         let label = look.tr(if liked { "home-unlike" } else { "reels-like" });
         let mut glyph = Lively::over(INK).round().glyph(
@@ -875,10 +861,11 @@ fn above(
                 assets::HEART
             },
             16.,
-            color(if liked { look.palette.error } else { INK }),
+            color(if liked { LIKED } else { INK }),
         );
         glyph = glyph.on(liked);
         Button::new("stories-like")
+            .cursor_pointer()
             .accessibility_label(label.clone())
             .aria_keyshortcuts("l")
             .tooltip(parts::tip(label))
@@ -892,30 +879,6 @@ fn above(
             .child(glyph)
             .aria_toggled(toggled(liked))
             .on_click(acts(StoriesPage::toggle_like))
-    });
-    let mask = page.mask().map(|(said, words)| {
-        let label = look.tr(words);
-        let glyph = Lively::over(INK).round().glyph(
-            if said {
-                assets::SHOW
-            } else {
-                assets::INCOGNITO
-            },
-            16.,
-            color(INK),
-        );
-        Button::new("stories-incognito")
-            .accessibility_label(label.clone())
-            .tooltip(parts::tip(label))
-            .size(px(32.))
-            .rounded_full()
-            .relative()
-            .flex()
-            .items_center()
-            .justify_center()
-            .focus_visible(parts::focus_ring(&look.palette))
-            .child(glyph)
-            .on_click(acts(StoriesPage::open_incognito))
     });
     let options = parts::drawn_at(
         &page.menu_drawn,
@@ -936,11 +899,9 @@ fn above(
         .flex()
         .items_center()
         .gap(px(2.))
-        .children(mask)
         .children(heart)
         .children(sound)
         .child(play)
-        .child(advance)
         .child(options);
 
     div()
@@ -959,7 +920,7 @@ fn above(
         .bg(linear_gradient(
             0.,
             linear_color_stop(color_at(SHADE, 0.), 0.),
-            linear_color_stop(color_at(SHADE, 0.6), 1.),
+            linear_color_stop(color_at(SHADE, media::SCRIM), 1.),
         ))
         .child(segments)
         .child(
@@ -1071,7 +1032,7 @@ fn labels(
         .bg(linear_gradient(
             180.,
             linear_color_stop(color_at(SHADE, 0.), 0.),
-            linear_color_stop(color_at(SHADE, 0.55), 1.),
+            linear_color_stop(color_at(SHADE, media::SCRIM), 1.),
         ))
         .children(chips)
         .into_any_element()
@@ -1234,7 +1195,7 @@ fn card_beside(
                         )
                         .children(age.map(|age| {
                             div()
-                                .text_size(sp(11.))
+                                .text_size(sp(shape::MIN_TEXT))
                                 .text_color(color(SUBTLE))
                                 .child(age)
                         })),
@@ -1266,7 +1227,7 @@ fn arrow(drawn: &Drawn, id: &'static str, dir: Step, x: f32, y: f32, shown: f32)
                 .accessibility_label(label.clone())
                 .aria_keyshortcuts(keys)
                 .tooltip(parts::tip(label))
-                .size(px(36.))
+                .size(px(shape::ICON_BUTTON_LARGE))
                 .rounded_full()
                 .relative()
                 .flex()
@@ -1334,7 +1295,7 @@ fn notice(drawn: &Drawn, up: f32, window: &mut Window) -> Option<AnyElement> {
                     .items_center()
                     .gap(sp(12.))
                     .rounded(px(shape::CARD_RADIUS))
-                    .bg(color_at(SHADE, 0.78))
+                    .bg(color_at(SHADE, media::SCRIM_STRONG))
                     .border_1()
                     .border_color(color_at(INK, 0.18))
                     .text_size(sp(13.))
@@ -1359,29 +1320,7 @@ fn menu(drawn: &Drawn, window: &mut Window, cx: &Context<Shell>) -> AnyElement {
         .map_or(1.0, |since| eased(since, moved.lasts, window));
 
     let row = |id: &'static str, label: String, drawing: &'static str, enabled: bool| {
-        let ink = if enabled {
-            palette.text
-        } else {
-            palette.disabled_text
-        };
-        Button::new(id)
-            .role(Role::MenuItem)
-            .disabled(!enabled)
-            .accessibility_label(label)
-            .w_full()
-            .min_h(sp(40.))
-            .px(sp(10.))
-            .py(sp(6.))
-            .gap(sp(10.))
-            .justify_start()
-            .rounded(px(shape::CONTROL_RADIUS))
-            .text_size(sp(14.))
-            .text_color(color(ink))
-            .when(enabled, |row| {
-                row.cursor_pointer().child(parts::glass::lively(look))
-            })
-            .focus_visible(parts::focus_ring(&palette))
-            .child(icon(drawing, 16.).flex_none().text_color(color(ink)))
+        parts::menu_row_of(id, label, drawing, enabled, look)
     };
     let named = |label: String| div().flex_1().min_w_0().child(label);
     let choosing = state.no_downloads;
@@ -1403,6 +1342,58 @@ fn menu(drawn: &Drawn, window: &mut Window, cx: &Context<Shell>) -> AnyElement {
     let whole = state.card().map(|card| Whole::Reel(card.id.clone()));
     let address = page.address();
     let mut items = div().flex().flex_col().gap(px(2.));
+    let label = look.tr("stories-advance");
+    items = items.child(
+        row(
+            "stories-advance",
+            label.clone(),
+            if state.advance {
+                assets::ADVANCE
+            } else {
+                assets::LOOP
+            },
+            true,
+        )
+        .role(Role::MenuItemCheckBox)
+        .aria_keyshortcuts("a")
+        .aria_toggled(if state.advance {
+            Toggled::True
+        } else {
+            Toggled::False
+        })
+        .child(named(label))
+        .child(parts::switch_track(state.advance, look))
+        .on_click({
+            let page = entity.clone();
+            move |_, window, cx| page.update(cx, |page, cx| page.toggle_advance(window, cx))
+        }),
+    );
+    if let Some((said, words)) = page.mask() {
+        let label = look.tr(words);
+        items = items.child(
+            row(
+                "stories-incognito",
+                label.clone(),
+                if said {
+                    assets::SHOW
+                } else {
+                    assets::INCOGNITO
+                },
+                true,
+            )
+            .child(named(label))
+            .on_click({
+                let page = entity.clone();
+                move |_, window, cx| {
+                    page.update(cx, |page, cx| {
+                        page.close_menu(window, cx);
+                        page.open_incognito(window, cx);
+                    })
+                }
+            }),
+        );
+    }
+    items = items.child(parts::menu_separator(look));
     if choosing {
         items = items.child(
             div()

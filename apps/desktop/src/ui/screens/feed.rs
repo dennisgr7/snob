@@ -1,10 +1,13 @@
 use std::sync::Arc;
 
-use gpui_kit::base::{Button, ElementExt as _, ObservedElement, TestSupportExt as _};
+use gpui_kit::base::{
+    Align, Button, ElementExt as _, FocusTrapElement as _, ObservedElement, Placement,
+    TestSupportExt as _,
+};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    Context, Div, FocusHandle, FontWeight, ObjectFit, Role, ScrollDelta, ScrollHandle, Stateful,
-    Window, div, img, point, px, svg,
+    AnyElement, Context, Div, FocusHandle, FontWeight, MouseButton, ObjectFit, Role, ScrollDelta,
+    ScrollHandle, Stateful, Window, div, img, point, px, svg,
 };
 use snob_core::Epoch;
 
@@ -84,7 +87,7 @@ pub(super) fn column(
     window: &mut Window,
     cx: &mut Context<Shell>,
 ) -> ObservedElement<Stateful<Div>> {
-    let (tray, feed, failed_more, reading_more, resting_until, presses, keeping, ended) = {
+    let (tray, feed, failed_more, reading_more, resting_until, presses, ended) = {
         let home = shell.home.read(cx);
         (
             home.tray.clone(),
@@ -98,7 +101,6 @@ pub(super) fn column(
                 reposts: home.reposts.clone(),
                 paused: home.paused(crate::ui::now::of(cx)),
             },
-            home.keeping.clone(),
             home.next.is_none(),
         )
     };
@@ -127,7 +129,7 @@ pub(super) fn column(
                 .py(sp(40.))
                 .flex()
                 .justify_center()
-                .child(parts::ring(28., look, window)),
+                .child(parts::ring(shape::RING, look, window)),
         ),
         Load::NotYet => column.child(
             parts::paragraph("home-feed-not-yet", look.tr("home-feed-not-yet"), look).text_left(),
@@ -232,7 +234,6 @@ pub(super) fn column(
                                     .copied()
                                     .unwrap_or_default(),
                                 paused: presses.paused,
-                                keeping: keeping.contains(&post.tile.code),
                             };
                             let home_entity = shell.home.clone();
                             let code = post.tile.code.clone();
@@ -258,7 +259,6 @@ pub(super) fn column(
                 div()
                     .w_full()
                     .max_w(sp(design::FEED_WIDTH))
-                    .mx_auto()
                     .flex()
                     .flex_col()
                     .gap(sp(22.))
@@ -321,7 +321,7 @@ fn tray_arrow(scroll: &ScrollHandle, side: Side, look: &Look) -> impl IntoElemen
                 .shadow_md()
                 .focus_visible(parts::focus_ring(&palette))
                 .cursor_pointer()
-                .hover(|style| style.bg(color_at(palette.text, 0.06)))
+                .hover(|style| style.bg(color_at(palette.text, shape::HOVER_TINT)))
                 .child(
                     svg()
                         .path(assets::CHEVRON)
@@ -489,7 +489,6 @@ struct Pressed {
     bookmark: HeartState,
     repost: HeartState,
     paused: bool,
-    keeping: bool,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -620,7 +619,7 @@ fn card(
         .w_full()
         .relative()
         .overflow_hidden()
-        .rounded(px(8.))
+        .rounded(px(shape::MEDIA_RADIUS))
         .focus_visible(parts::focus_ring(&palette))
         .cursor_pointer()
         .child(picture)
@@ -658,7 +657,7 @@ fn card(
         } else {
             assets::HEART
         },
-        if liked { palette.accent } else { palette.text },
+        if liked { palette.liked } else { palette.text },
         !pressed.paused,
         look,
     )
@@ -736,22 +735,30 @@ fn card(
         shell.press_feed_post(FeedPress::Repost, code.clone(), window, cx);
     }));
     let code = post.tile.code.clone();
-    let save = action(
-        ("home-post-save", at),
-        look.tr(if pressed.paused {
-            "home-post-save-paused"
-        } else {
-            "home-post-save"
-        }),
+    let open_here = shell
+        .home
+        .read(cx)
+        .menu
+        .as_ref()
+        .is_some_and(|menu| menu.code == code);
+    let more = action(
+        ("home-post-more", at),
+        look.tr("stories-options"),
         &who,
-        assets::DOWNLOAD,
+        assets::MORE,
         palette.text,
-        !pressed.keeping && !pressed.paused,
+        true,
         look,
     )
+    .aria_expanded(open_here)
     .on_click(cx.listener(move |shell, _, window, cx| {
-        shell.keep_feed_post(code.clone(), window, cx);
+        shell.toggle_feed_menu(code.clone(), window, cx);
     }));
+    let more = if open_here {
+        parts::drawn_at(&shell.home.read(cx).menu_drawn, true, more).into_any_element()
+    } else {
+        more.into_any_element()
+    };
     let likes = if post.likes_hidden {
         Some(look.tr("post-likes-hidden"))
     } else {
@@ -788,7 +795,7 @@ fn card(
                 .child(comments)
                 .child(repost)
                 .child(bookmark)
-                .child(save)
+                .child(more)
                 .children(likes.map(|likes| {
                     div()
                         .ml_auto()
@@ -850,7 +857,7 @@ fn action(
         .when(enabled, |button| {
             button
                 .cursor_pointer()
-                .hover(|style| style.bg(color_at(palette.text, 0.06)))
+                .hover(|style| style.bg(color_at(palette.text, shape::HOVER_TINT)))
         })
         .child(icon(drawing, 22.).text_color(color(if enabled {
             ink
@@ -927,7 +934,7 @@ fn further(
                 .py(sp(12.))
                 .flex()
                 .justify_center()
-                .child(parts::ring(22., look, window)),
+                .child(parts::ring(shape::RING, look, window)),
         )
     })
 }
@@ -971,4 +978,128 @@ pub(super) fn read_on(
             cx,
         );
     });
+}
+
+pub fn menu(
+    shell: &mut Shell,
+    look: &Look,
+    window: &mut Window,
+    cx: &mut Context<Shell>,
+) -> Vec<AnyElement> {
+    let (code, since, focus, drawn) = {
+        let home = shell.home.read(cx);
+        let Some(menu) = home.menu.as_ref() else {
+            return Vec::new();
+        };
+        (
+            menu.code.clone(),
+            menu.since,
+            menu.focus.clone(),
+            home.menu_drawn.get(),
+        )
+    };
+    let (at, paused, keeping) = {
+        let home = shell.home.read(cx);
+        let at = home
+            .feed
+            .read()
+            .and_then(|posts| posts.iter().position(|post| post.tile.code == code))
+            .unwrap_or_default();
+        (
+            at,
+            home.paused(crate::ui::now::of(cx)),
+            home.keeping.contains(&code),
+        )
+    };
+    let moved = look.moved(crate::theme::motion::MENU_ENTER, 6.0, 1.0);
+    let came = crate::ui::shell::eased(since, moved.lasts, window);
+    let item = |id: (&'static str, usize), label: String, drawing: &'static str, enabled: bool| {
+        parts::menu_row_of(id, label.clone(), drawing, enabled, look)
+            .child(div().flex_1().min_w_0().child(label))
+    };
+    let items = div()
+        .flex()
+        .flex_col()
+        .gap(px(2.))
+        .child(
+            item(
+                ("home-post-save", at),
+                look.tr(if paused {
+                    "home-post-save-paused"
+                } else {
+                    "home-post-save"
+                }),
+                assets::DOWNLOAD,
+                !keeping && !paused,
+            )
+            .on_click({
+                let code = code.clone();
+                cx.listener(move |shell, _, window, cx| {
+                    shell.close_feed_menu(window, cx);
+                    shell.keep_feed_post(code.clone(), window, cx);
+                })
+            }),
+        )
+        .child(
+            item(
+                ("home-post-copy-link", at),
+                look.tr("post-copy-link"),
+                assets::COPY,
+                true,
+            )
+            .on_click({
+                let code = code.clone();
+                cx.listener(move |shell, _, window, cx| {
+                    shell.close_feed_menu(window, cx);
+                    shell.copy_feed_link(&code, cx);
+                })
+            }),
+        )
+        .child(parts::menu_separator(look))
+        .child(
+            item(
+                ("home-post-open-on-instagram", at),
+                look.tr("post-open-browser"),
+                assets::NEW_WINDOW,
+                true,
+            )
+            .on_click(cx.listener(move |shell, _, window, cx| {
+                shell.close_feed_menu(window, cx);
+                shell.open_feed_post_in_browser(&code, cx);
+            })),
+        );
+    let menu = parts::menu("home-post-menu", look.tr("post-menu"), 240., look);
+    let menu = parts::menu_arrows(
+        menu,
+        cx.listener(|shell, _: &crate::ui::MenuUp, window, cx| {
+            shell.move_in_the_menu(false, window, cx);
+        }),
+        cx.listener(|shell, _: &crate::ui::MenuDown, window, cx| {
+            shell.move_in_the_menu(true, window, cx);
+        }),
+    )
+    .relative()
+    .top(px(-moved.travels * (1.0 - came)))
+    .opacity(came)
+    .child(items.focus_trap("home-post-menu-items", &focus));
+    let backdrop = parts::menu_backdrop("home-post-menu-backdrop")
+        .on_mouse_down(
+            MouseButton::Left,
+            cx.listener(|shell, _, window, cx| {
+                shell.close_feed_menu(window, cx);
+                cx.stop_propagation();
+            }),
+        )
+        .into_any_element();
+    vec![
+        backdrop,
+        parts::menu_beside(
+            drawn,
+            Placement::Bottom,
+            Align::Start,
+            8.,
+            gpui_kit::base::POPUP_PRIORITY,
+            menu,
+        ),
+    ]
 }

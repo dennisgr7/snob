@@ -16,15 +16,23 @@ use crate::state::reels::Step;
 pub enum KeyAction {
     Next,
     Previous,
+    NextPost,
+    PreviousPost,
     TogglePause,
     ToggleMute,
+    ToggleLike,
+    OpenMenu,
 }
 
 pub const KEYS: &[(&str, KeyAction, &str)] = &[
     ("right", KeyAction::Next, "ArrowRight"),
     ("left", KeyAction::Previous, "ArrowLeft"),
+    ("j", KeyAction::NextPost, "J"),
+    ("k", KeyAction::PreviousPost, "K"),
     ("space", KeyAction::TogglePause, "Space"),
     ("m", KeyAction::ToggleMute, "M"),
+    ("l", KeyAction::ToggleLike, "L"),
+    ("s", KeyAction::OpenMenu, "S"),
 ];
 
 pub fn key_action(key: &str, held: bool) -> Option<KeyAction> {

@@ -823,7 +823,12 @@ async fn a_cards_menu_offers_run_now_first_then_rename_the_editor_and_delete(
         let mut above = None;
         for (id, label) in items {
             let item = window.find(id);
-            assert_eq!(item.role(), Some(Role::MenuItem), "{id}");
+            let role = if id == "automation-menu-notify" {
+                Role::MenuItemCheckBox
+            } else {
+                Role::MenuItem
+            };
+            assert_eq!(item.role(), Some(role), "{id}");
             assert_eq!(item.label(), Some(label));
             let top = item.bounds().origin.y;
             assert!(above.is_none_or(|above| above < top), "{id} in its place");

@@ -85,10 +85,16 @@ pub(crate) fn render(now: &FrameNow, look: &Look, cx: &mut Context<Shell>) -> Op
             .justify_center()
             .rounded(px(shape::CONTROL_RADIUS))
             .opacity(icon.presence)
-            .when(!chosen, |button| button.child(Lively::tint(&palette, 0.05)))
+            .when(!chosen, |button| {
+                button.child(Lively::tint(&palette, shape::TINT))
+            })
             .focus_visible(parts::focus_ring(&palette))
             .cursor_pointer()
-            .tooltip(parts::tip(tip))
+            .when_some(super::keys::SECTIONS.get(at).copied(), |button, keys| {
+                button
+                    .aria_keyshortcuts(keys.aria)
+                    .tooltip(parts::tip_with_keys(tip.clone(), keys))
+            })
             .on_click(cx.listener(move |shell, _, window, cx| shell.go(place, window, cx)))
             .child(
                 gpui_kit::svg()

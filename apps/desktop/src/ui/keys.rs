@@ -51,11 +51,56 @@ pub const BACK: Keys = if MAC {
     }
 };
 
+const fn section(
+    binding: &'static str,
+    mac: &'static str,
+    caps: &'static [&'static str],
+    aria: &'static str,
+) -> Keys {
+    if MAC {
+        Keys {
+            binding: mac,
+            caps,
+            aria,
+        }
+    } else {
+        Keys {
+            binding,
+            caps,
+            aria,
+        }
+    }
+}
+
+pub const SECTIONS: [Keys; 4] = if MAC {
+    [
+        section("ctrl-1", "cmd-1", &["\u{2318}", "1"], "Meta+1"),
+        section("ctrl-2", "cmd-2", &["\u{2318}", "2"], "Meta+2"),
+        section("ctrl-3", "cmd-3", &["\u{2318}", "3"], "Meta+3"),
+        section("ctrl-4", "cmd-4", &["\u{2318}", "4"], "Meta+4"),
+    ]
+} else {
+    [
+        section("ctrl-1", "cmd-1", &["Ctrl", "1"], "Control+1"),
+        section("ctrl-2", "cmd-2", &["Ctrl", "2"], "Control+2"),
+        section("ctrl-3", "cmd-3", &["Ctrl", "3"], "Control+3"),
+        section("ctrl-4", "cmd-4", &["Ctrl", "4"], "Control+4"),
+    ]
+};
+
 pub const UP_DOWN: &[&str] = &["\u{2191}", "\u{2193}"];
 pub const ENTER: &[&str] = &["\u{21b5}"];
 pub const ESCAPE: &[&str] = &["Esc"];
 
-pub const ALL: [Keys; 3] = [SETTINGS, PALETTE, BACK];
+pub const ALL: [Keys; 7] = [
+    SETTINGS,
+    PALETTE,
+    BACK,
+    SECTIONS[0],
+    SECTIONS[1],
+    SECTIONS[2],
+    SECTIONS[3],
+];
 
 pub fn of(command: Command) -> Option<Keys> {
     match command {

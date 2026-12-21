@@ -53,7 +53,7 @@ pub fn render(
         .into_any_element(),
     ];
     let note = div()
-        .text_size(sp(12.5))
+        .text_size(sp(13.))
         .line_height(sp(18.))
         .text_color(color(palette.secondary))
         .child(parts::said("start-offer-note", look.tr("start-offer-note")))

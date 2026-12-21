@@ -794,8 +794,17 @@ async fn the_band_goes_back_over_the_steps_taken_by_its_arrow_and_its_keys(
     app.click(cx, "band-back");
     app.until_screen(cx, |screen| *screen == Screen::Reels)
         .await;
+    app.until(cx, |_, cx| !app.shell.read(cx).settings_open())
+        .await;
+    assert!(disabled(&app, cx, "band-back"), "a section is a root");
+
+    app.press(cx, snob_desktop::ui::keys::SETTINGS.binding);
+    app.until_settings(cx).await;
     app.press(cx, snob_desktop::ui::keys::BACK.binding);
-    app.until_screen(cx, |screen| *screen == Screen::Home).await;
+    app.until(cx, |_, cx| !app.shell.read(cx).settings_open())
+        .await;
+    app.until_screen(cx, |screen| *screen == Screen::Reels)
+        .await;
     assert!(disabled(&app, cx, "band-back"));
 }
 

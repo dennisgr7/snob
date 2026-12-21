@@ -122,6 +122,7 @@ pub fn wear(look: Look, cx: &mut App) {
     theme.tokens.popover = theme.colors.popover.into();
     theme.danger = color(palette.error);
     cx.set_reduce_motion(look.settings.reduce_motion);
+    super::set_menus(&look, cx);
     cx.set_global(look);
     cx.refresh_windows();
 }

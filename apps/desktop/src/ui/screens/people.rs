@@ -21,7 +21,7 @@ use crate::state::people::{self, RowMark, Said, Whose};
 use crate::state::profile::{self, Side};
 use crate::state::scan::{self as scan_state, Line};
 use crate::theme::motion;
-use crate::theme::tokens::shape;
+use crate::theme::tokens::{page, shape, text};
 use crate::ui::assets;
 use crate::ui::lively::Lively;
 use crate::ui::look::{Look, color, color_at, sp};
@@ -382,7 +382,7 @@ pub fn body(
                     .aria_label(named.clone())
                     .track_focus(title_focus)
                     .font_weight(FontWeight::BOLD)
-                    .text_size(sp(26.))
+                    .text_size(sp(text::TITLE))
                     .line_height(sp(34.))
                     .text_color(color(palette.text))
                     .child(named),
@@ -401,8 +401,10 @@ pub fn body(
         .flex()
         .flex_col()
         .gap(sp(10.))
-        .px(sp(32.))
-        .pt(sp(26.))
+        .w_full()
+        .max_w(sp(page::LIST + 2. * page::SIDE - 2. * page::ROW_PAD))
+        .px(sp(page::SIDE))
+        .pt(sp(page::TOP))
         .pb(sp(14.))
         .child(heading)
         .child(
@@ -410,7 +412,7 @@ pub fn body(
                 .flex()
                 .items_center()
                 .gap(sp(10.))
-                .children(going.map(|_| parts::ring(16., look, window)))
+                .children(going.map(|_| parts::ring(shape::RING_SMALL, look, window)))
                 .child(
                     div()
                         .id("people-progress")
@@ -480,7 +482,7 @@ pub fn body(
         })
         .size_full()
         .track_scroll(&handle)
-        .px(sp(24.))
+        .px(sp(page::SIDE - page::ROW_PAD))
         .pt(covered + px(shape::FOCUS_ROOM))
         .pb(sp(24.))
     };
@@ -1194,8 +1196,9 @@ fn row(
     };
     button
         .w_full()
+        .max_w(sp(page::LIST))
         .h(sp(ROW))
-        .px(sp(10.))
+        .px(sp(page::ROW_PAD))
         .flex()
         .items_center()
         .justify_start()
