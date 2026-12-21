@@ -220,24 +220,51 @@ pub struct Key {
 }
 
 impl Walk {
-    pub fn key(&self) -> Key {
+    fn flags(&self) -> Vec<(&str, Option<String>)> {
         let mut flags = Vec::new();
         let mut rest = self.args.iter().skip(1);
         while let Some(token) = rest.next() {
             if !token.starts_with('-') {
                 continue;
             }
-            let (flag, value) = match token.split_once('=') {
+            flags.push(match token.split_once('=') {
                 Some((flag, value)) if flag.starts_with("--") => (flag, Some(value.to_string())),
                 _ if TAKES_A_VALUE.contains(&token.as_str()) => {
                     (token.as_str(), rest.next().cloned())
                 }
                 _ => (token.as_str(), None),
-            };
-            if !NOT_THE_WALK.contains(&flag) {
-                flags.push((flag.to_string(), value));
-            }
+            });
         }
+        flags
+    }
+
+    pub fn query(&self) -> Result<crate::actions::lists::ListQuery, String> {
+        let flags = self.flags();
+        let given = |name: &str| flags.iter().any(|(flag, _)| *flag == name);
+        let max_age = match flags.iter().find(|(flag, _)| *flag == "--max-age") {
+            Some((_, value)) => snob_core::duration::parse(value.as_deref().unwrap_or_default())?,
+            None => crate::actions::lists::DEFAULT_MAX_AGE,
+        };
+        Ok(crate::actions::lists::ListQuery {
+            target: self.target.clone(),
+            yes: given("-y") || given("--yes"),
+            refresh: given("--refresh"),
+            cache: given("--offline"),
+            max_age,
+            no_resume: false,
+            max_pages: self.max_pages,
+            over_budget: given("--same-day").then_some(snob_ig::pager::OverBudget::Continue),
+            walk_at_most_every: None,
+        })
+    }
+
+    pub fn key(&self) -> Key {
+        let mut flags: Vec<(String, Option<String>)> = self
+            .flags()
+            .into_iter()
+            .filter(|(flag, _)| !NOT_THE_WALK.contains(flag))
+            .map(|(flag, value)| (flag.to_string(), value))
+            .collect();
         flags.sort();
         Key {
             command: self.command,

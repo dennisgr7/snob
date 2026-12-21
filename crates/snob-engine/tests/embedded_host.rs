@@ -155,7 +155,12 @@ async fn with_no_helper_a_job_is_refused_and_nothing_is_started() {
     assert!(program.to_string().contains("no_helper"), "{program}");
 
     assert!(matches!(
-        scan::start(&me, &ScanJob { target: None }, "embedded host"),
+        scan::start(
+            &me,
+            &engine.secrets().session_of(&me),
+            &ScanJob { target: None },
+            "embedded host"
+        ),
         Err(NotStarted::NoSnob)
     ));
     assert!(!me.jobs_dir().exists(), "no job was made");
