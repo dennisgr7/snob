@@ -55,12 +55,12 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      # A change confined to documentation or the website cannot alter what
-      # rustc builds or tests, so the five-platform build and test matrix is
-      # skipped. `AGENTS.md` stays on the Rust side, as a test of the engine
-      # reads it; the source-reading guards still run below when Rust is
-      # skipped: `language.rs` scans md, yml, toml, json and the rest, and
-      # `docs.rs` holds AGENTS.md to its size and to naming every file of docs/.
+      # A change confined to documentation cannot alter what rustc builds or
+      # tests, so the five-platform build and test matrix is skipped.
+      # `AGENTS.md` stays on the Rust side, as a test of the engine reads it;
+      # the source-reading guards still run below when Rust is skipped:
+      # `language.rs` scans md, yml, toml, json and the rest, and `docs.rs`
+      # holds AGENTS.md to its size and to naming every file of docs/.
       - name: Check whether Rust can be affected
         id: filter
         env:
@@ -89,7 +89,7 @@ jobs:
                 # AGENTS.md is cited by the code; docs/user/watch.md is read by
                 # a test (the monitor's payload it publishes).
                 AGENTS.md|docs/user/watch.md) rust=true ;;
-                docs/*|web/*|LICENSE|.gitignore|.gitattributes|*.md) ;;
+                docs/*|LICENSE|.gitignore|.gitattributes|*.md) ;;
                 *) rust=true ;;
               esac
             done <<<"$changed"

@@ -831,11 +831,7 @@ mod tests {
     #[test]
     fn docs_and_non_crate_files_run_only_source_reading_guards() {
         let ws = sample_workspace();
-        let paths = [
-            "docs/engine.md",
-            ".github/workflows/ci.yml",
-            "web/index.html",
-        ];
+        let paths = ["docs/engine.md", ".github/workflows/ci.yml"];
         assert_eq!(
             reach_of(&paths, &ws),
             Reach {

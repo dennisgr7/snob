@@ -8,11 +8,3 @@ rules:
       # the credentials the checkout leaves in `.git/config`, and the job
       # uploads no artifact, which is the way those credentials escape.
       - release.yml:819
-  adhoc-packages:
-    ignore:
-      # Corepack, at an exact version, before the lockfile exists to say what
-      # to install: it is what fetches and verifies the pnpm the lockfile
-      # names, so it cannot come from the lockfile.
-      - web.yml:45
-      # The same line, for the job that reads the website's advisories.
-      - supply-chain.yml:91

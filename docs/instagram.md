@@ -31,10 +31,10 @@ Each is held by the code named, in `crates/snob-core/tests/` unless a path says 
 
 The writes claim, and what is marked as seen, is stated in six places that move together:
 the `.deb` `extended-description` in `crates/snob-cli/Cargo.toml`, the winget
-`Description` that `packaging/render.sh` writes, `README.md`, `web/src/lib/content.ts`,
-`web/src/pages/design-system.astro`, and the command line's `--help`
-(`crates/snob-cli/src/cli.rs`), which says only what the command line offers. Nothing
-checks them. The manifests under `packaging/winget/` carry the words of the version
+`Description` that `packaging/render.sh` writes, `README.md`, the website's
+`src/lib/content.ts` and `src/pages/design-system.astro` (in `dennisgr7/snob-web`), and the
+command line's `--help` (`crates/snob-cli/src/cli.rs`), which says only what the command
+line offers. Nothing checks them. The manifests under `packaging/winget/` carry the words of the version
 released, and `render.sh` brings them up to date at the next release (docs/release.md,
 "Release and packaging").
 

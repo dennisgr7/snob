@@ -158,9 +158,10 @@ recommends = "chromium | chromium-browser | google-chrome-stable | microsoft-edg
 suggests = "ffmpeg"
 # **This paragraph makes a claim other places make**: `packaging/render.sh`
 # renders it into the winget manifest, `README.md` says it in prose,
-# `web/src/lib/content.ts` and `web/src/pages/design-system.astro` put it on the
-# site, and `--help` (`crates/snob-cli/src/cli.rs`) says it to the person at the
-# terminal (docs/instagram.md, "Hard lines"). There is no generator over them,
+# `src/lib/content.ts` and `src/pages/design-system.astro` in
+# `dennisgr7/snob-web` put it on the site, and `--help`
+# (`crates/snob-cli/src/cli.rs`) says it to the person at the terminal
+# (docs/instagram.md, "Hard lines"). There is no generator over them,
 # so if one of them moves, all of them move.
 extended-description = """
 Walks an Instagram account's followers and following, crosses them, and reports \
