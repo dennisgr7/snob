@@ -59,6 +59,7 @@ pub fn flow(event: &Event) -> FlowEvent {
         Event::Failed { .. } => FlowEvent::Failed,
         Event::Retry => FlowEvent::Retry,
         Event::Back => FlowEvent::Back,
+        Event::Forward => FlowEvent::Forward,
         Event::Welcomed => FlowEvent::Welcomed,
         Event::Go(_) => FlowEvent::Go,
         Event::AddAccount => FlowEvent::AddAccount,

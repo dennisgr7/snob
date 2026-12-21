@@ -975,7 +975,8 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         let Some(folder) = self.system.downloads() else {
-            let choosing = self.system.choose_folder(cx);
+            let button = Some(Look::now(cx).tr("save-here"));
+            let choosing = self.system.choose_folder(button, cx);
             cx.spawn_in(window, async move |this, cx| {
                 let Ok(Some(folder)) = choosing.await else {
                     return;

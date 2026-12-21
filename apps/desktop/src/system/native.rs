@@ -414,13 +414,27 @@ impl System for Native {
             .map(Path::to_path_buf)
     }
 
-    fn choose_folder(&self, cx: &mut App) -> tokio::sync::oneshot::Receiver<Option<PathBuf>> {
+    #[cfg(target_os = "macos")]
+    fn choose_a_file(
+        &self,
+        proposed: &str,
+        window: &mut gpui_kit::Window,
+        cx: &mut App,
+    ) -> Option<tokio::sync::oneshot::Receiver<Option<PathBuf>>> {
+        Some(super::appkit::ask_for_a_file(proposed, window, cx))
+    }
+
+    fn choose_folder(
+        &self,
+        button: Option<String>,
+        cx: &mut App,
+    ) -> tokio::sync::oneshot::Receiver<Option<PathBuf>> {
         let (answer, answered) = tokio::sync::oneshot::channel();
         let asked = cx.prompt_for_paths(gpui_kit::PathPromptOptions {
             files: false,
             directories: true,
             multiple: false,
-            prompt: None,
+            prompt: button.map(Into::into),
         });
         cx.background_executor()
             .spawn(async move {

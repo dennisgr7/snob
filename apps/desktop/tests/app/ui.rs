@@ -883,7 +883,7 @@ async fn a_tip_is_drawn_in_the_dark_theme_s_colors_with_more_contrast(cx: &mut T
 async fn the_keys_shown_are_the_keys_bound(cx: &mut TestAppContext) {
     use gpui_kit::{Action, KeyBinding, KeyContext};
     use snob_desktop::ui::keys::{self, Keys};
-    use snob_desktop::ui::{GoBack, OpenPalette, OpenSettings};
+    use snob_desktop::ui::{GoBack, GoForward, OpenPalette, OpenSettings};
 
     fn bound_as_shown<A: Action + Clone>(window: &Window, keys: Keys, action: A) {
         let context = KeyContext::parse("Snob").expect("a context");
@@ -905,6 +905,7 @@ async fn the_keys_shown_are_the_keys_bound(cx: &mut TestAppContext) {
         bound_as_shown(window, keys::SETTINGS, OpenSettings);
         bound_as_shown(window, keys::PALETTE, OpenPalette);
         bound_as_shown(window, keys::BACK, GoBack);
+        bound_as_shown(window, keys::FORWARD, GoForward);
     });
 }
 
@@ -1187,4 +1188,139 @@ async fn no_browser_holds_try_again_and_offers_the_session_id(cx: &mut TestAppCo
     app.click(cx, "error-other-method");
     app.until_screen(cx, |screen| *screen == Screen::Paste)
         .await;
+}
+
+#[gpui_kit::test]
+async fn a_window_opened_again_shows_the_screen_it_was_closed_on(cx: &mut TestAppContext) {
+    let backend = Scripted::with(vec![account(42, "me", true)]);
+    let app = open(cx, backend.clone());
+    app.until_screen(cx, |screen| *screen == Screen::Home).await;
+    app.click(cx, "rail-automations");
+    app.until_screen(cx, |screen| *screen == Screen::Automations)
+        .await;
+    let App {
+        window,
+        shell,
+        system,
+        ..
+    } = app;
+    drop(shell);
+    cx.update(|cx| window.update(cx, |_, window, _| window.remove_window()))
+        .expect("the window is open");
+    cx.run_until_parked();
+
+    let (window, shell) = cx.update(|cx| {
+        let opened = snob_desktop::ui::window::open(
+            std::sync::Arc::new(backend.clone()),
+            Rc::new(system.clone()),
+            None,
+            cx,
+        )
+        .expect("the window opens again");
+        snob_desktop::ui::window::come_back_to_what_was_left(&opened.1, cx);
+        opened
+    });
+    let app = App {
+        window,
+        shell,
+        backend,
+        system,
+    };
+    app.until_screen(cx, |screen| *screen != Screen::Splash)
+        .await;
+    assert_eq!(
+        app.shell.read_with(cx, |shell, _| shell.shown().clone()),
+        Screen::Automations
+    );
+}
+
+#[gpui_kit::test]
+async fn the_forward_keys_take_a_step_back_again(cx: &mut TestAppContext) {
+    use snob_desktop::ui::keys;
+    let app = open(cx, Scripted::with(vec![account(42, "me", true)]));
+    app.until_screen(cx, |screen| *screen == Screen::Home).await;
+    app.click(cx, "account");
+    app.click(cx, "menu-profile");
+    app.until_screen(cx, |screen| matches!(screen, Screen::Profile(_)))
+        .await;
+    app.press(cx, keys::BACK.binding);
+    app.until_screen(cx, |screen| *screen == Screen::Home).await;
+    app.press(cx, keys::FORWARD.binding);
+    app.until_screen(cx, |screen| matches!(screen, Screen::Profile(_)))
+        .await;
+}
+
+fn act(app: &App, cx: &mut TestAppContext, action: impl gpui_kit::Action) {
+    app.in_window(cx, |window, cx| {
+        window.dispatch_action(Box::new(action), cx);
+    });
+    cx.run_until_parked();
+}
+
+#[gpui_kit::test]
+async fn find_opens_the_palette_or_goes_to_the_search_of_what_is_shown(cx: &mut TestAppContext) {
+    use snob_desktop::ui::{Find, OpenSettings};
+    let app = open(cx, Scripted::with(vec![account(42, "me", true)]));
+    app.until_screen(cx, |screen| *screen == Screen::Home).await;
+    act(&app, cx, Find);
+    app.until(cx, |window, _| window.try_find("palette").is_some())
+        .await;
+    act(&app, cx, Find);
+    app.in_window(cx, |window, _| {
+        assert!(window.try_find("palette").is_some(), "it stays open");
+    });
+    app.press(cx, "escape");
+    app.until(cx, |window, _| window.try_find("palette").is_none())
+        .await;
+
+    act(&app, cx, OpenSettings);
+    app.until_settings(cx).await;
+    act(&app, cx, Find);
+    app.in_window(cx, |window, _| {
+        assert!(window.try_find("palette").is_none());
+        assert_eq!(window.find("settings-search").focused(), Some(true));
+    });
+}
+
+#[gpui_kit::test]
+async fn reloading_home_reads_it_again_and_a_pause_holds_it(cx: &mut TestAppContext) {
+    use snob_desktop::ui::Reload;
+    let app = open(cx, Scripted::with(vec![account(42, "me", true)]));
+    app.until_screen(cx, |screen| *screen == Screen::Home).await;
+    cx.run_until_parked();
+    let read = |app: &App| {
+        app.backend
+            .asked()
+            .iter()
+            .filter(|asked| matches!(asked, Asked::StoriesTray))
+            .count()
+    };
+    let before = read(&app);
+    act(&app, cx, Reload);
+    assert_eq!(read(&app), before + 1);
+
+    app.system.say(Event::Online(false));
+    cx.run_until_parked();
+    act(&app, cx, Reload);
+    assert_eq!(read(&app), before + 1, "nothing is asked for offline");
+}
+
+#[gpui_kit::test]
+async fn the_mac_s_menus_are_named_in_every_language(cx: &mut TestAppContext) {
+    use gpui_kit::MenuItem;
+    let app = open(cx, Scripted::with(Vec::new()));
+    app.until_screen(cx, start()).await;
+    let menus = cx.update(|cx| snob_desktop::ui::menus(Look::now(cx)));
+    let named: Vec<String> = menus.iter().map(|menu| menu.name.to_string()).collect();
+    assert_eq!(named, ["snob", "Edit", "View", "Window"]);
+    for menu in &menus {
+        for item in &menu.items {
+            if let MenuItem::Action { name, .. } = item {
+                assert!(
+                    !name.is_empty() && !name.starts_with("menu-"),
+                    "{name} has no words"
+                );
+            }
+        }
+    }
 }

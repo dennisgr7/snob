@@ -1,13 +1,12 @@
 use std::cell::Cell;
-use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    App, Bounds, Context, Entity, FocusHandle, Pixels, RenderImage, ScrollHandle, WeakEntity,
-    Window, point, px,
+    App, BackgroundExecutor, Bounds, Context, Entity, FocusHandle, Pixels, RenderImage,
+    ScrollHandle, WeakEntity, Window, point, px,
 };
 use snob_core::Pk;
 
@@ -23,6 +22,7 @@ use crate::state::reels::{
 };
 use crate::state::status::Status;
 use crate::system::System;
+use crate::system::chosen::{Chosen, Saving};
 use crate::theme::tokens::frame;
 use crate::ui::frame::clock;
 use crate::ui::input::act;
@@ -1152,24 +1152,36 @@ impl ReelsPage {
             cx.notify();
             return;
         };
+        let Some(id) = self.state.current_id() else {
+            return;
+        };
         self.close_share(window, cx);
-        self.save_into(folder, window, cx);
+        self.save_into(id, Chosen::Folder(folder), window, cx);
     }
 
     pub(crate) fn choose_save_folder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.alive {
             return;
         }
-        let choosing = self.system.choose_folder(cx);
+        let Some((id, proposed)) = self.state.current().map(|reel| {
+            (
+                reel.id,
+                format!("{}-reel-{}.mp4", reel.author, reel.id.get()),
+            )
+        }) else {
+            return;
+        };
+        let button = Look::now(cx).tr("save-here");
+        let choosing = crate::system::choose_where(&*self.system, &proposed, button, window, cx);
         let visit = self.visit;
         cx.spawn_in(window, async move |this, cx| {
-            let Ok(Some(folder)) = choosing.await else {
+            let Ok(Some(chosen)) = choosing.await else {
                 return;
             };
             this.update_in(cx, |page, window, cx| {
                 if page.alive && page.visit == visit {
                     page.close_share(window, cx);
-                    page.save_into(folder, window, cx);
+                    page.save_into(id, chosen, window, cx);
                 }
             })
             .ok();
@@ -1177,26 +1189,34 @@ impl ReelsPage {
         .detach();
     }
 
-    fn save_into(&mut self, folder: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+    fn save_into(
+        &mut self,
+        id: ReelId,
+        chosen: Chosen,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if !self.alive {
             return;
         }
-        let Some(id) = self.state.current_id() else {
-            return;
-        };
         if self.state.saving {
             return;
         }
-        self.state.saving = true;
         let visit = self.visit;
+        let Some(into) = chosen.began() else {
+            self.on_saved(visit, Err(ReelsError::Failed(String::new())), cx);
+            return;
+        };
+        self.state.saving = true;
         act!(cx, self.backend, AppAction::ReelsSave);
         let saving_msg = Look::now(cx).tr("reels-saving");
         self.tell_on_shell(saving_msg, cx);
-        let saving = self.backend.reels().save(id, folder);
+        let saving = self.backend.reels().save(id, into.folder());
         cx.spawn_in(window, async move |this, cx| {
             let result = saving
                 .await
                 .unwrap_or_else(|_| Err(ReelsError::Failed(String::new())));
+            let result = settled(into, result, cx.background_executor()).await;
             this.update_in(cx, |page, _, cx| {
                 page.on_saved(visit, result, cx);
             })
@@ -1433,5 +1453,26 @@ impl Shell {
             return false;
         };
         page.update(cx, |page, cx| page.dismiss_overlay(window, cx))
+    }
+}
+
+async fn settled(
+    into: Saving,
+    result: Result<Saved, ReelsError>,
+    executor: &BackgroundExecutor,
+) -> Result<Saved, ReelsError> {
+    let place = |name: String| {
+        executor.spawn(async move {
+            into.settled(&name)
+                .ok_or_else(|| ReelsError::Failed(String::new()))
+        })
+    };
+    match result? {
+        Saved::Saved { name } => Ok(Saved::Saved {
+            name: place(name).await?,
+        }),
+        Saved::AlreadySaved { name } => Ok(Saved::AlreadySaved {
+            name: place(name).await?,
+        }),
     }
 }

@@ -390,6 +390,7 @@ FlowEvent
   failed
   retry
   back
+  forward
   welcomed
   go
   open_settings
@@ -436,6 +437,7 @@ AppAction
   detach_list
   dismiss_crash_report
   forget_history
+  forward
   go
   narrow_set
   open_about_account
@@ -464,6 +466,7 @@ AppAction
   reels_toggle_like
   reels_toggle_mute
   reels_toggle_pause
+  reload
   save_profile_picture
   scan
   set_detailed_logging

@@ -915,7 +915,8 @@ pub struct AppArgs {
     pub language: Option<AppLanguage>,
 
     /// Whether closing the window leaves the app running in the notification
-    /// area, where the automations go on
+    /// area, where the automations go on; on macOS, in the menu bar alone,
+    /// without its Dock icon
     #[arg(long, value_enum, value_name = "ON|OFF")]
     pub keep_in_tray: Option<OnOff>,
 

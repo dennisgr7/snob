@@ -7,7 +7,8 @@ use std::time::{Duration, Instant};
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    App, Bounds, Context, FocusHandle, Pixels, RenderImage, SharedString, WeakEntity, Window,
+    App, BackgroundExecutor, Bounds, Context, FocusHandle, Pixels, RenderImage, SharedString,
+    WeakEntity, Window,
 };
 use snob_core::Pk;
 use snob_core::telemetry::{AppAction, Event as Recorded};
@@ -26,6 +27,7 @@ use crate::state::reels::{Step, WheelDelta};
 use crate::state::status::Status;
 use crate::state::stories::{self, Card, KeyAction, Media, Moved, Phase, StoriesState};
 use crate::system::System;
+use crate::system::chosen::{Chosen, Saving};
 use crate::theme::motion;
 use crate::theme::tokens::frame;
 use crate::ui::frame::clock;
@@ -1136,7 +1138,30 @@ impl StoriesPage {
             return;
         };
         self.close_menu(window, cx);
-        self.save_into(what, folder, window, cx);
+        match what {
+            Some(what) => self.save_all_into(what, folder, window, cx),
+            None => {
+                if let Some(id) = self.state.item_id() {
+                    self.save_one(id, Chosen::Folder(folder), window, cx);
+                }
+            }
+        }
+    }
+
+    fn proposed(&self) -> Option<(StoryId, String)> {
+        let card = self.state.card()?;
+        let item = card.item()?;
+        let kind = if card.id.starts_with("highlight:") {
+            "highlight"
+        } else {
+            "story"
+        };
+        let owner = self.who.username.as_deref().unwrap_or(kind);
+        let extension = if item.video { "mp4" } else { "jpg" };
+        Some((
+            item.id,
+            format!("{owner}-{kind}-{}.{extension}", item.media),
+        ))
     }
 
     pub(crate) fn choose_save_folder(
@@ -1148,8 +1173,30 @@ impl StoriesPage {
         if !self.alive {
             return;
         }
-        let choosing = self.system.choose_folder(cx);
         let visit = self.visit;
+        let button = Look::now(cx).tr("save-here");
+        let Some(what) = what else {
+            let Some((id, proposed)) = self.proposed() else {
+                return;
+            };
+            let choosing =
+                crate::system::choose_where(&*self.system, &proposed, button, window, cx);
+            cx.spawn_in(window, async move |this, cx| {
+                let Ok(Some(chosen)) = choosing.await else {
+                    return;
+                };
+                this.update_in(cx, |page, window, cx| {
+                    if page.alive && page.visit == visit {
+                        page.close_menu(window, cx);
+                        page.save_one(id, chosen, window, cx);
+                    }
+                })
+                .ok();
+            })
+            .detach();
+            return;
+        };
+        let choosing = self.system.choose_folder(Some(button), cx);
         cx.spawn_in(window, async move |this, cx| {
             let Ok(Some(folder)) = choosing.await else {
                 return;
@@ -1157,7 +1204,7 @@ impl StoriesPage {
             this.update_in(cx, |page, window, cx| {
                 if page.alive && page.visit == visit {
                     page.close_menu(window, cx);
-                    page.save_into(what, folder, window, cx);
+                    page.save_all_into(what, folder, window, cx);
                 }
             })
             .ok();
@@ -1165,38 +1212,48 @@ impl StoriesPage {
         .detach();
     }
 
-    fn save_into(
+    fn save_one(
         &mut self,
-        what: Option<Whole>,
+        id: StoryId,
+        chosen: Chosen,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.state.saving {
+            return;
+        }
+        let visit = self.visit;
+        let Some(into) = chosen.began() else {
+            let failed = Err(StoriesError::Failed(String::new()));
+            self.on_saved(visit, failed, window, cx);
+            return;
+        };
+        self.state.saving = true;
+        act!(cx, self.backend, AppAction::StoriesSave);
+        self.say(Look::now(cx).tr("stories-saving"), false, window, cx);
+        let saving = self.backend.stories().save(id, into.folder());
+        cx.spawn_in(window, async move |this, cx| {
+            let result = saving
+                .await
+                .unwrap_or_else(|_| Err(StoriesError::Failed(String::new())));
+            let result = settled(into, result, cx.background_executor()).await;
+            this.update_in(cx, |page, window, cx| {
+                page.on_saved(visit, result, window, cx)
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn save_all_into(
+        &mut self,
+        what: Whole,
         folder: PathBuf,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let visit = self.visit;
         let look = Look::now(cx).clone();
-        let Some(what) = what else {
-            let Some(id) = self.state.item_id() else {
-                return;
-            };
-            if self.state.saving {
-                return;
-            }
-            self.state.saving = true;
-            act!(cx, self.backend, AppAction::StoriesSave);
-            self.say(look.tr("stories-saving"), false, window, cx);
-            let saving = self.backend.stories().save(id, folder);
-            cx.spawn_in(window, async move |this, cx| {
-                let result = saving
-                    .await
-                    .unwrap_or_else(|_| Err(StoriesError::Failed(String::new())));
-                this.update_in(cx, |page, window, cx| {
-                    page.on_saved(visit, result, window, cx)
-                })
-                .ok();
-            })
-            .detach();
-            return;
-        };
         if self.state.saving_all {
             return;
         }
@@ -1791,5 +1848,26 @@ impl Shell {
             self.close_the_stories(window, cx);
         }
         true
+    }
+}
+
+async fn settled(
+    into: Saving,
+    result: Result<Saved, StoriesError>,
+    executor: &BackgroundExecutor,
+) -> Result<Saved, StoriesError> {
+    let place = |name: String| {
+        executor.spawn(async move {
+            into.settled(&name)
+                .ok_or_else(|| StoriesError::Failed(String::new()))
+        })
+    };
+    match result? {
+        Saved::Saved { name } => Ok(Saved::Saved {
+            name: place(name).await?,
+        }),
+        Saved::AlreadySaved { name } => Ok(Saved::AlreadySaved {
+            name: place(name).await?,
+        }),
     }
 }

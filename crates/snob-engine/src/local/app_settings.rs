@@ -33,6 +33,8 @@ pub struct Stored {
     pub language: Option<String>,
     #[serde(default = "yes")]
     pub keep_in_tray: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub menu_bar_alone: Option<bool>,
     #[serde(default = "least")]
     pub diagnostics: Depth,
     #[serde(default)]
@@ -45,6 +47,23 @@ impl Stored {
     pub fn incognito(&self) -> bool {
         self.incognito != Some(false)
     }
+
+    pub fn keeps_in_tray(&self) -> bool {
+        self.keeps(cfg!(target_os = "macos"))
+    }
+
+    fn keeps(&self, macos: bool) -> bool {
+        if macos {
+            self.menu_bar_alone == Some(true)
+        } else {
+            self.keep_in_tray
+        }
+    }
+
+    pub fn set_keep_in_tray(&mut self, on: bool) {
+        self.keep_in_tray = on;
+        self.menu_bar_alone = cfg!(target_os = "macos").then_some(on);
+    }
 }
 
 impl Default for Stored {
@@ -53,6 +72,7 @@ impl Default for Stored {
             theme: Theme::default(),
             language: None,
             keep_in_tray: true,
+            menu_bar_alone: None,
             diagnostics: least(),
             program: None,
             incognito: None,
@@ -111,6 +131,7 @@ fn moved(paths: &AppPaths) -> Stored {
         theme: before.theme.unwrap_or_default(),
         language: before.language,
         keep_in_tray: before.keeps_in_tray.unwrap_or(true),
+        menu_bar_alone: None,
         diagnostics: before.diagnostics.unwrap_or_else(least),
         program: None,
         incognito: None,
@@ -204,6 +225,24 @@ mod tests {
     }
 
     #[test]
+    fn on_macos_the_dock_is_left_only_when_asked_to() {
+        let kept_by_a_start = r#"{"keep_in_tray":true}"#;
+        let stored: Stored = serde_json::from_str(kept_by_a_start).unwrap();
+        assert!(stored.keeps(false), "beside the clock elsewhere");
+        assert!(!stored.keeps(true), "what an earlier version wrote alone");
+        let asked = Stored {
+            menu_bar_alone: Some(true),
+            ..Stored::default()
+        };
+        assert!(asked.keeps(true));
+        for on in [false, true] {
+            let mut stored = Stored::default();
+            stored.set_keep_in_tray(on);
+            assert_eq!(stored.keeps_in_tray(), on);
+        }
+    }
+
+    #[test]
     fn what_the_app_kept_before_is_moved_once_and_nothing_is_lost() {
         let (_tmp, paths) = paths();
         let before = r#"{"window":{"x":1,"y":2,"width":1100,"height":760},"theme":"dark",
@@ -216,6 +255,7 @@ mod tests {
                 theme: Theme::Dark,
                 language: Some("es".into()),
                 keep_in_tray: false,
+                menu_bar_alone: None,
                 diagnostics: Depth::Full,
                 program: None,
                 incognito: None,

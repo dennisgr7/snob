@@ -511,6 +511,18 @@ fn main() -> anyhow::Result<()> {
         }));
         {
             let reopen = Rc::clone(&reopen);
+            ui::window::opens_again_with(
+                move |cx| {
+                    if let Some(open) = &*reopen.borrow() {
+                        open(cx);
+                        cx.activate(true);
+                    }
+                },
+                cx,
+            );
+        }
+        {
+            let reopen = Rc::clone(&reopen);
             cx.spawn(async move |cx| {
                 while let Some(ask) = heard.recv().await {
                     cx.update(|cx| match ask {
@@ -563,7 +575,7 @@ fn main() -> anyhow::Result<()> {
             let keeps = asking.keeps_in_tray();
             let trim_task = Rc::clone(&trim_task);
             cx.spawn(async move |cx| {
-                let keeps = keeps.await.unwrap_or(true);
+                let keeps = keeps.await.unwrap_or(background::KEEPS_IN_TRAY);
                 cx.update(|cx| {
                     if !cx.windows().is_empty() {
                         return;
@@ -588,7 +600,9 @@ fn main() -> anyhow::Result<()> {
                             });
                             *trim_task.borrow_mut() = Some(task);
                         }
-                        Closed::InDock => {}
+                        Closed::InDock => {
+                            tracing::info!("the window closed: snob stays in the Dock");
+                        }
                     }
                 });
             })

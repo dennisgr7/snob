@@ -29,6 +29,8 @@ struct State {
     kept_hidden: Vec<&'static str>,
     downloads: Option<Option<PathBuf>>,
     chosen_folder: Option<PathBuf>,
+    chosen_file: Option<Option<PathBuf>>,
+    proposed: Vec<String>,
 }
 
 #[derive(Clone, Default)]
@@ -259,7 +261,25 @@ impl System for Simulated {
         }
     }
 
-    fn choose_folder(&self, _: &mut App) -> tokio::sync::oneshot::Receiver<Option<PathBuf>> {
+    fn choose_a_file(
+        &self,
+        proposed: &str,
+        _: &mut Window,
+        _: &mut App,
+    ) -> Option<tokio::sync::oneshot::Receiver<Option<PathBuf>>> {
+        let mut state = self.state();
+        let chosen = state.chosen_file.clone()?;
+        state.proposed.push(proposed.to_string());
+        let (answer, answered) = tokio::sync::oneshot::channel();
+        let _ = answer.send(chosen);
+        Some(answered)
+    }
+
+    fn choose_folder(
+        &self,
+        _: Option<String>,
+        _: &mut App,
+    ) -> tokio::sync::oneshot::Receiver<Option<PathBuf>> {
         let chosen = self.state().chosen_folder.clone();
         let (answer, answered) = tokio::sync::oneshot::channel();
         let _ = answer.send(chosen);
@@ -323,6 +343,14 @@ impl Simulated {
 
     pub fn set_downloads(&self, folder: Option<PathBuf>) {
         self.state().downloads = Some(folder);
+    }
+
+    pub fn set_chosen_file(&self, file: Option<PathBuf>) {
+        self.state().chosen_file = Some(file);
+    }
+
+    pub fn names_proposed(&self) -> Vec<String> {
+        self.state().proposed.clone()
     }
 
     pub fn set_chosen_folder(&self, folder: Option<PathBuf>) {
