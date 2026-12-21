@@ -13,7 +13,7 @@ use crate::state::greeting;
 use crate::state::home::{self, AutomationSaid, Columns, Moved, Note, Part, Row};
 use crate::state::profile::Side;
 use crate::theme::fonts::MONO;
-use crate::theme::tokens::{frame, shape};
+use crate::theme::tokens::{self, frame, shape};
 use crate::ui::assets;
 use crate::ui::look::{Look, color, color_at, sp};
 use crate::ui::parts::{self, Kind, icon};
@@ -60,7 +60,7 @@ pub(super) fn crash(shell: &mut Shell, look: &Look, cx: &mut Context<Shell>) -> 
             )
             .child(
                 div()
-                    .text_size(sp(13.5))
+                    .text_size(sp(14.))
                     .line_height(sp(20.))
                     .text_color(color(palette.secondary))
                     .child(parts::said("crash-body", look.tr("crash-body"))),
@@ -134,7 +134,7 @@ fn notice(shell: &Shell, look: &Look, cx: &mut Context<Shell>) -> Option<Div> {
             )
             .child(
                 div()
-                    .text_size(sp(13.5))
+                    .text_size(sp(14.))
                     .line_height(sp(20.))
                     .text_color(color(palette.secondary))
                     .child(parts::said("notice-body", look.tr("notice-body"))),
@@ -168,12 +168,15 @@ fn notice(shell: &Shell, look: &Look, cx: &mut Context<Shell>) -> Option<Div> {
 pub(super) fn page(shell: &mut Shell, title: String, phase: Phase, look: &Look) -> Div {
     div()
         .flex_1()
+        .w_full()
+        .max_w(sp(home::WIDEST + 2. * tokens::page::SIDE))
+        .mx_auto()
         .flex()
         .flex_col()
         .items_start()
         .gap(sp(16.))
-        .px(sp(32.))
-        .pt(sp(26.))
+        .px(sp(tokens::page::SIDE))
+        .pt(sp(tokens::page::TOP))
         .pb(sp(40.))
         .relative()
         .top(px(phase.rise))
@@ -206,7 +209,13 @@ pub fn home(
     let room = f32::from(window.viewport_size().width) - frame::RAIL - frame::SIDE - 64.0 * scale;
     let columns = home::columns(room, scale);
     let with_feed = shell.home.read(cx).shows_the_feed();
-    let summary = summary(shell, &look, window, cx);
+    let summary = summary(
+        shell,
+        with_feed && columns == Columns::Stacked,
+        &look,
+        window,
+        cx,
+    );
     let page = page(shell, title, phase, &look)
         .children(crash(shell, &look, cx))
         .children(shell.onboarding().map(|progress| {
@@ -236,7 +245,7 @@ pub fn home(
             .flex()
             .items_start()
             .gap(sp(home::COLUMNS_GAP))
-            .child(feed.flex_1().min_w_0())
+            .child(feed.flex_1().min_w_0().max_w(sp(home::FEED_WIDTH)))
             .child(summary.flex_none().ml_auto().w(sp(home::SUMMARY_WIDTH))),
         Columns::Stacked => div()
             .w_full()
@@ -244,7 +253,7 @@ pub fn home(
             .flex_col()
             .items_start()
             .gap(sp(28.))
-            .child(summary.w_full().max_w(sp(home::FEED_WIDTH)))
+            .child(summary.w_full())
             .child(feed.w_full().max_w(sp(home::FEED_WIDTH))),
     };
     super::feed::read_on(
@@ -260,23 +269,35 @@ pub fn home(
 
 fn summary(
     shell: &Shell,
+    strip: bool,
     look: &Look,
     window: &Window,
     cx: &mut Context<Shell>,
 ) -> ObservedElement<Stateful<Div>> {
     let (own, others) = scans(shell, look, window, cx);
-    div()
+    let pieces: Vec<AnyElement> = profile_header(shell, look, cx)
+        .map(IntoElement::into_any_element)
+        .into_iter()
+        .chain(own)
+        .chain(automations(shell, look, cx).map(IntoElement::into_any_element))
+        .chain(others.map(IntoElement::into_any_element))
+        .collect();
+    let summary = div()
         .id("home-summary")
         .test_support()
         .role(Role::Complementary)
         .aria_label(look.tr("home-summary"))
         .flex()
-        .flex_col()
-        .gap(sp(14.))
-        .children(profile_header(shell, look, cx))
-        .children(own)
-        .children(automations(shell, look, cx))
-        .children(others)
+        .gap(sp(14.));
+    if strip {
+        summary.flex_wrap().items_start().children(
+            pieces
+                .into_iter()
+                .map(|piece| div().w(sp(home::SUMMARY_WIDTH)).min_w_0().child(piece)),
+        )
+    } else {
+        summary.flex_col().children(pieces)
+    }
 }
 
 fn profile_header(shell: &Shell, look: &Look, cx: &mut Context<Shell>) -> Option<Div> {
@@ -332,6 +353,8 @@ fn profile_header(shell: &Shell, look: &Look, cx: &mut Context<Shell>) -> Option
                             .flex_col()
                             .child(
                                 div()
+                                    .id("home-summary-name")
+                                    .tooltip(parts::tip(name.clone()))
                                     .truncate()
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_size(sp(15.))
@@ -567,7 +590,7 @@ fn last_scan(
                     .when(opens, |button| {
                         button
                             .cursor_pointer()
-                            .hover(|style| style.bg(color_at(palette.text, 0.06)))
+                            .hover(|style| style.bg(color_at(palette.text, shape::HOVER_TINT)))
                     })
                     .child(cell)
                     .on_click(cx.listener(move |shell, _, window, cx| {
@@ -772,6 +795,8 @@ fn automations(shell: &Shell, look: &Look, cx: &mut Context<Shell>) -> Option<Di
                         .child(div().flex_none().size(sp(8.)).rounded_full().bg(color(dot)))
                         .child(
                             div()
+                                .id(("home-automation-name", n))
+                                .tooltip(parts::tip(name.clone()))
                                 .flex_1()
                                 .min_w_0()
                                 .truncate()
@@ -881,7 +906,7 @@ fn scan_row(
             .child(
                 div()
                     .w_full()
-                    .text_size(sp(13.5))
+                    .text_size(sp(14.))
                     .line_height(sp(19.))
                     .font_weight(FontWeight::NORMAL)
                     .text_color(color(palette.text))

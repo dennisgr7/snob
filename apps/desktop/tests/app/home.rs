@@ -475,11 +475,20 @@ fn presses_asked(backend: &Scripted) -> (Vec<bool>, Vec<bool>) {
 }
 
 fn label_of(app: &App, cx: &mut TestAppContext, id: &'static str) -> String {
-    app.in_window(cx, |window, _| {
+    let in_menu = MENU_ITEMS.contains(&id);
+    if in_menu {
+        in_the_menu(app, cx);
+    }
+    let said = app.in_window(cx, |window, _| {
         action_word(window.find((id, 0usize)).label())
             .unwrap_or_default()
             .to_string()
-    })
+    });
+    if in_menu {
+        app.press(cx, "escape");
+        cx.run_until_parked();
+    }
+    said
 }
 
 fn action_word(label: Option<&str>) -> Option<&str> {
@@ -487,7 +496,28 @@ fn action_word(label: Option<&str>) -> Option<&str> {
 }
 
 fn press_on(app: &App, cx: &mut TestAppContext, id: &'static str) {
+    if MENU_ITEMS.contains(&id) {
+        in_the_menu(app, cx);
+    }
     app.in_window(cx, |window, cx| window.click((id, 0usize), cx));
+}
+
+const MENU_ITEMS: [&str; 3] = [
+    "home-post-save",
+    "home-post-copy-link",
+    "home-post-open-on-instagram",
+];
+
+fn in_the_menu(app: &App, cx: &mut TestAppContext) {
+    let open = app.in_window(cx, |window, _| {
+        window.try_find(("home-post-save", 0usize)).is_some()
+    });
+    if !open {
+        app.in_window(cx, |window, cx| {
+            window.click(("home-post-more", 0usize), cx)
+        });
+        cx.run_until_parked();
+    }
 }
 
 #[gpui_kit::test]
@@ -630,6 +660,7 @@ async fn a_posts_download_keeps_its_files_only_when_pressed(cx: &mut TestAppCont
         app.shell.read(cx).announced == "Saving the post…"
     })
     .await;
+    in_the_menu(&app, cx);
     assert_eq!(
         app.in_window(cx, |window, _| window
             .find(("home-post-save", 0usize))
@@ -645,6 +676,7 @@ async fn a_posts_download_keeps_its_files_only_when_pressed(cx: &mut TestAppCont
     .await;
     cx.run_until_parked();
     assert_eq!(keeps_asked(&backend), ["FeedPost00"]);
+    in_the_menu(&app, cx);
     assert_ne!(
         app.in_window(cx, |window, _| window
             .find(("home-post-save", 0usize))
@@ -818,6 +850,21 @@ async fn a_story_of_the_tray_opens_the_story_viewer_and_a_post_its_viewer(cx: &m
             .iter()
             .any(|asked| matches!(asked, Asked::LikeFeedPost(..)))
     );
+
+    app.in_window(cx, |window, cx| window.click("post-like", cx));
+    app.until(cx, |window, _| {
+        window.find("post-like").checked() == Some(true)
+    })
+    .await;
+    assert_eq!(
+        presses_asked(&backend),
+        (vec![true], vec![]),
+        "as in the feed"
+    );
+    assert!(
+        app.in_window(cx, |window, _| window.try_find("post-after").is_some()),
+        "a post of the feed steps to the next one"
+    );
 }
 
 #[gpui_kit::test]
@@ -853,6 +900,10 @@ async fn a_story_of_the_tray_shown_is_told_once_and_its_ring_greys_once_marked(
         .to_string();
 
     app.in_window(cx, |window, cx| window.click(("home-story", 0usize), cx));
+    app.until(cx, |window, _| window.try_find("stories-options").is_some())
+        .await;
+    cx.run_until_parked();
+    app.in_window(cx, |window, cx| window.click("stories-options", cx));
     app.until(cx, |window, _| {
         window.try_find("stories-incognito").is_some()
     })

@@ -16,7 +16,7 @@ mod automations;
 pub(crate) mod changes;
 mod comments;
 mod failed;
-mod feed;
+pub(crate) mod feed;
 mod home;
 mod paste;
 pub mod people;

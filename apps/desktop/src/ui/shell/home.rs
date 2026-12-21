@@ -3,7 +3,7 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::Arc;
 
-use gpui_kit::{Bounds, Context, FocusHandle, Pixels, WeakEntity, Window};
+use gpui_kit::{App, Bounds, Context, FocusHandle, Pixels, WeakEntity, Window};
 use snob_core::telemetry::AppAction;
 use snob_core::{Epoch, Pk};
 use snob_engine::actions::writes::like::HeartState;
@@ -107,6 +107,14 @@ pub(crate) struct HomeFeed {
     story_drawn: HashMap<Pk, Rc<Cell<Bounds<Pixels>>>>,
     post_focus: HashMap<String, FocusHandle>,
     feed_window: RefCell<FeedWindow>,
+    pub menu: Option<FeedMenu>,
+    pub menu_drawn: Rc<Cell<Bounds<Pixels>>>,
+}
+
+pub(crate) struct FeedMenu {
+    pub code: String,
+    pub since: std::time::Instant,
+    pub focus: FocusHandle,
 }
 
 impl HomeFeed {
@@ -143,6 +151,8 @@ impl HomeFeed {
             story_focus: HashMap::new(),
             story_drawn: HashMap::new(),
             post_focus: HashMap::new(),
+            menu: None,
+            menu_drawn: Rc::new(Cell::new(Bounds::default())),
             feed_window: RefCell::default(),
         }
     }
@@ -878,6 +888,84 @@ impl Shell {
     ) {
         self.home
             .update(cx, |home, cx| home.press(what, code, window, cx));
+    }
+
+    pub(crate) fn toggle_feed_menu(
+        &mut self,
+        code: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let open = self
+            .home
+            .read(cx)
+            .menu
+            .as_ref()
+            .map(|menu| menu.code.clone());
+        if self.close_feed_menu(window, cx) && open.as_deref() == Some(code.as_str()) {
+            return;
+        }
+        let focus = cx.focus_handle();
+        window.focus(&focus, cx);
+        self.home.update(cx, |home, cx| {
+            home.menu = Some(FeedMenu {
+                code,
+                since: std::time::Instant::now(),
+                focus,
+            });
+            cx.notify();
+        });
+    }
+
+    pub(crate) fn close_feed_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Some(menu) = self.home.update(cx, |home, cx| {
+            cx.notify();
+            home.menu.take()
+        }) else {
+            return false;
+        };
+        let back = self
+            .home
+            .update(cx, |home, cx| home.post_focus(&menu.code, cx));
+        window.focus(&back, cx);
+        true
+    }
+
+    pub(crate) fn feed_menu_focus(&self, cx: &App) -> Option<FocusHandle> {
+        self.home
+            .read(cx)
+            .menu
+            .as_ref()
+            .map(|menu| menu.focus.clone())
+    }
+
+    fn feed_address(&self, code: &str, cx: &App) -> Option<String> {
+        let reel = self.home.read(cx).feed.read().is_some_and(|posts| {
+            posts
+                .iter()
+                .any(|post| post.tile.code == code && post.tile.kind == TileKind::Reel)
+        });
+        crate::system::post_address(code, reel)
+    }
+
+    pub(crate) fn copy_feed_link(&mut self, code: &str, cx: &mut Context<Self>) {
+        let Some(address) = self.feed_address(code, cx) else {
+            return;
+        };
+        act!(cx, self.backend, AppAction::PostCopyLink);
+        self.system.copy(&address, cx);
+        let said = Look::now(cx).tr("reels-link-copied");
+        self.tell(said, cx);
+    }
+
+    pub(crate) fn open_feed_post_in_browser(&mut self, code: &str, cx: &mut Context<Self>) {
+        let Some(address) = self.feed_address(code, cx) else {
+            return;
+        };
+        act!(cx, self.backend, AppAction::PostOpenInBrowser);
+        self.system.open_url(&address, cx);
+        let said = Look::now(cx).tr("profile-opened-browser");
+        self.tell(said, cx);
     }
 
     pub(crate) fn keep_feed_post(

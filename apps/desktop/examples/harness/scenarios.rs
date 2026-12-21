@@ -2318,11 +2318,8 @@ async fn a_story_seen_once_incognito_is_off(stage: &mut Stage<'_>) -> anyhow::Re
     let plays = world.play_reports().len();
 
     app.click("home-story#0").await?;
-    app.until("the story shown, Incognito on", |seen| {
-        label(seen, "stories-incognito").is_ok_and(|said| said.starts_with("Incognito:"))
-            && node(seen, "stories-waits").is_ok()
-    })
-    .await?;
+    app.until("the story shown", |seen| node(seen, "stories-waits").is_ok())
+        .await?;
     tokio::time::sleep(Duration::from_secs(2)).await;
     expect_eq(
         world.story_seens().len(),
@@ -2335,6 +2332,11 @@ async fn a_story_seen_once_incognito_is_off(stage: &mut Stage<'_>) -> anyhow::Re
         "the plays reported with Incognito on",
     )?;
 
+    app.click("stories-options").await?;
+    app.until("Incognito on, in the story's options", |seen| {
+        label(seen, "stories-incognito").is_ok_and(|said| said.starts_with("Incognito:"))
+    })
+    .await?;
     app.click("stories-incognito").await?;
     app.until_settings().await?;
     app.click("settings-incognito").await?;
@@ -2359,10 +2361,6 @@ async fn a_story_seen_once_incognito_is_off(stage: &mut Stage<'_>) -> anyhow::Re
     )?;
 
     app.click("home-story#0").await?;
-    app.until("the story shown, Incognito off", |seen| {
-        label(seen, "stories-incognito").is_ok_and(|said| said.starts_with("Incognito is off"))
-    })
-    .await?;
     app.until("the story marked seen", |_| {
         world.story_seens().len() == seens + 1
     })
@@ -2373,6 +2371,16 @@ async fn a_story_seen_once_incognito_is_off(stage: &mut Stage<'_>) -> anyhow::Re
         seens + 1,
         "the seens of one showing",
     )?;
+    app.click("stories-options").await?;
+    app.until("Incognito off, in the story's options", |seen| {
+        label(seen, "stories-incognito").is_ok_and(|said| said.starts_with("Incognito is off"))
+    })
+    .await?;
+    app.press("escape").await?;
+    app.until("the story's options closed", |seen| {
+        node(seen, "stories-menu").is_err()
+    })
+    .await?;
     app.press("escape").await?;
     app.until("its ring grey", |seen| {
         label(seen, "home-story#0").is_ok_and(|said| !said.contains("not seen"))
@@ -2434,11 +2442,6 @@ async fn stories_and_highlights(stage: &mut Stage<'_>) -> anyhow::Result<()> {
         "Previous story".to_string(),
         "the way back",
     )?;
-    expect_eq(
-        node(&seen, "stories-advance")?.checked,
-        Some(true),
-        "stories go on by themselves unless told",
-    )?;
 
     app.click("stories-options").await?;
     let seen = app
@@ -2446,6 +2449,11 @@ async fn stories_and_highlights(stage: &mut Stage<'_>) -> anyhow::Result<()> {
             node(seen, "stories-menu").is_ok()
         })
         .await?;
+    expect_eq(
+        node(&seen, "stories-advance")?.checked,
+        Some(true),
+        "stories go on by themselves unless told",
+    )?;
     expect_eq(
         node(&seen, "stories-menu")?.role.as_deref(),
         Some("Menu"),

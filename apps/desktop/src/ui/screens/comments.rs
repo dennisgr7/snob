@@ -89,7 +89,7 @@ pub(crate) fn comment_row(
             .focus_visible(parts::focus_ring(&palette))
             .cursor_pointer()
             .when(!loading, |button| {
-                button.child(Lively::tint(&palette, 0.07).round())
+                button.child(Lively::tint(&palette, shape::TINT).round())
             })
             .child(text)
             .child(chevron(hides, look))
@@ -223,7 +223,7 @@ pub(crate) fn way_or_label(circle: Div, size: f32, way: Option<&Way>, look: &Loo
                 .focus_visible(parts::focus_ring(&palette))
                 .cursor_pointer()
                 .child(circle)
-                .child(Lively::tint(&palette, 0.1).round())
+                .child(Lively::tint(&palette, shape::TINT).round())
                 .on_click(way.press()),
         )
         .into_any_element()

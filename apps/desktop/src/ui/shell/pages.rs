@@ -1506,7 +1506,12 @@ impl Shell {
 
     pub(crate) fn can_go_back(&self) -> bool {
         self.has_a_menu()
-            && (self.is_editing() || self.has_an_automation_open() || self.flow.can_go_back())
+            && (self.settings.is_some()
+                || self.post.is_some()
+                || self.stories.is_some()
+                || self.is_editing()
+                || self.has_an_automation_open()
+                || self.flow.can_go_back())
     }
 
     pub(crate) fn go_back(&mut self, window: &mut Window, cx: &mut Context<Self>) {

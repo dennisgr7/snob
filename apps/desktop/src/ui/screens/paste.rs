@@ -84,7 +84,7 @@ fn tutorial(look: &Look) -> Div {
                             div()
                                 .flex_1()
                                 .min_w_0()
-                                .text_size(sp(13.5))
+                                .text_size(sp(14.))
                                 .line_height(sp(19.))
                                 .text_color(color(palette.text))
                                 .child(format!("{}. {said}", at + 1)),
@@ -152,7 +152,7 @@ fn browsers(
             .px(sp(12.))
             .gap(sp(8.))
             .justify_start()
-            .text_size(sp(13.))
+            .text_size(sp(14.))
             .text_color(color(palette.text))
             .when(!chosen, |row| {
                 row.hover(move |style| style.bg(color_at(palette.text, 0.08)))
@@ -195,18 +195,9 @@ fn browsers(
                             .aria_selected(at == chosen)
                             .when(at == chosen, |row| {
                                 row.relative()
-                                    .bg(color(palette.panel))
+                                    .bg(color_at(palette.text, 0.06))
                                     .font_weight(FontWeight::MEDIUM)
-                                    .child(
-                                        div()
-                                            .absolute()
-                                            .left_0()
-                                            .top(sp(8.))
-                                            .bottom(sp(8.))
-                                            .w(px(3.))
-                                            .rounded_r(px(2.))
-                                            .bg(color(palette.text)),
-                                    )
+                                    .child(parts::selected_bar(look))
                             })
                             .child(mark(name, palette.text))
                             .child(name.clone())
@@ -328,23 +319,24 @@ pub fn render(
                         .child(parts::said("paste-hint", look.tr("paste-hint-invalid")))
                 }),
         )
-        .child(
+        .child(if checking {
+            parts::working_button(
+                "paste-submit",
+                look.tr("paste-checking"),
+                Kind::Primary,
+                &look,
+                window,
+            )
+        } else {
             parts::button(
                 "paste-submit",
-                look.tr(if checking {
-                    "paste-checking"
-                } else {
-                    "paste-submit"
-                }),
+                look.tr("paste-submit"),
                 Kind::Primary,
-                valid && !checking,
+                valid,
                 &look,
             )
-            .when(checking, |button| {
-                button.child(parts::ring(16., &look, window))
-            })
-            .on_click(cx.listener(|shell, _, window, cx| shell.submit_the_paste(window, cx))),
-        )
+            .on_click(cx.listener(|shell, _, window, cx| shell.submit_the_paste(window, cx)))
+        })
         .child(div().flex().child(
             parts::button("back", look.tr("back"), Kind::Secondary, true, &look).on_click(
                 cx.listener(|shell, _, window, cx| {

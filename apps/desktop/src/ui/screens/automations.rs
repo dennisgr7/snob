@@ -13,7 +13,7 @@ use gpui_kit::{
 
 use crate::state::automations::{self as state, Stage};
 use crate::theme::motion;
-use crate::theme::tokens::{Scheme, shape};
+use crate::theme::tokens::{Scheme, page, shape};
 use crate::ui::assets;
 use crate::ui::automations::{AutomationsPage, Item};
 use crate::ui::lively::Lively;
@@ -339,8 +339,8 @@ fn list(
         .flex_wrap()
         .items_center()
         .gap(sp(16.))
-        .px(sp(32.))
-        .pt(sp(26.))
+        .px(sp(page::SIDE))
+        .pt(sp(page::TOP))
         .pb(sp(16.))
         .child(
             div()
@@ -361,7 +361,7 @@ fn list(
                         .prefix(icon(assets::SEARCH, 15.).text_color(color(palette.secondary))),
                 ),
         )
-        .child(div().flex_1().flex().justify_end().child(create));
+        .child(create);
 
     let body = if !loaded {
         div().flex_1().into_any_element()
@@ -651,7 +651,9 @@ pub(super) fn tool_button(
         .rounded(px(shape::CONTROL_RADIUS))
         .focus_visible(parts::focus_ring(&palette))
         .when(enabled, |button| {
-            button.cursor_pointer().child(Lively::tint(&palette, 0.07))
+            button
+                .cursor_pointer()
+                .child(Lively::tint(&palette, shape::TINT))
         })
         .tooltip(parts::tip(tip))
         .child(icon(drawing, 16.).text_color(color(if enabled {

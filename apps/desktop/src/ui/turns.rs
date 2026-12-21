@@ -6,7 +6,7 @@ use gpui_kit::{App, Hsla, Transformation, ViewElement, Window, div, px, size, sv
 use super::assets;
 use super::look::{Look, color, sp};
 use crate::state::touch;
-use crate::theme::tokens::Palette;
+use crate::theme::tokens::{Palette, shape};
 
 struct Turning {
     on: bool,
@@ -116,6 +116,7 @@ impl RenderOnce for Shift {
     }
 }
 
+pub const THUMB: f32 = 20.0;
 const THUMB_TRAVELS: f32 = 20.0;
 
 pub struct Thumb {
@@ -146,16 +147,16 @@ impl IntoElement for Thumb {
 impl RenderOnce for Thumb {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let (at, moves) = turned("thumb", self.on, By::Slide, window, cx);
-        let thumb = div().flex_none().size(px(20.)).rounded_full();
+        let thumb = div().flex_none().size(sp(THUMB)).rounded_full();
         if !moves {
             return thumb
                 .bg(if self.on { self.on_fill } else { self.off_fill })
-                .when(self.on, |thumb| thumb.ml(px(THUMB_TRAVELS)));
+                .when(self.on, |thumb| thumb.ml(sp(THUMB_TRAVELS)));
         }
         thumb
             .relative()
             .bg(self.off_fill)
-            .ml(px(THUMB_TRAVELS * at))
+            .ml(sp(THUMB_TRAVELS * at))
             .child(
                 div()
                     .absolute()
@@ -205,7 +206,7 @@ impl RenderOnce for TickBox {
         let boxed = div()
             .flex_none()
             .size(sp(18.))
-            .rounded(px(4.))
+            .rounded(px(shape::KEY_RADIUS))
             .border_1()
             .border_color(color(palette.control_line))
             .flex()

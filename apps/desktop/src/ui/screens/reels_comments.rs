@@ -97,7 +97,7 @@ pub fn render(
                 .relative()
                 .focus_visible(parts::focus_ring(&palette))
                 .cursor_pointer()
-                .child(Lively::tint(&palette, 0.08).round().glyph(
+                .child(Lively::tint(&palette, shape::TINT).round().glyph(
                     assets::CLOSE,
                     14.,
                     color(palette.text),
@@ -247,7 +247,7 @@ fn body_content(
             .flex_col()
             .items_center()
             .gap(sp(10.))
-            .child(parts::ring(22.0, look, window))
+            .child(parts::ring(shape::RING, look, window))
             .child(
                 div()
                     .text_size(sp(13.))
@@ -309,7 +309,7 @@ fn body_content(
                 .py(sp(8.))
                 .flex()
                 .justify_center()
-                .child(parts::ring(18.0, look, window)),
+                .child(parts::ring(shape::RING_SMALL, look, window)),
         );
     }
     list

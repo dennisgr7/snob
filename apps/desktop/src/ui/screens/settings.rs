@@ -6,7 +6,7 @@ use gpui_kit::component::input::Input;
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, App, Context, Div, Entity, FocusHandle, FontWeight, MouseDownEvent, Pixels, Role,
-    ScrollHandle, SharedString, Stateful, Toggled, Window, deferred, div, px, relative,
+    ScrollHandle, SharedString, Stateful, Window, deferred, div, px, relative,
 };
 use snob_core::Pk;
 use snob_engine::local::storage::Kind;
@@ -26,7 +26,6 @@ use crate::ui::look::{Look, color, color_at, sp};
 use crate::ui::parts::dialog::{Card, Dialog, paragraph};
 use crate::ui::parts::{self, Kind as ButtonKind, icon};
 use crate::ui::shell::{Done, KeyAsk, McpSaid, SettingsPage, Shell, TelemetrySaid};
-use crate::ui::turns::{Shift, Thumb};
 use snob_core::doc::mcp::{KeyHeld, Permission};
 use snob_core::doc::telemetry::OffSource;
 use snob_core::telemetry::Depth;
@@ -180,7 +179,7 @@ fn categories(
                                 .flex_1()
                                 .min_w_0()
                                 .truncate()
-                                .text_size(sp(13.5))
+                                .text_size(sp(14.))
                                 .text_color(ink)
                                 .when(here, |name| name.font_weight(FontWeight::MEDIUM))
                                 .child(name.clone()),
@@ -576,7 +575,7 @@ fn tile(tile: &Tile, page: Entity<SettingsPage>, look: &Look) -> Button {
         .flex()
         .items_center()
         .justify_center()
-        .rounded(px(10.))
+        .rounded(px(shape::CARD_RADIUS))
         .bg(color(palette.frame))
         .child(icon(tile.logo, 22.).text_color(color(palette.text)));
     parts::plain_button(
@@ -920,7 +919,7 @@ fn words_of(id: &str, label: String, note: Option<String>, look: &Look) -> Div {
         .gap(sp(2.))
         .child(
             said(SharedString::from(id.to_string()), label)
-                .text_size(sp(14.5))
+                .text_size(sp(15.))
                 .text_color(color(palette.text)),
         )
         .children(note.map(|note| {
@@ -1099,24 +1098,7 @@ fn switch(detailed: bool, page: Entity<SettingsPage>, look: &Look) -> Button {
 }
 
 fn toggle(id: &'static str, label: String, on: bool, look: &Look) -> Button {
-    let palette = look.palette;
-    Button::new(id)
-        .role(Role::Switch)
-        .accessibility_label(label)
-        .aria_toggled(if on { Toggled::True } else { Toggled::False })
-        .flex_none()
-        .w(px(46.))
-        .h(px(26.))
-        .p(px(2.))
-        .rounded_full()
-        .border_1()
-        .border_color(color(palette.control_line))
-        .bg(color(if on { palette.accent } else { palette.panel }))
-        .cursor_pointer()
-        .focus_visible(parts::focus_ring(&palette))
-        .justify_start()
-        .child(Shift::new(on, color(palette.panel), color(palette.accent)))
-        .child(Thumb::new(on, &palette))
+    parts::switch(id, label, on, look)
 }
 
 fn languages(
@@ -1141,21 +1123,10 @@ fn languages(
         .unwrap_or(0);
     let name = look.tr(LANGUAGES[at].1);
     let field = look.tr("settings-language");
-    let option = |id: gpui_kit::ElementId, on: bool| {
-        Button::new(id)
-            .w_full()
-            .h(sp(32.))
-            .px(sp(10.))
-            .gap(sp(8.))
-            .justify_start()
-            .rounded(px(shape::CONTROL_RADIUS))
-            .text_size(sp(13.5))
-            .text_color(color(palette.text))
-            .when(!on, |row| {
-                row.hover(move |style| style.bg(color_at(palette.text, 0.08)))
-            })
-            .focus_visible(parts::focus_ring(&palette))
-            .cursor_pointer()
+    let option = |id: gpui_kit::ElementId, label: String, on: bool| {
+        parts::option_row(id, label, look).when(!on, |row| {
+            row.hover(move |style| style.bg(color_at(palette.text, 0.08)))
+        })
     };
     let under = bounds.get();
     let list = open.then(|| {
@@ -1197,25 +1168,14 @@ fn languages(
                         let tag = tag.map(str::to_string);
                         let name = look.tr(id);
                         let page = page_entity.clone();
-                        option(("settings-language-option", at_).into(), on)
+                        option(("settings-language-option", at_).into(), name.clone(), on)
                             .track_focus(&options[at_])
-                            .role(Role::ListBoxOption)
-                            .accessibility_label(name.clone())
                             .aria_selected(on)
                             .when(on, |row| {
                                 row.relative()
                                     .bg(color_at(palette.text, 0.06))
                                     .font_weight(FontWeight::MEDIUM)
-                                    .child(
-                                        div()
-                                            .absolute()
-                                            .left_0()
-                                            .top(sp(8.))
-                                            .bottom(sp(8.))
-                                            .w(px(3.))
-                                            .rounded_r(px(2.))
-                                            .bg(color(palette.text)),
-                                    )
+                                    .child(parts::selected_bar(look))
                             })
                             .child(name)
                             .on_click(move |_, window, cx| {
@@ -1238,22 +1198,27 @@ fn languages(
             }
         })
         .child(
-            option("settings-language".into(), false)
-                .track_focus(&language_field)
-                .role(Role::ComboBox)
-                .accessibility_label(format!("{field}: {name}"))
-                .aria_expanded(open)
-                .border_1()
-                .border_color(color(palette.control_line))
-                .bg(color(palette.panel))
-                .child(name)
-                .child(div().flex_1())
-                .child(icon(assets::CHEVRON, 14.).text_color(color(palette.secondary)))
-                .on_click(move |_, window, cx| {
-                    page.update(cx, |page, cx| {
-                        page.toggle_the_languages(window, cx);
-                    });
-                }),
+            option(
+                "settings-language".into(),
+                format!("{field}: {name}"),
+                false,
+            )
+            .track_focus(&language_field)
+            .role(Role::ComboBox)
+            .min_h(sp(32.))
+            .py(sp(0.))
+            .aria_expanded(open)
+            .border_1()
+            .border_color(color(palette.control_line))
+            .bg(color(palette.panel))
+            .child(name)
+            .child(div().flex_1())
+            .child(icon(assets::CHEVRON, 14.).text_color(color(palette.secondary)))
+            .on_click(move |_, window, cx| {
+                page.update(cx, |page, cx| {
+                    page.toggle_the_languages(window, cx);
+                });
+            }),
         )
         .children(list)
 }
@@ -1261,7 +1226,7 @@ fn languages(
 fn size(bytes: u64, look: &Look) -> Div {
     div()
         .flex_none()
-        .text_size(sp(13.5))
+        .text_size(sp(14.))
         .text_color(color(look.palette.secondary))
         .child(sized(bytes, look))
 }
@@ -1380,7 +1345,7 @@ fn actions(id: &str, working: bool, look: &Look, window: &mut Window) -> Div {
                     .test_support()
                     .role(Role::ProgressIndicator)
                     .aria_label(look.tr("storage-working"))
-                    .child(parts::ring(16., look, window)),
+                    .child(parts::ring(shape::RING_SMALL, look, window)),
             )
         })
 }
@@ -1576,7 +1541,11 @@ fn row(
                     first,
                     look,
                 )
-                .child(div().flex_none().child(parts::ring(18., look, window)))
+                .child(
+                    div()
+                        .flex_none()
+                        .child(parts::ring(shape::RING_SMALL, look, window)),
+                )
                 .into_any_element();
             };
             let note = match storage.disk {
@@ -2685,7 +2654,7 @@ fn back_to(from: Section, page: &Entity<SettingsPage>, look: &Look, cx: &App) ->
 fn value(id: &str, text: String, look: &Look) -> ObservedElement<Stateful<Div>> {
     said(SharedString::from(id.to_string()), text)
         .flex_none()
-        .text_size(sp(13.5))
+        .text_size(sp(14.))
         .text_color(color(look.palette.secondary))
 }
 
@@ -3269,7 +3238,7 @@ pub fn modal(
                         .min_w_0()
                         .truncate()
                         .text_center()
-                        .text_size(sp(13.5))
+                        .text_size(sp(14.))
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(color(palette.text))
                         .when(scrolled, |small| {

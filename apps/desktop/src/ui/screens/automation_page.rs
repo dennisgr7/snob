@@ -15,7 +15,7 @@ use super::words::{
 };
 use crate::backend::{Kept, KeptKind, Library, Next, Run, RunRefused};
 use crate::state::profile::Showing;
-use crate::theme::tokens::shape;
+use crate::theme::tokens::{page, shape};
 use crate::ui::assets;
 use crate::ui::automations::{AutomationsPage, Item};
 use crate::ui::look::{Look, color, color_at, sp};
@@ -100,8 +100,8 @@ pub fn page(
         .flex_wrap()
         .items_center()
         .gap(sp(12.))
-        .px(sp(32.))
-        .pt(sp(26.))
+        .px(sp(page::SIDE))
+        .pt(sp(page::TOP))
         .pb(sp(16.))
         .child(back)
         .child(
@@ -374,7 +374,7 @@ fn squares(
                 .bg(color_at(palette.text, 0.06))
                 .border_1()
                 .border_color(color(palette.line))
-                .when(!available, |square| square.opacity(0.45))
+                .when(!available, |square| square.opacity(shape::DISABLED_OPACITY))
                 .when(available, |square| {
                     square
                         .cursor_pointer()
@@ -411,7 +411,7 @@ fn squares(
                 )
                 .child(
                     div()
-                        .text_size(sp(11.5))
+                        .text_size(sp(shape::MIN_TEXT))
                         .line_height(sp(15.))
                         .text_color(color(palette.secondary))
                         .truncate()

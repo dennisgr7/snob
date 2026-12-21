@@ -379,16 +379,20 @@ async fn with_going_on_off_a_story_stays_until_the_person_goes_on_and_that_is_re
     let app = story(cx, backend.clone(), Settings::default()).await;
     card_says(&app, cx, "Story 1 of 2").await;
     arrived(&app, cx).await;
+    app.click(cx, "stories-options");
     assert_eq!(
         app.in_window(cx, |window, _| window.find("stories-advance").checked()),
         Some(true)
     );
+    app.press(cx, "escape");
 
     app.press(cx, "a");
+    app.click(cx, "stories-options");
     assert_eq!(
         app.in_window(cx, |window, _| window.find("stories-advance").checked()),
         Some(false)
     );
+    app.press(cx, "escape");
     assert!(
         backend
             .asked()
@@ -403,7 +407,13 @@ async fn with_going_on_off_a_story_stays_until_the_person_goes_on_and_that_is_re
     app.press(cx, "left");
     card_says(&app, cx, "Story 1 of 2").await;
 
+    app.click(cx, "stories-options");
     app.click(cx, "stories-advance");
+    assert_eq!(
+        app.in_window(cx, |window, _| window.find("stories-advance").checked()),
+        Some(true)
+    );
+    app.press(cx, "escape");
     assert!(
         backend
             .asked()

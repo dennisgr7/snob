@@ -1742,10 +1742,12 @@ async fn reach(stage: &mut Stage<'_>, screen: &str) -> anyhow::Result<()> {
             app.until("the tray read", |seen| node(seen, "home-story#0").is_ok())
                 .await?;
             app.click("home-story#0").await?;
-            app.until("the story held, Incognito off", |seen| {
+            app.until("the story held", |seen| node(seen, "stories-waits").is_ok())
+                .await?;
+            app.click("stories-options").await?;
+            app.until("Incognito off, in the story's options", |seen| {
                 label(seen, "stories-incognito")
                     .is_ok_and(|said| said.starts_with("Incognito is off"))
-                    && node(seen, "stories-waits").is_ok()
             })
             .await?;
             pictures_settled(stage).await;

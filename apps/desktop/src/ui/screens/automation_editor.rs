@@ -379,7 +379,9 @@ fn node_view(
                 .flex()
                 .items_center()
                 .justify_center()
-                .when(port == Some(Port::Off), |input| input.opacity(0.3))
+                .when(port == Some(Port::Off), |input| {
+                    input.opacity(shape::DISABLED_OPACITY)
+                })
                 .child(
                     port_dot(across, look).when(port == Some(Port::Snapped), |dot| {
                         dot.shadow(vec![gpui_kit::BoxShadow {
@@ -588,7 +590,7 @@ pub fn editor(
         .overflow_hidden()
         .cursor(cursor)
         .opacity(phase.presence)
-        .focus_visible(move |style| style.border_2().border_color(color(palette.accent)))
+        .focus_visible(parts::focus_ring_inside(&palette))
         .on_mouse_down(
             MouseButton::Left,
             cx.listener(|page, event: &MouseDownEvent, window, cx| {
@@ -854,8 +856,8 @@ fn zoom_bar(
                 .rounded(px(shape::CONTROL_RADIUS))
                 .focus_visible(parts::focus_ring(&palette))
                 .cursor_pointer()
-                .child(Lively::tint(&palette, 0.07))
-                .text_size(sp(12.5))
+                .child(Lively::tint(&palette, shape::TINT))
+                .text_size(sp(13.))
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(color(palette.text))
                 .child(look.tr_with("editor-zoom-level", &[("percent", &percent)]))
@@ -1224,7 +1226,7 @@ fn steps_of(
             .aria_label(none.clone())
             .px(sp(8.))
             .py(sp(10.))
-            .text_size(sp(12.5))
+            .text_size(sp(13.))
             .text_color(color(palette.secondary))
             .child(none)
             .into_any_element()
@@ -1335,7 +1337,7 @@ fn item_row(
                                 .rounded_full()
                                 .border_1()
                                 .border_color(color(palette.control_line))
-                                .text_size(sp(11.))
+                                .text_size(sp(shape::MIN_TEXT))
                                 .text_color(color(palette.secondary))
                                 .child(look.tr("editor-unavailable"))
                         })),

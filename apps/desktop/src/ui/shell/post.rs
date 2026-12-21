@@ -1,3 +1,4 @@
+use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -6,7 +7,8 @@ use std::time::{Duration, Instant};
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    App, Context, FocusHandle, RenderImage, ScrollHandle, WeakEntity, Window, point, px,
+    App, Bounds, Context, FocusHandle, Pixels, RenderImage, ScrollHandle, WeakEntity, Window,
+    point, px,
 };
 use snob_core::Pk;
 use snob_core::telemetry::{AppAction, Event as Recorded};
@@ -14,7 +16,7 @@ use snob_engine::api::CancelToken;
 use tokio::sync::mpsc;
 
 use super::Shell;
-use super::home::kept_words;
+use super::home::{FeedPress, kept_words};
 use super::pages::{ProfilePage, TabRead, eased};
 use super::stories::stage;
 use crate::backend::feed::FeedUnread;
@@ -160,6 +162,11 @@ pub(crate) struct PostPage {
     pub people_button: FocusHandle,
     pub people_list: FocusHandle,
     pub people_scroll: ScrollHandle,
+    pub menu_open: bool,
+    pub menu_since: Option<Instant>,
+    pub menu_focus: FocusHandle,
+    pub menu_button: FocusHandle,
+    pub menu_drawn: Rc<Cell<Bounds<Pixels>>>,
     pub panel_parts: ScrollHandle,
     people_since: Instant,
     tags_since: Instant,
@@ -192,6 +199,11 @@ pub(crate) struct PostPage {
     shell: WeakEntity<Shell>,
     alive: bool,
     troubles: u16,
+}
+
+pub(crate) enum Beside {
+    Feed(String),
+    Tile(Tab, usize),
 }
 
 pub(crate) struct Opening {
@@ -246,6 +258,11 @@ impl PostPage {
             people_button: cx.focus_handle(),
             people_list: cx.focus_handle(),
             people_scroll: ScrollHandle::new(),
+            menu_open: false,
+            menu_since: None,
+            menu_focus: cx.focus_handle(),
+            menu_button: cx.focus_handle(),
+            menu_drawn: Rc::new(Cell::new(Bounds::default())),
             panel_parts: ScrollHandle::new(),
             people_since: Instant::now(),
             tags_since: Instant::now(),
@@ -748,6 +765,18 @@ impl PostPage {
             KeyAction::Previous => self.step(Step::Previous, window, cx),
             KeyAction::TogglePause => self.toggle_pause(window, cx),
             KeyAction::ToggleMute => self.toggle_mute(window, cx),
+            KeyAction::NextPost => {
+                self.on_the_shell(window, cx, |shell, window, cx| {
+                    shell.step_post(true, window, cx);
+                });
+            }
+            KeyAction::PreviousPost => {
+                self.on_the_shell(window, cx, |shell, window, cx| {
+                    shell.step_post(false, window, cx);
+                });
+            }
+            KeyAction::ToggleLike => self.press(FeedPress::Heart, window, cx),
+            KeyAction::OpenMenu => self.toggle_menu(window, cx),
         }
     }
 
@@ -916,7 +945,60 @@ impl PostPage {
         cx.notify();
     }
 
+    pub(crate) fn press(&mut self, what: FeedPress, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.alive || !self.from_home {
+            return;
+        }
+        let code = self.code.clone();
+        self.on_the_shell(window, cx, move |shell, window, cx| {
+            shell.press_feed_post(what, code, window, cx);
+        });
+    }
+
+    pub(crate) fn opened_from_home(&self) -> bool {
+        self.from_home
+    }
+
+    pub(crate) fn toggle_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.alive {
+            return;
+        }
+        if self.close_menu(window, cx) {
+            return;
+        }
+        self.menu_open = true;
+        self.menu_since = Some(Instant::now());
+        window.focus(&self.menu_focus, cx);
+        cx.notify();
+    }
+
+    pub(crate) fn close_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if !self.menu_open {
+            return false;
+        }
+        self.menu_open = false;
+        self.menu_since = None;
+        window.focus(&self.menu_button, cx);
+        cx.notify();
+        true
+    }
+
+    fn on_the_shell(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        does: impl FnOnce(&mut Shell, &mut Window, &mut Context<Shell>) + 'static,
+    ) {
+        let shell = self.shell.clone();
+        window.defer(cx, move |window, cx| {
+            shell.update(cx, |shell, cx| does(shell, window, cx)).ok();
+        });
+    }
+
     pub(crate) fn escape(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if self.close_menu(window, cx) {
+            return true;
+        }
         let inside = self.people_list.contains_focused(window, cx);
         let through = through(self.people_since, self.opens());
         if !self.alive || !self.state.escape(through) {
@@ -1345,6 +1427,40 @@ impl Shell {
     pub(crate) fn post_reduce_motion_changed(&mut self, reduce: bool, cx: &mut App) {
         if let Some(page) = &self.post {
             page.update(cx, |page, _| page.state.reduce_motion = reduce);
+        }
+    }
+
+    pub(crate) fn post_beside(&self, forward: bool, cx: &App) -> Option<Beside> {
+        let page = self.post.as_ref()?.read(cx);
+        let step = |at: usize, len: usize| {
+            if forward {
+                (at + 1 < len).then_some(at + 1)
+            } else {
+                at.checked_sub(1)
+            }
+        };
+        if page.opened_from_home() {
+            let home = self.home.read(cx);
+            let posts = home.feed.read()?;
+            let at = posts.iter().position(|post| post.tile.code == page.code)?;
+            let next = step(at, posts.len())?;
+            return Some(Beside::Feed(posts[next].tile.code.clone()));
+        }
+        let profile = self.profile_page()?;
+        let profile = profile.read(cx);
+        let tiles = match profile.tabs.get(&page.tab) {
+            Some(TabRead::Read(tiles)) => tiles,
+            _ => profile.kept_tabs.get(&page.tab)?,
+        };
+        let at = tiles.tiles.iter().position(|tile| tile.code == page.code)?;
+        Some(Beside::Tile(page.tab, step(at, tiles.tiles.len())?))
+    }
+
+    pub(crate) fn step_post(&mut self, forward: bool, window: &mut Window, cx: &mut Context<Self>) {
+        match self.post_beside(forward, cx) {
+            Some(Beside::Feed(code)) => self.open_a_feed_post(&code, window, cx),
+            Some(Beside::Tile(tab, at)) => self.open_the_post(tab, at, window, cx),
+            None => {}
         }
     }
 

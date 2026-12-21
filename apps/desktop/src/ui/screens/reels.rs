@@ -19,7 +19,7 @@ use crate::state::reels::{
     compact_count, key_action, slide,
 };
 use crate::theme::motion;
-use crate::theme::tokens::{Rgb, frame, shape};
+use crate::theme::tokens::{Rgb, frame, media, shape};
 use crate::ui::assets;
 use crate::ui::frame::clock;
 use crate::ui::glow::{Fit, Glow, Key, Picture};
@@ -28,20 +28,20 @@ use crate::ui::look::{Look, color, color_at, sp};
 use crate::ui::parts::{self, Kind, icon};
 use crate::ui::shell::{Phase, ReelsPage, Shell, eased};
 
-const SHARE_MENU_PRIORITY: usize = 10;
+const SHARE_MENU_PRIORITY: usize = gpui_kit::base::POPUP_PRIORITY;
 
-const VIDEO_SURFACE: Rgb = Rgb(0x14, 0x14, 0x18);
+const VIDEO_SURFACE: Rgb = media::SURFACE;
 const ON_ITS_CARD: Fit = Fit::Contain {
     around: VIDEO_SURFACE,
 };
-const VIDEO_INK: Rgb = Rgb(0xff, 0xff, 0xff);
-const VIDEO_SUBTLE: Rgb = Rgb(0xd8, 0xd8, 0xe0);
+const VIDEO_INK: Rgb = media::INK;
+const VIDEO_SUBTLE: Rgb = media::SUBTLE;
 
 const CONTROL: f32 = 40.0;
 const CONTROLS: f32 = 52.0;
 const BESIDE_VIDEO: f32 = 12.0;
 const TITLE_PAD: f32 = 6.0;
-const PEEK_DIMMED: f32 = 0.45;
+const PEEK_DIMMED: f32 = shape::DIMMED;
 const PEEK_POINTED: f32 = 0.8;
 const KEPT_ALONE: std::time::Duration = std::time::Duration::from_millis(250);
 
@@ -473,9 +473,9 @@ fn showing_stage(
                                 .px(sp(16.))
                                 .py(sp(12.))
                                 .rounded(px(shape::CARD_RADIUS))
-                                .bg(color_at(VIDEO_SURFACE, 0.6))
+                                .bg(color_at(VIDEO_SURFACE, media::SCRIM))
                         })
-                        .child(parts::ring(28.0, look, window))
+                        .child(parts::ring(shape::RING, look, window))
                         .child(
                             div()
                                 .text_size(sp(14.))
@@ -560,7 +560,7 @@ fn showing_stage(
                         }),
                 );
             } else {
-                video_box = video_box.child(parts::ring(28.0, look, window));
+                video_box = video_box.child(parts::ring(shape::RING, look, window));
             }
 
             if paused {
@@ -598,11 +598,12 @@ fn showing_stage(
             .occlude()
             .child(
                 Button::new("reels-mute")
+                    .cursor_pointer()
                     .aria_label(mute_label.clone())
                     .aria_toggled(if muted { Toggled::True } else { Toggled::False })
                     .aria_keyshortcuts("m")
                     .tooltip(parts::tip(mute_label))
-                    .size(px(36.))
+                    .size(px(shape::ICON_BUTTON_LARGE))
                     .rounded_full()
                     .bg(color_at(VIDEO_SURFACE, 0.72))
                     .border_1()
@@ -634,7 +635,7 @@ fn showing_stage(
         let caption = item
             .caption
             .as_deref()
-            .map(|text| truncate_caption(text, 110));
+            .map(|text| truncate_caption(text, 600));
         video_box = video_box.child(
             div()
                 .absolute()
@@ -671,10 +672,11 @@ fn showing_stage(
                         .when_some(caption, |box_div, cap| {
                             box_div.child(
                                 div()
+                                    .id("reels-caption-box")
+                                    .tooltip(parts::tip(cap.clone()))
                                     .text_size(sp(13.))
                                     .line_height(sp(17.))
-                                    .max_h(sp(34.))
-                                    .overflow_hidden()
+                                    .line_clamp(2)
                                     .text_color(color(VIDEO_SUBTLE))
                                     .child(label_node("reels-caption", cap)),
                             )
@@ -716,7 +718,7 @@ fn showing_stage(
     let like_ink = if !can_like {
         palette.disabled_text
     } else if liked {
-        palette.error
+        palette.liked
     } else {
         palette.text
     };
@@ -763,7 +765,7 @@ fn showing_stage(
     let share_btn = round_control(
         "reels-share",
         share_label,
-        assets::SHARE,
+        assets::MORE,
         false,
         current.is_some(),
         Some("s"),
@@ -1002,29 +1004,7 @@ fn share_menu(
     let came = since.map_or(1.0, |since| eased(since, moved.lasts, window));
 
     let menu_item = |id: &'static str, label: String, drawing: &'static str, enabled: bool| {
-        let ink = if enabled {
-            palette.text
-        } else {
-            palette.disabled_text
-        };
-        Button::new(id)
-            .role(Role::MenuItem)
-            .disabled(!enabled)
-            .accessibility_label(label.clone())
-            .w_full()
-            .min_h(sp(40.))
-            .px(sp(10.))
-            .py(sp(6.))
-            .gap(sp(10.))
-            .justify_start()
-            .rounded(px(shape::CONTROL_RADIUS))
-            .text_size(sp(14.))
-            .text_color(color(ink))
-            .when(enabled, |btn| {
-                btn.cursor_pointer().child(parts::glass::lively(look))
-            })
-            .focus_visible(parts::focus_ring(&palette))
-            .child(icon(drawing, 16.).flex_none().text_color(color(ink)))
+        parts::menu_row_of(id, label.clone(), drawing, enabled, look)
             .child(div().flex_1().min_w_0().child(label))
     };
 
@@ -1163,6 +1143,7 @@ fn round_control_ink(
         palette.line
     };
     let mut btn = Button::new(id)
+        .when(enabled, |btn| btn.cursor_pointer())
         .disabled(!enabled)
         .aria_label(label.clone())
         .tooltip(parts::tip(label))
@@ -1221,7 +1202,7 @@ fn loading_stage(col_w: f32, col_h: f32, look: &Look, window: &mut Window) -> An
         .items_center()
         .justify_center()
         .gap(sp(12.))
-        .child(parts::ring(28.0, look, window))
+        .child(parts::ring(shape::RING, look, window))
         .child(
             div()
                 .text_size(sp(14.))

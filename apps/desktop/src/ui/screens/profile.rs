@@ -21,7 +21,7 @@ use crate::state::profile::{
     self, Ending, Follow, Layout, Mark, Over, Showing, Side, Tab, TabLook,
 };
 use crate::theme::motion;
-use crate::theme::tokens::{Rgb, frame, shape};
+use crate::theme::tokens::{Rgb, frame, page, shape, text};
 use crate::ui::assets;
 use crate::ui::frame::clock;
 use crate::ui::glow::{Fit, Glow, Key, Picture};
@@ -56,8 +56,6 @@ const SHADE: Rgb = Rgb(0x00, 0x00, 0x00);
 
 const STACKED_WIDTH: f32 = 980.0;
 
-const STACKED_TOP: f32 = 32.0;
-
 const WIDEST_TILE: f32 = 260.0;
 
 const TILE_STAGGER: Duration = Duration::from_millis(28);
@@ -67,7 +65,7 @@ const STATUS_PAD: f32 = 48.0;
 
 const HIGHLIGHT_WIDTH: f32 = 72.0;
 const HIGHLIGHT_HEIGHT: f32 = 100.0;
-const HIGHLIGHT_RADIUS: f32 = 12.0;
+const HIGHLIGHT_RADIUS: f32 = shape::MEDIA_RADIUS;
 
 const NAMED_VIEW_FROM: f32 = 440.0;
 
@@ -452,8 +450,8 @@ pub fn render(
             .flex()
             .flex_col()
             .items_center()
-            .px(sp(32.))
-            .pt(sp(STACKED_TOP))
+            .px(sp(page::SIDE))
+            .pt(sp(page::TOP))
             .pb(sp(40.))
             .child(
                 div()
@@ -1186,7 +1184,7 @@ fn names(
                     div()
                         .max_w_full()
                         .font_weight(FontWeight::BOLD)
-                        .text_size(sp(26.))
+                        .text_size(sp(text::TITLE))
                         .line_height(sp(34.))
                         .text_color(color(palette.text))
                         .child(full)
@@ -1250,7 +1248,9 @@ fn follow_button(
             look,
         )
         .tooltip(parts::tip(tip))
-        .when(shown.following_sent, |button| button.opacity(0.6))
+        .when(shown.following_sent, |button| {
+            button.opacity(shape::DISABLED_OPACITY)
+        })
         .on_click(cx.listener(|shell, _, window, cx| shell.press_follow(window, cx))),
     )
 }
@@ -1427,7 +1427,7 @@ fn counters(
     let action: AnyElement = match &row.button {
         ScanButton::Going(phase) => {
             let mark = if phase.turns() {
-                parts::ring(14., look, window)
+                parts::ring(shape::RING_SMALL, look, window)
             } else {
                 icon(assets::PAUSED, 14.)
                     .text_color(color(palette.secondary))
@@ -1960,7 +1960,7 @@ fn tab_content(
             .flex()
             .justify_center()
             .pt(sp(STATUS_PAD))
-            .child(parts::ring(26., look, window))
+            .child(parts::ring(shape::RING, look, window))
             .into_any_element(),
         (_, Some(TabRead::Failed(Unread::Failed(_))), _) => failed(
             again_under(
@@ -2187,7 +2187,7 @@ fn thumb(
         .test_support()
         .size_full()
         .overflow_hidden()
-        .rounded(px(4.))
+        .rounded(px(shape::TILE_RADIUS))
         .bg(color_at(palette.text, 0.06))
         .child(match (&tile.thumb, &loaded) {
             (Some(_), Some(image)) => img(Arc::clone(image))
@@ -2282,7 +2282,7 @@ fn tile_over(
         .test_support()
         .absolute()
         .inset_0()
-        .rounded(px(4.))
+        .rounded(px(shape::TILE_RADIUS))
         .overflow_hidden()
         .opacity(shown)
         .children(blur.map(|blur| {
@@ -2458,7 +2458,7 @@ fn grid(
                                     tile_button(tile, tab, at, &spot, look, cx)
                                         .w_full()
                                         .aspect_ratio(shape)
-                                        .rounded(px(4.))
+                                        .rounded(px(shape::TILE_RADIUS))
                                         .on_hover(hover)
                                         .on_prepaint(move |bounds, _, _| drawn.set(bounds))
                                         .child(picture)
@@ -2753,7 +2753,7 @@ fn ending(
             .flex()
             .justify_center()
             .pt(sp(18.))
-            .child(parts::ring(22., look, window))
+            .child(parts::ring(shape::RING, look, window))
             .into_any_element(),
         Ending::Resting(until) => status(
             "profile-resting",

@@ -19,11 +19,11 @@ use super::screens::words;
 use super::shell::{PictureDrawn, Shell, eased, viewer_fit};
 use crate::state::profile::{About, AboutRow, Side};
 use crate::theme::motion;
-use crate::theme::tokens::{Rgb, frame, shape};
+use crate::theme::tokens::{Rgb, frame, media, shape};
 
-const BACKDROP: Rgb = Rgb::hex(0x0b0b0f);
+const BACKDROP: Rgb = media::STAGE;
 
-const BACKDROP_AT_MOST: f32 = 0.86;
+const BACKDROP_AT_MOST: f32 = media::BACKDROP;
 
 pub fn render(
     shell: &mut Shell,
@@ -67,6 +67,7 @@ pub fn render(
     over.extend(about(shell, look, window, cx));
     over.extend(viewer(shell, look, window, cx));
     over.extend(leaving(shell, look, window, cx));
+    over.extend(super::screens::feed::menu(shell, look, window, cx));
     over.extend(super::screens::stories::leaving(shell, look, window));
     over.extend(super::screens::stories::render(shell, look, window, cx));
     over.extend(super::screens::post::render(shell, look, window, cx));
@@ -849,14 +850,14 @@ fn over_button(id: &'static str, label: String, drawing: &'static str, look: &Lo
         .flex()
         .items_center()
         .justify_center()
-        .bg(color_at(Rgb::hex(0xffffff), 0.12))
-        .hover(|style| style.bg(color_at(Rgb::hex(0xffffff), 0.22)))
+        .bg(color_at(media::INK, media::CONTROL_FILL))
+        .hover(|style| style.bg(color_at(media::INK, media::CONTROL_HOVER)))
         .focus_visible(parts::focus_ring(&palette))
         .cursor_pointer()
         .child(
             icon(drawing, 18.)
                 .size(px(18.))
-                .text_color(color(Rgb::hex(0xffffff))),
+                .text_color(color(media::INK)),
         )
 }
 
@@ -1000,9 +1001,9 @@ fn viewer(
                     .px(sp(14.))
                     .py(sp(6.))
                     .rounded_full()
-                    .bg(color_at(Rgb::hex(0xffffff), 0.12))
+                    .bg(color_at(media::INK, media::CONTROL_FILL))
                     .text_size(sp(13.))
-                    .text_color(color(Rgb::hex(0xffffff)))
+                    .text_color(color(media::INK))
                     .child(said),
             )
     });

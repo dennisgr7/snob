@@ -859,6 +859,13 @@ impl Shell {
             .or_else(|| self.pages.popup.as_ref().map(|popup| popup.focus.clone()))
             .or_else(|| self.reels_share_menu_focus(cx))
             .or_else(|| self.stories_menu_focus(cx))
+            .or_else(|| self.feed_menu_focus(cx))
+            .or_else(|| {
+                self.post.as_ref().and_then(|page| {
+                    let page = page.read(cx);
+                    page.menu_open.then(|| page.menu_focus.clone())
+                })
+            })
         else {
             return;
         };
@@ -1015,6 +1022,9 @@ impl Shell {
         if self.dismiss_in_the_settings(window, cx) {
             return;
         }
+        if self.palette.is_none() && self.close_feed_menu(window, cx) {
+            return;
+        }
         if self.palette.is_none() && self.dismiss_a_page_overlay(window, cx) {
             return;
         }
@@ -1125,6 +1135,15 @@ impl Shell {
         act!(cx, self.backend, AppAction::Go);
         self.menu = None;
         self.happened(Event::Go(place), window, cx);
+    }
+
+    pub(crate) fn go_to_section(&mut self, at: usize, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.has_a_menu() || self.settings.is_some() || self.palette.is_some() {
+            return;
+        }
+        if let Some(place) = self.flow.offered().get(at).copied() {
+            self.go(place, window, cx);
+        }
     }
 
     pub(crate) fn settings_reachable(&self) -> bool {

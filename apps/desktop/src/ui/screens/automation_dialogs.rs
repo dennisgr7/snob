@@ -61,21 +61,15 @@ pub(super) fn item_said(
     drawing: &'static str,
     look: &Look,
 ) -> Button {
-    parts::menu_row(id, said, 36., 13.5, look)
-        .child(
-            icon(drawing, 16.)
-                .flex_none()
-                .text_color(color(look.palette.text)),
-        )
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .text_left()
-                .line_height(sp(20.))
-                .truncate()
-                .child(label),
-        )
+    parts::menu_row_of(id, said, drawing, true, look).child(
+        div()
+            .flex_1()
+            .min_w_0()
+            .text_left()
+            .line_height(sp(20.))
+            .truncate()
+            .child(label),
+    )
 }
 
 const MENU_LEAST: f32 = 120.0;
@@ -419,7 +413,7 @@ pub(super) fn labeled(
 
 fn small(id: &'static str, text: String, look: &Look) -> AnyElement {
     div()
-        .text_size(sp(12.5))
+        .text_size(sp(13.))
         .line_height(sp(18.))
         .text_color(color(look.palette.secondary))
         .child(parts::said(id, text))
@@ -1226,14 +1220,14 @@ fn known_row(account: &Account, look: &Look) -> (String, String, AnyElement) {
                 .text_left()
                 .child(
                     div()
-                        .text_size(sp(13.5))
+                        .text_size(sp(14.))
                         .line_height(sp(19.))
                         .truncate()
                         .child(format!("@{name}")),
                 )
                 .children(account.full_name.clone().map(|full| {
                     div()
-                        .text_size(sp(12.5))
+                        .text_size(sp(13.))
                         .line_height(sp(17.))
                         .text_color(color(palette.secondary))
                         .truncate()
@@ -1631,7 +1625,7 @@ fn webhook_body(
                         .test_support()
                         .role(Role::Note)
                         .aria_label(note.clone())
-                        .text_size(sp(12.5))
+                        .text_size(sp(13.))
                         .line_height(sp(18.))
                         .text_color(color(look.palette.secondary))
                         .child(note),
