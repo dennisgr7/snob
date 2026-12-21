@@ -19,6 +19,23 @@ whether or not it is enabled.
 
 ### The frame
 
+- **What a press ends in is shown, not only said** (`ui::toast`): a refusal, a download, a
+  follow, a copy, an export or a switch of account comes up in a toast at the foot of the
+  window for a few seconds, and is said to a screen reader with the same words. A like, a
+  save or a repost that went through shows in its mark and is only said. The post and story
+  viewers keep the notice of their own. An unfollow or a withdrawn request is sent on the
+  press, and its toast stays longer with Undo, which follows again (`ui::shell::follow`).
+- **The settings open before anyone signs in** (`Shell::settings_reachable`): the start,
+  the paste and the browser's screens and a failure draw a settings button in the band, and
+  the palette offers the settings, the logs and the report there. Only General, Diagnostics
+  and About are listed until an account is in (`state::settings::before_signing_in`). A
+  session that expired leaves the start offering the other accounts kept, each a press
+  away; a failed sign-in offers the report, holds Try again while Instagram's pause lasts
+  or while no browser is installed, and offers the other way in where it can help. Escape
+  and the keys that go back leave those screens as their Back does.
+- **The loading ring turns only while the window is in front and battery saving is off**
+  (`parts::ring`); elsewhere it stands still, so a window looked away from asks for no
+  frame. Reduced motion keeps it turning, as a system's own spinner does.
 - **Home's crash card stays beside the export question** (`ui/offer.rs`): the card is the
   report, the question is the record.
 - **GPUI blurs nothing inside the window**, so what scrolls shows through a veil of
@@ -111,7 +128,7 @@ whether or not it is enabled.
   finds them and fetches none. It says it began, then what was kept and how many could not
   be; nothing is asked again. A pause leaves it unavailable with the others. The post
   viewer offers the same download beside its link, for any post it shows, the post read
-  again by its code for it.
+  again by its code for it. With no downloads folder, both ask for a folder first.
 - **The last scan's card folds who came and went**: it says how many came and went, and
   beside each change a stack of up to four overlapping pictures with a "+N" for the rest,
   as a post shows the people tagged in it (`screens::changes`, `state::changes`). A press
@@ -127,6 +144,16 @@ whether or not it is enabled.
 
 The automations run in the command line's scheduler, never in the app's process: the app
 only starts `snob watch once --when-due` (`background::Asks`).
+
+- **The introduction is owed to an account with no automation**, and never covers one
+  opened from a notification or the editor (`state::automations::stage`).
+- **The list and the page follow the runs**: each look at the runs that finds one starting
+  or ending reads them again (`background::automations_changed`), so a card says Running
+  while a run goes, and Run now waits for it to end. A list that could not be read says so
+  with Try again, never as no automation. A run that failed is drawn in the error's color
+  with its icon and offers the log.
+- **Leaving an automation as it was opened asks nothing**, whatever it lacks
+  (`state::editing::Editing::leaving`); a change that leaves it unable to run asks first.
 
 ### Notifications
 
@@ -324,6 +351,8 @@ tooltip and in what a screen reader hears.
 - **A tab's next page is read as the person scrolls toward its end**, within a window of
   it, or when what was read does not fill the window, which nobody can scroll: a profile
   opened and left as it came reads no page further (`state::profile::reads_on`).
+- **A profile or a tab that could not be read offers Try again**, held while Instagram's
+  pause or the network's absence lasts; only a press reads it again.
 - **A tile under the pointer or focus sends nothing.** Its counts are those the tab's
   page already holds: likes unless they are hidden, comments, and on the Reels tab
   plays. They lie over a blurred copy of its small picture, made on the CPU off the

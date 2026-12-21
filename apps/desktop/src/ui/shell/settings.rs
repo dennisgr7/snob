@@ -1329,7 +1329,11 @@ impl Shell {
                     });
                 }
                 let said = Look::now(cx).tr("settings-report-copied");
-                this.announce(said, cx);
+                if this.settings.is_some() {
+                    this.announce(said, cx);
+                } else {
+                    this.tell(said, cx);
+                }
             })
             .ok();
         })

@@ -291,6 +291,15 @@ pub fn render(
         .children(listed)
         .child(separator())
         .child(
+            item("menu-palette", look.tr("palette-title"), look)
+                .aria_keyshortcuts(super::keys::PALETTE.aria)
+                .child(icon(assets::SEARCH, 18.).text_color(color(palette.text)))
+                .child(look.tr("palette-title"))
+                .child(div().flex_1())
+                .child(parts::kbd::caps(super::keys::PALETTE.caps, look))
+                .on_click(cx.listener(|shell, _, window, cx| shell.toggle_the_palette(window, cx))),
+        )
+        .child(
             item("menu-settings", look.tr("account-settings"), look)
                 .aria_keyshortcuts(keys.aria)
                 .child(icon(assets::SETTINGS, 18.).text_color(color(palette.text)))

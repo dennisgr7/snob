@@ -18,6 +18,15 @@ pub fn render(
 ) -> AnyElement {
     let look = Look::now(cx).clone();
     let palette = look.palette;
+    let others: Vec<Named> = match &expired {
+        Some(gone) => shell
+            .accounts()
+            .iter()
+            .filter(|account| account.named.pk != gone.pk)
+            .map(|account| account.named.clone())
+            .collect(),
+        None => Vec::new(),
+    };
 
     let asked_back = expired.map(|named| {
         let account = shell
@@ -101,7 +110,22 @@ pub fn render(
                             shell.happened(Event::Back, window, cx);
                         },
                     )))
-                }),
+                })
+                .children(others.into_iter().enumerate().map(|(at, other)| {
+                    let pk = other.pk;
+                    let label = look.tr_with("start-use-account", &[("account", &handle(&other))]);
+                    parts::button(
+                        ("start-use-account", at),
+                        label,
+                        Kind::Secondary,
+                        true,
+                        &look,
+                    )
+                    .min_w(sp(320.))
+                    .on_click(cx.listener(move |shell, _, window, cx| {
+                        shell.switch_to(pk, window, cx);
+                    }))
+                })),
         )
         .into_any_element()
 }

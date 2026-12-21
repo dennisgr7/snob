@@ -78,6 +78,13 @@ pub enum Screen {
 }
 
 impl Screen {
+    pub fn signing_in(&self) -> bool {
+        matches!(
+            self,
+            Self::Start { .. } | Self::Browser | Self::Paste | Self::Failed { .. }
+        )
+    }
+
     pub fn signed_in(&self) -> bool {
         matches!(
             self,
@@ -195,6 +202,7 @@ pub enum Event {
         next: Option<Named>,
     },
     Expired(Named),
+    Resumed,
     OpenProfile(Named),
     OpenList {
         owner: Named,
@@ -400,6 +408,11 @@ impl Flow {
 
             (Screen::Start { .. }, Event::Chose(method)) => self.after_choosing(method),
             (Screen::Start { back: true, .. }, Event::Back) => (Screen::Home, Vec::new()),
+            (Screen::Start { .. }, Event::Resumed) => {
+                self.signed_in = true;
+                self.trail.clear();
+                (Screen::Home, Vec::new())
+            }
 
             (
                 Screen::Updating {
@@ -466,6 +479,7 @@ impl Flow {
             ),
 
             (Screen::Failed { retry, .. }, Event::Retry) => Self::method(*retry),
+            (Screen::Failed { .. }, Event::Chose(method)) => Self::method(method),
             (Screen::Failed { .. }, Event::Back) => (self.start(None), Vec::new()),
 
             (Screen::Welcome(_), Event::Welcomed) => (Screen::Home, Vec::new()),
@@ -1147,6 +1161,21 @@ mod tests {
         assert_eq!(flow.screen(), &Screen::Home);
         assert_eq!(progress(&flow, true), Some((Step::Notice, 3, 3, 2)));
         assert_eq!(progress(&flow, false), None, "the notice read");
+    }
+
+    #[test]
+    fn a_failed_sign_in_can_turn_to_the_other_way_in() {
+        let (mut flow, _) = after([
+            Event::Checked(Update::None),
+            loaded(Found::Nobody),
+            Event::Chose(Method::Paste),
+        ]);
+        flow.on(failed());
+        assert_eq!(
+            flow.on(Event::Chose(Method::Browser)),
+            vec![Effect::OpenBrowser]
+        );
+        assert_eq!(flow.screen(), &Screen::Browser);
     }
 
     #[test]

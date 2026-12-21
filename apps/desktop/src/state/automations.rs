@@ -47,9 +47,9 @@ pub enum Stage {
 
 pub fn stage(owed: bool, open: bool, editing: bool) -> Stage {
     match (owed, open, editing) {
-        (true, _, _) => Stage::Intro,
-        (false, _, true) => Stage::Editor,
-        (false, true, false) => Stage::Page,
+        (_, _, true) => Stage::Editor,
+        (_, true, false) => Stage::Page,
+        (true, false, false) => Stage::Intro,
         (false, false, false) => Stage::List,
     }
 }
@@ -981,9 +981,11 @@ mod tests {
     }
 
     #[test]
-    fn the_introduction_comes_before_the_list_the_page_and_the_editor() {
+    fn the_introduction_comes_before_the_list_but_never_over_an_automation_opened() {
         assert_eq!(stage(true, false, false), Stage::Intro);
-        assert_eq!(stage(true, true, true), Stage::Intro);
+        assert_eq!(stage(true, true, false), Stage::Page);
+        assert_eq!(stage(true, true, true), Stage::Editor);
+        assert_eq!(stage(true, false, true), Stage::Editor);
         assert_eq!(stage(false, false, false), Stage::List);
         assert_eq!(stage(false, true, false), Stage::Page);
         assert_eq!(stage(false, true, true), Stage::Editor);

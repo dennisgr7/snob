@@ -98,6 +98,7 @@ fn render_page(
     cx: &mut Context<AutomationsPage>,
 ) -> AnyElement {
     let now = cx.background_executor().now();
+    let owed = owed && !(page.loaded && (page.unreadable || !page.automations.is_empty()));
     let stage = state::stage(owed, page.open.is_some(), page.edit.is_some());
     if page.shown != Some(stage) {
         page.left = page.shown;
@@ -364,6 +365,39 @@ fn list(
 
     let body = if !loaded {
         div().flex_1().into_any_element()
+    } else if page.unreadable {
+        div()
+            .pt(covered)
+            .flex_1()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .items_center()
+            .justify_center()
+            .gap(sp(12.))
+            .px(sp(32.))
+            .pb(sp(56.))
+            .child(
+                div()
+                    .id("automations-unreadable")
+                    .test_support()
+                    .role(Role::Status)
+                    .aria_label(look.tr("automations-unreadable"))
+                    .flex()
+                    .items_center()
+                    .gap(sp(8.))
+                    .text_size(sp(14.))
+                    .text_color(color(palette.error))
+                    .child(icon(assets::ERROR, 16.).text_color(color(palette.error)))
+                    .child(look.tr("automations-unreadable")),
+            )
+            .child(
+                parts::small_button("automations-again", look.tr("error-retry"), true, look)
+                    .on_click(cx.listener(|page, _, window, cx| {
+                        page.load_the_automations(window, cx);
+                    })),
+            )
+            .into_any_element()
     } else if found.is_empty() {
         let said = div().pt(covered).flex_1().min_h_0().flex().flex_col();
         let (id, heading, note) = if none_at_all && typed.trim().is_empty() {

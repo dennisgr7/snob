@@ -41,6 +41,7 @@ pub fn follow_runs(
     backend: Arc<dyn Backend>,
     looking: Rc<dyn Fn(&mut App) -> bool>,
     resting: Rc<dyn Fn(&mut App) -> bool>,
+    changed: Rc<dyn Fn(&mut App)>,
     cx: &mut App,
 ) -> Telling {
     let going: Rc<RefCell<HashSet<String>>> = Rc::default();
@@ -83,7 +84,11 @@ pub fn follow_runs(
                 }
             }
 
-            for tell in follows.look(&newest) {
+            let tells = follows.look(&newest);
+            if !tells.is_empty() {
+                cx.update(|cx| changed(cx));
+            }
+            for tell in tells {
                 let (Tell::Goes { automation, .. }
                 | Tell::Ended { automation, .. }
                 | Tell::Gone { automation }) = &tell;

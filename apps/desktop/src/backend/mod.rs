@@ -236,7 +236,7 @@ pub struct TypedWebhookSecrets {
 }
 
 pub trait AutomationsBackend: Send + Sync + 'static {
-    fn automations(&self) -> Answer<Vec<Automation>>;
+    fn automations(&self) -> Answer<Option<Vec<Automation>>>;
 
     fn automation_problems(&self, automation: Automation) -> Answer<Vec<Problem>>;
 

@@ -158,6 +158,18 @@ pub fn every(storage: Vec<Row>) -> Vec<(Section, Vec<Row>)> {
     ]
 }
 
+pub fn before_signing_in(sections: Vec<(Section, Vec<Row>)>) -> Vec<(Section, Vec<Row>)> {
+    sections
+        .into_iter()
+        .filter(|(section, _)| {
+            matches!(
+                section,
+                Section::App | Section::Diagnostics | Section::About | Section::Thanks
+            )
+        })
+        .collect()
+}
+
 pub fn shown(
     sections: Vec<(Section, Vec<Row>)>,
     typed: &str,
@@ -249,6 +261,23 @@ pub fn fold(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn before_anyone_signs_in_only_the_general_the_diagnostics_and_about_are_offered() {
+        let sections: Vec<Section> = before_signing_in(every(Vec::new()))
+            .into_iter()
+            .map(|(section, _)| section)
+            .collect();
+        assert_eq!(
+            sections,
+            [
+                Section::App,
+                Section::Diagnostics,
+                Section::About,
+                Section::Thanks
+            ]
+        );
+    }
 
     fn words(row: Row) -> String {
         match row {

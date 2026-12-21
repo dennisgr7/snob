@@ -116,10 +116,11 @@ async fn escape_closes_the_menu_and_focus_goes_back_to_what_opened_it(cx: &mut T
     let inside = [
         "menu-profile",
         "menu-switch",
+        "menu-palette",
         "menu-settings",
         "menu-sign-out",
     ];
-    for _ in 0..7 {
+    for _ in 0..8 {
         app.press(cx, "tab");
         let on_an_item = inside.iter().any(|id| focused(&app, cx, id));
         assert!(on_an_item, "focus left the menu");
@@ -1930,7 +1931,9 @@ async fn the_arrows_choose_in_the_palette_and_escape_hands_focus_back(cx: &mut T
 }
 
 #[gpui_kit::test]
-async fn the_palette_offers_the_two_ways_in_and_nothing_on_the_way(cx: &mut TestAppContext) {
+async fn the_palette_offers_the_two_ways_in_the_settings_and_nothing_on_the_way(
+    cx: &mut TestAppContext,
+) {
     let backend = Scripted::with(Vec::new());
     backend.hold();
     let app = open(cx, backend.clone());
@@ -1946,7 +1949,13 @@ async fn the_palette_offers_the_two_ways_in_and_nothing_on_the_way(cx: &mut Test
     app.press(cx, snob_desktop::ui::keys::PALETTE.binding);
     assert_eq!(
         listed(&app, cx).0,
-        ["Sign in to Instagram", "Use your session ID (advanced)"]
+        [
+            "Sign in to Instagram",
+            "Use your session ID (advanced)",
+            "Settings",
+            "Open the logs folder",
+            "Copy the diagnostic report"
+        ]
     );
     app.press(cx, "down");
     app.press(cx, "enter");
@@ -1960,7 +1969,13 @@ async fn the_palette_offers_the_two_ways_in_and_nothing_on_the_way(cx: &mut Test
 async fn the_arrows_walk_the_menu_around_its_ends(cx: &mut TestAppContext) {
     let app = at_home(cx, Scripted::with(vec![account(42, "me", true)])).await;
     app.click(cx, "account");
-    let items = ["menu-profile", "menu-add", "menu-settings", "menu-sign-out"];
+    let items = [
+        "menu-profile",
+        "menu-add",
+        "menu-palette",
+        "menu-settings",
+        "menu-sign-out",
+    ];
     let on = |app: &App, cx: &mut TestAppContext| {
         items
             .iter()
@@ -1972,6 +1987,7 @@ async fn the_arrows_walk_the_menu_around_its_ends(cx: &mut TestAppContext) {
     assert_eq!(on(&app, cx), Some("menu-profile"));
     app.press(cx, "down");
     assert_eq!(on(&app, cx), Some("menu-add"));
+    app.press(cx, "down");
     app.press(cx, "down");
     app.press(cx, "down");
     app.press(cx, "down");
@@ -2236,4 +2252,38 @@ async fn the_app_section_turns_starting_with_the_system_and_the_tray_on_and_off(
             "English words only"
         );
     });
+}
+
+#[gpui_kit::test]
+async fn a_session_found_dead_offers_the_other_accounts_kept(cx: &mut TestAppContext) {
+    let backend = Scripted::with(vec![
+        account(42, "me", true),
+        account(9001, "someone", false),
+    ]);
+    let app = open(cx, backend.clone());
+    app.until_screen(cx, |screen| *screen == Screen::Home).await;
+    backend.script(|script| {
+        script.session_dies(account(42, "me", true).named);
+    });
+    app.system.say(woke());
+    app.until_screen(cx, |screen| matches!(screen, Screen::Start { .. }))
+        .await;
+    app.in_window(cx, |window, _| {
+        assert_eq!(
+            window.find(("start-use-account", 0usize)).label(),
+            Some("Use @someone")
+        );
+    });
+    app.in_window(cx, |window, cx| {
+        window.click(("start-use-account", 0usize), cx)
+    });
+    app.until_screen(cx, |screen| *screen == Screen::Home).await;
+    let shell = app.shell.clone();
+    app.until(cx, move |_, cx| {
+        shell
+            .read(cx)
+            .active()
+            .is_some_and(|active| active.named.pk == 9001.into())
+    })
+    .await;
 }

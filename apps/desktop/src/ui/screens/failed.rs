@@ -24,6 +24,29 @@ pub fn render(
     let palette = look.palette;
     let said = failure(why, retry, shell.failed_until, &look);
     let open = shell.details_open;
+    let now = crate::ui::now::of(cx);
+    let paused =
+        matches!(why, Failure::PushedBack) && shell.failed_until.is_some_and(|until| until > now);
+    let held = paused || (why == Failure::NoBrowser && retry == Method::Browser);
+    let other = match (why, retry) {
+        (Failure::NoBrowser, Method::Browser) => Some((Method::Paste, "start-paste")),
+        (Failure::Rejected | Failure::Challenge, Method::Paste) => {
+            Some((Method::Browser, "start-browser"))
+        }
+        _ => None,
+    };
+    let other = other.map(|(method, words)| {
+        parts::button(
+            "error-other-method",
+            look.tr(words),
+            Kind::Secondary,
+            true,
+            &look,
+        )
+        .on_click(cx.listener(move |shell, _, window, cx| {
+            shell.happened(Event::Chose(method), window, cx);
+        }))
+    });
 
     let details = (!id.is_empty()).then(|| {
         div()
@@ -92,13 +115,14 @@ pub fn render(
                         "error-retry",
                         look.tr("error-retry"),
                         Kind::Primary,
-                        true,
+                        !held,
                         &look,
                     )
                     .on_click(cx.listener(|shell, _, window, cx| {
                         shell.happened(Event::Retry, window, cx);
                     })),
                 )
+                .children(other)
                 .child(
                     parts::button("back", look.tr("back"), Kind::Secondary, true, &look).on_click(
                         cx.listener(|shell, _, window, cx| {
@@ -106,6 +130,17 @@ pub fn render(
                         }),
                     ),
                 ),
+        )
+        .child(
+            parts::small_button(
+                "error-copy-report",
+                look.tr("settings-copy-report"),
+                true,
+                &look,
+            )
+            .on_click(cx.listener(|shell, _, window, cx| {
+                shell.copy_the_report(window, cx);
+            })),
         )
         .children(details)
         .into_any_element()

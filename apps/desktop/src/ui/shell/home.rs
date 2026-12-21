@@ -620,7 +620,7 @@ impl HomeFeed {
         let backend = Arc::clone(&self.backend);
         let reading = backend.automations();
         cx.spawn(async move |this, cx| {
-            let Ok(all) = reading.await else {
+            let Ok(Some(all)) = reading.await else {
                 return;
             };
             let mut facts = Vec::with_capacity(all.len());
@@ -746,11 +746,18 @@ impl HomeFeed {
                     (FeedPress::Bookmark, Err(_)) => look.tr("home-save-failed"),
                     (FeedPress::Repost, Err(_)) => look.tr("home-repost-failed"),
                 };
+                let failed = answer.is_err();
                 let state = this.presses(what).entry(code.clone()).or_default();
                 let next = state.answered(answer.as_ref().ok().copied().ok_or(()));
                 cx.notify();
                 this.shell
-                    .update(cx, |shell, cx| shell.announce(said, cx))
+                    .update(cx, |shell, cx| {
+                        if failed {
+                            shell.tell(said, cx);
+                        } else {
+                            shell.announce(said, cx);
+                        }
+                    })
                     .ok();
                 if let Some(wanted) = next {
                     this.send(what, viewer, code, wanted, window, cx);
@@ -797,9 +804,7 @@ impl HomeFeed {
                     Err(FeedUnread::NoSession) => look.tr("profile-no-session"),
                     Err(_) => look.tr("stories-save-failed"),
                 };
-                this.shell
-                    .update(cx, |shell, cx| shell.announce(said, cx))
-                    .ok();
+                this.shell.update(cx, |shell, cx| shell.tell(said, cx)).ok();
             })
             .ok();
         })
@@ -882,16 +887,35 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         let Some(folder) = self.system.downloads() else {
-            let look = Look::now(cx).clone();
-            self.announce(look.tr("reels-no-downloads"), cx);
+            let choosing = self.system.choose_folder(cx);
+            cx.spawn_in(window, async move |this, cx| {
+                let Ok(Some(folder)) = choosing.await else {
+                    return;
+                };
+                this.update_in(cx, |this, window, cx| {
+                    this.keep_feed_post_in(code, folder, window, cx);
+                })
+                .ok();
+            })
+            .detach();
             return;
         };
+        self.keep_feed_post_in(code, folder, window, cx);
+    }
+
+    fn keep_feed_post_in(
+        &mut self,
+        code: String,
+        folder: std::path::PathBuf,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if self
             .home
             .update(cx, |home, cx| home.keep(code, folder, window, cx))
         {
             let look = Look::now(cx).clone();
-            self.announce(look.tr("home-post-saving"), cx);
+            self.tell(look.tr("home-post-saving"), cx);
         }
     }
 

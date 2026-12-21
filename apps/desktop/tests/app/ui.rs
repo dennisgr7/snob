@@ -1080,3 +1080,63 @@ async fn reconnecting_after_an_offline_start_runs_the_deferred_update_check_once
         "deferred update check runs once"
     );
 }
+
+#[gpui_kit::test]
+async fn escape_and_the_keys_that_go_back_leave_a_method_chosen(cx: &mut TestAppContext) {
+    let app = open(cx, Scripted::with(Vec::new()));
+    app.until_screen(cx, start()).await;
+
+    app.click(cx, "start-paste");
+    app.until_screen(cx, |screen| *screen == Screen::Paste)
+        .await;
+    app.press(cx, "escape");
+    app.until_screen(cx, start()).await;
+
+    app.click(cx, "start-paste");
+    app.until_screen(cx, |screen| *screen == Screen::Paste)
+        .await;
+    app.press(cx, snob_desktop::ui::keys::BACK.binding);
+    app.until_screen(cx, start()).await;
+}
+
+#[gpui_kit::test]
+async fn the_settings_open_before_anyone_signs_in(cx: &mut TestAppContext) {
+    let app = open(cx, Scripted::with(Vec::new()));
+    app.until_screen(cx, start()).await;
+    assert_eq!(app.label_of(cx, "band-settings"), "Settings");
+    app.click(cx, "band-settings");
+    app.until(cx, |window, _| window.try_find("settings").is_some())
+        .await;
+    app.press(cx, "escape");
+    app.until(cx, |window, _| window.try_find("settings").is_none())
+        .await;
+    assert!(matches!(
+        app.shell.read_with(cx, |shell, _| shell.shown().clone()),
+        Screen::Start { .. }
+    ));
+}
+
+#[gpui_kit::test]
+async fn no_browser_holds_try_again_and_offers_the_session_id(cx: &mut TestAppContext) {
+    let backend = Scripted::with(Vec::new());
+    backend.script(|script| {
+        script.sign_in(SignIn::Failed {
+            why: Failure::NoBrowser,
+            id: String::new(),
+            until: None,
+        });
+    });
+    let app = open(cx, backend.clone());
+    app.until_screen(cx, start()).await;
+    app.click(cx, "start-browser");
+    app.until_screen(cx, |screen| matches!(screen, Screen::Failed { .. }))
+        .await;
+    assert!(disabled(&app, cx, "error-retry"));
+    assert_eq!(
+        app.label_of(cx, "error-other-method"),
+        "Use your session ID (advanced)"
+    );
+    app.click(cx, "error-other-method");
+    app.until_screen(cx, |screen| *screen == Screen::Paste)
+        .await;
+}

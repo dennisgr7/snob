@@ -128,6 +128,16 @@ impl Scripted {
 }
 
 impl Script<'_> {
+    pub fn profile_fails(&mut self, times: u32) -> &mut Self {
+        self.0.profile_failures = times;
+        self
+    }
+
+    pub fn tiles_fail(&mut self, times: u32) -> &mut Self {
+        self.0.tiles_failures = times;
+        self
+    }
+
     pub fn private(&mut self, pk: u64) -> &mut Self {
         self.0.private = Some(pk.into());
         self
@@ -205,6 +215,10 @@ impl ProfileBackend for Scripted {
             if state.viewer() != viewer {
                 return Err(Unread::NoSession);
             }
+            if state.profile_failures > 0 {
+                state.profile_failures -= 1;
+                return Err(Unread::Failed("scripted".into()));
+            }
             let mut profile = profile_of(&who, &state.accounts, state.private);
             if let Some(&(following, requested)) = state.follows.get(&who.pk) {
                 profile.you_follow = Some(following);
@@ -225,6 +239,10 @@ impl ProfileBackend for Scripted {
             }
             if state.private == Some(who.pk) {
                 return Err(Unread::Hidden);
+            }
+            if state.tiles_failures > 0 {
+                state.tiles_failures -= 1;
+                return Err(Unread::Failed("scripted".into()));
             }
             let mut tiles = tiles(tab);
             for (at, tile) in tiles.tiles.iter_mut().enumerate() {

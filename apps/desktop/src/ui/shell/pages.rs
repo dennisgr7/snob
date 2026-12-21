@@ -610,6 +610,25 @@ impl ProfilePage {
         outcome
     }
 
+    pub(crate) fn read_again(
+        &mut self,
+        held_back: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        act!(cx, self.backend, AppAction::ProfileRetry);
+        if held_back {
+            return;
+        }
+        if self.failed.take().is_some() {
+            self.start_reading(window, cx);
+        } else if matches!(self.tabs.get(&self.tab), Some(TabRead::Failed(_))) {
+            self.tabs.remove(&self.tab);
+            self.read_the_tab(self.tab, window, cx);
+        }
+        cx.notify();
+    }
+
     pub(crate) fn read_more_again(&mut self, held_back: bool, cx: &mut Context<Self>) {
         act!(cx, self.backend, AppAction::ReadMorePostsAgain);
         if held_back {
@@ -1492,6 +1511,9 @@ impl Shell {
 
     pub(crate) fn go_back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.has_a_menu() {
+            if self.settings.is_none() && self.palette.is_none() && self.backs_out_of_signing_in() {
+                self.happened(Event::Back, window, cx);
+            }
             return;
         }
         if self.dismiss_in_the_settings(window, cx) {
@@ -1819,7 +1841,7 @@ impl Shell {
         self.system.copy(&text, cx);
         self.close_the_popup(window, cx);
         let said = Look::now(cx).tr(said);
-        self.announce(said, cx);
+        self.tell(said, cx);
     }
 
     pub(crate) fn open_in_the_browser(&mut self, window: &mut Window, cx: &mut Context<Self>) {

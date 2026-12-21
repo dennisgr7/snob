@@ -3114,8 +3114,13 @@ pub fn modal(
     let kept = storage.as_ref().map_or_else(Vec::new, |storage| {
         storage::rows(&storage.kinds, storage.accounts.iter().map(|held| held.pk))
     });
+    let every = if shell.has_a_menu() {
+        listed::every(kept)
+    } else {
+        listed::before_signing_in(listed::every(kept))
+    };
     let shown = listed::shown(
-        listed::every(kept),
+        every,
         &typed,
         |row| words(row, storage.as_ref(), look),
         |section| heading(section, look),

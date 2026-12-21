@@ -883,6 +883,6 @@ pub(crate) fn told_words(told: &Told, owner: &Named, now: snob_core::Epoch, look
         Told::Stopped => look.tr("scan-stopped"),
         Told::Short(side, why) => words::short_words(*side, *why, now, look),
         Told::Apart => look.tr("scan-short-apart"),
-        Told::Failed(code) => look.tr_with("scan-short-failed", &[("code", &code.to_string())]),
+        Told::Failed(_) => look.tr("scan-short-failed"),
     }
 }

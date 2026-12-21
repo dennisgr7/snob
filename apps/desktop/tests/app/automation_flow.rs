@@ -2254,3 +2254,81 @@ async fn the_library_is_a_grid_of_squares_that_turns_into_a_list_and_back(cx: &m
         ]
     );
 }
+
+#[gpui_kit::test]
+async fn an_unfinished_automation_left_as_it_was_opened_asks_nothing(cx: &mut TestAppContext) {
+    let mut unfinished = daily();
+    unfinished.disconnect(1, 2);
+    let backend = scripted(vec![unfinished.clone()]);
+    let app = in_editor(cx, backend.clone()).await;
+    app.click(cx, "editor-back");
+    settle(&app, cx);
+    assert!(!shown(&app, cx, "leave-question"), "nothing to discard");
+    assert!(!shown(&app, cx, "editor-canvas"));
+    assert_eq!(backend.automations()[0], unfinished);
+}
+
+#[gpui_kit::test]
+async fn an_account_with_automations_goes_straight_to_them_without_the_introduction(
+    cx: &mut TestAppContext,
+) {
+    let backend = Scripted::with(vec![account(42, "me", true)]);
+    backend.script(|script| {
+        script.next_run(Next::Never);
+        script.automation(daily());
+    });
+    let app = in_list(cx, backend).await;
+    assert!(!shown(&app, cx, "automations-begin"));
+    assert!(shown(&app, cx, "automations-create"));
+}
+
+#[gpui_kit::test]
+async fn a_list_that_could_not_be_read_says_so_and_reads_again_on_a_press(cx: &mut TestAppContext) {
+    let backend = scripted(vec![daily()]);
+    backend.script(|script| {
+        script.automations_unreadable(true);
+    });
+    let app = in_list(cx, backend.clone()).await;
+    assert!(shown(&app, cx, "automations-unreadable"));
+    assert!(!shown(&app, cx, "automations-empty"), "not taken for none");
+    backend.script(|script| {
+        script.automations_unreadable(false);
+    });
+    app.click(cx, "automations-again");
+    settle(&app, cx);
+    assert!(!shown(&app, cx, "automations-unreadable"));
+    app.in_window(cx, |window, _| {
+        assert!(window.try_find(("automation", 0usize)).is_some());
+    });
+}
+
+#[gpui_kit::test]
+async fn an_automation_that_could_not_be_made_says_so(cx: &mut TestAppContext) {
+    let backend = scripted(Vec::new());
+    backend.script(|script| {
+        script.ids_fail();
+    });
+    let app = in_list(cx, backend).await;
+    app.click(cx, "automations-create");
+    settle(&app, cx);
+    assert!(!shown(&app, cx, "editor-canvas"));
+    assert_eq!(
+        app.shell
+            .read_with(cx, |shell, _| shell.toasted().map(str::to_string)),
+        Some("Couldn't create the automation. Details in the log.".to_string())
+    );
+}
+
+#[gpui_kit::test]
+async fn run_now_waits_while_a_run_goes(cx: &mut TestAppContext) {
+    let backend = scripted(vec![daily()]);
+    backend.script(|script| {
+        let mut going = run_of("a1", 1_000, None);
+        going.running = true;
+        script.run(going);
+    });
+    let app = in_list(cx, backend.clone()).await;
+    click(&app, cx, ("automation", 0usize));
+    settle(&app, cx);
+    assert!(disabled(&app, cx, "automation-run"));
+}

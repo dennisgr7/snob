@@ -801,6 +801,13 @@ async fn the_options_copy_the_username_the_link_and_the_id_and_say_so(cx: &mut T
         app.click(cx, id);
         assert_eq!(app.system.clipboard().as_deref(), Some(copied), "{id}");
         assert!(app.label_of(cx, "announcements").contains(said), "{id}");
+        assert_eq!(
+            app.shell
+                .read_with(cx, |shell, _| shell.toasted().map(str::to_string)),
+            Some(said.to_string()),
+            "{id}: shown too"
+        );
+        assert!(shown(&app, cx, "toast"), "{id}");
         assert!(!shown(&app, cx, "profile-menu"), "{id}");
         assert!(focused(&app, cx, "profile-options"), "{id}: focus is back");
     }
@@ -2544,6 +2551,29 @@ async fn the_follow_button_says_how_you_stand_and_the_press_is_the_yes(cx: &mut 
 }
 
 #[gpui_kit::test]
+async fn an_unfollow_shows_in_a_toast_whose_undo_follows_again(cx: &mut TestAppContext) {
+    let backend = me();
+    let app = user0_profile(cx, backend.clone()).await;
+    app.click(cx, "profile-follow");
+    announced(&app, cx, "You no longer follow @user0.").await;
+    assert_eq!(
+        app.shell
+            .read_with(cx, |shell, _| shell.toast_action().map(str::to_string)),
+        Some("Undo".to_string())
+    );
+    app.click(cx, "toast-action");
+    announced(&app, cx, "You follow @user0 now.").await;
+    assert_eq!(follow_words(&app, cx), "Following");
+    assert_eq!(follows_asked(&backend), [false, true]);
+    assert_eq!(
+        app.shell
+            .read_with(cx, |shell, _| shell.toast_action().map(str::to_string)),
+        None,
+        "a follow has nothing to undo"
+    );
+}
+
+#[gpui_kit::test]
 async fn a_private_account_is_asked_and_its_request_is_withdrawn_on_the_press(
     cx: &mut TestAppContext,
 ) {
@@ -2583,4 +2613,58 @@ async fn a_follow_instagram_would_hold_goes_back_saying_when(cx: &mut TestAppCon
     .await;
     assert_eq!(follow_words(&app, cx), "Follow back", "as it was");
     assert_eq!(follows_asked(&backend), [true]);
+}
+
+#[gpui_kit::test]
+async fn a_profile_that_could_not_be_read_is_read_again_on_a_press(cx: &mut TestAppContext) {
+    let backend = me();
+    backend.script(|script| {
+        script.profile_fails(1);
+    });
+    let app = at_home(cx, backend.clone()).await;
+    app.click(cx, "account");
+    app.click(cx, "menu-profile");
+    app.until(cx, |window, _| window.try_find("profile-again").is_some())
+        .await;
+    let own_reads = |backend: &Scripted| {
+        backend
+            .asked()
+            .into_iter()
+            .filter(|asked| *asked == Asked::Profile(Pk::new(42)))
+            .count()
+    };
+    assert_eq!(own_reads(&backend), 1);
+    app.click(cx, "profile-again");
+    app.until(cx, |window, _| {
+        window.try_find(("profile-tile", 0usize)).is_some()
+    })
+    .await;
+    assert!(!shown(&app, cx, "profile-again"));
+    assert_eq!(own_reads(&backend), 2, "read again once, on the press");
+}
+
+#[gpui_kit::test]
+async fn a_tab_that_could_not_be_read_is_read_again_on_a_press(cx: &mut TestAppContext) {
+    let backend = me();
+    backend.script(|script| {
+        script.tiles_fail(1);
+    });
+    let app = at_home(cx, backend.clone()).await;
+    app.click(cx, "account");
+    app.click(cx, "menu-profile");
+    app.until(cx, |window, _| {
+        window.try_find("profile-tab-again").is_some()
+    })
+    .await;
+    app.click(cx, "profile-tab-again");
+    app.until(cx, |window, _| {
+        window.try_find(("profile-tile", 0usize)).is_some()
+    })
+    .await;
+    let reads = backend
+        .asked()
+        .into_iter()
+        .filter(|asked| *asked == Asked::Tiles(Pk::new(42), Tab::Posts))
+        .count();
+    assert_eq!(reads, 2);
 }
