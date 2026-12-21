@@ -10,10 +10,12 @@ use ratatui::widgets::{Block, BorderType, Cell, Padding, Paragraph, Row, Table, 
 use snob_core::model::{ListKind, User, printable};
 use snob_core::outcome::Outcome;
 use snob_engine::actions::highlights::{Highlight, Tray};
+use snob_engine::actions::lists::scan::Scan;
 use snob_engine::actions::lists::{self as engine};
 use snob_engine::actions::media::{self, Story};
 use snob_engine::actions::posts::Fetched;
 use snob_engine::actions::profile::{self, Picture};
+use snob_engine::api::{self, Failure, Who, Yes};
 use snob_engine::foundations::pager;
 use snob_engine::local::paths::AppPaths;
 use snob_engine::local::secrets::SecretStore;
@@ -1116,39 +1118,32 @@ async fn scan_and_open(
 ) -> Result<After> {
     let _ = tui.suspend();
     let subject = subject_of(profile);
-    let query = list_query(typed);
-
-    let first = common::walk_named(app, &query, ListKind::Followers, &subject, |outcome| {
-        common::require_complete(
-            ListKind::Followers,
-            outcome,
-            crate::commands::scan::NOT_THERE,
-        )
-    })
-    .await;
-    let (followers, followers_outcome) = match first {
-        Ok(pair) => pair,
-        Err(e) => return stay_or_leave(app, tui, e),
+    let walk = api::lists::Walk {
+        max_age: MAX_AGE,
+        ..api::lists::Walk::of(typed.map(str::to_string))
     };
-    let second = common::walk_named(app, &query, ListKind::Following, &subject, |_| Ok(())).await;
+    let result = scan(Who::Pk(app.viewer().pk), walk).await;
     app.progress().finish();
-    let (following, following_outcome) = match second {
-        Ok(pair) => pair,
-        Err(e) => return stay_or_leave(app, tui, e),
-    };
     if app.cancel().is_canceled() {
         return Ok(After::Leave(Outcome::Interrupted));
     }
+    let scanned = match result {
+        Ok(scanned) => scanned,
+        Err(failure) => {
+            tui.resume()?;
+            let e = common::in_a_walks_words(failure, typed);
+            return Ok(After::Stay(format!("Not crossed: {e}")));
+        }
+    };
     tui.resume()?;
-    if let Err(e) = engine::cooldown::check_same_moment(&followers_outcome, &following_outcome) {
-        return Ok(After::Stay(format!("Not crossed: {e}")));
-    }
 
-    let sets = crate::ui::people::scan_sets(
-        &followers,
-        &following,
-        &snob_core::filters::Filter::default(),
-    );
+    let engine::cross::Scanned {
+        followers,
+        following,
+        ..
+    } = &*scanned.scanned;
+    let sets =
+        crate::ui::people::scan_sets(followers, following, &snob_core::filters::Filter::default());
     let shelf = Shelf::tray(format!("scan of {subject}"), &sets, app.viewer().clone());
     let code = crate::ui::people::browse_in(tui, app, &shelf, scratch, receipts).await?;
     if code == Outcome::Interrupted {
@@ -1156,11 +1151,16 @@ async fn scan_and_open(
     }
     Ok(After::Stay(format!(
         "Scanned · {}",
-        report::count(
-            followers_outcome.requests + following_outcome.requests,
-            "request"
-        )
+        report::count(scanned.requests(), "request")
     )))
+}
+
+pub async fn scan(who: Who, walk: api::lists::Walk) -> std::result::Result<Scan, Failure> {
+    let request = api::lists::scan::Request {
+        walk,
+        filter: snob_core::filters::Filter::default(),
+    };
+    crate::case::try_run_with::<api::lists::Scan>(who, true, Some(Yes::Person), request).await
 }
 
 async fn followed_by_open(
