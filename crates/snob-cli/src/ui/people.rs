@@ -124,6 +124,11 @@ struct State {
 }
 
 pub fn check_drawable() -> Result<()> {
+    if crate::ui::no_input() {
+        return Err(no_view_asked_for(
+            "--no-interactive prints the result instead",
+        ));
+    }
     if crate::ui::can_show_a_menu() {
         return Ok(());
     }
@@ -132,6 +137,18 @@ pub fn check_drawable() -> Result<()> {
             .with_hint("--no-interactive prints the result instead")
             .into(),
     )
+}
+
+pub fn no_view_asked_for(hint: &str) -> anyhow::Error {
+    ExitError::new(
+        Outcome::Error,
+        format!(
+            "--interactive opens a view, and {} asks for none",
+            crate::ui::NO_INPUT_SOURCES
+        ),
+    )
+    .with_hint(hint)
+    .into()
 }
 
 pub async fn browse(

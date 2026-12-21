@@ -54,6 +54,14 @@ pub struct Cli {
     )]
     pub max_wait: Option<std::time::Duration>,
 
+    /// Never ask and never open a view
+    ///
+    /// A question takes the answer it takes with no terminal: a write or a
+    /// walk not confirmed with -y is refused, and a listing is printed.
+    /// SNOB_NO_INPUT=1 does the same, and so does CI.
+    #[arg(long, global = true, display_order = 897)]
+    pub no_input: bool,
+
     /// Stop, as Ctrl+C stops, when standard input reaches its end
     #[arg(long, global = true, hide = true)]
     pub stop_when_stdin_closes: bool,
@@ -310,6 +318,8 @@ Environment:
   FORCE_HYPERLINK   OSC 8 hyperlinks even where they were not detected
   SNOB_ACCOUNT      the account to act as when --account is not given
   SNOB_LOG          what --verbose shows, as target=level pairs
+  SNOB_NO_INPUT     1 asks nothing and opens no view, as --no-input; CI
+                    does the same
   SNOB_NO_BROWSER   send the requests directly instead of from a browser, for
                     a machine with none; Instagram can tell the difference
   SNOB_NO_OWNER     run this command's browser itself instead of sharing the
@@ -3290,6 +3300,7 @@ mod tests {
             "FORCE_HYPERLINK",
             "SNOB_ACCOUNT",
             "SNOB_LOG",
+            "SNOB_NO_INPUT",
             "SNOB_NO_BROWSER",
             "SNOB_NO_OWNER",
             "SNOB_CSRFTOKEN",
