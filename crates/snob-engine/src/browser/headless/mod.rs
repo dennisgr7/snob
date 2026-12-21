@@ -17,6 +17,8 @@ mod identity;
 pub(crate) mod launch;
 mod listen;
 mod live;
+#[cfg(test)]
+mod measure;
 pub mod profile;
 mod signed_out;
 mod site;
