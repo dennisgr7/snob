@@ -1012,12 +1012,15 @@ impl StoriesPage {
                     Err(FeedUnread::NoSession) => look.tr("profile-no-session"),
                     Err(_) => look.tr("reels-like-failed"),
                 };
+                let failed = answer.is_err();
                 let heart = page.hearts.entry(id).or_default();
                 let next = heart.answered(answer.as_ref().ok().copied().ok_or(()));
                 cx.notify();
-                page.shell
-                    .update(cx, |shell, cx| shell.announce(said, cx))
-                    .ok();
+                if failed {
+                    page.say(said, false, window, cx);
+                } else {
+                    page.announce(said, cx);
+                }
                 if let Some(wanted) = next {
                     page.send_like(id, wanted, window, cx);
                 }

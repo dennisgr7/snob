@@ -865,6 +865,7 @@ fn card(
             .text_color(color(look.palette.error))
             .child(icon(assets::ERROR, 16.).text_color(color(look.palette.error)))
             .child(said)
+            .children(read_again("profile-again", why, shown, look, cx))
     });
 
     let picture = picture.ml(px(-AROUND_THE_PICTURE));
@@ -1895,6 +1896,10 @@ fn tab_content(
     let visible = shown.profile.as_ref().and_then(|profile| profile.visible);
     let kept = shown.kept.as_ref().filter(|kept| !kept.tiles.is_empty());
     let further = &shown.further;
+    let tab_again = match &shown.read {
+        Some(TabRead::Failed(why)) => read_again("profile-tab-again", why, shown, look, cx),
+        _ => None,
+    };
     let mut posts = |tiles: &Tiles, kept: bool, window: &mut Window| {
         let end = profile::ending(&profile::TabEnd {
             kept,
@@ -1958,16 +1963,22 @@ fn tab_content(
             .child(parts::ring(26., look, window))
             .into_any_element(),
         (_, Some(TabRead::Failed(Unread::Failed(_))), _) => failed(
-            status(
-                "profile-tab-failed",
-                look.tr("profile-posts-failed"),
-                None,
-                look,
+            again_under(
+                status(
+                    "profile-tab-failed",
+                    look.tr("profile-posts-failed"),
+                    None,
+                    look,
+                ),
+                tab_again,
             ),
             window,
         ),
         (_, Some(TabRead::Failed(why)), _) => failed(
-            status("profile-tab-failed", unread_words(why, look), None, look),
+            again_under(
+                status("profile-tab-failed", unread_words(why, look), None, look),
+                tab_again,
+            ),
             window,
         ),
         (_, Some(TabRead::Read(tiles)), _) if tiles.tiles.is_empty() => status(
@@ -1982,6 +1993,45 @@ fn tab_content(
             look,
         ),
         (_, Some(TabRead::Read(tiles)), _) => posts(tiles, false, window),
+    }
+}
+
+fn read_again(
+    id: &'static str,
+    why: &Unread,
+    shown: &Shown,
+    look: &Look,
+    cx: &Context<Shell>,
+) -> Option<Button> {
+    if !matches!(why, Unread::Failed(_) | Unread::Paused(_)) {
+        return None;
+    }
+    let page = shown.page.clone();
+    let shell = cx.entity().downgrade();
+    Some(
+        parts::small_button(id, look.tr("error-retry"), !shown.held_back, look).on_click(
+            move |_, window, cx| {
+                let held_back = shell
+                    .read_with(cx, |shell, _| shell.reads_held_back())
+                    .unwrap_or(false);
+                page.update(cx, |page, cx| page.read_again(held_back, window, cx));
+            },
+        ),
+    )
+}
+
+fn again_under(said: AnyElement, again: Option<Button>) -> AnyElement {
+    match again {
+        Some(again) => div()
+            .w_full()
+            .flex()
+            .flex_col()
+            .items_center()
+            .gap(sp(12.))
+            .child(said)
+            .child(again)
+            .into_any_element(),
+        None => said,
     }
 }
 

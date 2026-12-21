@@ -50,10 +50,14 @@ pub fn page(
         .and_then(|problems| problems.first())
         .map(|problem| problem_words(problem, automation, look));
 
+    let running = page.running.contains(&automation.id)
+        || runs
+            .as_ref()
+            .is_some_and(|runs| runs.first().is_some_and(|run| run.running));
     let run_now = parts::small_button(
         "automation-run",
         look.tr("automation-run"),
-        unfinished.is_none(),
+        unfinished.is_none() && !running,
         look,
     )
     .on_click(cx.listener(|page, _, window, cx| page.run_the_automation(window, cx)));
@@ -143,7 +147,7 @@ pub fn page(
             .child(text)
     });
 
-    let history = history(runs, now, look);
+    let history = history(runs, now, look, cx);
     let flow = flow(automation, next, open.scheduler_alive, now, look);
     let library = library(open.library.clone(), page.library_showing, now, look, cx);
     let body = div()
@@ -536,7 +540,12 @@ fn kept_words(kept: &Kept, look: &Look) -> String {
     }
 }
 
-fn history(runs: Option<Vec<Run>>, now: Epoch, look: &Look) -> AnyElement {
+fn history(
+    runs: Option<Vec<Run>>,
+    now: Epoch,
+    look: &Look,
+    cx: &mut Context<AutomationsPage>,
+) -> AnyElement {
     let palette = look.palette;
     let card = card("automation-history", look.tr("automation-history"), look);
     let Some(runs) = runs else {
@@ -576,17 +585,39 @@ fn history(runs: Option<Vec<Run>>, now: Epoch, look: &Look) -> AnyElement {
                     Some(requests) => format!("{when}. {outcome}. {requests}"),
                     None => format!("{when}. {outcome}"),
                 };
-                let ink = if run.outcome.as_deref() == Some("ok") {
-                    palette.text
-                } else {
-                    palette.secondary
+                let failed = !run.running
+                    && !matches!(run.outcome.as_deref(), Some("ok" | "interrupted") | None);
+                let ink = match run.outcome.as_deref() {
+                    Some("ok") => palette.text,
+                    _ if failed => palette.error,
+                    _ => palette.secondary,
                 };
                 let outcome = if run.running {
                     parts::username(look).font_weight(FontWeight::MEDIUM)
                 } else {
-                    div().text_color(color(ink))
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(sp(6.))
+                        .text_color(color(ink))
+                        .when(failed, |said| {
+                            said.child(parts::icon(assets::ERROR, 14.).text_color(color(ink)))
+                        })
                 }
                 .child(outcome);
+                let log = failed.then(|| {
+                    parts::small_button(
+                        ("automation-run-log", at),
+                        look.tr("automation-run-log"),
+                        true,
+                        look,
+                    )
+                    .on_click(cx.listener(|page, _, _, cx| {
+                        page.shell()
+                            .update(cx, |shell, cx| shell.open_the_logs(cx))
+                            .ok();
+                    }))
+                });
                 div()
                     .id(("automation-run-row", at))
                     .test_support()
@@ -637,6 +668,7 @@ fn history(runs: Option<Vec<Run>>, now: Epoch, look: &Look) -> AnyElement {
                             .text_color(color(palette.secondary))
                             .child(line)
                     }))
+                    .children(log.map(|log| div().pt(sp(4.)).flex().child(log)))
             })),
     )
     .into_any_element()

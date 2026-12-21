@@ -14,7 +14,7 @@ use crate::backend::{
 use crate::state::prefs::Prefs;
 
 impl AutomationsBackend for EngineBackend {
-    fn automations(&self) -> Answer<Vec<Automation>> {
+    fn automations(&self) -> Answer<Option<Vec<Automation>>> {
         let engine = self.engine.clone();
         self.runtime.run(move || async move {
             match engine
@@ -28,14 +28,14 @@ impl AutomationsBackend for EngineBackend {
                     for sentence in &listed.document.unreadable {
                         tracing::warn!(why = %sentence, "an automation could not be read");
                     }
-                    listed.kept
+                    Some(listed.kept)
                 }
                 Err(refused) => {
                     tracing::warn!(
                         why = %refused.doc.message,
                         "automations could not be listed"
                     );
-                    Vec::new()
+                    None
                 }
             }
         })

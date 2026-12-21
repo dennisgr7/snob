@@ -430,6 +430,7 @@ closed! {
         OpenProfile = "open_profile",
         OpenList = "open_list",
         OpenSet = "open_set",
+        Resumed = "resumed",
     }
 }
 
@@ -556,5 +557,6 @@ closed! {
         RestartToUpdate = "restart_to_update",
         OpenAboutLink = "open_about_link",
         CloseSettings = "close_settings",
+        ProfileRetry = "profile_retry",
     }
 }

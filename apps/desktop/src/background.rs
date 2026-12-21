@@ -107,6 +107,23 @@ pub fn looks_at_automations(shown: &Shown, cx: &mut gpui_kit::App) -> bool {
         .unwrap_or(false)
 }
 
+pub fn automations_changed(shown: &Shown, cx: &mut gpui_kit::App) {
+    let Some(shell) = open_shell(shown, cx) else {
+        return;
+    };
+    let Some((window, _)) = shown.borrow().clone() else {
+        return;
+    };
+    window
+        .update(cx, |_, window, cx| {
+            let page = shell.read(cx).automations.clone();
+            if let Some(page) = page {
+                page.update(cx, |page, cx| page.refresh_from_files(window, cx));
+            }
+        })
+        .ok();
+}
+
 #[derive(Debug, Default)]
 pub struct ClientsAsking {
     looked: Option<Option<SystemTime>>,

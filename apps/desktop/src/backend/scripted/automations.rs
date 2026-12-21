@@ -76,6 +76,16 @@ impl Script<'_> {
         self
     }
 
+    pub fn automations_unreadable(&mut self, unreadable: bool) -> &mut Self {
+        self.0.automations_unreadable = unreadable;
+        self
+    }
+
+    pub fn ids_fail(&mut self) -> &mut Self {
+        self.0.ids_fail = true;
+        self
+    }
+
     pub fn save_fails(&mut self) -> &mut Self {
         self.0.save_fails = true;
         self
@@ -83,8 +93,10 @@ impl Script<'_> {
 }
 
 impl AutomationsBackend for Scripted {
-    fn automations(&self) -> Answer<Vec<Automation>> {
-        self.answer(Asked::Automations, |state| state.automations.clone())
+    fn automations(&self) -> Answer<Option<Vec<Automation>>> {
+        self.answer(Asked::Automations, |state| {
+            (!state.automations_unreadable).then(|| state.automations.clone())
+        })
     }
 
     fn runs_looked_at(&self) -> Answer<Vec<(Automation, Option<Run>)>> {
@@ -160,6 +172,9 @@ impl AutomationsBackend for Scripted {
 
     fn new_automation_id(&self) -> Answer<String> {
         self.answer(Asked::NewAutomationId, |state| {
+            if state.ids_fail {
+                return String::new();
+            }
             state.ids_made += 1;
             format!("{:08x}", 0xa0_0000 + state.ids_made)
         })

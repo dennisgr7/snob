@@ -101,7 +101,7 @@ pub fn wash(look: &Look) -> Hsla {
     if look.translucent() {
         color_at(look.palette.text, of(look).wash)
     } else {
-        color(look.palette.frame)
+        color(look.palette.hover)
     }
 }
 

@@ -188,8 +188,12 @@ impl Editing {
     }
 
     pub fn leaving(&self) -> Leaving {
-        if self.new && !self.touched() {
-            return Leaving::Forget(self.working.id.clone());
+        if !self.touched() {
+            return if self.new {
+                Leaving::Forget(self.working.id.clone())
+            } else {
+                Leaving::Quietly
+            };
         }
         let problems = self.problems();
         if problems.is_empty() {
@@ -388,6 +392,18 @@ mod tests {
         editing.insert(without_account, (0, 0));
         editing.connect(1, 3).unwrap();
         assert_eq!(editing.flagged(), vec![3], "the step without an account");
+    }
+
+    #[test]
+    fn an_unfinished_automation_left_as_it_was_opened_asks_nothing() {
+        let mut unfinished = finished();
+        unfinished.disconnect(1, 2);
+        let mut editing = Editing::open(unfinished.automation().clone(), false);
+        assert_eq!(editing.leaving(), Leaving::Quietly);
+        editing.insert(every_day(), (0, 0));
+        assert!(matches!(editing.leaving(), Leaving::Ask(_)));
+        editing.undo();
+        assert_eq!(editing.leaving(), Leaving::Quietly);
     }
 
     #[test]

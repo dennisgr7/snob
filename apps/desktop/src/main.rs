@@ -409,7 +409,18 @@ fn main() -> anyhow::Result<()> {
                 Rc::new(move |cx: &mut gpui_kit::App| background::looks_at_automations(&shown, cx));
             let shown = Rc::clone(&asking_shown);
             let resting = Rc::new(move |cx: &mut gpui_kit::App| background::rests(&shown, cx));
-            ui::notices::follow_runs(Rc::clone(&system), backend.clone(), looking, resting, cx)
+            let shown = Rc::clone(&asking_shown);
+            let changed = Rc::new(move |cx: &mut gpui_kit::App| {
+                background::automations_changed(&shown, cx);
+            });
+            ui::notices::follow_runs(
+                Rc::clone(&system),
+                backend.clone(),
+                looking,
+                resting,
+                changed,
+                cx,
+            )
         };
         let pressed = native.as_ref().map(|native| native.pressed());
         let (reveals, says) = (

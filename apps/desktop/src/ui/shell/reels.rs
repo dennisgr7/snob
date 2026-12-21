@@ -191,6 +191,14 @@ impl ReelsPage {
             .ok();
     }
 
+    fn tell_on_shell(&self, said: String, cx: &mut Context<Self>) {
+        self.shell
+            .update(cx, |shell, cx| {
+                shell.tell(said, cx);
+            })
+            .ok();
+    }
+
     fn say_on_shell(&self, status: Status, cx: &mut Context<Self>) {
         self.shell
             .update(cx, |shell, cx| {
@@ -898,19 +906,19 @@ impl ReelsPage {
                     .update(cx, |shell, cx| {
                         if let Some(at) = until {
                             shell.say(Status::Paused { until: at }, cx);
-                            shell.announce(
+                            shell.tell(
                                 look.tr_with("reels-paused-until", &[("time", &clock(at))]),
                                 cx,
                             );
                         } else {
-                            shell.announce(look.tr("reels-paused"), cx);
+                            shell.tell(look.tr("reels-paused"), cx);
                         }
                     })
                     .ok();
             }
             LikeOutcome::Failed => {
                 let said = Look::now(cx).tr("reels-like-failed");
-                self.announce_on_shell(said, cx);
+                self.tell_on_shell(said, cx);
             }
         }
         cx.notify();
@@ -1130,7 +1138,7 @@ impl ReelsPage {
         self.system.copy(&url, cx);
         self.close_share(window, cx);
         let said = Look::now(cx).tr("reels-link-copied");
-        self.announce_on_shell(said, cx);
+        self.tell_on_shell(said, cx);
     }
 
     pub(crate) fn save_to_downloads(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1183,7 +1191,7 @@ impl ReelsPage {
         let visit = self.visit;
         act!(cx, self.backend, AppAction::ReelsSave);
         let saving_msg = Look::now(cx).tr("reels-saving");
-        self.announce_on_shell(saving_msg, cx);
+        self.tell_on_shell(saving_msg, cx);
         let saving = self.backend.reels().save(id, folder);
         cx.spawn_in(window, async move |this, cx| {
             let result = saving
@@ -1209,10 +1217,10 @@ impl ReelsPage {
         }
         match result {
             Ok(Saved::Saved { name }) => {
-                self.announce_on_shell(look.tr_with("reels-saved", &[("name", &name)]), cx);
+                self.tell_on_shell(look.tr_with("reels-saved", &[("name", &name)]), cx);
             }
             Ok(Saved::AlreadySaved { .. }) => {
-                self.announce_on_shell(look.tr("reels-already-saved"), cx);
+                self.tell_on_shell(look.tr("reels-already-saved"), cx);
             }
             Err(ReelsError::Paused(until)) => {
                 self.state.feed_paused = true;
@@ -1221,18 +1229,18 @@ impl ReelsPage {
                     .update(cx, |shell, cx| {
                         if let Some(at) = until {
                             shell.say(Status::Paused { until: at }, cx);
-                            shell.announce(
+                            shell.tell(
                                 look.tr_with("reels-paused-until", &[("time", &clock(at))]),
                                 cx,
                             );
                         } else {
-                            shell.announce(look.tr("reels-paused"), cx);
+                            shell.tell(look.tr("reels-paused"), cx);
                         }
                     })
                     .ok();
             }
             Err(_) => {
-                self.announce_on_shell(look.tr("reels-save-failed"), cx);
+                self.tell_on_shell(look.tr("reels-save-failed"), cx);
             }
         }
         cx.notify();

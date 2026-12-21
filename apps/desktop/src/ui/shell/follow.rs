@@ -37,6 +37,19 @@ impl Shell {
         self.send_follow(&page, profile.named, wanted, window, cx);
     }
 
+    fn follow_again(
+        &mut self,
+        page: &Entity<ProfilePage>,
+        who: Named,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.reads_held_back() || page.read(cx).following_sent {
+            return;
+        }
+        self.send_follow(page, who, true, window, cx);
+    }
+
     fn send_follow(
         &mut self,
         page: &Entity<ProfilePage>,
@@ -66,8 +79,23 @@ impl Shell {
                     cx.notify();
                 })
                 .ok();
-                let said = said(&who, was, &answer, &look);
-                shell.announce(said, cx);
+                let words = said(&who, was, &answer, &look);
+                let undone = matches!(&answer, Ok(standing)
+                    if standing.following != Some(true) && standing.requested != Some(true))
+                    && matches!(was, Some(Follow::Following | Follow::Requested));
+                let undo = undone.then(|| {
+                    let page = page.clone();
+                    let who = who.clone();
+                    crate::ui::toast::Action {
+                        label: look.tr("toast-undo").into(),
+                        does: std::rc::Rc::new(move |shell: &mut Shell, window, cx| {
+                            if let Some(page) = page.upgrade() {
+                                shell.follow_again(&page, who.clone(), window, cx);
+                            }
+                        }),
+                    }
+                });
+                shell.tell_with(words, undo, cx);
             })
             .ok();
         })
