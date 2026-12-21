@@ -544,6 +544,11 @@ with what the app shows instead:
   neighbor's, and which neighbor it has follows the order the pictures decoded in, which
   differs from run to run on CI. At 96 px the tiles' top edges did, by up to 23 pixels in
   10 000.
+- **A screen is pictured once it is still and every picture it drew has decoded**: a draw
+  answers with `pictures_waiting`, the pictures the screen drew whose decoding has not
+  finished, and the harness waits for none. A screen can be still with a row's picture
+  not decoded yet, and CI's runner decodes 1080 px ones slower than the pictures are
+  taken.
 - **The suites that measure nothing run side by side** on Windows with the windows hidden,
   on 8 threads or more (`examples/harness/beside.rs`): `logic` then `behavior` then
   `privacy`'s scenarios in one harness, beside one for `visual` and one for `accessibility`,

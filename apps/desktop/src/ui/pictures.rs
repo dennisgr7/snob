@@ -85,6 +85,30 @@ pub fn is_decoded(path: &Path, cx: &App) -> bool {
     })
 }
 
+#[cfg(not(feature = "testing"))]
+pub fn waiting(_: &mut App) -> usize {
+    0
+}
+
+#[cfg(feature = "testing")]
+pub fn waiting(cx: &mut App) -> usize {
+    let shown = DRAWN.with(|drawn| drawn.borrow().shown());
+    shown.iter().filter(|path| !arrived(path, cx)).count()
+}
+
+#[cfg(feature = "testing")]
+fn arrived(path: &Path, cx: &mut App) -> bool {
+    let resource = Resource::from(path.to_path_buf());
+    let whole = !cx.has_asset::<ImgResourceLoader>(&resource)
+        || cx.fetch_asset::<ImgResourceLoader>(&resource).is_some();
+    let sizes = SCALED.with(|scaled| scaled.borrow().get(path).cloned().unwrap_or_default());
+    whole
+        && sizes.into_iter().all(|at_most| {
+            let key = (path.to_path_buf(), at_most);
+            !cx.has_asset::<Scaled>(&key) || cx.fetch_asset::<Scaled>(&key).is_some()
+        })
+}
+
 pub fn release(path: &Path, window: &mut Window, cx: &mut App) {
     let resource = Resource::from(path.to_path_buf());
     if let Some(Ok(image)) = window.get_asset::<ImgResourceLoader>(&resource, cx) {

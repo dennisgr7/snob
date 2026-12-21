@@ -2079,7 +2079,9 @@ async fn settled(app: &mut Driven) -> anyhow::Result<Answer> {
         let again = app.draw().await?;
         same = if alike(&seen, &again) { same + 1 } else { 0 };
         seen = again;
-        if (same >= 2 && !seen.moving) || since.elapsed() > SETTLE_AT_MOST {
+        if (same >= 2 && !seen.moving && seen.pictures_waiting == 0)
+            || since.elapsed() > SETTLE_AT_MOST
+        {
             return Ok(seen);
         }
     }

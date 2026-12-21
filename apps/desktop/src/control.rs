@@ -134,6 +134,8 @@ pub struct Answer {
     pub moving: bool,
     #[serde(default)]
     pub presented: u64,
+    #[serde(default)]
+    pub pictures_waiting: usize,
 }
 
 pub type Asked = (Request, oneshot::Sender<Answer>);
@@ -331,6 +333,7 @@ impl Driven {
     fn act(&self, request: Request, cx: &mut App) -> Answer {
         tracing::debug!(?request, "a test asked");
         let mut moving = false;
+        let mut pictures_waiting = 0;
         let done: Result<(), String> = match request {
             Request::Look => Ok(()),
             Request::Draw => self
@@ -340,6 +343,7 @@ impl Driven {
                     let unresting = crate::ui::frames::unresting(window);
                     let asked = window.simulate_next_frame(cx) as u64;
                     moving = asked > crate::ui::frames::unresting(window) - unresting;
+                    pictures_waiting = crate::ui::pictures::waiting(cx);
                 })
                 .map_err(|e| e.to_string()),
             Request::Click { id } if self.hidden() && SHOWS_THE_WINDOW.contains(&id.as_str()) => {
@@ -499,6 +503,7 @@ impl Driven {
         };
         let mut answer = self.look(cx);
         answer.moving = moving;
+        answer.pictures_waiting = pictures_waiting;
         if let Err(why) = done {
             answer.error = Some(why);
         }
