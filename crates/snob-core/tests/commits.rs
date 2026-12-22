@@ -66,19 +66,20 @@ fn commit(dir: &Path, message: &str) {
 }
 
 #[test]
-fn the_script_passes_and_fails_its_own_samples() {
+fn the_scripts_of_ci_pass_and_fail_their_own_samples() {
     let Some(root) = repo_root() else {
         return;
     };
-    let script = root.join("tools/ci/commits.sh");
-    let Some(out) = bash(&root, &script, &["--self-test"]) else {
-        return;
-    };
-    assert!(
-        out.status.success(),
-        "tools/ci/commits.sh --self-test failed:\n{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    for script in ["tools/ci/commits.sh", "tools/ci/changes.sh"] {
+        let Some(out) = bash(&root, &root.join(script), &["--self-test"]) else {
+            return;
+        };
+        assert!(
+            out.status.success(),
+            "{script} --self-test failed:\n{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
 }
 
 #[test]

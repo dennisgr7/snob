@@ -8,7 +8,8 @@ name: Desktop
 #
 # Pushes, pull requests and the default `workflow_dispatch` (`quick`) split
 # the five quick suites across parallel jobs (`harness`): in one job they are
-# the longest wait of a pull request, 42 minutes on Windows (measured). The
+# the longest wait of a pull request, 42 minutes on Windows (measured). macOS
+# keeps them in one, as its runners are what a pull request waits for. The
 # nightly schedule (`performance endurance`, plus `--window shown` on Windows)
 # and a `workflow_dispatch` that names its suites run in `harness-single`, one
 # job per system. `desktop` is one stable check name over both.
@@ -21,7 +22,7 @@ name: Desktop
 # root the dependency table, the compiler and the build settings
 # (`BUILDS_THE_APP_TOO` in xtask/src/affected.rs), with what this workflow runs.
 # A push is filtered by them at the trigger. A pull request always starts, and
-# job `changes` reads the same paths: a check a branch requires has to report
+# job `changes` reads the paths itself: a check a branch requires has to report
 # on every pull request, and a workflow its trigger filtered out reports
 # nothing, which leaves the pull request waiting for good.
 on:
@@ -71,14 +72,17 @@ permissions:
   contents: read
 
 jobs:
-  # Whether a pull request touches what builds the app: the paths of `push`
-  # above, kept the same as them. Every other event has been filtered already,
-  # or was asked for.
+  # What a pull request reaches of the app (`tools/ci/changes.sh`): `whole`,
+  # the paths of `push` above; `beside`, only the command line the app starts
+  # beside itself (snob-cli, snob-mcp), which runs behavior and accessibility
+  # on Linux; or `none`. Every other event has been filtered already, or was
+  # asked for, and is `whole`.
   changes:
     name: Changed paths of the app
     runs-on: ubuntu-latest
     outputs:
       app: ${{ steps.filter.outputs.app }}
+      harness: ${{ steps.filter.outputs.harness }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -88,51 +92,25 @@ jobs:
         id: filter
         env:
           EVENT_NAME: ${{ github.event_name }}
-          PULL_REQUEST_BASE: ${{ github.event.pull_request.base.sha }}
-        run: |
-          app=false
-          if [ "$EVENT_NAME" != "pull_request" ] || ! git cat-file -e "$PULL_REQUEST_BASE^{commit}" 2>/dev/null; then
-            app=true
-          else
-            # Three dots: what the pull request changes, not what its base
-            # gained since it branched.
-            changed="$(git diff --name-only --no-renames "$PULL_REQUEST_BASE...HEAD")"
-            while IFS= read -r path; do
-              case "$path" in
-                apps/desktop/*|crates/*|testing/*) app=true ;;
-                Cargo.toml|rust-toolchain.toml|.cargo/*) app=true ;;
-                tools/ci/desktop*|tools/ci/with-a-window-manager.sh) app=true ;;
-                .github/workflows/desktop.yml) app=true ;;
-              esac
-            done <<<"$changed"
-          fi
-          echo "app=$app" >> "$GITHUB_OUTPUT"
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: tools/ci/changes.sh desktop "$EVENT_NAME" "$BASE" >> "$GITHUB_OUTPUT"
 
   harness:
     name: Harness on ${{ matrix.os }} (${{ matrix.group }})
     needs: changes
-    if: needs.changes.outputs.app == 'true' && (github.event_name == 'push' || github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && (inputs.suites == '' || inputs.suites == 'quick')))
+    if: needs.changes.outputs.app != 'none' && (github.event_name == 'push' || github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && (inputs.suites == '' || inputs.suites == 'quick')))
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
-        # Windows first: its jobs are the longest (measured), so they are the
-        # ones to start before the account's cap on simultaneous jobs.
-        os: ${{ fromJSON(github.event_name == 'pull_request' && '["windows-latest","macos-latest","ubuntu-latest"]' || '["windows-latest","windows-11-arm","macos-latest","ubuntu-latest","ubuntu-24.04-arm"]') }}
-        group: [visual, behavior-accessibility, logic-privacy]
-        # Three groups per system: `visual` alone (785 s on Windows),
-        # `behavior accessibility` (686 s), and `logic privacy` (290 s, which
-        # also carries fmt, clippy and the one cache save per system).
-        include:
-          - group: visual
-            suites: visual
-            lints: false
-          - group: behavior-accessibility
-            suites: behavior accessibility
-            lints: false
-          - group: logic-privacy
-            suites: logic privacy
-            lints: true
+        # From `tools/ci/changes.sh`. Three groups on Windows and Linux:
+        # `visual` alone (1,200 s on Windows), `behavior accessibility`, and
+        # `logic privacy`, which also carries fmt, clippy and the one cache
+        # save per system. macOS runs the same suites in one job: the account
+        # gets five of its runners at once, and with three jobs a pull request
+        # took four of them and waited over an hour (measured 2026-12-21).
+        include: ${{ fromJSON(needs.changes.outputs.harness) }}
     defaults:
       run:
         working-directory: apps/desktop
@@ -200,8 +178,8 @@ jobs:
             "${run[@]}"
           fi
       # The report, its pictures and the log of whatever failed. Every picture
-      # for a system lives in its `visual` artifact, so approving shots still
-      # takes one archive per system.
+      # for a system lives in its `visual` artifact (`quick` on macOS), so
+      # approving shots still takes one archive per system.
       - name: Keep the report
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -218,6 +196,7 @@ jobs:
     name: Harness on ${{ matrix.os }}
     if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.suites != '' && inputs.suites != 'quick')
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 180
     strategy:
       fail-fast: false
       matrix:
@@ -325,7 +304,7 @@ jobs:
             exit 1
           fi
           if [ "$HARNESS_RESULT" = "skipped" ] && [ "$SINGLE_RESULT" = "skipped" ]; then
-            if [ "$APP_CHANGED" = "false" ]; then
+            if [ "$APP_CHANGED" = "none" ]; then
               echo "nothing that builds the app changed"
               exit 0
             fi

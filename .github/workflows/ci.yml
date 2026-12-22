@@ -50,51 +50,23 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       rust: ${{ steps.filter.outputs.rust }}
+      systems: ${{ steps.filter.outputs.systems }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
-      # A change confined to documentation cannot alter what rustc builds or
-      # tests, so the five-platform build and test matrix is skipped.
-      # `AGENTS.md` stays on the Rust side, as a test of the engine reads it;
-      # the source-reading guards still run below when Rust is skipped:
-      # `language.rs` scans md, yml, toml, json and the rest, and `docs.rs`
-      # holds AGENTS.md to its size and to naming every file of docs/.
+      # What a path reaches is `tools/ci/changes.sh`, one place for this
+      # workflow and desktop.yml (docs/testing.md, "What CI runs"). A push
+      # runs the five platforms for anything but documentation.
+      - name: The path rules hold their own samples
+        run: tools/ci/changes.sh --self-test
       - name: Check whether Rust can be affected
         id: filter
         env:
           EVENT_NAME: ${{ github.event_name }}
-          PULL_REQUEST_BASE: ${{ github.event.pull_request.base.sha }}
-          PUSH_BEFORE: ${{ github.event.before }}
-        run: |
-          rust=false
-          if [ "$EVENT_NAME" = "pull_request" ]; then
-            base="$PULL_REQUEST_BASE"
-          elif [ "$EVENT_NAME" = "push" ]; then
-            base="$PUSH_BEFORE"
-          else
-            base=""
-          fi
-          if [ -z "$base" ] || ! git cat-file -e "$base^{commit}" 2>/dev/null; then
-            rust=true
-          else
-            changed="$(git diff --name-only --no-renames "$base" HEAD)"
-            if [ -z "$changed" ]; then
-              rust=true
-            fi
-            while IFS= read -r path; do
-              [ -z "$path" ] && continue
-              case "$path" in
-                # AGENTS.md is cited by the code; docs/user/watch.md is read by
-                # a test (the monitor's payload it publishes).
-                AGENTS.md|docs/user/watch.md) rust=true ;;
-                docs/*|LICENSE|.gitignore|.gitattributes|*.md) ;;
-                *) rust=true ;;
-              esac
-            done <<<"$changed"
-          fi
-          echo "rust=$rust" >> "$GITHUB_OUTPUT"
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: tools/ci/changes.sh ci "$EVENT_NAME" "$BASE" >> "$GITHUB_OUTPUT"
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
         with:
           toolchain: stable
@@ -106,7 +78,7 @@ jobs:
           save-if: false
       - name: Source-reading guards
         if: steps.filter.outputs.rust == 'false'
-        run: cargo test -p snob-core --locked --test language --test docs --test no_seen --test keyring --test sandbox --test layers --test nextest
+        run: cargo test -p snob-core --locked --test '*'
 
   lint:
     name: Format and lints
@@ -181,6 +153,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.rust == 'true'
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
@@ -201,7 +174,11 @@ jobs:
         # (measured), and with desktop.yml's they put a pull request over the
         # account's 20 simultaneous jobs, so every job queued. What only ARM
         # breaks shows on the push to `dev`, before `main` takes it.
-        os: ${{ fromJSON(github.event_name == 'pull_request' && '["ubuntu-latest","windows-latest","macos-latest"]' || '["ubuntu-latest","ubuntu-24.04-arm","windows-latest","windows-11-arm","macos-latest"]') }}
+        #
+        # A pull request that changes only packaging or tools runs Linux
+        # alone: these crates build none of it, and the tests that read those
+        # files read the same ones on every system.
+        os: ${{ fromJSON(needs.changes.outputs.systems) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
