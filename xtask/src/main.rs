@@ -143,7 +143,7 @@ desktop` the harness (`-- behavior`).
 If you touch (root workspace medians measured 2026-12-07; app adds ~6 min
 cold):
     Zone                        | Flow            | Warm    | Cold
-    docs/, web/, .github/       | affected        | 12 s    | 37 s
+    docs/, .github/             | affected        | 12 s    | 37 s
     AGENTS.md                   | affected        | 13 s    | 3.2 min
     crates/snob-cli (iterating) | affected --fast | 25 s    | 3.2 min
     crates/snob-cli (commit)    | affected        | 56 s    | 3.2 min

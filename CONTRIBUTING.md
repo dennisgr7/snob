@@ -25,7 +25,6 @@ Thank you for helping. This page tells you how to set up, what a change must kee
 | the MCP server | [mcp](docs/mcp.md) |
 | the desktop app (`apps/desktop`) | [app](docs/app.md) |
 | the app icon | [icons](docs/icons.md) |
-| the website (`web/`) | [web](docs/web.md) |
 | a command or a tool the agent skills use (they live in [snob-plugins](https://github.com/dennisgr7/snob-plugins)) | [plugins](docs/plugins.md) |
 | tests, CI, a checkout | [testing](docs/testing.md) |
 | packaging and releases | [release](docs/release.md) |
@@ -43,7 +42,6 @@ You need:
 - the Rust toolchain `rust-toolchain.toml` names (rustup installs it on the first build)
 - a C compiler
 - Chrome, Edge, Brave or Chromium
-- for `web/`: Node and pnpm
 
 `cargo xtask` lists every test flow. The app is a workspace of its own: `cd apps/desktop`, then `cargo try` builds a copy you can run.
 
@@ -110,7 +108,6 @@ Approved pictures are taken on Windows. On macOS or Linux, attach screenshots of
 | before each commit | `cargo xtask affected` |
 | before a pull request | `cargo xtask ci` |
 | the app's screens | `cd apps/desktop && cargo harness quick --window hidden` |
-| the website | `cd web && pnpm check && pnpm test` |
 
 - Everything that resolves dependencies takes `--locked`.
 - Never export `RUSTFLAGS`: it rebuilds everything and changes what is tested.

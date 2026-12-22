@@ -1,6 +1,6 @@
 """Draws Snob's icon from the Plex glyph and the approved squircle.
 
-    python generate.py
+    python generate.py [the website's public/]
 
 Needs Pillow and fontTools. The "s" and the period are the outlines of
 IBM Plex Mono Bold Italic (../fonts, SIL Open Font License 1.1), not a
@@ -9,8 +9,9 @@ base, simplified to within a pixel and a half, so a later run does not
 need that file. Every raster is this drawing, supersampled and shrunk.
 
 Writes the master SVGs, the Windows .ico, the macOS .icns and Icon
-Composer document, the Linux hicolor tree, the tray pictures, the
-website favicons and the MCP server's 32 pixel icon.
+Composer document, the Linux hicolor tree, the tray pictures and the
+MCP server's 32 pixel icon; given the website's public/
+(dennisgr7/snob-web, whose `pnpm brand` passes it), its favicons.
 """
 
 import io
@@ -340,11 +341,12 @@ def main() -> None:
     (HERE / "snob.icns").write_bytes(icns(frames))
     icon_document(mono)
 
-    public = ROOT / "web" / "public"
-    write_png(public / "favicon-32.png", frames[32])
-    write_png(public / "apple-touch-icon.png", frames[180])
-    (public / "favicon.svg").write_text(color)
-    (public / "favicon.ico").write_bytes(ico([frames[16], frames[32], frames[48]]))
+    if len(sys.argv) > 1:
+        public = Path(sys.argv[1])
+        write_png(public / "favicon-32.png", frames[32])
+        write_png(public / "apple-touch-icon.png", frames[180])
+        (public / "favicon.svg").write_text(color)
+        (public / "favicon.ico").write_bytes(ico([frames[16], frames[32], frames[48]]))
 
     write_png(ROOT / "crates" / "snob-mcp" / "src" / "icon-32.png", frames[32])
 

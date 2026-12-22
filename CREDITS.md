@@ -19,8 +19,8 @@ desktop app are named here; `Cargo.lock` names them all.
   desktop app's text, under the SIL Open Font License 1.1
   ([`apps/desktop/assets/fonts/README.md`](apps/desktop/assets/fonts/README.md)).
 - **[IBM Plex](https://github.com/IBM/plex)** by IBM: IBM Plex Mono for the
-  desktop app's brand and code and for the outlines of its icon, and IBM Plex
-  Sans and Mono on the website, under the SIL Open Font License 1.1
+  desktop app's brand and code and for the outlines of its icon, under the SIL
+  Open Font License 1.1
   ([`apps/desktop/assets/fonts/README.md`](apps/desktop/assets/fonts/README.md),
   [`apps/desktop/assets/app/README.md`](apps/desktop/assets/app/README.md)).
 - **[FFmpeg](https://ffmpeg.org/)**, with

@@ -70,28 +70,6 @@ jobs:
           manifest-path: fuzz/Cargo.toml
           command: check advisories sources
 
-  # The website's packages, read from its lockfile against the registry's
-  # advisories: nothing is installed. Here rather than in web.yml, which only
-  # starts on a change under web/ and has no schedule.
-  supply-chain-web:
-    name: Advisories (website)
-    runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: web
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version-file: web/.node-version
-      # The same pinned Corepack as web.yml, which has why.
-      - run: |
-          npm install -g corepack@0.36.0
-          corepack enable
-      - run: pnpm audit
-
   # The workflows are code that runs with a token, so they get the analysis the
   # code does: script injection, excess permissions, unpinned or imposter
   # actions, credentials left in a checkout. The findings it accepts are in

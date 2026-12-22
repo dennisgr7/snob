@@ -3,11 +3,9 @@ set -euo pipefail
 
 usage() {
   cat <<'EOF'
-tools/setup.sh [--web] [--apt] [--check] [--no-desktop] [--deny] [--mold]
-               [--install-rustup] [--install-node] [--persist-path]
+tools/setup.sh [--apt] [--check] [--no-desktop] [--deny] [--mold]
+               [--install-rustup]
 
-  --web             also set up web/: Node (web/.node-version) and pnpm
-                    (packageManager in web/package.json) through Corepack
   --apt             run `sudo apt-get install` for the Linux packages the app
                     needs; without it they are only listed
   --check           change nothing; exit 1 when something is missing
@@ -19,27 +17,18 @@ tools/setup.sh [--web] [--apt] [--check] [--no-desktop] [--deny] [--mold]
                     --apt it installs mold too. The first build after it
                     compiles everything again. docs/testing.md has the numbers
   --install-rustup  fetch rustup from https://sh.rustup.rs when there is none
-  --install-node    with --web, unpack the pinned Node when the Node on PATH
-                    differs: into snob-setup/ in this clone's .git, which its
-                    worktrees share, or under $XDG_CACHE_HOME when that is set
-  --persist-path    append one PATH line to ~/.bashrc so later shells find
-                    the Node above and the pnpm shims (for machines made
-                    only to work here, such as a cloud agent's)
 EOF
 }
 
-WEB=0 APT=0 CHECK=0 DESKTOP=1 DENY=0 MOLD=0 GET_RUSTUP=0 GET_NODE=0 PERSIST=0
+APT=0 CHECK=0 DESKTOP=1 DENY=0 MOLD=0 GET_RUSTUP=0
 for arg in "$@"; do
   case "$arg" in
-    --web) WEB=1 ;;
     --apt) APT=1 ;;
     --check) CHECK=1 ;;
     --no-desktop) DESKTOP=0 ;;
     --deny) DENY=1 ;;
     --mold) MOLD=1 ;;
     --install-rustup) GET_RUSTUP=1 ;;
-    --install-node) GET_NODE=1 ;;
-    --persist-path) PERSIST=1 ;;
     -h|--help) usage; exit 0 ;;
     *) printf 'setup.sh: no option "%s"\n' "$arg" >&2; usage >&2; exit 2 ;;
   esac
@@ -76,10 +65,6 @@ did() { printf '    done     %s\n' "$*"; }
 skip() { printf '    skipped  %s\n' "$*"; }
 lack() { printf '    MISSING  %s\n' "$*"; missing=1; }
 have() { command -v "$1" >/dev/null 2>&1; }
-
-sha256_of() {
-  if have sha256sum; then sha256sum "$1" | cut -d' ' -f1; else shasum -a 256 "$1" | cut -d' ' -f1; fi
-}
 
 step "Rust toolchain (rust-toolchain.toml)"
 if ! have rustup; then
@@ -224,85 +209,6 @@ else
     fi
   else
     lack "no toolchain to fetch with"
-  fi
-fi
-
-if (( WEB )); then
-  step "web/ (Node and pnpm)"
-  node_want="$(tr -d '[:space:]' < web/.node-version)"
-  pnpm_want="$(sed -n 's/.*"packageManager": *"pnpm@\([^"]*\)".*/\1/p' web/package.json | head -n1)"
-  if [[ "$(node --version 2>/dev/null || true)" == "v$node_want" ]]; then
-    ok "node v$node_want"
-  elif (( GET_NODE && ! CHECK )); then
-    case "$os-$arch" in
-      Linux-x86_64) np=linux-x64 ;;
-      Linux-aarch64|Linux-arm64) np=linux-arm64 ;;
-      Darwin-arm64) np=darwin-arm64 ;;
-      Darwin-x86_64) np=darwin-x64 ;;
-      MINGW*-x86_64|MSYS*-x86_64) np=win-x64 ;;
-      *) np= ;;
-    esac
-    if [[ -z "$np" ]]; then
-      lack "no Node build for $os-$arch"
-    else
-      shared="$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null || true)"
-      if [[ -n "${XDG_CACHE_HOME:-}" ]]; then
-        cache="$XDG_CACHE_HOME/snob-setup"
-      elif [[ -n "$shared" && -d "$shared" ]]; then
-        cache="$shared/snob-setup"
-      else
-        cache="$HOME/.cache/snob-setup"
-      fi
-      dir="$cache/node-v$node_want-$np"
-      case "$np" in
-        win-*) archive="node-v$node_want-$np.zip"; node_bin="$dir" ;;
-        *) archive="node-v$node_want-$np.tar.gz"; node_bin="$dir/bin" ;;
-      esac
-      if [[ ! -x "$node_bin/node" && ! -x "$node_bin/node.exe" ]]; then
-        tmp="$(mktemp -d)"
-        base="https://nodejs.org/dist/v$node_want"
-        curl -fsSL "$base/$archive" -o "$tmp/$archive"
-        curl -fsSL "$base/SHASUMS256.txt" -o "$tmp/SHASUMS256.txt"
-        expected="$(grep " $archive\$" "$tmp/SHASUMS256.txt" | cut -d' ' -f1)"
-        [[ -n "$expected" && "$(sha256_of "$tmp/$archive")" == "$expected" ]] \
-          || { rm -rf "$tmp"; echo "setup.sh: Node checksum mismatch" >&2; exit 1; }
-        mkdir -p "$dir"
-        case "$np" in
-          win-*)
-            unzip -q "$tmp/$archive" -d "$tmp"
-            cp -R "$tmp/node-v$node_want-$np/." "$dir/"
-            ;;
-          *) tar -xzf "$tmp/$archive" -C "$dir" --strip-components=1 ;;
-        esac
-        rm -rf "$tmp"
-        did "unpacked node v$node_want into $dir"
-      fi
-      if have cygpath; then node_bin="$(cygpath -u "$node_bin")"; fi
-      export PATH="$node_bin:$PATH"
-      if [[ "$(node --version 2>/dev/null || true)" == "v$node_want" ]]; then
-        ok "node v$node_want from $dir (add $node_bin to PATH to keep it)"
-      else
-        lack "node v$node_want: unpacked into $dir, but PATH still finds $(node --version 2>/dev/null || echo none)"
-      fi
-    fi
-  else
-    lack "node v$node_want (found: $(node --version 2>/dev/null || echo none)); rerun with --install-node"
-  fi
-  if have node && [[ "$(node --version)" == "v$node_want" ]]; then
-    if (( CHECK )); then
-      if have pnpm; then ok "pnpm $(pnpm --version) on PATH (want $pnpm_want)"; else lack "pnpm $pnpm_want"; fi
-    else
-      mkdir -p "$HOME/.local/bin"
-      corepack enable --install-directory "$HOME/.local/bin"
-      export COREPACK_ENABLE_DOWNLOAD_PROMPT=0
-      (cd web && pnpm install --frozen-lockfile)
-      if (( PERSIST )); then
-        line="export PATH=\"$HOME/.local/bin:${node_bin:+$node_bin:}\$PATH\" # snob setup.sh"
-        grep -qF '# snob setup.sh' "$HOME/.bashrc" 2>/dev/null || printf '%s\n' "$line" >> "$HOME/.bashrc"
-      fi
-      did "pnpm $pnpm_want, web/ installed from pnpm-lock.yaml"
-      skip "Playwright's browser is never fetched here: pnpm exec playwright install chromium"
-    fi
   fi
 fi
 

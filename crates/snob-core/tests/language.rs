@@ -5,8 +5,6 @@ use std::path::{Path, PathBuf};
 
 const THIS_FILE: &str = "crates/snob-core/tests/language.rs";
 
-const GENERATED: [&str; 1] = ["pnpm-lock.yaml"];
-
 struct Guard {
     extensions: &'static [&'static str],
     marker: Option<&'static str>,
@@ -23,11 +21,7 @@ impl Guard {
                 .and_then(|e| e.to_str())
                 .is_some_and(|e| self.extensions.contains(&e));
             let relative = relative(root, file);
-            let generated = file
-                .file_name()
-                .and_then(|n| n.to_str())
-                .is_some_and(|n| GENERATED.contains(&n));
-            if !read_here || generated || relative == THIS_FILE {
+            if !read_here || relative == THIS_FILE {
                 continue;
             }
 
@@ -529,11 +523,6 @@ fn planted(
     let exempt = dir.join(THIS_FILE);
     std::fs::write(&exempt, &contents).unwrap();
     files.push(exempt);
-    for name in GENERATED {
-        let generated = dir.join(name);
-        std::fs::write(&generated, &contents).unwrap();
-        files.push(generated);
-    }
     files.push(dir.join("missing.rs"));
 
     let found = guard.violations(dir, &files);
