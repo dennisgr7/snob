@@ -4,6 +4,7 @@ use std::time::Duration;
 
 use gpui_kit::{App, Context, EntityId, RenderImage, Window};
 
+pub use crate::state::pace::Ambient;
 use crate::state::pace::{self, Fired, Paced};
 
 thread_local! {
@@ -24,43 +25,52 @@ pub fn ask(window: &Window) {
     window.request_animation_frame();
 }
 
-pub fn spin(window: &Window) {
-    let id = window.window_handle().window_id().as_u64();
-    note(id);
-    let view = window.current_view();
-    window.on_next_frame(move |_, cx| {
-        #[cfg(feature = "testing")]
-        counted(&UNRESTING, id);
-        cx.notify(view);
-    });
-}
-
 pub fn pace(window: &Window, cx: &App) {
     ask_in(pace::PACED, window, cx);
 }
 
-pub fn ask_in(every: Duration, window: &Window, cx: &App) {
-    let id = window.window_handle().window_id().as_u64();
-    let delay = pace::delay(every, window.refresh_interval(cx));
-    let now = cx.background_executor().now();
-    if PACED.with_borrow_mut(|paced| paced.ask(id, now)) {
-        at_each_refresh(id, window.current_view(), delay, window);
+pub fn ambient(look: &crate::ui::look::Look, resting: bool, window: &Window, cx: &App) -> Ambient {
+    let saving = look.settings.saving_battery || cx.power_mode() == gpui_kit::PowerMode::LowPower;
+    pace::ambient(
+        window.is_window_active() && !resting,
+        saving,
+        look.settings.plugged_in,
+    )
+}
+
+pub fn keep(ambient: Ambient, window: &Window, cx: &App) {
+    match ambient {
+        Ambient::Still => {}
+        Ambient::Paced => pace(window, cx),
+        Ambient::Full => ask(window),
     }
 }
 
-fn at_each_refresh(id: u64, view: EntityId, delay: Duration, window: &Window) {
+pub fn ask_in(every: Duration, window: &Window, cx: &App) {
+    let id = window.window_handle().window_id().as_u64();
+    let view = window.current_view();
+    let key = id.rotate_left(32) ^ view.as_u64();
+    note(id);
+    let delay = pace::delay(every, window.refresh_interval(cx));
+    let now = cx.background_executor().now();
+    if PACED.with_borrow_mut(|paced| paced.ask(key, now)) {
+        at_each_refresh(id, key, view, delay, window);
+    }
+}
+
+fn at_each_refresh(id: u64, key: u64, view: EntityId, delay: Duration, window: &Window) {
     window.on_next_frame(move |window, cx| {
         #[cfg(feature = "testing")]
         counted(&UNRESTING, id);
         let now = cx.background_executor().now();
-        match PACED.with_borrow_mut(|paced| paced.fired(id, now, delay)) {
+        match PACED.with_borrow_mut(|paced| paced.fired(key, now, delay)) {
             Fired::Draw => {
                 note(id);
                 #[cfg(feature = "testing")]
                 counted(&SENT, id);
                 cx.notify(view);
             }
-            Fired::Wait(_) => at_each_refresh(id, view, delay, window),
+            Fired::Wait(_) => at_each_refresh(id, key, view, delay, window),
             Fired::Gone => {}
         }
     });

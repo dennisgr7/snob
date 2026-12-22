@@ -15,7 +15,7 @@ use crate::state::profile::Side;
 use crate::theme::fonts::MONO;
 use crate::theme::tokens::{self, frame, shape};
 use crate::ui::assets;
-use crate::ui::look::{Look, color, color_at, sp};
+use crate::ui::look::{Look, color, sp};
 use crate::ui::parts::{self, Kind, icon};
 use crate::ui::shell::{Phase, Shell};
 
@@ -600,7 +600,8 @@ fn last_scan(
                     .when(opens, |button| {
                         button
                             .cursor_pointer()
-                            .hover(|style| style.bg(color_at(palette.text, shape::HOVER_TINT)))
+                            .relative()
+                            .child(crate::ui::lively::Lively::tint(&palette, shape::HOVER_TINT))
                     })
                     .child(cell)
                     .on_click(cx.listener(move |shell, _, window, cx| {

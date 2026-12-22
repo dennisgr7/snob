@@ -10,7 +10,9 @@ pub const REEL_STEP: Duration = Duration::from_millis(340);
 
 pub const ENTER: Duration = Duration::from_millis(300);
 
-pub const THROUGH: f32 = 0.3;
+pub const THROUGH: f32 = 0.15;
+
+pub const SCREEN_EXIT: Duration = Duration::from_millis(120);
 
 pub const EXIT: Duration = Duration::from_millis(250);
 
@@ -47,6 +49,16 @@ pub const RAIL_ICON_ENTER: Duration = Duration::from_millis(260);
 pub const RAIL_ICON_STAGGER: Duration = Duration::from_millis(70);
 
 pub const RAIL_ICON_LEAVE: Duration = Duration::from_millis(150);
+
+pub const STAGGER: Duration = Duration::from_millis(30);
+
+pub const STAGGER_MOST: Duration = Duration::from_millis(340);
+
+pub fn stagger(at: usize) -> Duration {
+    STAGGER
+        .saturating_mul(u32::try_from(at).unwrap_or(u32::MAX))
+        .min(STAGGER_MOST)
+}
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Move {
@@ -87,6 +99,8 @@ pub struct Curve {
 }
 
 pub const STANDARD: Curve = Curve::new(0.2, 0.0, 0.0, 1.0);
+
+pub const LEAVING: Curve = Curve::new(0.4, 0.0, 1.0, 1.0);
 
 impl Curve {
     pub const fn new(x1: f32, y1: f32, x2: f32, y2: f32) -> Self {
@@ -178,6 +192,25 @@ pub fn ease_out(t: f32) -> f32 {
     STANDARD.at(t)
 }
 
+pub fn ease_in(t: f32) -> f32 {
+    LEAVING.at(t)
+}
+
+pub fn ease_out_quad(t: f32) -> f32 {
+    let t = t.clamp(0.0, 1.0);
+    1.0 - (1.0 - t).powi(2)
+}
+
+pub fn smoothstep(u: f64) -> f64 {
+    let u = u.clamp(0.0, 1.0);
+    u * u * (3.0 - 2.0 * u)
+}
+
+pub fn smoothstep_travel(u: f64) -> f64 {
+    let u = u.clamp(0.0, 1.0);
+    u.powi(3) - u.powi(4) / 2.0
+}
+
 pub fn ease_in_out(t: f32) -> f32 {
     let t = t.clamp(0.0, 1.0);
     if t < 0.5 {
@@ -244,6 +277,49 @@ mod tests {
             assert!((250..=350).contains(&lasts.as_millis()));
         }
         assert!(FADE < INTERACTION);
+    }
+
+    #[test]
+    fn a_screen_gives_way_quickly_and_speeding_up_and_the_next_takes_its_time() {
+        assert!(SCREEN_EXIT < ENTER);
+        let whole = (SCREEN_EXIT + ENTER).as_millis();
+        assert!(
+            (400..=450).contains(&whole),
+            "{whole} ms from one screen to the next"
+        );
+        const { assert!(THROUGH > 0.0 && THROUGH <= 0.2) };
+        let step = 0.01;
+        let early = ease_in(step) / step;
+        let late = (1.0 - ease_in(1.0 - step)) / step;
+        assert!(
+            late > early,
+            "it leaves without braking: {early} then {late}"
+        );
+        assert_eq!((ease_in(0.0), ease_in(1.0)), (0.0, 1.0));
+    }
+
+    #[test]
+    fn one_after_the_other_waits_the_same_step_up_to_a_ceiling() {
+        assert_eq!(stagger(0), Duration::ZERO);
+        assert_eq!(stagger(2), STAGGER * 2);
+        assert_eq!(stagger(10_000), STAGGER_MOST);
+        assert_eq!(stagger(usize::MAX), STAGGER_MOST);
+    }
+
+    #[test]
+    fn the_shared_curves_start_at_rest_and_end_at_one() {
+        assert_eq!(ease_out_quad(0.0), 0.0);
+        assert_eq!(ease_out_quad(1.0), 1.0);
+        assert!(ease_out_quad(0.5) > 0.5, "it brakes");
+        assert_eq!(smoothstep(0.0), 0.0);
+        assert_eq!(smoothstep(1.0), 1.0);
+        assert_eq!(smoothstep_travel(1.0), 0.5);
+        let step = 1e-4;
+        let slope = (smoothstep_travel(0.5 + step) - smoothstep_travel(0.5)) / step;
+        assert!(
+            (slope - smoothstep(0.5)).abs() < 1e-3,
+            "the travel is the speed's integral"
+        );
     }
 
     #[test]

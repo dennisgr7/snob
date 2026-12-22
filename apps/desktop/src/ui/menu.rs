@@ -248,7 +248,7 @@ pub fn render(
             )
     });
 
-    let opening = super::arrive::menu("account-menu-opening", look, window, cx);
+    let opening = super::arrive::menu("account-menu", look, window, cx);
     let keys = super::keys::SETTINGS;
     let separator = || parts::menu_separator(look);
 

@@ -862,7 +862,14 @@ pub fn menu(
         .occlude()
         .w(sp(width))
         .p(sp(6.));
-    glass::surface(menu, look)
+    let g = glass::of(look);
+    let g = crate::theme::tokens::Glass {
+        alpha: g.bare_alpha,
+        ..g
+    };
+    glass::surface(menu, look).on_prepaint(move |bounds, window, _| {
+        super::arrive::noted(id, bounds, g, window);
+    })
 }
 
 pub fn menu_arrows<E: InteractiveElement>(
@@ -1043,7 +1050,7 @@ fn popup_list<V: 'static>(
 
 pub fn suggestion(id: impl Into<ElementId>, label: impl Into<SharedString>, look: &Look) -> Button {
     let palette = look.palette;
-    option_row(id, label, look).hover(move |style| style.bg(color_at(palette.text, 0.08)))
+    option_row(id, label, look).child(Lively::tint(&palette, 0.08))
 }
 
 pub fn option_row(id: impl Into<ElementId>, label: impl Into<SharedString>, look: &Look) -> Button {
@@ -1062,6 +1069,7 @@ pub fn option_row(id: impl Into<ElementId>, label: impl Into<SharedString>, look
         .text_color(color(palette.text))
         .focus_visible(focus_ring(&palette))
         .cursor_pointer()
+        .relative()
 }
 
 #[expect(
@@ -1128,9 +1136,7 @@ pub fn select<V: 'static>(
                 )
                 .when_some(state.options.get(at), |row, focus| row.track_focus(focus))
                 .aria_selected(on)
-                .when(!on, |row| {
-                    row.hover(move |style| style.bg(color_at(palette.text, 0.08)))
-                })
+                .when(!on, |row| row.child(Lively::tint(&palette, 0.08)))
                 .when(on, |row| {
                     row.relative()
                         .bg(color_at(palette.text, 0.06))
@@ -1229,30 +1235,71 @@ pub fn ring(size: f32, look: &Look, window: &mut Window) -> AnyElement {
     ring_in(size, look.palette.accent, look, window)
 }
 
-pub fn ring_in(size: f32, ink: Rgb, look: &Look, window: &mut Window) -> AnyElement {
-    static STARTED: OnceLock<Instant> = OnceLock::new();
-    let turns = window.is_window_active() && !look.settings.saving_battery;
-    let turned = if turns {
-        crate::ui::frames::spin(window);
-        turn_at(STARTED.get_or_init(Instant::now).elapsed())
-    } else {
-        0.0
-    };
-    let ink = color(ink);
-    canvas(
-        |_, _, _| {},
-        move |bounds, (), window, _| {
-            let mut path = PathBuilder::fill();
-            path.add_polygon(&arc(bounds, turned), true);
-            match path.build() {
-                Ok(path) => window.paint_path(path, ink),
-                Err(e) => tracing::debug!(error = %e, "the loading ring was not drawn"),
+pub fn ring_in(size: f32, ink: Rgb, _look: &Look, _window: &mut Window) -> AnyElement {
+    Ring { size, ink }.into_any_element()
+}
+
+struct Ring {
+    size: f32,
+    ink: Rgb,
+}
+
+impl IntoElement for Ring {
+    type Element = gpui_kit::ViewElement<Self>;
+
+    #[track_caller]
+    fn into_element(self) -> Self::Element {
+        gpui_kit::ViewElement::new(self)
+    }
+}
+
+impl RenderOnce for Ring {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let turning = window.use_keyed_state("ring", cx, |_, _| Turning {
+            size: self.size,
+            ink: self.ink,
+        });
+        turning.update(cx, |turning, cx| {
+            if turning.size != self.size || turning.ink != self.ink {
+                turning.size = self.size;
+                turning.ink = self.ink;
+                cx.notify();
             }
-        },
-    )
-    .size(sp(size))
-    .flex_none()
-    .into_any_element()
+        });
+        turning
+    }
+}
+
+struct Turning {
+    size: f32,
+    ink: Rgb,
+}
+
+impl gpui_kit::Render for Turning {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        static STARTED: OnceLock<Instant> = OnceLock::new();
+        let ambient = crate::ui::frames::ambient(Look::now(cx), false, window, cx);
+        let turned = if ambient == crate::ui::frames::Ambient::Still {
+            0.0
+        } else {
+            crate::ui::frames::pace(window, cx);
+            turn_at(STARTED.get_or_init(Instant::now).elapsed())
+        };
+        let ink = color(self.ink);
+        canvas(
+            |_, _, _| {},
+            move |bounds, (), window, _| {
+                let mut path = PathBuilder::fill();
+                path.add_polygon(&arc(bounds, turned), true);
+                match path.build() {
+                    Ok(path) => window.paint_path(path, ink),
+                    Err(e) => tracing::debug!(error = %e, "the loading ring was not drawn"),
+                }
+            },
+        )
+        .size(sp(self.size))
+        .flex_none()
+    }
 }
 
 fn arc(bounds: Bounds<Pixels>, turned: f32) -> Vec<Point<Pixels>> {

@@ -457,7 +457,7 @@ pub fn body(
                 .filter_map(|at| {
                     let person = read.people.get(at)?;
                     let here = read.arrived_at(at).map_or(1.0, |since| {
-                        let since = since + std::time::Duration::from_millis(18) * (at % 12) as u32;
+                        let since = since + look.stagger(at % 12);
                         if now < since {
                             crate::ui::frames::ask(window);
                             0.0
@@ -974,8 +974,7 @@ fn menu(
     let Some(open) = &read.menu else {
         return Vec::new();
     };
-    let moved = look.moved(motion::INTERACTION, 6.0, 1.0);
-    let came = eased(open.since, moved.lasts, window);
+    let opening = crate::ui::arrive::menu_since("people-menu", Some(open.since), look, window);
     let on = |act: fn(&mut PeopleList, &mut Window, &mut Context<PeopleList>)| {
         let list = list.clone();
         move |window: &mut Window, cx: &mut App| list.update(cx, |list, cx| act(list, window, cx))
@@ -1015,8 +1014,8 @@ fn menu(
         move |_: &MenuDown, window, cx| down(window, cx),
     )
     .relative()
-    .top(px(-moved.travels * (1.0 - came)))
-    .opacity(came)
+    .top(px(opening.off()))
+    .when(opening.shown() < 1.0, |menu| menu.opacity(opening.shown()))
     .child(parts::menu_items("people-menu-items", items, &open.focus));
     let seen = window.viewport_size();
     let backdrop = div()

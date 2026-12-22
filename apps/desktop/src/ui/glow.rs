@@ -505,6 +505,16 @@ impl Lit {
         cx: &mut App,
     ) -> Option<Arc<RenderImage>> {
         let tone = self.glass?;
+        let frame = self.frame;
+        if settles
+            && let Some(image) = self.frosts.get_mut(key).and_then(|kept| {
+                kept.frame = frame;
+                kept.image.clone()
+            })
+        {
+            paint_frost(bounds, Arc::clone(&image), window);
+            return Some(image);
+        }
         let glass = rect_of(bounds);
         let visible = std::mem::take(&mut self.visible);
         let mut from = Vec::new();
@@ -541,7 +551,6 @@ impl Lit {
                 && (one.w - other.w).abs() <= off
                 && (one.h - other.h).abs() <= off
         };
-        let frame = self.frame;
         let made = self
             .frosts
             .get(key)

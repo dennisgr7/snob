@@ -82,6 +82,14 @@ impl Look {
         motion::moved(self.settings.reduce_motion, lasts, travels, scales)
     }
 
+    pub fn stagger(&self, at: usize) -> std::time::Duration {
+        if self.settings.reduce_motion {
+            std::time::Duration::ZERO
+        } else {
+            motion::stagger(at)
+        }
+    }
+
     pub fn translucent(&self) -> bool {
         !self.settings.reduce_transparency && !self.settings.more_contrast
     }

@@ -11,7 +11,7 @@ pub struct Ripple {
 }
 
 fn at(through: f32) -> Ripple {
-    let eased = 1.0 - (1.0 - through).powi(2);
+    let eased = crate::theme::motion::ease_out_quad(through);
     let fading = (1.0 - through).powi(2);
     let arriving = (through / 0.12).min(1.0);
     Ripple {

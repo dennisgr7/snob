@@ -17,7 +17,7 @@ use crate::state::post::{self, Unfolded};
 use crate::state::profile::Side;
 use crate::theme::motion;
 use crate::theme::tokens::shape;
-use crate::ui::look::{Look, color, color_at, sp};
+use crate::ui::look::{Look, color, sp};
 use crate::ui::parts::{self, icon};
 use crate::ui::shell::Shell;
 use crate::ui::{assets, frames};
@@ -197,7 +197,8 @@ fn rows(
                 .rounded(px(shape::CONTROL_RADIUS))
                 .focus_visible(parts::focus_ring(&palette))
                 .cursor_pointer()
-                .hover(move |style| style.bg(color_at(palette.text, 0.06)))
+                .relative()
+                .child(crate::ui::lively::Lively::tint(&palette, 0.06))
                 .child(picture)
                 .child(
                     div()
@@ -315,7 +316,8 @@ pub(crate) fn group(
         .rounded(px(shape::CONTROL_RADIUS))
         .focus_visible(parts::focus_ring(&palette))
         .cursor_pointer()
-        .hover(move |style| style.bg(color_at(palette.text, 0.06)))
+        .relative()
+        .child(crate::ui::lively::Lively::tint(&palette, 0.06))
         .child(
             div()
                 .flex_1()

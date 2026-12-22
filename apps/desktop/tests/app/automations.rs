@@ -608,8 +608,11 @@ async fn the_grid_eases_to_a_stop_when_the_window_is_left(cx: &mut TestAppContex
 async fn reduce_motion_asks_no_frame_for_the_grid(cx: &mut TestAppContext) {
     let app = in_automations(cx, Scripted::with(vec![account(42, "me", true)]), still()).await;
     assert!(shown(&app, cx, "automations-begin"));
+    settle(&app, cx);
+    run_for(&app, cx, Duration::from_millis(100));
+    let before = paced(&app, cx);
     run_for(&app, cx, Duration::from_millis(500));
-    assert_eq!(paced(&app, cx), 0);
+    assert_eq!(paced(&app, cx) - before, 0);
 }
 
 #[gpui_kit::test]

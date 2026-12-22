@@ -135,11 +135,19 @@ fn reduce_motion() -> bool {
     read != 0 && animated == 0
 }
 
-fn saving_battery() -> bool {
+fn power() -> Option<SYSTEM_POWER_STATUS> {
     let mut power = SYSTEM_POWER_STATUS::default();
     // SAFETY: the structure is the call's to fill.
     let read = unsafe { GetSystemPowerStatus(&raw mut power) };
-    read != 0 && power.SystemStatusFlag == 1
+    (read != 0).then_some(power)
+}
+
+fn saving_battery() -> bool {
+    power().is_some_and(|power| power.SystemStatusFlag == 1)
+}
+
+fn plugged_in() -> bool {
+    power().is_some_and(|power| power.ACLineStatus == 1)
 }
 
 const MATERIAL_BUILD: u32 = 22_621;
@@ -171,6 +179,7 @@ fn read_into(settings: &mut Settings) {
     settings.more_contrast = more_contrast();
     settings.reduce_motion = reduce_motion();
     settings.saving_battery = saving_battery();
+    settings.plugged_in = plugged_in();
     settings.reduce_transparency = settings.saving_battery
         || stored(
             r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize",

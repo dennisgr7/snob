@@ -1108,7 +1108,7 @@ fn languages(
     let field = look.tr("settings-language");
     let option = |id: gpui_kit::ElementId, label: String, on: bool| {
         parts::option_row(id, label, look).when(!on, |row| {
-            row.hover(move |style| style.bg(color_at(palette.text, 0.08)))
+            row.child(crate::ui::lively::Lively::tint(&palette, 0.08))
         })
     };
     let under = bounds.get();

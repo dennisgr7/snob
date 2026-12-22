@@ -322,10 +322,7 @@ fn menu(
     window: &mut Window,
     cx: &Context<Shell>,
 ) -> AnyElement {
-    let moved = look.moved(motion::MENU_ENTER, 6.0, 1.0);
-    let came = page
-        .menu_since
-        .map_or(1.0, |since| eased(since, moved.lasts, window));
+    let opening = crate::ui::arrive::menu_since("post-menu", page.menu_since, look, window);
     let there = page.address().is_some();
     let item = |id: &'static str,
                 label: String,
@@ -379,8 +376,8 @@ fn menu(
         }),
     )
     .relative()
-    .top(px(-moved.travels * (1.0 - came)))
-    .opacity(came)
+    .top(px(opening.off()))
+    .when(opening.shown() < 1.0, |menu| menu.opacity(opening.shown()))
     .child(items.focus_trap("post-menu-items", &page.menu_focus));
     parts::menu_beside(
         page.menu_drawn.get(),
@@ -712,15 +709,21 @@ fn stage_of(
     });
 
     let notice = page.notice.as_ref().map(|notice| {
-        let shown = eased(notice.since, motion::FADE, window);
+        let moved = look.moved(motion::ENTER, 10.0, 1.0);
+        let came = eased(notice.since, moved.lasts, window);
+        let left = notice.leaving.map_or(0.0, |since| {
+            eased(since, look.moved(motion::EXIT, 0.0, 1.0).lasts, window)
+        });
         div()
             .absolute()
             .left(px(inside.x))
             .w(px(inside.w))
-            .top(px(inside.y + inside.h * 0.75))
+            .top(px(inside.y
+                + inside.h * 0.75
+                + moved.travels * (1.0 - came)))
             .flex()
             .justify_center()
-            .opacity(shown)
+            .opacity(came * (1.0 - left))
             .child(
                 div()
                     .max_w(px((inside.w - 2.0 * INSET).max(1.0)))

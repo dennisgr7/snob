@@ -261,6 +261,7 @@ async fn the_own_list_opens_at_once_and_its_rows_come_as_they_are_read(cx: &mut 
         "40 accounts. Last scan at 14:13."
     );
 
+    person_shown(&app, cx, 3).await;
     app.in_window(cx, |window, cx| window.click(("person", 3usize), cx));
     app.until_screen(
         cx,
@@ -281,6 +282,15 @@ fn standing(app: &App, cx: &mut TestAppContext, at: usize) -> Option<String> {
 async fn rows_shown(app: &App, cx: &mut TestAppContext) {
     app.until(cx, |window, _| {
         window.try_find(("person", 0usize)).is_some()
+    })
+    .await;
+}
+
+async fn person_shown(app: &App, cx: &mut TestAppContext, at: usize) {
+    app.until(cx, |window, _| {
+        window
+            .try_find(("person", at))
+            .is_some_and(|row| row.visible())
     })
     .await;
 }
@@ -317,6 +327,7 @@ async fn a_friend_is_marked_on_the_own_followers_alone_and_another_list_says_you
         assert_eq!(standing(&app, cx, at), None, "every row is followed");
     }
 
+    person_shown(&app, cx, 1).await;
     app.in_window(cx, |window, cx| window.click(("person", 1usize), cx));
     app.until_screen(
         cx,
@@ -1189,7 +1200,14 @@ async fn keyboard_focus_on_a_post_shows_what_the_pointer_over_it_would(cx: &mut 
         window.try_find(("profile-tile-over", 1usize)).is_some()
     })
     .await;
-    assert!(!drawn(&app, cx, "profile-tile-over", 0), "focus left it");
+    app.until(cx, |window, _| {
+        window.try_find(("profile-tile-over", 0usize)).is_none()
+    })
+    .await;
+    assert!(
+        !drawn(&app, cx, "profile-tile-over", 0),
+        "focus left it, fading"
+    );
     assert_eq!(app.backend.asked(), asked, "nothing is asked on focus");
 }
 
@@ -1957,6 +1975,7 @@ async fn rows_chosen_and_all_of_them_have_their_usernames_copied_sending_nothing
     app.click(cx, "people-select");
     assert_eq!(app.label_of(cx, "people-selected"), "0 selected");
     assert!(disabled(&app, cx, "people-copy"));
+    person_shown(&app, cx, 2).await;
     app.in_window(cx, |window, cx| {
         let row = window.find(("person", 2usize));
         assert_eq!(row.role(), Some(Role::CheckBox));
@@ -2284,6 +2303,7 @@ async fn a_row_scrolled_away_with_focus_leaves_it_on_the_title_and_tab_goes_on(
     until_said(&app, cx, |said| said.starts_with("40 accounts.")).await;
     app.click(cx, "people-options");
     app.click(cx, "people-select");
+    person_shown(&app, cx, 1).await;
     app.in_window(cx, |window, cx| window.click(("person", 1usize), cx));
     app.in_window(cx, |window, _| {
         let row = window.find(("person", 1usize));
@@ -2343,6 +2363,7 @@ async fn rows_chosen_stay_chosen_when_the_read_behind_them_ends(cx: &mut TestApp
     until_said(&app, cx, |said| said.starts_with("30 accounts.")).await;
     app.click(cx, "people-options");
     app.click(cx, "people-select");
+    person_shown(&app, cx, 2).await;
     app.in_window(cx, |window, cx| window.click(("person", 2usize), cx));
     assert_eq!(app.label_of(cx, "people-selected"), "1 selected");
 

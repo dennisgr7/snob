@@ -48,7 +48,7 @@ fn turned(key: &'static str, on: bool, by: By, window: &mut Window, cx: &mut App
         };
         let elapsed = now - changed;
         let moves = match by {
-            By::Fade => !reduce && touch::wash_moves(turning.from, on, elapsed, reduce),
+            By::Fade => touch::wash_moves(turning.from, on, elapsed, reduce),
             By::Slide => touch::slide_moves(turning.from, on, elapsed, reduce),
         };
         if !moves {
@@ -146,17 +146,26 @@ impl IntoElement for Thumb {
 
 impl RenderOnce for Thumb {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let (at, moves) = turned("thumb", self.on, By::Slide, window, cx);
+        let reduce = cx
+            .try_global::<Look>()
+            .is_some_and(|look| look.settings.reduce_motion);
+        let by = if reduce { By::Fade } else { By::Slide };
+        let (at, moves) = turned("thumb", self.on, by, window, cx);
         let thumb = div().flex_none().size(sp(THUMB)).rounded_full();
         if !moves {
             return thumb
                 .bg(if self.on { self.on_fill } else { self.off_fill })
                 .when(self.on, |thumb| thumb.ml(sp(THUMB_TRAVELS)));
         }
+        let traveled = if reduce {
+            if self.on { 1.0 } else { 0.0 }
+        } else {
+            at
+        };
         thumb
             .relative()
             .bg(self.off_fill)
-            .ml(sp(THUMB_TRAVELS * at))
+            .ml(sp(THUMB_TRAVELS * traveled))
             .child(
                 div()
                     .absolute()

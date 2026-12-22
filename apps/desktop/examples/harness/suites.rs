@@ -2122,7 +2122,9 @@ async fn turned_for(app: &mut Driven, screen: &str, looks: Looks) -> anyhow::Res
         }
         "post" | "post-carousel" | "post-people" | "post-tags" | "profile-reels"
         | "scan-details-reels" | "post-reel" => {
-            return pointer_away(app).await;
+            pointer_away(app).await?;
+            settled(app).await?;
+            return Ok(());
         }
         _ => return Ok(()),
     };

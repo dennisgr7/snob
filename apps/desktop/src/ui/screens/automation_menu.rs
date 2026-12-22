@@ -23,14 +23,19 @@ pub fn render(
     };
     page_entity.update(cx, |page, cx| {
         let mut over = Vec::new();
-        over.extend(menu(page, look, cx));
+        over.extend(menu(page, look, window, cx));
         over.extend(question(page, look, window, cx));
         over.extend(rename(page, look, window, cx));
         over
     })
 }
 
-fn menu(page: &AutomationsPage, look: &Look, cx: &mut Context<AutomationsPage>) -> Vec<AnyElement> {
+fn menu(
+    page: &AutomationsPage,
+    look: &Look,
+    window: &Window,
+    cx: &mut Context<AutomationsPage>,
+) -> Vec<AnyElement> {
     let palette = look.palette;
     let Some(menu) = &page.card_menu else {
         return Vec::new();
@@ -152,6 +157,7 @@ fn menu(page: &AutomationsPage, look: &Look, cx: &mut Context<AutomationsPage>) 
         )
         .into_any_element();
     let named = automation_name(automation, look);
+    let opening = crate::ui::arrive::menu_since("automation-menu", Some(menu.since), look, window);
     let shown = parts::menu(
         "automation-menu",
         look.tr_with("automation-menu", &[("name", &named)]),
@@ -171,7 +177,12 @@ fn menu(page: &AutomationsPage, look: &Look, cx: &mut Context<AutomationsPage>) 
         "automation-menu-items",
         items,
         &menu.focus,
-    ));
+    ))
+    .relative()
+    .top(gpui_kit::px(opening.off()))
+    .when(opening.shown() < 1.0, |shown| {
+        shown.opacity(opening.shown())
+    });
     let placed = parts::menu_at(menu.at, shown);
     vec![backdrop, placed]
 }

@@ -44,6 +44,7 @@ const TROUBLES_A_VISIT: u16 = 64;
 pub(crate) struct Notice {
     pub text: String,
     pub since: Instant,
+    pub leaving: Option<Instant>,
 }
 
 pub(crate) struct Leaving {
@@ -349,12 +350,25 @@ impl PostPage {
         self.notice = Some(Notice {
             text: text.clone(),
             since: Instant::now(),
+            leaving: None,
         });
         self.notice_gen += 1;
         let asked = self.notice_gen;
         self.announce(text, cx);
         cx.spawn_in(window, async move |this, cx| {
             cx.background_executor().timer(NOTICE_STAYS).await;
+            let leaves = this.update(cx, |page, cx| {
+                let ours = page.notice_gen == asked;
+                if ours && let Some(notice) = &mut page.notice {
+                    notice.leaving = Some(Instant::now());
+                    cx.notify();
+                }
+                ours
+            });
+            if !matches!(leaves, Ok(true)) {
+                return;
+            }
+            cx.background_executor().timer(motion::EXIT).await;
             this.update(cx, |page, cx| {
                 if page.notice_gen == asked {
                     page.notice = None;

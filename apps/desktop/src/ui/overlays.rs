@@ -695,9 +695,11 @@ fn details_row(
         .focus_visible(parts::focus_ring(&palette))
         .text_size(sp(14.))
         .line_height(sp(20.))
+        .relative()
         .when(enabled, |button| {
-            let wash = parts::glass::wash(look);
-            button.cursor_pointer().hover(move |style| style.bg(wash))
+            button
+                .cursor_pointer()
+                .child(parts::glass::lively(look).radius(shape::CARD_RADIUS - 1.))
         })
         .child(
             div()
@@ -868,9 +870,10 @@ fn over_button(id: &'static str, label: String, drawing: &'static str, look: &Lo
         .items_center()
         .justify_center()
         .bg(color_at(media::INK, media::CONTROL_FILL))
-        .hover(|style| style.bg(color_at(media::INK, media::CONTROL_HOVER)))
+        .relative()
         .focus_visible(parts::focus_ring(&palette))
         .cursor_pointer()
+        .child(crate::ui::lively::Lively::over(media::INK).round())
         .child(
             icon(drawing, 18.)
                 .size(px(18.))

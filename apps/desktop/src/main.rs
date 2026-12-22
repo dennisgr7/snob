@@ -92,6 +92,7 @@ fn simulated(args: &[String]) -> anyhow::Result<Option<(Settings, bool)>> {
             reduce_motion: has("--reduce-motion"),
             reduce_transparency: has("--reduce-transparency"),
             saving_battery: has("--saving-battery"),
+            plugged_in: has("--plugged-in"),
             text_scale: value_of(args, "--text-scale")
                 .and_then(|scale| scale.parse().ok())
                 .unwrap_or(1.0),
@@ -357,6 +358,7 @@ fn main() -> anyhow::Result<()> {
             reduce_motion = settings.reduce_motion,
             reduce_transparency = settings.reduce_transparency,
             saving_battery = settings.saving_battery,
+            plugged_in = settings.plugged_in,
             text_scale = settings.text_scale,
             locale = settings.locale,
             material = settings.material,

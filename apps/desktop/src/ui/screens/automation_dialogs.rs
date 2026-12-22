@@ -227,6 +227,7 @@ fn menu(
         .to_pixels(window.rem_size())
         .min(below.max(px(MENU_LEAST)));
     let round = sp(12.).to_pixels(window.rem_size()) + px(2.);
+    let opening = crate::ui::arrive::menu_since("node-menu", Some(menu.since), look, window);
     let shown = parts::menu_arrows(
         parts::menu("node-menu", look.tr("node-menu"), 300., look),
         cx.listener(|page, _: &crate::ui::MenuUp, window, cx| {
@@ -260,7 +261,12 @@ fn menu(
                 sp(4.),
                 look,
             )),
-    );
+    )
+    .relative()
+    .top(px(opening.off()))
+    .when(opening.shown() < 1.0, |shown| {
+        shown.opacity(opening.shown())
+    });
     let placed = parts::menu_at(at, shown);
     vec![backdrop, placed]
 }

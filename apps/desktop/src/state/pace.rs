@@ -13,6 +13,21 @@ pub fn delay(every: Duration, refresh: Option<Duration>) -> Duration {
 
 const LOST: Duration = Duration::from_secs(1);
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Ambient {
+    Still,
+    Paced,
+    Full,
+}
+
+pub fn ambient(seen: bool, saving: bool, plugged_in: bool) -> Ambient {
+    match (seen && !saving, plugged_in) {
+        (false, _) => Ambient::Still,
+        (true, false) => Ambient::Paced,
+        (true, true) => Ambient::Full,
+    }
+}
+
 #[derive(Debug, Default)]
 pub struct Paced {
     pending: Vec<(u64, Instant)>,
@@ -59,6 +74,14 @@ mod tests {
     use super::*;
 
     const MS: fn(u64) -> Duration = Duration::from_millis;
+
+    #[test]
+    fn what_moves_by_itself_stops_unseen_or_saving_and_takes_every_refresh_only_plugged_in() {
+        assert_eq!(ambient(false, false, true), Ambient::Still);
+        assert_eq!(ambient(true, true, true), Ambient::Still);
+        assert_eq!(ambient(true, false, false), Ambient::Paced);
+        assert_eq!(ambient(true, false, true), Ambient::Full);
+    }
 
     #[test]
     fn a_paced_frame_lands_on_the_refresh_nearest_its_interval() {
