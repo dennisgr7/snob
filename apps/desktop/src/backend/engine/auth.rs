@@ -82,6 +82,7 @@ async fn done(
 fn leaving(pk: Pk) -> (Call, api::accounts::sign_out::Request) {
     let request = api::accounts::sign_out::Request {
         leaving: Leaving::One(Some(pk.to_string())),
+        dry_run: false,
     };
     (Call::quiet(Who::Pk(pk)), request)
 }

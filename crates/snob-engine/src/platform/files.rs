@@ -91,13 +91,33 @@ pub fn usable_stem(stem: &str) -> Result<()> {
 pub fn write_bytes(bytes: &[u8], destination: Option<&Path>) -> Result<()> {
     match file_named(destination) {
         Some(path) => {
-            std::fs::write(path, bytes)
+            write_whole(path, bytes)
                 .with_context(|| format!("could not write {}", path.display()))?;
             crate::foundations::host::info(&format!("Written to {}", path.display()));
             Ok(())
         }
         None => write_stdout(bytes),
     }
+}
+
+fn write_whole(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    let dir = match path.parent() {
+        Some(parent) if !parent.as_os_str().is_empty() => parent,
+        _ => Path::new("."),
+    };
+    let name = path
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let part = Part(dir.join(format!(".{name}.{}.part", std::process::id())));
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&part.0)?;
+    file.write_all(bytes)?;
+    file.sync_all()?;
+    drop(file);
+    std::fs::rename(&part.0, path)
 }
 
 pub fn create_new(path: &Path) -> Result<std::fs::File> {
@@ -347,6 +367,31 @@ pub fn say_line(line: std::fmt::Arguments<'_>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn names_in(dir: &Path) -> Vec<String> {
+        let mut names: Vec<String> = std::fs::read_dir(dir)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        names
+    }
+
+    #[test]
+    fn a_file_named_with_o_is_replaced_whole_and_no_part_is_left() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("out.json");
+        std::fs::write(&path, b"the older, longer answer").unwrap();
+        write_bytes(b"[]", Some(&path)).unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), b"[]");
+        assert_eq!(names_in(dir.path()), ["out.json"]);
+
+        let taken = dir.path().join("taken");
+        std::fs::create_dir(&taken).unwrap();
+        assert!(write_bytes(b"x", Some(&taken)).is_err());
+        assert_eq!(names_in(dir.path()), ["out.json", "taken"]);
+        assert!(names_in(&taken).is_empty());
+    }
 
     #[test]
     fn a_numbered_save_goes_beside_what_is_there_and_never_over_it() {

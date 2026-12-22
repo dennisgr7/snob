@@ -12,6 +12,8 @@ pub struct SignOut;
 #[derive(Debug, Clone, Serialize)]
 pub struct Request {
     pub leaving: Leaving,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub dry_run: bool,
 }
 
 fn question(leaving: &Leaving) -> Question {
@@ -61,6 +63,42 @@ fn nothing_allowed(left: Vec<snob_core::Pk>) -> SignedOut {
     .leaving_alone(left)
 }
 
+fn would_leave(engine: &crate::Engine, who: &Who, left: Vec<snob_core::Pk>) -> SignedOut {
+    let paths = engine.paths();
+    let registry = crate::store::registry::Registry::load(paths).ok();
+    let labels: Vec<String> = who
+        .leaving
+        .iter()
+        .map(|pk| {
+            let username = registry
+                .as_ref()
+                .and_then(|registry| registry.get(*pk))
+                .map(|registered| registered.username.as_str());
+            crate::foundations::sentences::label(*pk, username)
+        })
+        .collect();
+    let had_session = who.leaving.iter().any(|pk| {
+        matches!(
+            engine
+                .secrets()
+                .session_of(&paths.account(*pk))
+                .load_located(),
+            Ok(Some(_))
+        )
+    });
+    SignedOut {
+        accounts: who.leaving.clone(),
+        every_profile: who.sweep,
+        had_session,
+        profiles_deleted: false,
+        jobs_stopped: 0,
+        jobs_settled: true,
+        text: SignedOut::would(&labels),
+        left_alone: Vec::new(),
+    }
+    .leaving_alone(left)
+}
+
 fn who_leaves(
     paths: &crate::store::paths::AppPaths,
     viewer: Option<&crate::api::Viewer>,
@@ -99,6 +137,9 @@ impl UseCase for SignOut {
         )?;
         if !left.is_empty() && who.leaving.is_empty() {
             return Ok(Ahead::Settled(nothing_allowed(left)));
+        }
+        if request.dry_run {
+            return Ok(Ahead::Settled(would_leave(before.engine(), &who, left)));
         }
         let mut question = question(&request.leaving);
         if !left.is_empty() {
@@ -192,6 +233,7 @@ mod tests {
         };
         let request = Request {
             leaving: Leaving::One(Some(name.to_string())),
+            dry_run: false,
         };
         match engine.ahead::<SignOut>(&call, &request) {
             Ok(Ahead::Ask {
@@ -249,6 +291,51 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_dry_run_says_who_would_be_signed_out_and_signs_nobody_out() {
+        let (_tmp, engine, paths, _secrets) = sandbox("dry-run", true).await;
+        for (leaving, accounts) in [
+            (Leaving::One(None), vec![ME]),
+            (Leaving::All, vec![ME, OTHER]),
+        ] {
+            let said = engine
+                .run::<SignOut>(
+                    Call::quiet(Who::Active),
+                    Request {
+                        leaving,
+                        dry_run: true,
+                    },
+                )
+                .await
+                .unwrap();
+            assert_eq!(said.accounts, accounts);
+            assert!(said.had_session && !said.profiles_deleted);
+            assert!(said.text.starts_with("Would sign out @me"), "{}", said.text);
+            assert!(said.text.ends_with(SignedOut::DRY_RUN), "{}", said.text);
+        }
+        for pk in [ME, OTHER] {
+            assert!(
+                paths.account(pk).anybody_signed_in(),
+                "a dry run signed {pk} out"
+            );
+        }
+        let request = Request {
+            leaving: Leaving::All,
+            dry_run: true,
+        };
+        let call = Call {
+            by: By::Agent,
+            ..Call::quiet(Who::Active)
+        };
+        assert!(
+            matches!(
+                engine.ahead::<SignOut>(&call, &request),
+                Ok(Ahead::Settled(_))
+            ),
+            "an agent's dry run is answered without a question"
+        );
+    }
+
+    #[tokio::test]
     async fn a_person_signs_out_the_account_in_use_or_every_one() {
         let (_tmp, engine, paths, secrets) = sandbox("person", true).await;
         let signed_out = engine
@@ -256,6 +343,7 @@ mod tests {
                 Call::quiet(Who::Active),
                 Request {
                     leaving: Leaving::One(None),
+                    dry_run: false,
                 },
             )
             .await
@@ -284,6 +372,7 @@ mod tests {
                 Call::quiet(Who::Nobody),
                 Request {
                     leaving: Leaving::All,
+                    dry_run: false,
                 },
             )
             .await
@@ -306,6 +395,7 @@ mod tests {
                 Call::quiet(Who::Pk(ME)),
                 Request {
                     leaving: Leaving::One(Some(ME.to_string())),
+                    dry_run: false,
                 },
             )
             .await
@@ -329,6 +419,7 @@ mod tests {
                 },
                 Request {
                     leaving: Leaving::One(Some("me".into())),
+                    dry_run: false,
                 },
             )
             .await
@@ -360,6 +451,7 @@ mod tests {
                 by_agent(),
                 Request {
                     leaving: Leaving::All,
+                    dry_run: false,
                 },
             )
             .await
@@ -392,6 +484,7 @@ mod tests {
                 by_agent(),
                 Request {
                     leaving: Leaving::All,
+                    dry_run: false,
                 },
             )
             .await

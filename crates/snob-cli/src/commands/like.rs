@@ -8,6 +8,13 @@ use crate::ui;
 pub use snob_engine::actions::writes::like::Verb;
 
 pub async fn run(args: LikeArgs, verb: Verb) -> Result<Outcome> {
+    if args.dry_run {
+        let action = match verb {
+            Verb::Like => snob_core::doc::confirm::CardAction::Like,
+            Verb::Unlike => snob_core::doc::confirm::CardAction::Unlike,
+        };
+        return crate::commands::follow::rehearse(action, &args.target, args.output.json).await;
+    }
     let request = snob_engine::api::writes::like::Request {
         verb,
         reel: args.target.clone(),

@@ -20,10 +20,7 @@ impl UseCase for Card {
         sends: Sends::Nothing,
         held: WhenHeld::Answer,
         fronts: Fronts {
-            cli: Offer::No(
-                "a person at a terminal is asked the question itself, and the profile a \
-                 follow reads before it",
-            ),
+            cli: Offer::Yes,
             mcp: Offer::Yes,
             app: Offer::No("the app's one write is the heart of the reel its Reels section shows"),
         },

@@ -32,6 +32,9 @@ a report.
   `consent_required` exits 6, where `-y` would have done it, and `budget_wait` (past
   `--max-wait`) exits 5, while their `code` stays `interrupted`. Whoever reads a number
   back reads it with the reason beside it (`outcome_told`): a job's, an MCP child's.
+- **`-o` writes the whole file or none**: the answer goes to a part file beside it, then
+  takes the name (`platform::files::write_bytes`), so a reader never sees half of it and a
+  failed run leaves the file there as it was. A file of that name is replaced, as before.
 - **No at sign in a command handed over to be typed back**: PowerShell eats an unquoted
   one, and the command answers about the user's own account.
 
@@ -45,6 +48,13 @@ only where standard input and standard error are both terminals (`ui::can_be_ask
 standard error redirected it would wait for an answer to a question nobody sees. A value
 read from standard input (`login --paste`, a header in `watch setup`) is read from a pipe
 under `--no-input` and refused from a terminal.
+
+`--dry-run` says what a command would do and does none of it. On `follow`, `unfollow`,
+`like` and `unlike` it is the confirmation card (`api::writes::Card`, the one an agent's
+question shows), read from what is stored here and sending nothing; on `logout` it is the
+sign-out's own survey (`sign_out::Request::dry_run`). `logout` asks before it signs out
+where a question can be asked, and `-y` answers it; with nobody to ask it signs out as it
+always did, since the app and scripts run it that way.
 
 ## What snob records
 
