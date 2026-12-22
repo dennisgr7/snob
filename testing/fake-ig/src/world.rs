@@ -497,7 +497,10 @@ impl World {
     }
 
     pub fn forget_likes(&self) {
-        self.state().clips.liked.clear();
+        let mut state = self.state();
+        state.clips.liked.clear();
+        state.posts.liked.clear();
+        state.stories.liked.clear();
     }
 
     pub fn serve_as_a_post(&self, n: usize) {
