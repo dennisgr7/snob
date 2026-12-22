@@ -428,7 +428,7 @@ async fn no_ffmpeg_shows_install_command_and_sends_nothing(cx: &mut TestAppConte
             "expected install command in {:?}",
             text.label()
         );
-        assert_eq!(window.find("reels-look-again").label(), Some("Look again"));
+        assert_eq!(window.find("reels-look-again").label(), Some("Refresh"));
     });
     assert!(
         !app.backend
@@ -457,7 +457,7 @@ async fn no_ffmpeg_uses_spec_wording_in_english_and_spanish_with_one_command(
             window.find("reels-no-ffmpeg-text").label(),
             Some("Reels need ffmpeg to play. Install it with winget install Gyan.FFmpeg, then restart snob."),
         );
-        assert_eq!(window.find("reels-look-again").label(), Some("Look again"));
+        assert_eq!(window.find("reels-look-again").label(), Some("Refresh"));
     });
 
     let backend_es = with_reels(4);
@@ -477,7 +477,7 @@ async fn no_ffmpeg_uses_spec_wording_in_english_and_spanish_with_one_command(
         assert!(!text.contains(" or "), "no English 'or' in Spanish: {text}");
         assert_eq!(
             window.find("reels-look-again").label(),
-            Some("Buscar de nuevo"), // i18n-allow
+            Some("Actualizar"), // i18n-allow
         );
     });
 }
@@ -685,7 +685,7 @@ async fn like_toggles_by_tab_coalesces_reverts_on_failure_and_disables_on_push_b
     app.press(cx, "l");
     app.until(cx, |window, cx| {
         window.find("reels-like").checked() == Some(true)
-            && app.shell.read(cx).announced == "The like did not go through."
+            && app.shell.read(cx).announced == "The like didn't go through."
     })
     .await;
 

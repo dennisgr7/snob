@@ -983,6 +983,52 @@ mod tests {
         );
     }
 
+    #[tokio::test]
+    async fn a_paused_automation_is_never_due_until_it_resumes() {
+        use snob_core::automation::{Account, Read};
+        let tmp = tempfile::tempdir().unwrap();
+        let paths = AppPaths::rooted_at(tmp.path());
+        let mut automation = Automation::new("cd34ef57", "Paused");
+        let trigger = automation.insert(
+            Step::Schedule {
+                when: snob_core::watch::schedule::Spec {
+                    every: Some(Duration::from_secs(3600)),
+                    ..Default::default()
+                },
+            },
+            (0, 0),
+        );
+        let lists = automation.insert(
+            Step::Read {
+                account: Some(Account::own(None)),
+                what: Read::Lists,
+                changes: None,
+            },
+            (200, 0),
+        );
+        automation.connect(trigger, lists).unwrap();
+        automation.paused = true;
+        crate::fixtures::save_automation_file(&paths, &automation).unwrap();
+        let now = snob_core::clock::now();
+        assert_eq!(next_run(&paths, &automation, now).unwrap().0, Next::Never);
+        let secrets = SecretStore::new(paths.clone(), true)
+            .with_service(&format!("snob-ig-test-paused-{}", std::process::id()));
+        let ran = run_due(
+            &paths,
+            &secrets,
+            None,
+            OpenConfig::default(),
+            &mut || unreachable!("nothing runs, so no front is made"),
+            &mut QuietAutomationObserver,
+        )
+        .await;
+        assert!(ran.is_empty());
+        let kept = super::super::find(&paths, "cd34ef57").unwrap().unwrap();
+        assert!(kept.paused, "the pause is kept with the automation");
+        automation.paused = false;
+        assert_eq!(next_run(&paths, &automation, now).unwrap().0, Next::Now);
+    }
+
     #[test]
     fn only_a_run_that_found_no_network_and_nothing_else_is_offline() {
         use snob_ig::error::IgError;

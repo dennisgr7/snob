@@ -36,6 +36,7 @@ pub(super) fn crash(shell: &mut Shell, look: &Look, cx: &mut Context<Shell>) -> 
     let palette = look.palette;
     let report = shell.crash.clone()?;
     let open = shell.crash_open;
+    let exports = shell.crash_card_offers_the_export();
     Some(
         card(look)
             .border_color(color(palette.control_line))
@@ -103,6 +104,21 @@ pub(super) fn crash(shell: &mut Shell, look: &Look, cx: &mut Context<Shell>) -> 
                         parts::small_button("crash-copy", look.tr("crash-copy"), true, look)
                             .on_click(cx.listener(|shell, _, _, cx| shell.copy_the_crash(cx))),
                     )
+                    .when(exports, |row| {
+                        row.child(
+                            parts::small_button(
+                                "crash-export",
+                                look.tr("offer-export"),
+                                !shell.exporting_after_failure,
+                                look,
+                            )
+                            .on_click(cx.listener(
+                                |shell, _, window, cx| {
+                                    shell.export_after_failure(window, cx);
+                                },
+                            )),
+                        )
+                    })
                     .child(
                         parts::small_button("crash-dismiss", look.tr("crash-dismiss"), true, look)
                             .on_click(cx.listener(|shell, _, window, cx| {
@@ -218,12 +234,6 @@ pub fn home(
     );
     let page = page(shell, title, phase, &look)
         .children(crash(shell, &look, cx))
-        .children(shell.onboarding().map(|progress| {
-            div()
-                .w_full()
-                .max_w(sp(560.))
-                .child(super::progress::bar(progress, &look))
-        }))
         .children(notice(shell, &look, cx));
     if !with_feed {
         return page
@@ -721,15 +731,6 @@ fn last_scan(
             })),
         );
     }
-    buttons = buttons.child(
-        parts::small_button("home-see-changes", look.tr("home-see-changes"), true, look)
-            .accessibility_label(look.tr("home-see-changes-open"))
-            .flex_1()
-            .min_h(px(shape::MIN_TARGET))
-            .on_click(cx.listener(|shell, _, window, cx| {
-                shell.open_own_profile(window, cx);
-            })),
-    );
     card.child(buttons)
 }
 

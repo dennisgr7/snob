@@ -336,7 +336,7 @@ fn last_lines(said: &str) -> String {
 
 const STDERR_LINES: usize = 40;
 
-const SCREENS: [&str; 96] = [
+const SCREENS: [&str; 95] = [
     "start",
     "paste",
     "failed",
@@ -380,7 +380,6 @@ const SCREENS: [&str; 96] = [
     "automation-leave",
     "profile",
     "profile-scrolled",
-    "profile-split",
     "profile-options",
     "profile-about",
     "viewer",
@@ -523,6 +522,27 @@ fn walk_to(wanted: &Wanted, names: fn(&str) -> Vec<String>) -> usize {
         .iter()
         .rposition(|screen| names(screen).iter().any(|name| wanted.has(name)))
         .map_or(0, |last| last + 1)
+}
+
+async fn menu_of_a_step(app: &mut Driven, id: &str) -> anyhow::Result<()> {
+    app.click(id).await?;
+    app.until("the step's settings", |seen| {
+        node(seen, "step-dialog").is_ok()
+    })
+    .await?;
+    app.press("escape").await?;
+    app.until("its settings closed", |seen| {
+        node(seen, "step-dialog").is_err()
+    })
+    .await?;
+    for _ in 0..60 {
+        let seen = app.press("tab").await?;
+        if node(&seen, id).is_ok_and(|step| step.focused == Some(true)) {
+            app.press("enter").await?;
+            return Ok(());
+        }
+    }
+    bail!("Tab never reached {id}")
 }
 
 async fn reach(stage: &mut Stage<'_>, screen: &str) -> anyhow::Result<()> {
@@ -780,7 +800,6 @@ async fn reach(stage: &mut Stage<'_>, screen: &str) -> anyhow::Result<()> {
         }
         "automation-search" => {
             let app = stage.app()?;
-            app.click("editor-actions").await?;
             app.click("editor-shelf-search").await?;
             app.until("the search open", |seen| {
                 node(seen, "editor-shelf-field").is_ok()
@@ -790,8 +809,7 @@ async fn reach(stage: &mut Stage<'_>, screen: &str) -> anyhow::Result<()> {
         }
         "automation-menu" => {
             let app = stage.app()?;
-            app.click("node#2").await?;
-            app.press("enter").await?;
+            menu_of_a_step(app, "node#2").await?;
             app.until("the menu", |seen| {
                 scenarios::bounds(seen, "node-menu").is_ok()
             })
@@ -801,8 +819,6 @@ async fn reach(stage: &mut Stage<'_>, screen: &str) -> anyhow::Result<()> {
             let app = stage.app()?;
             app.press("escape").await?;
             app.click("node#1").await?;
-            app.press("enter").await?;
-            app.click("node-menu-configure").await?;
             app.until("the dialog", |seen| {
                 scenarios::bounds(seen, "step-dialog").is_ok()
             })
@@ -832,10 +848,9 @@ async fn reach(stage: &mut Stage<'_>, screen: &str) -> anyhow::Result<()> {
                 node(seen, "step-dialog").is_err()
             })
             .await?;
-            app.click("node#1").await?;
-            app.press("enter").await?;
+            menu_of_a_step(app, "node#1").await?;
             app.click("node-menu-remove").await?;
-            app.click("editor-back").await?;
+            app.click("band-back").await?;
             app.until("the question", |seen| {
                 scenarios::bounds(seen, "leave-question").is_ok()
             })
@@ -867,11 +882,6 @@ async fn reach(stage: &mut Stage<'_>, screen: &str) -> anyhow::Result<()> {
         "profile-scrolled" => {
             let app = stage.app()?;
             turned(app, "panel", PROFILE_TURN).await?;
-        }
-        "profile-split" => {
-            let app = stage.app()?;
-            turned(app, "panel", 0.0).await?;
-            app.click("profile-layout").await?;
         }
         "profile-options" => {
             stage.app()?.click("profile-options").await?;
@@ -1109,7 +1119,7 @@ async fn reach(stage: &mut Stage<'_>, screen: &str) -> anyhow::Result<()> {
             }))?;
             let app = stage.app()?;
             app.until("the scan resting", |seen| {
-                scenarios::scan_says(seen, |said| said.starts_with("Resting"))
+                scenarios::scan_says(seen, |said| said.starts_with("Waiting to keep a safe pace"))
             })
             .await?;
         }
@@ -1121,7 +1131,7 @@ async fn reach(stage: &mut Stage<'_>, screen: &str) -> anyhow::Result<()> {
             }))?;
             let app = stage.app()?;
             app.until("the scan waiting for the day", |seen| {
-                scenarios::scan_says(seen, |said| said.starts_with("Waiting for the day"))
+                scenarios::scan_says(seen, |said| said.starts_with("Waiting for the daily limit"))
             })
             .await?;
         }
@@ -1208,7 +1218,7 @@ async fn reach(stage: &mut Stage<'_>, screen: &str) -> anyhow::Result<()> {
             app.until("the fans, a later read short", |seen| {
                 seen.screen == "scan"
                     && label(seen, "people-progress")
-                        .is_ok_and(|said| said.contains("did not finish"))
+                        .is_ok_and(|said| said.contains("didn't finish"))
             })
             .await?;
             pictures_settled(stage).await;
@@ -1250,8 +1260,6 @@ async fn reach(stage: &mut Stage<'_>, screen: &str) -> anyhow::Result<()> {
             app.until("the flow", |seen| node(seen, "node#2").is_ok())
                 .await?;
             app.click("node#2").await?;
-            app.press("enter").await?;
-            app.click("node-menu-configure").await?;
             app.until("the dialog", |seen| node(seen, "step-dialog").is_ok())
                 .await?;
             app.click("action-other").await?;
@@ -1667,7 +1675,7 @@ async fn reach(stage: &mut Stage<'_>, screen: &str) -> anyhow::Result<()> {
             app.until("no ffmpeg screen in Spanish", |seen| {
                 label(seen, "reels-no-ffmpeg-text").is_ok_and(|said| {
                     said.contains("Instálalo con") && !said.contains(" or ") // i18n-allow
-                }) && label(seen, "reels-look-again").is_ok_and(|said| said == "Buscar de nuevo") // i18n-allow
+                }) && label(seen, "reels-look-again").is_ok_and(|said| said == "Actualizar") // i18n-allow
             })
             .await?;
         }
@@ -3317,14 +3325,14 @@ mod tests {
 
     #[test]
     fn a_walk_stops_at_the_last_screen_with_something_wanted() {
-        let filters = words(&["post-comments", "profile-split"]);
+        let filters = words(&["post-comments", "profile-options"]);
         let wanted = Wanted(&filters);
         assert_eq!(walk_to(&wanted, pictures_of), at("post-comments") + 1);
         assert_eq!(walk_to(&wanted, audits_of), at("post-comments") + 1);
-        let filters = words(&["profile-split"]);
+        let filters = words(&["profile-options"]);
         assert_eq!(
             walk_to(&Wanted(&filters), pictures_of),
-            at("profile-split") + 1
+            at("profile-options") + 1
         );
     }
 

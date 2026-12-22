@@ -25,6 +25,19 @@ impl Frequency {
         Self::Day,
         Self::Advanced,
     ];
+
+    pub fn offered(shown: Self) -> Vec<Self> {
+        [
+            Self::Day,
+            Self::Week,
+            Self::Month,
+            Self::Year,
+            Self::Advanced,
+        ]
+        .into_iter()
+        .filter(|one| *one != Self::Year || shown == Self::Year)
+        .collect()
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -43,6 +56,13 @@ pub enum Unit {
 
 impl Unit {
     pub const ALL: [Self; 4] = [Self::Minutes, Self::Hours, Self::Days, Self::Weeks];
+
+    pub fn offered(shown: Self) -> Vec<Self> {
+        Self::ALL
+            .into_iter()
+            .filter(|one| matches!(one, Self::Minutes | Self::Hours) || *one == shown)
+            .collect()
+    }
 
     pub fn secs(self) -> u64 {
         match self {
@@ -885,6 +905,18 @@ mod tests {
     use super::*;
     use proptest::prelude::*;
     use snob_core::watch::schedule::MAX_INTERVAL_SECS;
+
+    #[test]
+    fn a_year_and_an_interval_in_days_or_weeks_are_offered_only_when_already_kept() {
+        use Frequency::{Advanced, Day, Month, Week, Year};
+        assert_eq!(Frequency::offered(Day), [Day, Week, Month, Advanced]);
+        assert_eq!(Frequency::offered(Year), [Day, Week, Month, Year, Advanced]);
+        assert_eq!(Unit::offered(Unit::Hours), [Unit::Minutes, Unit::Hours]);
+        assert_eq!(
+            Unit::offered(Unit::Weeks),
+            [Unit::Minutes, Unit::Hours, Unit::Weeks]
+        );
+    }
 
     const DAY: u64 = 86_400;
 

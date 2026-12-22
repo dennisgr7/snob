@@ -55,21 +55,21 @@ pub fn label(command: Command, shell: &Shell, look: &Look) -> String {
 }
 
 pub fn note(command: Command, look: &Look) -> String {
-    look.tr(match command {
+    let id = match command {
         Command::SignInBrowser => "palette-note-browser",
         Command::SignInPaste => "palette-note-paste",
         Command::Go(Place::Home) => "palette-note-home",
-        Command::Go(Place::Search) => "palette-note-search",
-        Command::Go(Place::Reels) => "palette-note-reels",
         Command::Go(Place::Automations) => "palette-note-automations",
         Command::Settings => "palette-note-settings",
         Command::AddAccount => "palette-note-add",
-        Command::SwitchTo(_) => "palette-note-switch",
-        Command::Profile => "palette-note-profile",
-        Command::SignOut => "palette-note-sign-out",
         Command::OpenLogs => "palette-note-logs",
         Command::CopyReport => "palette-note-report",
-    })
+        Command::Go(Place::Search | Place::Reels)
+        | Command::SwitchTo(_)
+        | Command::Profile
+        | Command::SignOut => return String::new(),
+    };
+    look.tr(id)
 }
 
 fn drawing(command: Command) -> &'static str {
@@ -167,7 +167,9 @@ fn row(
     Button::new(("palette-command", at))
         .role(Role::ListBoxOption)
         .accessibility_label(listed.name.clone())
-        .aria_description(listed.note.clone())
+        .when(!listed.note.is_empty(), |row| {
+            row.aria_description(listed.note.clone())
+        })
         .aria_selected(selected)
         .aria_position_in_set(at + 1)
         .aria_size_of_set(of)
@@ -219,14 +221,16 @@ fn row(
                         .when(selected, |name| name.font_weight(FontWeight::MEDIUM))
                         .child(listed.name.clone()),
                 )
-                .child(
-                    div()
-                        .truncate()
-                        .text_size(sp(shape::MIN_TEXT))
-                        .line_height(sp(16.))
-                        .text_color(color(colors.secondary))
-                        .child(listed.note.clone()),
-                ),
+                .when(!listed.note.is_empty(), |text| {
+                    text.child(
+                        div()
+                            .truncate()
+                            .text_size(sp(shape::MIN_TEXT))
+                            .line_height(sp(16.))
+                            .text_color(color(colors.secondary))
+                            .child(listed.note.clone()),
+                    )
+                }),
         )
         .children(keys.map(|keys| parts::kbd::caps(keys.caps, look)))
         .on_click(cx.listener(move |shell, _, window, cx| {

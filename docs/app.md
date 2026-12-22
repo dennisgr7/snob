@@ -36,8 +36,10 @@ whether or not it is enabled.
 - **The loading ring turns only while the window is in front and battery saving is off**
   (`parts::ring`); elsewhere it stands still, so a window looked away from asks for no
   frame. Reduced motion keeps it turning, as a system's own spinner does.
-- **Home's crash card stays beside the export question** (`ui/offer.rs`): the card is the
-  report, the question is the record.
+- **Home's crash card holds the export question after a crash**
+  (`Shell::crash_card_offers_the_export`): "Export…" sits with the report, and Dismiss
+  answers both. The question asks in a dialog of its own (`ui/offer.rs`) only after a
+  failure, or a crash whose report is gone.
 - **GPUI blurs nothing inside the window**, so what scrolls shows through a veil of
   plain color, opaque where the system asks for more contrast or less transparency. A
   heading that stays over its list (`ui::scroll::Stays`) is drawn after it, so a screen
@@ -76,6 +78,12 @@ whether or not it is enabled.
 - **The way back is a section's own** (`state::flow`): going to a section from the rail,
   its key or the palette starts the way back anew, so a section's own screen is a root
   and the band's Back arrow stands there, disabled, where it is always drawn.
+- **The way in counts no steps**: each of its screens says what it asks. The welcome gives
+  way to Enter, Escape or a press before its time is up, and adding an account goes
+  straight home without it (`state::flow`).
+- **A note under a choice is there only where the choice's name leaves something out**:
+  the palette's actions, the editor's kinds of step and the settings say their name alone
+  when it is enough.
 - **One "⋯" menu holds what a post, a reel or a story offers beyond its marks**: the
   feed's cards, the post viewer, the Reels section and the story viewer open it with the
   same button, and `s` opens it in the viewers. Downloading, copying the link and opening
@@ -97,8 +105,8 @@ whether or not it is enabled.
   `state::home::WIDEST`; the stories and the posts start at the title's left edge.
   Narrower, or under larger text, the summary is a strip of its cards side by side above
   the feed, wrapping as the width asks. While the tray and the feed cannot be read Home
-  is the summary alone, as wide as its cards were. The crash card, the way in's
-  progress and the telemetry notice stay over both columns; the other accounts' scans are
+  is the summary alone, as wide as its cards were. The crash card and the telemetry
+  notice stay over both columns; the other accounts' scans are
   listed under the summary's automations.
 - **The stories tray pages sideways by arrows** (`ui::screens::feed`): a round arrow sits at
   each end that has more stories past it and moves the tray most of its width; the wheel
@@ -165,7 +173,26 @@ only starts `snob watch once --when-due` (`background::Asks`).
   with Try again, never as no automation. A run that failed is drawn in the error's color
   with its icon and offers the log.
 - **Leaving an automation as it was opened asks nothing**, whatever it lacks
-  (`state::editing::Editing::leaving`); a change that leaves it unable to run asks first.
+  (`state::editing::Editing::leaving`); a change that leaves it unable to run asks first,
+  and each problem the question names goes to the step it is about with its settings
+  open, or to the name (`go_to_the_problem`).
+- **The list's search shows from six automations** (`screens::automations::SEARCH_FROM`),
+  or while something is typed in it: fewer are read at a glance.
+- **The editor's panel is one list** (`state::shelf`): the triggers, then the actions,
+  filters and outputs under their headings, all searched at once, and only the triggers
+  while the canvas has none. A step added joins the step selected when the two can be
+  joined, in the same undo (`Editing::insert_after`). A press on a step that does not move
+  it opens its settings, as Enter does; the band's Back leaves the editor.
+- **A schedule offers what a person picks**: every day, week or month, or Advanced, whose
+  intervals are minutes or hours; a year, or an interval kept in days or weeks, is shown
+  as it was saved (`state::schedule::Frequency::offered`). A run's requests are in its
+  tooltip and in what a screen reader hears, not a line of their own.
+- **A card and its page open the same "⋯" menu** (`screens::automation_menu`): Run now,
+  Pause or Resume, Rename, Open editor, Notifications and Delete; the page has no trash
+  and no arrow of its own, the band's goes back. **Pause keeps the automation as it is**
+  and stops its schedule (docs/engine.md, "Automations"): the card says Paused and the
+  page that it runs only when started. `watch.toml`'s schedule is the file's, so it has
+  neither Pause nor Delete.
 
 ### Notifications
 
@@ -225,6 +252,11 @@ the start what failed or was left waiting while the app was closed.
   so the yes would spend the day's accounts on a scan that shows nothing. `snob scan`, a
   job's `scan` and `snob_scan` walk it, their dry run says so, and what was read is
   served as cut short.
+- **A scan of the own account may go unasked**: its question offers "Don't ask again for
+  my account" (`Prefs::asks_before_own_scan`, turned back on in Settings > General), and
+  then the press starts it, unless the question would warn of something
+  (`Question::goes_unasked`): a cap, days of waiting, a read here or elsewhere, a pause
+  or a cost unknown. Another account's scan always asks.
 - **A profile's lists are one line that keeps its height**: the two counts, the scan's
   button or how far the scan is with its Stop, and "More details". What a scan crossed,
   where it is and how it ended are in its details (`overlays::scan_details`), so nothing
@@ -291,7 +323,8 @@ the start what failed or was left waiting while the app was closed.
   still keeps and reports it for `snob mcp settings --card`.
 - **What agents may do** is a line an action under the agents' permissions: ask first,
   always allow or block, each a segment (docs/mcp.md, "What agents may do"). It is said to
-  govern agents alone: nothing the app does reads it.
+  govern agents alone: nothing the app does reads it. An action no agent is offered yet
+  is left out, its setting kept, and the writes a day are a count between − and +.
 - **The app has no switch to stop recording**: the counts are the least it keeps, and
   left off by `snob telemetry off` the section turns it on again on a press; while a
   variable in the environment turns it off (`DO_NOT_TRACK`, `SNOB_TELEMETRY=0`, `CI`) it
@@ -360,6 +393,9 @@ header says whose it is, then when and where, the date first and the place under
 up to two lines of its own, when both do not fit; what is still cut is whole in its
 tooltip and in what a screen reader hears.
 
+- **A profile lays itself out by the room it has** (`state::profile::layout_for`): its card
+  beside the tabs where both fit, above them where they do not, with nothing to choose.
+  Its username is words, not a button; its "⋯" menu copies it.
 - **A tab's next page is read as the person scrolls toward its end**, within a window of
   it, or when what was read does not fill the window, which nobody can scroll: a profile
   opened and left as it came reads no page further (`state::profile::reads_on`).

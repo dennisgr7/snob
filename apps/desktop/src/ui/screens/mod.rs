@@ -22,7 +22,6 @@ mod paste;
 pub mod people;
 pub mod post;
 pub mod profile;
-mod progress;
 mod reels;
 mod reels_comments;
 pub mod scanning;
@@ -100,38 +99,7 @@ pub fn render(
     window: &mut Window,
     cx: &mut Context<Shell>,
 ) -> AnyElement {
-    let way_in = matches!(
-        shell.shown(),
-        Screen::Start { .. }
-            | Screen::Updating { .. }
-            | Screen::Browser
-            | Screen::Paste
-            | Screen::Failed { .. }
-            | Screen::Welcome(_)
-    );
-    let progress = shell.onboarding().filter(|_| way_in);
-    let screen = shown(shell, phase, window, cx);
-    match progress {
-        Some(progress) => {
-            let look = Look::now(cx);
-            div()
-                .flex_1()
-                .flex()
-                .flex_col()
-                .child(
-                    div()
-                        .flex_none()
-                        .flex()
-                        .justify_center()
-                        .px(sp(32.))
-                        .pt(sp(24.))
-                        .child(progress::bar(progress, look)),
-                )
-                .child(screen)
-                .into_any_element()
-        }
-        None => screen,
-    }
+    shown(shell, phase, window, cx)
 }
 
 fn shown(

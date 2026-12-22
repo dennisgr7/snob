@@ -973,6 +973,9 @@ expression: "serde_json::to_string_pretty(&listed).unwrap()"
                     ],
                     "type": "object"
                   },
+                  "paused": {
+                    "type": "boolean"
+                  },
                   "problems": {
                     "items": {
                       "type": [
@@ -1109,7 +1112,8 @@ expression: "serde_json::to_string_pretty(&listed).unwrap()"
                   "problems",
                   "next",
                   "runs",
-                  "scheduler_alive"
+                  "scheduler_alive",
+                  "paused"
                 ],
                 "type": "object"
               },

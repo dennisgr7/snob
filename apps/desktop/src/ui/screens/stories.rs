@@ -292,7 +292,7 @@ pub fn render(
                     .absolute()
                     .inset_0()
                     .children(cards)
-                    .child(whose)
+                    .when(page.is_highlights(), |stage| stage.child(whose))
                     .child(close)
                     .children(arrows)
                     .children(notice)
@@ -534,14 +534,8 @@ fn shown_card(
     };
     let again = |kind: Kind| {
         let page = entity.clone();
-        parts::button(
-            "stories-retry",
-            look.tr("reels-try-again"),
-            kind,
-            true,
-            look,
-        )
-        .on_click(move |_, window, cx| page.update(cx, |page, cx| page.retry(window, cx)))
+        parts::button("stories-retry", look.tr("try-again"), kind, true, look)
+            .on_click(move |_, window, cx| page.update(cx, |page, cx| page.retry(window, cx)))
     };
     let waiting = |window: &mut Window| {
         div()

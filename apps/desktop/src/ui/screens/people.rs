@@ -1098,7 +1098,7 @@ fn selection_bar(
                 .on_click(move |_, window, cx| copy(window, cx)),
         )
         .child(
-            parts::small_button("people-cancel", look.tr("people-cancel"), true, look).on_click({
+            parts::small_button("people-cancel", look.tr("cancel"), true, look).on_click({
                 let list = list.clone();
                 move |_, window, cx| list.update(cx, |list, cx| list.stop_choosing(window, cx))
             }),
@@ -1318,7 +1318,7 @@ mod tests {
         assert_eq!(
             not_whole_words(&declared, &en).as_deref(),
             Some(
-                "Instagram shows only part of this list (60 declared), so it was not read to its end."
+                "Instagram shows only part of this list (60 declared), so it wasn't read to its end."
             )
         );
         assert_eq!(
@@ -1336,7 +1336,7 @@ mod tests {
         );
         assert_eq!(
             not_whole_words(&unknown, &en).as_deref(),
-            Some("Instagram shows only part of this list, so it was not read to its end.")
+            Some("Instagram shows only part of this list, so it wasn't read to its end.")
         );
         assert_eq!(
             not_whole_words(&unknown, &es).as_deref(),
@@ -1346,7 +1346,7 @@ mod tests {
         );
         assert_eq!(
             not_whole_words(&answered(false, None), &en).as_deref(),
-            Some("The list was not read to its end.")
+            Some("The list wasn't read to its end.")
         );
         assert_eq!(not_whole_words(&answered(true, None), &en), None);
     }

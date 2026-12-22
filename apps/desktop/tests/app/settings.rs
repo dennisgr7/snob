@@ -203,12 +203,8 @@ async fn one_section_is_shown_and_its_category_is_the_one_marked(cx: &mut TestAp
                 "About",
             ]
         );
-        for group in [
-            "settings-group-appearance",
-            "settings-group-background",
-            "settings-group-updates",
-        ] {
-            assert_eq!(window.find(group).role(), Some(Role::Heading), "{group}");
+        for group in ["settings-group-appearance", "settings-group-updates"] {
+            assert!(window.try_find(group).is_none(), "{group}: no heading");
         }
         for elsewhere in ["settings-mcp", "settings-storage", "settings-about"] {
             assert!(window.try_find(elsewhere).is_none(), "{elsewhere}");
@@ -527,7 +523,7 @@ async fn the_bar_beside_a_long_section_is_dragged_to_its_end(cx: &mut TestAppCon
 async fn the_row_of_updates_says_what_a_check_answered(cx: &mut TestAppContext) {
     let backend = me();
     let app = at_the_settings(cx, backend.clone()).await;
-    assert_eq!(app.label_of(cx, "settings-update-label"), "Version 1.4.2");
+    assert_eq!(app.label_of(cx, "settings-update-label"), "Updates");
     assert_eq!(app.label_of(cx, "settings-update"), "Check for updates");
     assert!(
         !shown(&app, cx, "settings-update-label-note"),
@@ -553,7 +549,7 @@ async fn the_row_of_updates_says_what_a_check_answered(cx: &mut TestAppContext) 
         window
             .find("settings-update-label-note")
             .label()
-            .is_some_and(|note| note.starts_with("Could not check."))
+            .is_some_and(|note| note.starts_with("Couldn't check."))
     })
     .await;
 
@@ -563,7 +559,7 @@ async fn the_row_of_updates_says_what_a_check_answered(cx: &mut TestAppContext) 
     app.click(cx, "settings-update");
     app.until(cx, |window, _| {
         window.find("settings-update-label-note").label()
-            == Some("This copy does not update itself.")
+            == Some("This copy doesn't update itself.")
     })
     .await;
     assert!(disabled(&app, cx, "settings-update"));
@@ -586,7 +582,7 @@ async fn a_version_found_is_fetched_and_the_button_starts_the_app_again(cx: &mut
     assert!(backend.asked().contains(&Asked::FetchUpdate));
     assert!(
         app.label_of(cx, "settings-update-label-note")
-            .starts_with("The new version is ready.")
+            .starts_with("Restart snob to finish updating.")
     );
     assert_eq!(app.system.restarts(), 0);
     app.click(cx, "settings-update");
@@ -607,7 +603,7 @@ async fn a_version_that_could_not_be_fetched_offers_to_download_it_again(cx: &mu
     .await;
     assert_eq!(
         app.label_of(cx, "settings-update-label-note"),
-        "The new version could not be downloaded."
+        "The new version couldn't be downloaded."
     );
 
     backend.script(|script| {
@@ -630,7 +626,7 @@ async fn a_copy_a_package_manager_owns_is_never_offered_an_install(cx: &mut Test
     cx.run_until_parked();
     assert_eq!(
         app.label_of(cx, "settings-update-label-note"),
-        "A newer version is out."
+        "A new version is available."
     );
     assert_eq!(app.label_of(cx, "settings-update"), "Check for updates");
     app.click(cx, "settings-update");
@@ -652,7 +648,7 @@ async fn a_version_found_at_the_start_that_waits_for_a_press_is_offered_for_down
     cx.run_until_parked();
     assert_eq!(
         app.label_of(cx, "settings-update-label-note"),
-        "A newer version is out."
+        "A new version is available."
     );
     assert_eq!(app.label_of(cx, "settings-update"), "Download and install");
     assert!(

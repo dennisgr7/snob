@@ -92,9 +92,22 @@ impl Editing {
     }
 
     pub fn insert(&mut self, step: Step, at: (i32, i32)) -> Option<NodeId> {
+        self.insert_after(step, at, None)
+    }
+
+    pub fn insert_after(
+        &mut self,
+        step: Step,
+        at: (i32, i32),
+        after: Option<NodeId>,
+    ) -> Option<NodeId> {
         let mut made = None;
         self.change(false, |automation| {
-            made = Some(automation.insert(step, at));
+            let id = automation.insert(step, at);
+            if let Some(from) = after {
+                automation.connect(from, id).ok();
+            }
+            made = Some(id);
             true
         });
         made
@@ -259,7 +272,7 @@ impl Saves {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use snob_core::automation::{Account, Only, Read};
+    use snob_core::automation::{Account, Edge, Only, Read};
     use snob_core::watch::schedule::Spec;
     use std::time::Duration;
 
@@ -287,6 +300,36 @@ mod tests {
             .unwrap();
         editing.connect(trigger, action).unwrap();
         editing
+    }
+
+    #[test]
+    fn a_step_added_after_another_is_joined_to_it_when_it_can_be_in_one_undo() {
+        let mut editing = Editing::open(Automation::new("a1", "Daily"), false);
+        let trigger = editing.insert(every_day(), (0, 0)).unwrap();
+        let read = Step::Read {
+            account: Some(Account::own(None)),
+            what: Read::Lists,
+            changes: None,
+        };
+        let action = editing.insert_after(read, (260, 0), Some(trigger)).unwrap();
+        assert_eq!(
+            editing.automation().edges,
+            vec![Edge {
+                from: trigger,
+                to: action
+            }]
+        );
+        let back = editing
+            .insert_after(every_day(), (0, 100), Some(action))
+            .unwrap();
+        assert_eq!(editing.automation().edges.len(), 1, "no arrow backward");
+        assert!(editing.automation().node(back).is_some());
+        assert!(editing.undo());
+        assert!(editing.undo());
+        assert!(
+            editing.automation().edges.is_empty(),
+            "the step and its arrow go together"
+        );
     }
 
     #[test]

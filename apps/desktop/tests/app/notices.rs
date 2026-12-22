@@ -302,7 +302,7 @@ async fn the_start_says_once_what_failed_and_what_waits_since_the_app_was_closed
     assert_eq!(shown[0].title, "While snob was closed");
     assert_eq!(
         shown[0].body,
-        "Daily lists did not go well.\n\
+        "Daily lists didn't go well.\n\
          2 automations were due and run now: Daily lists, Weekly."
     );
 
@@ -351,7 +351,7 @@ async fn pressing_a_notification_of_a_run_opens_its_automation_and_a_button_its_
         assert!(window.find("automation-body").visible(), "its history");
     });
 
-    app.click(cx, "automation-back");
+    app.click(cx, "band-back");
     app.click(cx, "rail-home");
     app.until_screen(cx, |screen| *screen == Screen::Home).await;
     app.system.say(Event::Opened {

@@ -675,6 +675,7 @@ pub fn card_steps_words(automation: &Automation, look: &Look) -> String {
 pub fn card_when_words(automation: &Automation, look: &Look) -> String {
     use crate::state::automations::{Runs, card_runs};
     match card_runs(automation) {
+        Runs::On(_) if automation.paused => look.tr("automation-paused"),
         Runs::On(specs) => specs
             .into_iter()
             .map(|spec| schedule_words(spec, look))
@@ -963,7 +964,7 @@ mod tests {
         assert_eq!(
             found_lines(&[refused(&["followers"])], now, &speaking("en")).unwrap(),
             [
-                "Followers \u{b7} @someone: Instagram shows only part of this list, so it was not compared."
+                "Followers \u{b7} @someone: Instagram shows only part of this list, so it wasn't compared."
             ]
         );
         assert!(
@@ -982,7 +983,7 @@ mod tests {
             )
             .unwrap(),
             [
-                "Followers \u{b7} @someone: Instagram shows only part of this list, so it was not compared.",
+                "Followers \u{b7} @someone: Instagram shows only part of this list, so it wasn't compared.",
                 "@someone: nothing could be looked at this time.",
             ],
             "the other list, refused for another reason, is not left unsaid"
@@ -1030,7 +1031,7 @@ mod tests {
         assert_eq!(
             found_lines(&found, now, &speaking("en")).unwrap(),
             [
-                "Followers \u{b7} @someone: 3 came, 1 went, 120 accounts in all.",
+                "Followers \u{b7} @someone: 3 new, 1 lost, 120 accounts in all.",
                 "  + @came",
                 "  and 2 more",
                 "  \u{2212} @went",
@@ -1038,13 +1039,13 @@ mod tests {
                 "Posts \u{b7} @someone: 1 new.",
                 "Only the newest posts were read: an older one may have gone unreported.",
                 "2 files saved.",
-                "It could not run: something in its steps keeps it from running. Edit it to see what.",
+                "It couldn't run: something in its steps keeps it from running. Edit it to see what.",
             ]
         );
         let spanish = found_lines(&found, now, &speaking("es")).unwrap();
         assert_eq!(
             spanish[0],
-            "Seguidores \u{b7} @someone: entraron 3 y salieron 1; 120 cuentas en total." // i18n-allow
+            "Seguidores \u{b7} @someone: nuevas: 3, perdidas: 1; 120 cuentas en total." // i18n-allow
         );
         assert_eq!(spanish[2], "  y 2 m\u{e1}s"); // i18n-allow
         assert_eq!(spanish[5], "Publicaciones \u{b7} @someone: 1 nueva."); // i18n-allow
@@ -1140,8 +1141,8 @@ mod tests {
             card_steps_words(&automation, &en),
             "Followers and following (Your account) \u{2192} Only what changed \u{2192} Send to a webhook"
         );
-        assert_eq!(card_when_words(&automation, &en), "By hand");
-        assert_eq!(card_when_words(&automation, &speaking("es")), "A mano");
+        assert_eq!(card_when_words(&automation, &en), "Manual");
+        assert_eq!(card_when_words(&automation, &speaking("es")), "Manual");
     }
 
     #[test]
@@ -1517,8 +1518,8 @@ mod tests {
             next_run_words(&Next::At(hours(24 * 30)), now, &en),
             "October 17 at 10:00"
         );
-        assert_eq!(next_run_words(&Next::ByHand, now, &en), "By hand");
-        assert_eq!(next_run_words(&Next::ByHand, now, &es), "A mano");
+        assert_eq!(next_run_words(&Next::ByHand, now, &en), "Manual");
+        assert_eq!(next_run_words(&Next::ByHand, now, &es), "Manual");
     }
 
     #[test]

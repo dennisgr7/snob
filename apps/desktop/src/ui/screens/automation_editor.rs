@@ -6,8 +6,8 @@ use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, Bounds, ClickEvent, ContentMask, Context, Corners, CursorStyle, Div, FocusHandle,
     FontWeight, KeyDownEvent, KeyUpEvent, MouseButton, MouseDownEvent, MouseMoveEvent,
-    MouseUpEvent, PathBuilder, Role, ScrollEvent, Stateful, Transformation, Window, canvas, div,
-    fill, point, px, radians, relative, size,
+    MouseUpEvent, PathBuilder, Role, ScrollEvent, Stateful, Window, canvas, div, fill, point, px,
+    relative, size,
 };
 use snob_core::automation::{Node, NodeId, Stage};
 
@@ -17,7 +17,7 @@ use crate::state::automations::{
     ARROW_PANS, Bend, Canvas, NODE_H, NODE_W, PANEL_INSET, PANEL_WIDTH, comes_in_at, head, heading,
     inputs_for, leaves_at, panel_width, route,
 };
-use crate::state::shelf::{At, has_a_trigger};
+use crate::state::shelf::has_a_trigger;
 use crate::theme::motion;
 use crate::theme::tokens::shape;
 use crate::ui::assets;
@@ -608,26 +608,26 @@ pub fn editor(
         }))
         .on_mouse_up(
             MouseButton::Left,
-            cx.listener(|page, event: &MouseUpEvent, _, cx| {
-                page.let_go_of_the_canvas(event.position, cx);
+            cx.listener(|page, event: &MouseUpEvent, window, cx| {
+                page.let_go_of_the_canvas(event.position, window, cx);
             }),
         )
         .on_mouse_up(
             MouseButton::Middle,
-            cx.listener(|page, event: &MouseUpEvent, _, cx| {
-                page.let_go_of_the_canvas(event.position, cx);
+            cx.listener(|page, event: &MouseUpEvent, window, cx| {
+                page.let_go_of_the_canvas(event.position, window, cx);
             }),
         )
         .on_mouse_up_out(
             MouseButton::Left,
-            cx.listener(|page, event: &MouseUpEvent, _, cx| {
-                page.let_go_of_the_canvas(event.position, cx);
+            cx.listener(|page, event: &MouseUpEvent, window, cx| {
+                page.let_go_of_the_canvas(event.position, window, cx);
             }),
         )
         .on_mouse_up_out(
             MouseButton::Middle,
-            cx.listener(|page, event: &MouseUpEvent, _, cx| {
-                page.let_go_of_the_canvas(event.position, cx);
+            cx.listener(|page, event: &MouseUpEvent, window, cx| {
+                page.let_go_of_the_canvas(event.position, window, cx);
             }),
         )
         .on_scroll(cx.listener(|page, event: &ScrollEvent, _, cx| {
@@ -764,16 +764,6 @@ fn top_bar(
         .gap(sp(8.))
         .p(px(8.))
         .pr(sp(10.))
-        .child(
-            tool_button(
-                "editor-back",
-                look.tr("editor-back"),
-                assets::BACK,
-                true,
-                look,
-            )
-            .on_click(cx.listener(|page, _, window, cx| page.leave_the_editor(window, cx))),
-        )
         .child(
             tool_button(
                 "editor-undo",
@@ -929,38 +919,16 @@ fn shelf(
         .map(|at| now.saturating_duration_since(at));
     let moved = look.moved(motion::ENTER, 16.0, 1.0);
     let came = coming_in(since, 0, moved.lasts, reduce, window);
-    let side = if editor.shelf.forward() { 1.0 } else { -1.0 };
-    let body = match editor.shelf.at() {
-        At::Kinds => kinds(editor, since, reduce, look, window, cx),
-        At::In(kind) => steps_of(
-            Steps::of(kind),
-            editor,
-            since,
-            now,
-            reduce,
-            look,
-            window,
-            cx,
-        ),
-    };
+    let body = every_step(editor, since, now, reduce, look, window, cx);
     div()
         .relative()
-        .left(px(side * moved.travels * (1.0 - came)))
+        .top(px(moved.travels * (1.0 - came)))
         .opacity(came)
         .flex()
         .flex_col()
         .gap(sp(2.))
         .children(body)
         .into_any_element()
-}
-
-fn kind_drawing(steps: Steps) -> &'static str {
-    match steps {
-        Steps::Triggers => assets::AUTOMATIONS,
-        Steps::Actions => assets::FOLLOWERS,
-        Steps::Filters => assets::CONDITION,
-        Steps::Outputs => assets::WEBHOOK,
-    }
 }
 
 fn drawing_box(drawing: &'static str, trigger: bool, look: &Look) -> Div {
@@ -995,95 +963,7 @@ fn shelf_heading(name: String, look: &Look) -> Stateful<Div> {
         .child(name)
 }
 
-fn kinds(
-    editor: &Editor,
-    since: Option<Duration>,
-    reduce: bool,
-    look: &Look,
-    window: &mut Window,
-    cx: &mut Context<AutomationsPage>,
-) -> Vec<AnyElement> {
-    let palette = look.palette;
-    let moved = look.moved(motion::ENTER, 6.0, 1.0);
-    let mut shown = vec![
-        shelf_heading(look.tr("editor-steps-title"), look)
-            .px(sp(8.))
-            .pt(sp(6.))
-            .pb(sp(8.))
-            .test_support()
-            .into_any_element(),
-    ];
-    for steps in Steps::ALL {
-        let (id, name) = steps_heading(steps, look);
-        let note = look.tr(&format!("{id}-note"));
-        let presence = coming_in(since, steps.at() + 1, moved.lasts, reduce, window);
-        shown.push(
-            Button::new(id)
-                .accessibility_label(name.clone())
-                .track_focus(&editor.kinds[steps.at()])
-                .w_full()
-                .relative()
-                .top(px(moved.travels * (1.0 - presence)))
-                .opacity(presence)
-                .flex()
-                .items_center()
-                .justify_start()
-                .gap(sp(10.))
-                .px(sp(8.))
-                .py(sp(8.))
-                .rounded(px(shape::CONTROL_RADIUS))
-                .focus_visible(parts::focus_ring(&palette))
-                .cursor_pointer()
-                .hover(move |style| style.bg(color_at(palette.text, 0.05)))
-                .child(drawing_box(
-                    kind_drawing(steps),
-                    steps == Steps::Triggers,
-                    look,
-                ))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .flex()
-                        .flex_col()
-                        .items_start()
-                        .gap(px(2.))
-                        .text_left()
-                        .child(
-                            div()
-                                .text_size(sp(13.))
-                                .font_weight(FontWeight::MEDIUM)
-                                .text_color(color(palette.text))
-                                .child(name),
-                        )
-                        .child(
-                            div()
-                                .text_size(sp(12.))
-                                .line_height(sp(16.))
-                                .text_color(color(palette.secondary))
-                                .child(note),
-                        ),
-                )
-                .child(
-                    parts::icon(assets::CHEVRON, 14.)
-                        .flex_none()
-                        .text_color(color(palette.secondary))
-                        .with_transformation(Transformation::rotate(radians(
-                            -std::f32::consts::FRAC_PI_2,
-                        ))),
-                )
-                .on_click(cx.listener(move |page, _, window, cx| {
-                    page.enter_the_steps(steps, window, cx);
-                }))
-                .into_any_element(),
-        );
-    }
-    shown
-}
-
-#[expect(clippy::too_many_arguments, reason = "one frame's worth of the panel")]
-fn steps_of(
-    steps: Steps,
+fn every_step(
     editor: &Editor,
     since: Option<Duration>,
     now: Instant,
@@ -1093,7 +973,7 @@ fn steps_of(
     cx: &mut Context<AutomationsPage>,
 ) -> Vec<AnyElement> {
     let palette = look.palette;
-    let (id, name) = steps_heading(steps, look);
+    let name = look.tr("editor-steps-title");
     let held = editor.shelf.held();
     let search = editor.search.as_ref();
     let typed = search
@@ -1118,7 +998,7 @@ fn steps_of(
                         .inset_0()
                         .flex()
                         .items_center()
-                        .when(held, |title| title.px(sp(8.)))
+                        .px(sp(8.))
                         .opacity(1.0 - grown)
                         .font_weight(FontWeight::BOLD)
                         .text_size(sp(14.))
@@ -1145,7 +1025,7 @@ fn steps_of(
                 window,
             );
             shelf_heading(name.clone(), look)
-                .when(held, |heading| heading.px(sp(8.)))
+                .px(sp(8.))
                 .relative()
                 .left(px(moved.travels * (1.0 - back)))
                 .opacity(back)
@@ -1158,19 +1038,6 @@ fn steps_of(
         .items_center()
         .gap(sp(4.))
         .pb(sp(4.))
-        .children((!held).then(|| {
-            tool_button(
-                "editor-shelf-back",
-                look.tr("editor-shelf-back"),
-                assets::BACK,
-                true,
-                look,
-            )
-            .track_focus(&editor.shelf_back)
-            .on_click(cx.listener(|page, _, window, cx| {
-                page.back_to_the_kinds(window, cx);
-            }))
-        }))
         .child(title_row)
         .child(
             tool_button(
@@ -1191,74 +1058,85 @@ fn steps_of(
             })),
         );
 
-    let first = held.then(|| {
-        div()
-            .id("editor-shelf-first")
-            .test_support()
-            .role(Role::Note)
-            .aria_label(look.tr("editor-shelf-first"))
-            .px(sp(8.))
-            .pb(sp(6.))
-            .text_size(sp(12.))
-            .line_height(sp(16.))
-            .text_color(color(palette.secondary))
-            .child(look.tr("editor-shelf-first"))
-    });
-
-    let found: Vec<(usize, Item)> = steps
-        .items()
-        .into_iter()
-        .enumerate()
-        .filter(|(_, item)| {
-            let name = look.tr(item.id());
-            let note = look.tr(&format!("{}-note", item.id()));
-            crate::state::shelf::found(&name, &note, &typed)
-        })
-        .collect();
     let moved = look.moved(motion::ENTER, 6.0, 1.0);
     let travels = if reduce { 0.0 } else { 6.0 };
-    let list = if found.is_empty() {
-        let none = look.tr_with("editor-shelf-none", &[("typed", typed.trim())]);
-        div()
-            .id("editor-shelf-none")
-            .test_support()
-            .role(Role::Status)
-            .aria_label(none.clone())
-            .px(sp(8.))
-            .py(sp(10.))
-            .text_size(sp(13.))
-            .text_color(color(palette.secondary))
-            .child(none)
-            .into_any_element()
-    } else {
-        div()
-            .id((id, 1usize))
-            .test_support()
-            .role(Role::List)
-            .aria_label(name)
-            .flex()
-            .flex_col()
-            .gap(sp(2.))
-            .pb(sp(6.))
-            .children(found.into_iter().enumerate().map(|(shown, (at, item))| {
-                let presence = coming_in(since, shown + 1, moved.lasts, reduce, window);
-                let unavailable = item == Item::Notify && !editor.notifies;
-                item_row(
-                    item,
-                    steps,
-                    (id, at),
-                    (presence, travels),
-                    unavailable,
-                    look,
-                    cx,
-                )
-            }))
-            .into_any_element()
-    };
-
     let mut shown = vec![header.into_any_element()];
-    shown.extend(first.map(IntoElement::into_any_element));
-    shown.push(list);
+    let mut row = 0;
+    for steps in Steps::ALL {
+        if held && steps != Steps::Triggers {
+            continue;
+        }
+        let found: Vec<(usize, Item)> = steps
+            .items()
+            .into_iter()
+            .enumerate()
+            .filter(|(_, item)| {
+                let name = look.tr(item.shelf_id());
+                let note = look.tr(&format!("{}-note", item.shelf_id()));
+                crate::state::shelf::found(&name, &note, &typed)
+            })
+            .collect();
+        if found.is_empty() {
+            continue;
+        }
+        let (id, group) = steps_heading(steps, look);
+        shown.push(
+            div()
+                .id(id)
+                .test_support()
+                .role(Role::Heading)
+                .aria_level(3)
+                .aria_label(group.clone())
+                .px(sp(8.))
+                .pt(sp(8.))
+                .text_size(sp(shape::MIN_TEXT))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(color(palette.secondary))
+                .child(group.clone())
+                .into_any_element(),
+        );
+        shown.push(
+            div()
+                .id((id, 1usize))
+                .test_support()
+                .role(Role::List)
+                .aria_label(group)
+                .flex()
+                .flex_col()
+                .gap(sp(2.))
+                .children(found.into_iter().map(|(at, item)| {
+                    row += 1;
+                    let presence = coming_in(since, row, moved.lasts, reduce, window);
+                    let unavailable = item == Item::Notify && !editor.notifies;
+                    item_row(
+                        item,
+                        steps,
+                        (id, at),
+                        (presence, travels),
+                        unavailable,
+                        look,
+                        cx,
+                    )
+                }))
+                .into_any_element(),
+        );
+    }
+    if shown.len() == 1 {
+        let none = look.tr_with("editor-shelf-none", &[("typed", typed.trim())]);
+        shown.push(
+            div()
+                .id("editor-shelf-none")
+                .test_support()
+                .role(Role::Status)
+                .aria_label(none.clone())
+                .px(sp(8.))
+                .py(sp(10.))
+                .text_size(sp(13.))
+                .text_color(color(palette.secondary))
+                .child(none)
+                .into_any_element(),
+        );
+    }
     shown
 }
 
@@ -1272,8 +1150,8 @@ fn item_row(
     cx: &mut Context<AutomationsPage>,
 ) -> AnyElement {
     let palette = look.palette;
-    let name = look.tr(item.id());
-    let note = look.tr(&format!("{}-note", item.id()));
+    let name = look.tr(item.shelf_id());
+    let note = look.tr(&format!("{}-note", item.shelf_id()));
     let said = if soon {
         look.tr_with("editor-item-unavailable", &[("name", &name)])
     } else {

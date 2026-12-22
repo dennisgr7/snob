@@ -11,6 +11,7 @@ expression: "serde_json::to_string_pretty(&listed().to_json()).unwrap()"
         "at": 1773590400,
         "when": "at"
       },
+      "paused": false,
       "problems": [],
       "runs": [
         {
@@ -54,6 +55,7 @@ expression: "serde_json::to_string_pretty(&listed().to_json()).unwrap()"
         "at": null,
         "when": "never"
       },
+      "paused": true,
       "problems": [
         "it reads nothing"
       ],

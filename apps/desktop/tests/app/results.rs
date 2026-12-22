@@ -648,8 +648,8 @@ async fn an_earlier_whole_scan_is_shown_dated_beside_why_a_later_read_did_not_fi
             "en",
             concat!(
                 "15 accounts. Last whole scan today at 14:13. ",
-                "A later read did not finish: ",
-                "Instagram shows only part of the following, so it was not crossed.",
+                "A later read didn't finish: ",
+                "Instagram shows only part of the following, so it wasn't compared.",
             ),
         ),
         (
@@ -658,7 +658,7 @@ async fn an_earlier_whole_scan_is_shown_dated_beside_why_a_later_read_did_not_fi
                 "15 cuentas. Último escaneo completo hoy a las 14:13. ", // i18n-allow
                 "Una lectura posterior no terminó: ",                    // i18n-allow
                 "Instagram muestra solo parte de los seguidos, ",        // i18n-allow
-                "así que no se cruzaron.",                               // i18n-allow
+                "así que no se han comparado.",                          // i18n-allow
             ),
         ),
     ] {
@@ -696,7 +696,7 @@ async fn the_sets_and_subfilters_are_said_in_both_languages(cx: &mut TestAppCont
         assert_eq!(window.find("people-filters").label(), Some("Filtros"));
         assert_eq!(
             window.find(("people-set", 3usize)).label(),
-            Some("No les sigues, 9") // i18n-allow
+            Some("No los sigues, 9") // i18n-allow
         );
         assert_eq!(
             window.find(("people-set", 4usize)).label(),

@@ -143,7 +143,7 @@ fn scan_question(
     let palette = look.palette;
     let now = crate::ui::now::of(cx);
     let scans = shell.scans.clone();
-    let (title, body, listed, goes_on, can_go, trap, cancel, scroll, lines_focus) = {
+    let (title, body, listed, goes_on, can_go, trap, cancel, scroll, lines_focus, stop_asking) = {
         let tracker = scans.read(cx);
         let asking = tracker.asking.as_ref()?;
         let question = &asking.question;
@@ -171,6 +171,7 @@ fn scan_question(
             asking.cancel.clone(),
             asking.scroll.clone(),
             asking.lines.clone(),
+            (question.own && question.can_go).then_some(asking.stop_asking),
         )
     };
     let described = listed
@@ -274,6 +275,23 @@ fn scan_question(
             .child(parts::said("scan-question-goes-on", said))
             .into_any_element()
     });
+    let stop_asking = stop_asking.map(|on| {
+        let scans = scans.clone();
+        div()
+            .flex_none()
+            .child(
+                parts::checkbox(
+                    "scan-question-stop-asking",
+                    look.tr("scan-question-stop-asking"),
+                    on,
+                    look,
+                )
+                .on_click(move |_, _, cx| {
+                    scans.update(cx, |scans, cx| scans.stop_asking_for_the_own(cx));
+                }),
+            )
+            .into_any_element()
+    });
     let keep_from_scanning = {
         let scans = scans.clone();
         move |window: &mut Window, cx: &mut gpui_kit::App| {
@@ -319,7 +337,11 @@ fn scan_question(
             .alert(format!("{body} {described}"))
             .drawing(assets::SEARCH)
             .width(500.)
-            .body(std::iter::once(region.into_any_element()).chain(goes_on))
+            .body(
+                std::iter::once(region.into_any_element())
+                    .chain(goes_on)
+                    .chain(stop_asking),
+            )
             .answers(answers)
             .close(None, {
                 let keep = keep_from_scanning.clone();
@@ -446,7 +468,10 @@ fn scan_details(
                 profile.and_then(|profile| profile.following),
             ),
         };
-        let what = look.tr(id);
+        let what = look.tr(match side {
+            Side::Followers => "set-followers",
+            Side::Following => "set-following",
+        });
         let claimed = row.claimed.contains(&side);
         let number = count.map_or_else(|| "\u{2014}".to_string(), |n| grouped(n, language));
         let label = if claimed {
@@ -472,22 +497,14 @@ fn scan_details(
         .flatten();
     let (friends, unfollowers) = if own {
         (
-            ("scan-details-friends", "profile-friends-open"),
-            ("scan-details-unfollowers", "profile-unfollowers-open"),
+            ("set-friends", "profile-friends-open"),
+            ("set-unfollowers", "profile-unfollowers-open"),
         )
     } else {
         (
-            ("scan-details-mutual", "profile-mutual-open"),
-            (
-                "scan-details-unfollowers-theirs",
-                "profile-unfollowers-theirs-open",
-            ),
+            ("set-mutual", "profile-mutual-open"),
+            ("set-unfollowers-theirs", "profile-unfollowers-theirs-open"),
         )
-    };
-    let fans = if own {
-        "scan-details-fans"
-    } else {
-        "scan-details-fans-theirs"
     };
     let mut crossings = Vec::new();
     for (id, set, count, (what, label)) in [
@@ -501,7 +518,7 @@ fn scan_details(
             "profile-fans",
             ScanSet::Fans,
             tally.as_ref().map(|tally| tally.fans),
-            (fans, "profile-fans-open"),
+            ("set-fans", "profile-fans-open"),
         ),
         (
             "profile-unfollowers",

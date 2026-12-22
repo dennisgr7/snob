@@ -16,7 +16,7 @@ use crate::backend::Telemetry;
 use crate::backend::{AccountStorage, ChatYes, McpChange, McpClient, McpSettings, Storage};
 use crate::state::about::{self, Credit};
 use crate::state::prefs::ThemeChoice;
-use crate::state::settings::{self as listed, Group, Row, Section};
+use crate::state::settings::{self as listed, Row, Section};
 use crate::state::storage;
 use crate::state::updates::{Press, Stand};
 use crate::theme::tokens::{Scheme, frame, shape};
@@ -115,27 +115,6 @@ fn heading_id(section: Section) -> &'static str {
         Section::Diagnostics => "settings-diagnostics",
         Section::About => "settings-about",
         Section::Thanks => "settings-thanks",
-    }
-}
-
-fn group_heading(group: Group) -> Option<&'static str> {
-    match group {
-        Group::Appearance => Some("settings-group-appearance"),
-        Group::Background => Some("settings-group-background"),
-        Group::Privacy => Some("settings-group-privacy"),
-        Group::Updates => Some("settings-group-updates"),
-        Group::Server
-        | Group::Apps
-        | Group::Limits
-        | Group::Diagnostics
-        | Group::Disk
-        | Group::Kept
-        | Group::Accounts
-        | Group::Snob
-        | Group::Developer
-        | Group::Thanks
-        | Group::Credits
-        | Group::Whole => None,
     }
 }
 
@@ -348,6 +327,7 @@ fn words(row: Row, storage: Option<&Storage>, look: &Look) -> String {
             "settings-start-with-system-keywords",
         ]),
         Row::KeepInTray => all(&["settings-keep-in-tray", "settings-keep-in-tray-keywords"]),
+        Row::AskOwnScan => all(&["settings-ask-own-scan", "settings-ask-own-scan-keywords"]),
         Row::Incognito => all(&[
             "settings-incognito",
             "settings-incognito-on",
@@ -453,7 +433,7 @@ fn words(row: Row, storage: Option<&Storage>, look: &Look) -> String {
             "settings-diagnostics-keywords",
         ]),
         Row::Update => all(&[
-            "settings-group-updates",
+            "settings-update-title",
             "settings-update-check",
             "settings-update-fetch",
             "settings-update-restart",
@@ -491,7 +471,6 @@ fn words(row: Row, storage: Option<&Storage>, look: &Look) -> String {
                 "{} {}",
                 all(&[
                     "settings-mcp-clients",
-                    "settings-mcp-clients-note",
                     "mcp-tile-claude-desktop",
                     "mcp-tile-claude-code",
                     "settings-mcp-keywords",
@@ -694,45 +673,49 @@ fn what_agents_may_do(mcp: &McpSettings, page: Entity<SettingsPage>, look: &Look
         .child(sub_line(
             "settings-mcp-may-do",
             look.tr("settings-mcp-may-do"),
-            Some(look.tr("settings-mcp-may-do-note")),
+            None,
             look,
         ))
-        .children(mcp.permissions.iter().map(|each| {
-            let action = each.action;
-            let id = format!("settings-mcp-may-{}", action.as_str());
-            let label = look.tr(&format!("settings-mcp-action-{}", action.as_str()));
-            let note = (!each.offered).then(|| look.tr("settings-mcp-may-not-offered"));
-            sub_line(&id, label.clone(), note, look).child(
-                parts::segmented(format!("{id}-states"), label.clone(), look).children(
-                    each.states.iter().map(|&state| {
-                        let page = page.clone();
-                        let said = look.tr(permission_id(state));
-                        let named = look.tr_with(
-                            "settings-mcp-may-named",
-                            &[("action", &label), ("state", &said)],
-                        );
-                        parts::segment(
-                            SharedString::from(format!("{id}-{}", state.as_str())),
-                            said,
-                            each.state == state,
-                            look,
-                        )
-                        .accessibility_label(named)
-                        .on_click(move |_, _, cx| {
-                            page.update(cx, |page, cx| {
-                                page.change_mcp(
-                                    McpChange {
-                                        permissions: vec![(action, state)],
-                                        ..McpChange::default()
-                                    },
-                                    cx,
+        .children(
+            mcp.permissions
+                .iter()
+                .filter(|each| each.offered)
+                .map(|each| {
+                    let action = each.action;
+                    let id = format!("settings-mcp-may-{}", action.as_str());
+                    let label = look.tr(&format!("settings-mcp-action-{}", action.as_str()));
+                    sub_line(&id, label.clone(), None, look).child(
+                        parts::segmented(format!("{id}-states"), label.clone(), look).children(
+                            each.states.iter().map(|&state| {
+                                let page = page.clone();
+                                let said = look.tr(permission_id(state));
+                                let named = look.tr_with(
+                                    "settings-mcp-may-named",
+                                    &[("action", &label), ("state", &said)],
                                 );
-                            });
-                        })
-                    }),
-                ),
-            )
-        }))
+                                parts::segment(
+                                    SharedString::from(format!("{id}-{}", state.as_str())),
+                                    said,
+                                    each.state == state,
+                                    look,
+                                )
+                                .accessibility_label(named)
+                                .on_click(move |_, _, cx| {
+                                    page.update(cx, |page, cx| {
+                                        page.change_mcp(
+                                            McpChange {
+                                                permissions: vec![(action, state)],
+                                                ..McpChange::default()
+                                            },
+                                            cx,
+                                        );
+                                    });
+                                })
+                            }),
+                        ),
+                    )
+                }),
+        )
 }
 
 fn address_field(
@@ -1516,6 +1499,32 @@ fn row(
             )
             .into_any_element()
         }),
+        Row::AskOwnScan => apart(|| {
+            let known = page_entity.read(cx).asks_before_own_scan;
+            let on = known.unwrap_or(true);
+            let page = page_entity.clone();
+            line(
+                "settings-ask-own-scan-label",
+                look.tr("settings-ask-own-scan"),
+                Some(look.tr("settings-ask-own-scan-note")),
+                first,
+                look,
+            )
+            .child(
+                toggle(
+                    "settings-ask-own-scan",
+                    look.tr("settings-ask-own-scan"),
+                    on && known.is_some(),
+                    look,
+                )
+                .on_click(move |_, _, cx| {
+                    if known.is_some() {
+                        page.update(cx, |page, cx| page.ask_before_own_scan(!on, cx));
+                    }
+                }),
+            )
+            .into_any_element()
+        }),
         Row::Language => apart(|| {
             line(
                 "settings-language-label",
@@ -1714,8 +1723,10 @@ fn row(
         }),
         Row::McpClients => apart(|| {
             let note = match &mcp_said {
-                Some(said @ (McpSaid::Copied(..) | McpSaid::Refused)) => mcp_said_words(said, look),
-                _ => look.tr("settings-mcp-clients-note"),
+                Some(said @ (McpSaid::Copied(..) | McpSaid::Refused)) => {
+                    Some(mcp_said_words(said, look))
+                }
+                _ => None,
             };
             div()
                 .flex()
@@ -1726,7 +1737,7 @@ fn row(
                 .child(line(
                     "settings-mcp-clients-label",
                     look.tr("settings-mcp-clients"),
-                    Some(note),
+                    note,
                     true,
                     look,
                 ))
@@ -1823,10 +1834,18 @@ fn row(
                                         div()
                                             .flex()
                                             .gap(sp(8.))
+                                            .items_center()
                                             .child(
-                                                parts::small_button(
+                                                parts::icon_button(
                                                     "settings-mcp-fewer",
-                                                    look.tr("settings-mcp-fewer"),
+                                                    look.tr_with(
+                                                        "stepper-less",
+                                                        &[(
+                                                            "what",
+                                                            &look.tr("settings-mcp-writes-a-day"),
+                                                        )],
+                                                    ),
+                                                    assets::MINUS,
                                                     writes > 1,
                                                     look,
                                                 )
@@ -1845,9 +1864,24 @@ fn row(
                                                 }),
                                             )
                                             .child(
-                                                parts::small_button(
+                                                div()
+                                                    .min_w(sp(28.))
+                                                    .text_center()
+                                                    .text_size(sp(14.))
+                                                    .font_weight(FontWeight::MEDIUM)
+                                                    .child(writes.to_string()),
+                                            )
+                                            .child(
+                                                parts::icon_button(
                                                     "settings-mcp-more",
-                                                    look.tr("settings-mcp-more"),
+                                                    look.tr_with(
+                                                        "stepper-more",
+                                                        &[(
+                                                            "what",
+                                                            &look.tr("settings-mcp-writes-a-day"),
+                                                        )],
+                                                    ),
+                                                    assets::ADD,
                                                     writes < most,
                                                     look,
                                                 )
@@ -2394,8 +2428,7 @@ fn row(
         }),
         Row::Update => apart(|| {
             let stand = shell.update_stand();
-            let version = shell.backend().version();
-            let label = look.tr_with("settings-update-version", &[("version", &version)]);
+            let label = look.tr("settings-update-title");
             let offers = look.tr(match stand.offers() {
                 Press::Check => "settings-update-check",
                 Press::Fetch => "settings-update-fetch",
@@ -2694,7 +2727,7 @@ fn update_note(stand: Stand, look: &Look) -> Option<String> {
         Stand::Current => look.tr("settings-update-current"),
         Stand::Unreached => look.tr("settings-update-unreached"),
         Stand::Off => look.tr("settings-update-off"),
-        Stand::Out => look.tr("settings-update-out"),
+        Stand::Out | Stand::Elsewhere => look.tr("settings-update-out"),
         Stand::Fetching(None) => look.tr("settings-update-fetching"),
         Stand::Fetching(Some(percent)) => look.tr_with(
             "settings-update-fetching-percent",
@@ -2702,7 +2735,6 @@ fn update_note(stand: Stand, look: &Look) -> Option<String> {
         ),
         Stand::Staged => look.tr("settings-update-staged"),
         Stand::NotFetched => look.tr("settings-update-not-fetched"),
-        Stand::Elsewhere => look.tr("settings-update-elsewhere"),
     })
 }
 
@@ -2773,20 +2805,13 @@ pub fn recorded_view(shell: &Shell, look: &Look, window: &Window, cx: &App) -> O
     let page_entity = shell.settings.as_ref()?;
     let view = page_entity.read(cx).recorded.as_ref()?;
     let title = look.tr("recorded-title");
-    let (note, lines): (String, Vec<String>) = match &view.recorded {
-        None => (look.tr("telemetry-reading"), Vec::new()),
-        Some(None) => (look.tr("telemetry-unread"), Vec::new()),
+    let (note, lines): (Option<String>, Vec<String>) = match &view.recorded {
+        None => (Some(look.tr("telemetry-reading")), Vec::new()),
+        Some(None) => (Some(look.tr("telemetry-unread")), Vec::new()),
         Some(Some(recorded)) if recorded.events.is_empty() => {
-            (look.tr("recorded-none"), Vec::new())
+            (Some(look.tr("recorded-none")), Vec::new())
         }
-        Some(Some(recorded)) => (
-            look.tr_count(
-                "recorded-note",
-                recorded.events.len() as u64,
-                &[("count", &recorded.events.len().to_string())],
-            ),
-            recorded.events.iter().map(recorded_line).collect(),
-        ),
+        Some(Some(recorded)) => (None, recorded.events.iter().map(recorded_line).collect()),
     };
     let (trap, close): (FocusHandle, FocusHandle) = (view.focus.clone(), view.close.clone());
     let page_close = page_entity.clone();
@@ -2816,12 +2841,12 @@ pub fn recorded_view(shell: &Shell, look: &Look, window: &Window, cx: &App) -> O
     });
     Some(
         Dialog::new("recorded", title, &trap)
-            .described(note.clone())
             .drawing(assets::LIST)
             .width(720.)
             .max_height(0.85)
             .body(
-                std::iter::once(paragraph("recorded-note", note, look).into_any_element())
+                note.map(|note| paragraph("recorded-note", note, look).into_any_element())
+                    .into_iter()
                     .chain(lines),
             )
             .close(None, move |_, window, cx| {
@@ -3149,15 +3174,9 @@ pub fn modal(
                     .find(|(each, _)| *each == section)
                     .map(|(_, rows)| rows.as_slice())
                     .unwrap_or_default();
-                for (group, rows) in listed::grouped(rows) {
+                for (_, rows) in listed::grouped(rows) {
                     let held = card(shell, &page_entity, &rows, look, window, cx);
-                    body.push(
-                        match group_heading(group) {
-                            Some(name) => headed(name, look.tr(name), held, look),
-                            None => held,
-                        }
-                        .into_any_element(),
-                    );
+                    body.push(held.into_any_element());
                 }
             }
             None => {

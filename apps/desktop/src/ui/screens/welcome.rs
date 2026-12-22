@@ -1,9 +1,9 @@
 use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, Context, FontWeight, Role, div, px};
+use gpui_kit::{AnyElement, Context, FontWeight, KeyDownEvent, Role, div, px};
 
 use super::{column, handle};
-use crate::state::flow::Named;
+use crate::state::flow::{Event, Named};
 use crate::ui::look::{Look, color, sp};
 use crate::ui::parts;
 use crate::ui::shell::{Phase, Shell};
@@ -53,6 +53,17 @@ pub fn render(
     });
 
     column(Phase { rise: 0.0, ..phase })
+        .id("welcome")
+        .test_support()
+        .cursor_pointer()
+        .on_click(cx.listener(|shell, _, window, cx| {
+            shell.happened(Event::Welcomed, window, cx);
+        }))
+        .on_key_down(cx.listener(|shell, event: &KeyDownEvent, window, cx| {
+            if event.keystroke.key == "enter" {
+                shell.happened(Event::Welcomed, window, cx);
+            }
+        }))
         .children(picture)
         .child(
             div()

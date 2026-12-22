@@ -12,12 +12,11 @@ pub enum Layout {
     Split,
 }
 
-impl Layout {
-    pub fn other(self) -> Self {
-        match self {
-            Self::Stacked => Self::Split,
-            Self::Split => Self::Stacked,
-        }
+pub fn layout_for(room: f32, split_from: f32, scale: f32) -> Layout {
+    if room >= split_from * scale {
+        Layout::Split
+    } else {
+        Layout::Stacked
     }
 }
 
@@ -532,8 +531,9 @@ mod tests {
     #[test]
     fn the_layout_button_goes_from_one_layout_to_the_other_and_back() {
         assert_eq!(Layout::default(), Layout::Stacked);
-        assert_eq!(Layout::Stacked.other(), Layout::Split);
-        assert_eq!(Layout::Stacked.other().other(), Layout::Stacked);
+        assert_eq!(layout_for(1299.0, 1300.0, 1.0), Layout::Stacked);
+        assert_eq!(layout_for(1300.0, 1300.0, 1.0), Layout::Split);
+        assert_eq!(layout_for(1300.0, 1300.0, 1.5), Layout::Stacked);
     }
 
     #[test]

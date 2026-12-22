@@ -510,7 +510,7 @@ fn showing_stage(
                             .child(
                                 parts::button(
                                     "reels-retry",
-                                    look.tr("reels-try-again"),
+                                    look.tr("try-again"),
                                     Kind::Primary,
                                     true,
                                     look,
@@ -1273,7 +1273,7 @@ fn no_ffmpeg(command: &str, look: &Look, cx: &mut Context<Shell>) -> AnyElement 
 }
 
 fn feed_failed(look: &Look, cx: &mut Context<Shell>) -> AnyElement {
-    let again = asking_again("reels-retry", "reels-try-again", Kind::Primary, look, cx);
+    let again = asking_again("reels-retry", "try-again", Kind::Primary, look, cx);
     notice(
         420.,
         assets::ERROR,
@@ -1293,7 +1293,7 @@ fn paused_until(
         Some(at) => look.tr_with("reels-paused-until", &[("time", &clock(at))]),
         None => look.tr("reels-paused"),
     };
-    let again = asking_again("reels-retry", "reels-try-again", Kind::Secondary, look, cx);
+    let again = asking_again("reels-retry", "try-again", Kind::Secondary, look, cx);
     notice(
         420.,
         assets::PAUSED,

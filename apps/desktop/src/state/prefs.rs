@@ -167,6 +167,8 @@ pub struct Prefs {
     pub offered_start_with_system: bool,
     #[serde(default)]
     pub quiet_automations: Vec<String>,
+    #[serde(default = "default_true")]
+    pub asks_before_own_scan: bool,
     #[serde(flatten)]
     pub other: BTreeMap<String, serde_json::Value>,
 }
@@ -185,6 +187,7 @@ impl Default for Prefs {
             stories_advance: true,
             offered_start_with_system: false,
             quiet_automations: Vec::new(),
+            asks_before_own_scan: true,
             other: BTreeMap::new(),
         }
     }
@@ -318,6 +321,7 @@ mod tests {
             stories_advance: false,
             offered_start_with_system: true,
             quiet_automations: vec!["abcd1234".to_string()],
+            asks_before_own_scan: false,
             other: BTreeMap::new(),
         };
         prefs.save(&paths);
@@ -351,6 +355,10 @@ mod tests {
         assert!(
             prefs.stories_advance,
             "stories go on by themselves until told not to"
+        );
+        assert!(
+            prefs.asks_before_own_scan,
+            "a scan of the own account asks until told not to"
         );
 
         Prefs::change(&paths, |prefs| prefs.filters_open = true);

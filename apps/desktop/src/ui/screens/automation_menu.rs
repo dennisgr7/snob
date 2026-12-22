@@ -3,6 +3,7 @@ use gpui_kit::{AnyElement, Context, MouseButton, Role, Toggled, Window, div};
 
 use super::automation_dialogs::{item, item_said, labeled, modal};
 use super::words::automation_name;
+use crate::state::automations::{Runs, card_runs};
 use crate::ui::automations::AutomationsPage;
 use crate::ui::automations_menu::is_the_persons_own;
 use crate::ui::look::{Look, color, sp};
@@ -61,6 +62,25 @@ fn menu(page: &AutomationsPage, look: &Look, cx: &mut Context<AutomationsPage>) 
         .on_click(cx.listener(|page, _, window, cx| page.run_from_the_menu(window, cx)))
         .into_any_element(),
     ];
+    if own && matches!(card_runs(automation), Runs::On(_)) {
+        let paused = automation.paused;
+        items.push(
+            item(
+                "automation-menu-pause",
+                look.tr(if paused {
+                    "automation-menu-resume"
+                } else {
+                    "automation-menu-pause"
+                }),
+                if paused { assets::PLAY } else { assets::PAUSE },
+                look,
+            )
+            .on_click(cx.listener(|page, _, window, cx| {
+                page.pause_or_resume_from_the_menu(window, cx);
+            }))
+            .into_any_element(),
+        );
+    }
     if own {
         items.push(
             item(
@@ -135,7 +155,7 @@ fn menu(page: &AutomationsPage, look: &Look, cx: &mut Context<AutomationsPage>) 
     let shown = parts::menu(
         "automation-menu",
         look.tr_with("automation-menu", &[("name", &named)]),
-        240.,
+        crate::ui::automations_menu::MENU_WIDTH,
         look,
     );
     let shown = parts::menu_arrows(

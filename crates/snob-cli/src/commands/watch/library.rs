@@ -116,6 +116,7 @@ fn lines(listed: &Listed) -> Vec<String> {
     lines.push(format!(
         "  Next run: {}.",
         match (listed.next.when, listed.next.at) {
+            _ if listed.paused => "none while it is paused".to_string(),
             (When::Now, _) if listed.scheduler_alive => "due now".to_string(),
             (When::Now, _) => "due now, when snob is running".to_string(),
             (When::At, Some(at)) if listed.scheduler_alive => sentences::stored_on(at),
@@ -167,6 +168,7 @@ mod tests {
             },
             runs: Vec::new(),
             scheduler_alive: true,
+            paused: false,
         }
     }
 

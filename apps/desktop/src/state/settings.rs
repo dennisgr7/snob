@@ -41,6 +41,7 @@ pub enum Row {
     StartWithSystem,
     KeepInTray,
     Incognito,
+    AskOwnScan,
     Update,
     StorageDisk,
     StorageKind(Kind),
@@ -85,7 +86,7 @@ pub fn group(row: Row) -> Group {
     match row {
         Row::Theme | Row::Language => Group::Appearance,
         Row::StartWithSystem | Row::KeepInTray => Group::Background,
-        Row::Incognito => Group::Privacy,
+        Row::Incognito | Row::AskOwnScan => Group::Privacy,
         Row::Update => Group::Updates,
         Row::McpServer => Group::Server,
         Row::McpClients | Row::McpGrants => Group::Apps,
@@ -144,6 +145,7 @@ pub fn every(storage: Vec<Row>) -> Vec<(Section, Vec<Row>)> {
                 Row::StartWithSystem,
                 Row::KeepInTray,
                 Row::Incognito,
+                Row::AskOwnScan,
                 Row::Update,
             ],
         ),
@@ -286,6 +288,7 @@ mod tests {
             Row::StartWithSystem => "Start with the system automations background",
             Row::KeepInTray => "Keep running when the window closes notification area",
             Row::Incognito => "Incognito privacy seen stories",
+            Row::AskOwnScan => "Ask before scanning your account",
             Row::StorageDisk => "snob keeps 18.4 MB on this computer",
             Row::StorageKind(Kind::Cache) => "Cache What a view shows at once",
             Row::StorageKind(_) => "Databases Lists and walks",
@@ -299,7 +302,7 @@ mod tests {
             Row::DiagnosticsLevel => "Level Counts Failures Everything Stays on this computer",
             Row::DiagnosticsFiles => "Files Open folder See events Detailed logging",
             Row::DiagnosticsExport => "Export Copy the report",
-            Row::Update => "Version 1.4.2 Check for updates download install restart",
+            Row::Update => "Updates Check for updates download install restart",
             Row::About => "snob Version 1.4.2 MIT License",
             Row::Developer => "Developed by Dennis GitHub repository profile",
             Row::Thanks => "Acknowledgments thanks credits licenses",
@@ -354,7 +357,7 @@ mod tests {
                     Group::Background,
                     vec![Row::StartWithSystem, Row::KeepInTray]
                 ),
-                (Group::Privacy, vec![Row::Incognito]),
+                (Group::Privacy, vec![Row::Incognito, Row::AskOwnScan]),
                 (Group::Updates, vec![Row::Update]),
             ]
         );

@@ -67,10 +67,6 @@ const HIGHLIGHT_WIDTH: f32 = 72.0;
 const HIGHLIGHT_HEIGHT: f32 = 100.0;
 const HIGHLIGHT_RADIUS: f32 = shape::MEDIA_RADIUS;
 
-const NAMED_VIEW_FROM: f32 = 440.0;
-
-const NAMED_VIEW_ALONE_FROM: f32 = 300.0;
-
 const GRID_OVERSCAN_ROWS: usize = 2;
 const LIST_OVERSCAN_ITEMS: usize = 4;
 
@@ -369,24 +365,16 @@ pub fn render(
             glow: shell.glow.clone(),
         }
     };
-    let layout = shell.pages.layout;
     let showing = shell.pages.showing;
     let showing_from = shell.pages.showing_from;
     let popup = shell.pages.popup.as_ref().map(|popup| popup.kind);
-
-    let moved = look.moved(motion::ENTER, 10.0, 1.0);
-    let settled = shell
-        .pages
-        .laid_out_at
-        .map_or(1.0, |since| eased(since, moved.lasts, window));
-    let (presence, rise) = (
-        phase.presence * settled,
-        phase.rise + moved.travels * (1.0 - settled),
-    );
+    let (presence, rise) = (phase.presence, phase.rise);
 
     let scale = look.settings.text_scale();
     let page_room =
         f32::from(window.viewport_size().width) - frame::RAIL - frame::SIDE - 64.0 * scale;
+    let layout = profile::layout_for(page_room, STACKED_WIDTH + CARD_WIDTH, scale);
+    shell.pages.layout = layout;
     let page_room = match layout {
         Layout::Stacked => page_room.min(STACKED_WIDTH * scale),
         Layout::Split => page_room,
@@ -400,19 +388,7 @@ pub fn render(
     let tab_look = profile::tab_look(room, scale);
 
     let options = options(shell, &shown, popup, &look, window, cx);
-    let tools = bar(
-        layout,
-        showing,
-        showing_from,
-        options,
-        match layout {
-            Layout::Stacked => page_room >= NAMED_VIEW_FROM * scale,
-            Layout::Split => room >= NAMED_VIEW_ALONE_FROM * scale,
-        },
-        &look,
-        window,
-        cx,
-    );
+    let tools = bar(showing, options, &look, cx);
     let scroll = match layout {
         Layout::Stacked => shell.scroll.clone(),
         Layout::Split => shown.scroll.clone(),
@@ -607,22 +583,8 @@ pub fn render(
         .into_any_element()
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "the bar's state, the options built with their menu, and the view"
-)]
-fn bar(
-    layout: Layout,
-    showing: Showing,
-    showing_from: Option<(Showing, Instant)>,
-    options: Div,
-    named: bool,
-    look: &Look,
-    window: &mut Window,
-    cx: &mut Context<Shell>,
-) -> AnyElement {
+fn bar(showing: Showing, options: Div, look: &Look, cx: &mut Context<Shell>) -> AnyElement {
     let grid = showing == Showing::Grid;
-    let to_split = layout == Layout::Stacked;
     div()
         .id("profile-bar")
         .test_support()
@@ -631,9 +593,6 @@ fn bar(
         .items_center()
         .justify_end()
         .gap(sp(10.))
-        .when(named, |bar| {
-            bar.child(view_words(showing, showing_from, look, window))
-        })
         .child(
             parts::segmented("profile-showing", look.tr("profile-showing"), look)
                 .child(
@@ -651,10 +610,6 @@ fn bar(
                     )),
                 ),
         )
-        .child(
-            layout_button(to_split, look)
-                .on_click(cx.listener(|shell, _, _, cx| shell.change_the_layout(cx))),
-        )
         .child(options)
         .into_any_element()
 }
@@ -669,25 +624,6 @@ fn showing_segment(showing: Showing, on: bool, look: &Look) -> Button {
 
 fn bar_button_side(look: &Look) -> gpui_kit::Pixels {
     px(28. * look.settings.text_scale() + 8.)
-}
-
-fn layout_button(to_split: bool, look: &Look) -> Button {
-    parts::icon_button(
-        "profile-layout",
-        look.tr(if to_split {
-            "profile-layout-split"
-        } else {
-            "profile-layout-stacked"
-        }),
-        if to_split {
-            assets::LAYOUT_SPLIT
-        } else {
-            assets::LAYOUT_STACKED
-        },
-        true,
-        look,
-    )
-    .size(bar_button_side(look))
 }
 
 fn options_button(enabled: bool, look: &Look) -> Button {
@@ -728,68 +664,6 @@ fn options(
         window,
         cx,
     ))
-}
-
-fn showing_words(showing: Showing, look: &Look) -> String {
-    look.tr(match showing {
-        Showing::Grid => "profile-showing-grid",
-        Showing::List => "profile-showing-list",
-    })
-}
-
-fn view_words(
-    showing: Showing,
-    from: Option<(Showing, Instant)>,
-    look: &Look,
-    window: &mut Window,
-) -> AnyElement {
-    let palette = look.palette;
-    let moved = look.moved(motion::ENTER, 6.0, 1.0);
-    let crossed = from.map_or(1.0, |(_, since)| eased(since, moved.lasts, window));
-    let (leaving, coming) = profile::crossing(crossed);
-    let words = |showing: Showing, shown: f32, rise: f32| {
-        div()
-            .absolute()
-            .left_0()
-            .right_0()
-            .top(px(rise))
-            .h_full()
-            .flex()
-            .items_center()
-            .justify_end()
-            .whitespace_nowrap()
-            .opacity(shown)
-            .child(showing_words(showing, look))
-    };
-    let other = match showing {
-        Showing::Grid => Showing::List,
-        Showing::List => Showing::Grid,
-    };
-    div()
-        .id("profile-showing-words")
-        .test_support()
-        .aria_label(showing_words(showing, look))
-        .relative()
-        .flex_none()
-        .h(sp(28.))
-        .text_size(sp(13.))
-        .font_weight(FontWeight::MEDIUM)
-        .text_color(color(palette.secondary))
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .h(px(0.))
-                .overflow_hidden()
-                .whitespace_nowrap()
-                .child(showing_words(Showing::Grid, look))
-                .child(showing_words(Showing::List, look)),
-        )
-        .when(leaving > 0.0, |held| {
-            held.child(words(other, leaving, -moved.travels * (1.0 - leaving)))
-        })
-        .child(words(showing, coming, moved.travels * (1.0 - coming)))
-        .into_any_element()
 }
 
 #[expect(
@@ -1136,16 +1010,8 @@ fn names(
         Some(full) => look.tr_with("profile-title", &[("name", full), ("account", &at)]),
         None => at.clone(),
     };
-    let username = username_button(
-        named,
-        shown.profile.is_some(),
-        if full.is_some() { 17. } else { 24. },
-        look,
-    )
-    .when(full.is_some(), |button| button.relative().top(sp(-7.)))
-    .on_click(cx.listener(|shell, _, window, cx| {
-        shell.copy_of_the_profile("username", window, cx);
-    }));
+    let username = username_text(named, if full.is_some() { 17. } else { 24. }, look)
+        .when(full.is_some(), |text| text.relative().top(sp(-7.)));
     let follow = follow_button(shown, named, look, cx);
     let marks: Vec<Div> = shown
         .profile
@@ -1255,21 +1121,18 @@ fn follow_button(
     )
 }
 
-fn username_button(named: &Named, known: bool, size: f32, look: &Look) -> Button {
-    let palette = look.palette;
-    let copy = look.tr_with("profile-username-copy", &[("username", &username(named))]);
-    Button::new("profile-username")
-        .accessibility_label(copy.clone())
-        .tooltip(parts::tip(copy))
-        .disabled(!known || named.username.is_none())
+fn username_text(
+    named: &Named,
+    size: f32,
+    look: &Look,
+) -> gpui_kit::base::ObservedElement<gpui_kit::Stateful<Div>> {
+    div()
+        .id("profile-username")
+        .test_support()
+        .aria_label(handle(named))
         .min_h(px(shape::MIN_TARGET))
-        .min_w(px(shape::MIN_TARGET))
         .flex()
         .items_center()
-        .justify_center()
-        .rounded(px(shape::CONTROL_RADIUS))
-        .focus_visible(parts::focus_ring(&palette))
-        .cursor_pointer()
         .child(
             parts::username(look)
                 .font_weight(FontWeight::MEDIUM)
@@ -1489,9 +1352,9 @@ fn counters(
     let said = super::scanning::scan_said(&row, kept, now, look);
     let words = look.tr("scan-details");
     let name = if said.words.is_empty() {
-        look.tr("scan-details-open")
+        words.clone()
     } else {
-        format!("{} {}", look.tr("scan-details-open"), said.words)
+        format!("{words}. {}", said.words)
     };
     let details = line_button("profile-scan-details", words.clone(), true, look)
         .when(said.warned, |button| {
@@ -2009,7 +1872,7 @@ fn read_again(
     let page = shown.page.clone();
     let shell = cx.entity().downgrade();
     Some(
-        parts::small_button(id, look.tr("error-retry"), !shown.held_back, look).on_click(
+        parts::small_button(id, look.tr("try-again"), !shown.held_back, look).on_click(
             move |_, window, cx| {
                 let held_back = shell
                     .read_with(cx, |shell, _| shell.reads_held_back())
@@ -2748,7 +2611,7 @@ fn ending(
             .id("profile-reading-more")
             .test_support()
             .role(Role::Status)
-            .aria_label(look.tr("profile-reading-more"))
+            .aria_label(look.tr("reading-more-posts"))
             .w_full()
             .flex()
             .justify_center()
@@ -2765,14 +2628,14 @@ fn ending(
         .into_any_element(),
         Ending::Failed => {
             let said = match shown.further.failed.as_ref() {
-                Some(Unread::Failed(_)) | None => look.tr("profile-more-failed"),
+                Some(Unread::Failed(_)) | None => look.tr("more-posts-failed"),
                 Some(why) => unread_words(why, look),
             };
             status("profile-more-failed", said)
                 .child(
                     parts::small_button(
                         "profile-more-again",
-                        look.tr("profile-more-again"),
+                        look.tr("try-again"),
                         !shown.held_back,
                         look,
                     )
@@ -2850,17 +2713,10 @@ mod tests {
             }))
             .is_err()
         };
-        let me = Named {
-            pk: 42.into(),
-            username: Some("me".into()),
-        };
         for (what, button) in [
             ("grid", showing_segment(Showing::Grid, true, &look)),
             ("list", showing_segment(Showing::List, false, &look)),
-            ("layout", layout_button(true, &look)),
-            ("the other layout", layout_button(false, &look)),
             ("options", options_button(true, &look)),
-            ("username", username_button(&me, true, 17., &look)),
         ] {
             assert!(has_a_tip(button), "{what} has no tip");
         }

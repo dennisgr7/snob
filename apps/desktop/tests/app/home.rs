@@ -98,7 +98,7 @@ async fn home_lists_the_own_scan_first_with_its_counts_and_what_moved_then_the_o
     );
     assert_eq!(
         row_label(&app, cx, 1),
-        "@someone. Last scan today at 14:13. Lists of different moments."
+        "@someone. Last scan today at 14:13. Not compared: lists are from different times."
     );
     app.in_window(cx, |window, _| {
         assert_eq!(window.find("home-last-scan").label(), Some("Last scan"));
@@ -651,7 +651,7 @@ async fn a_posts_download_keeps_its_files_only_when_pressed(cx: &mut TestAppCont
         script.feed(None);
     });
     let app = feed_at(cx, backend.clone(), 1400., 1600.).await;
-    assert_eq!(label_of(&app, cx, "home-post-save"), "Save to Downloads");
+    assert_eq!(label_of(&app, cx, "home-post-save"), "Download");
     assert!(keeps_asked(&backend).is_empty(), "nothing is kept unasked");
 
     backend.hold();
@@ -699,7 +699,7 @@ async fn a_download_that_failed_is_said_and_not_asked_again(cx: &mut TestAppCont
 
     press_on(&app, cx, "home-post-save");
     app.until(cx, |_, cx| {
-        app.shell.read(cx).announced == "Could not save it."
+        app.shell.read(cx).announced == "Couldn't save it."
     })
     .await;
     cx.run_until_parked();
@@ -714,7 +714,7 @@ async fn a_download_that_failed_is_said_and_not_asked_again(cx: &mut TestAppCont
     });
     press_on(&app, cx, "home-post-save");
     app.until(cx, |_, cx| {
-        app.shell.read(cx).announced == "2 saved, 1 could not be saved"
+        app.shell.read(cx).announced == "2 saved, 1 couldn't be saved"
     })
     .await;
     cx.run_until_parked();

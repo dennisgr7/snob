@@ -75,10 +75,7 @@ async fn the_account_s_own_profile_opens_from_its_menu_with_its_names_counters_a
         assert_eq!(posts.role(), Some(Role::Tab));
         assert_eq!(posts.label(), Some("Posts · 48"));
         assert_eq!(posts.selected(), Some(true));
-        assert_eq!(
-            window.find(tab_button(Tab::Tagged)).label(),
-            Some("Mentioned in")
-        );
+        assert_eq!(window.find(tab_button(Tab::Tagged)).label(), Some("Tagged"));
         assert_eq!(
             window.find(("profile-highlight", 0usize)).role(),
             Some(Role::Button)
@@ -186,19 +183,20 @@ async fn a_profile_seen_before_shows_what_was_kept_at_once_while_the_band_says_i
 }
 
 #[gpui_kit::test]
-async fn the_layout_and_the_way_posts_are_shown_change_from_their_buttons(cx: &mut TestAppContext) {
+async fn the_width_lays_the_page_out_and_the_buttons_change_how_posts_are_shown(
+    cx: &mut TestAppContext,
+) {
     let app = own_profile(cx, me()).await;
-    assert_eq!(
-        app.label_of(cx, "profile-layout"),
-        "Put the card beside the posts"
-    );
+    assert!(!found(&app, cx, "profile-layout"), "no button lays it out");
     assert!(!shown(&app, cx, "profile-posts"), "the page scrolls whole");
-    app.click(cx, "profile-layout");
-    assert_eq!(
-        app.label_of(cx, "profile-layout"),
-        "Put the card above the posts"
-    );
+    laid_out(&app, cx, "split");
     assert!(shown(&app, cx, "profile-posts"), "the posts scroll alone");
+    laid_out(&app, cx, "stacked");
+    assert!(
+        !shown(&app, cx, "profile-posts"),
+        "the page scrolls whole again"
+    );
+    laid_out(&app, cx, "split");
 
     app.in_window(cx, |window, _| {
         assert_eq!(window.find("profile-grid").checked(), Some(true));
@@ -426,7 +424,7 @@ async fn the_picture_opens_large_is_copied_and_closes_on_escape(cx: &mut TestApp
         assert_eq!(viewer.role(), Some(Role::Dialog));
         assert_eq!(viewer.label(), Some("Profile picture of @me, large"));
         for (id, label) in [
-            ("viewer-download", "Save to Downloads"),
+            ("viewer-download", "Download"),
             ("viewer-copy", "Copy picture"),
             ("viewer-close", "Close the picture"),
         ] {
@@ -611,7 +609,8 @@ async fn a_story_up_offers_the_story_or_the_picture_and_the_picture_reads_nothin
 #[gpui_kit::test]
 async fn each_menu_opens_under_what_opened_it_in_both_layouts(cx: &mut TestAppContext) {
     let app = own_profile(cx, Scripted::with(vec![account(9001, "someone", true)])).await;
-    for _ in 0..2 {
+    for layout in ["stacked", "split"] {
+        laid_out(&app, cx, layout);
         app.click(cx, "profile-options");
         app.in_window(cx, |window, _| {
             let button = window.find("profile-options").bounds();
@@ -635,7 +634,6 @@ async fn each_menu_opens_under_what_opened_it_in_both_layouts(cx: &mut TestAppCo
             assert!(menu.top() >= picture.bottom(), "{menu:?} under {picture:?}");
         });
         app.press(cx, "escape");
-        app.click(cx, "profile-layout");
     }
 }
 
@@ -871,31 +869,26 @@ async fn about_this_account_says_what_snob_does_not_read_yet_and_closes_on_escap
     assert_eq!(app.backend.asked().len(), before, "nothing was asked");
 }
 
-fn bounds_of(
-    app: &App,
-    cx: &mut TestAppContext,
-    id: impl Into<gpui_kit::ElementId>,
-) -> gpui_kit::Bounds<gpui_kit::Pixels> {
-    let id = id.into();
-    app.in_window(cx, move |window, _| window.find(id).bounds())
+fn laid_out(app: &App, cx: &mut TestAppContext, layout: &str) {
+    let (width, height) = match layout {
+        "split" => (1600., 900.),
+        _ => (1100., 760.),
+    };
+    cx.simulate_window_resize(app.window, size(px(width), px(height)));
+    frames(app, cx, 2);
 }
 
 #[gpui_kit::test]
-async fn the_bar_is_one_row_of_the_view_in_words_its_buttons_and_the_options_beside_the_names(
+async fn the_bar_is_one_row_of_its_buttons_and_the_options_beside_the_names(
     cx: &mut TestAppContext,
 ) {
     let app = own_profile(cx, me()).await;
     for layout in ["stacked", "split"] {
+        laid_out(&app, cx, layout);
         let (row, picture, bar, title) = app.in_window(cx, |window, _| {
             (
-                [
-                    "profile-showing-words",
-                    "profile-grid",
-                    "profile-list",
-                    "profile-layout",
-                    "profile-options",
-                ]
-                .map(|id| (id, window.find(id).bounds())),
+                ["profile-grid", "profile-list", "profile-options"]
+                    .map(|id| (id, window.find(id).bounds())),
                 window.find("profile-picture").bounds(),
                 window.find("profile-bar").bounds(),
                 window.find("title").bounds(),
@@ -927,55 +920,20 @@ async fn the_bar_is_one_row_of_the_view_in_words_its_buttons_and_the_options_bes
                 "the bar is beside the card, from its top: {bar:?} beside {picture:?}"
             ),
         }
-        app.click(cx, "profile-layout");
     }
 }
 
 #[gpui_kit::test]
-async fn the_words_beside_the_buttons_say_how_the_posts_are_shown(cx: &mut TestAppContext) {
-    for (locale, grid, list) in [
-        ("en", "Grid view", "List view"),
-        ("es", "Vista en cuadrícula", "Vista en lista"), // i18n-allow
-    ] {
-        let app = common::open_with(
-            cx,
-            me(),
-            snob_desktop::system::Settings {
-                locale: locale.to_string(),
-                ..Default::default()
-            },
-        );
-        app.until_screen(cx, |screen| *screen == Screen::Home).await;
-        app.click(cx, "account");
-        app.click(cx, "menu-profile");
-        app.until(cx, |window, _| {
-            window.try_find(("profile-tile", 0usize)).is_some()
-        })
-        .await;
-        let wide = bounds_of(&app, cx, "profile-showing-words").size;
-        assert_eq!(app.label_of(cx, "profile-showing-words"), grid);
-        app.click(cx, "profile-list");
-        assert_eq!(app.label_of(cx, "profile-showing-words"), list);
-        assert_eq!(
-            bounds_of(&app, cx, "profile-showing-words").size,
-            wide,
-            "{locale}: the words hold their room as they cross"
-        );
-        app.click(cx, "profile-grid");
-        assert_eq!(app.label_of(cx, "profile-showing-words"), grid);
-    }
-}
-
-#[gpui_kit::test]
-async fn a_click_on_the_username_copies_it_and_says_so(cx: &mut TestAppContext) {
+async fn the_username_is_plain_words_and_the_options_copy_it(cx: &mut TestAppContext) {
     let app = own_profile(cx, me()).await;
     app.in_window(cx, |window, _| {
         let username = window.find("profile-username");
-        assert_eq!(username.role(), Some(Role::Button));
-        assert_eq!(username.label(), Some("Copy @me"));
+        assert_eq!(username.role(), None);
+        assert_eq!(username.label(), Some("@me"));
     });
     let before = app.backend.asked().len();
-    app.click(cx, "profile-username");
+    app.click(cx, "profile-options");
+    app.click(cx, "profile-copy-username");
     assert_eq!(app.system.clipboard().as_deref(), Some("me"));
     assert!(
         app.label_of(cx, "announcements")
@@ -1375,14 +1333,13 @@ async fn every_control_of_the_page_that_shows_no_words_is_named_and_at_least_24_
 ) {
     let app = own_profile(cx, me()).await;
     for layout in ["stacked", "split"] {
+        laid_out(&app, cx, layout);
         app.in_window(cx, |window, _| {
             for id in [
                 "profile-picture",
                 "profile-grid",
                 "profile-list",
-                "profile-layout",
                 "profile-options",
-                "profile-username",
             ] {
                 let control = window.find(id);
                 assert!(control.role().is_some(), "{layout}: {id} has no role");
@@ -1397,7 +1354,6 @@ async fn every_control_of_the_page_that_shows_no_words_is_named_and_at_least_24_
                 );
             }
         });
-        app.click(cx, "profile-layout");
     }
 }
 
@@ -1558,7 +1514,7 @@ async fn a_page_that_failed_waits_for_its_button_which_asks_from_the_same_place(
     .await;
     assert_eq!(
         app.label_of(cx, "profile-more-failed"),
-        "More posts could not be read."
+        "More posts couldn't be read."
     );
     assert_eq!(app.label_of(cx, "profile-more-again"), "Try again");
     frames(&app, cx, 30);
@@ -1594,7 +1550,7 @@ async fn a_rest_the_engine_owes_is_said_with_its_hour_and_nothing_else_is_asked_
         .await;
     assert_eq!(
         app.label_of(cx, "profile-resting"),
-        "snob rests until 14:35 before reading more, at a person's pace."
+        "Waiting until 14:35 to keep a safe pace."
     );
     frames(&app, cx, 30);
     assert_eq!(pages_asked(&backend), [2], "nothing more while it rests");

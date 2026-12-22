@@ -24,9 +24,7 @@ use super::{frame, screens};
 use crate::backend::{Account, Backend, Loaded, SessionCheck, SessionChecked, SignIn};
 use crate::state::automations::Introduced;
 use crate::state::commands::{self, Command};
-use crate::state::flow::{
-    self, Effect, Event, Flow, Found, Method, Named, Place, Progress, Screen, Update,
-};
+use crate::state::flow::{Effect, Event, Flow, Found, Method, Named, Place, Screen, Update};
 use crate::state::frame::{self as shape, Icon, Morph, Pill, SECTIONS};
 use crate::state::frames::FrameMeter;
 use crate::state::paste::{self, Field};
@@ -781,10 +779,6 @@ impl Shell {
         &self.shown
     }
 
-    pub(crate) fn onboarding(&self) -> Option<Progress> {
-        flow::onboarding(&self.shown, self.flow.first(), self.telemetry_notice)
-    }
-
     pub fn screen_name(&self) -> &'static str {
         name(&self.shown)
     }
@@ -1045,10 +1039,7 @@ impl Shell {
                 .as_ref()
                 .is_some_and(|page| page.read(cx).is_editing())
         {
-            if !self.dismiss_an_editor_overlay(window, cx)
-                && !self.close_the_search(window, cx)
-                && !self.back_to_the_kinds(window, cx)
-            {
+            if !self.dismiss_an_editor_overlay(window, cx) && !self.close_the_search(window, cx) {
                 self.leave_the_editor(window, cx);
             }
         } else if self.menu.is_none()
@@ -1058,6 +1049,11 @@ impl Shell {
                 .is_some_and(|page| page.read(cx).has_an_automation_open())
         {
             self.close_the_automation(window, cx);
+        } else if self.menu.is_none()
+            && self.settings.is_none()
+            && matches!(self.flow.screen(), Screen::Welcome(_))
+        {
+            self.happened(Event::Welcomed, window, cx);
         } else if self.menu.is_none() && self.settings.is_none() && self.backs_out_of_signing_in() {
             self.happened(Event::Back, window, cx);
         } else {
@@ -1245,6 +1241,11 @@ impl Shell {
 
     pub(crate) fn dismiss_the_crash(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         act!(cx, self.backend, AppAction::DismissCrashReport);
+        if self.crash_card_offers_the_export() {
+            self.export_offer = None;
+            self.offer_answered = true;
+            self.backend.offer_dismissed();
+        }
         self.crash = None;
         self.crash_open = false;
         self.backend.crash_shown();
@@ -1325,7 +1326,13 @@ impl Shell {
     }
 
     pub(crate) fn offer_is_asked(&self, cx: &App) -> bool {
-        self.export_offer.is_some() && !self.something_covers_the_screen(cx)
+        self.export_offer.is_some()
+            && !self.crash_card_offers_the_export()
+            && !self.something_covers_the_screen(cx)
+    }
+
+    pub(crate) fn crash_card_offers_the_export(&self) -> bool {
+        self.crash.is_some() && self.export_offer == Some(recorded::OfferAfter::Crash)
     }
 
     fn offer_an_export(&mut self, after: recorded::OfferAfter, cx: &mut Context<Self>) {

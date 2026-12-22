@@ -23,6 +23,7 @@ pub struct Listed {
     pub next: Next,
     pub runs: Vec<Run>,
     pub scheduler_alive: bool,
+    pub paused: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -262,6 +263,7 @@ impl Described for Automations {
                                   next: Next { when: _, at: _ },
                                   runs: _,
                                   scheduler_alive: _,
+                                  paused: _,
                               }| {};
         let _: fn(&Run) = |Run {
                                started_at: _,
@@ -304,6 +306,7 @@ impl Described for Automations {
             ),
             ("runs", array(run)),
             ("scheduler_alive", boolean()),
+            ("paused", boolean()),
         ]);
         object(&[
             ("automations", array(listed)),
@@ -350,6 +353,7 @@ pub fn listed() -> Automations {
                     found: Some(serde_json::json!([{ "kind": "cannot_run" }])),
                 }],
                 scheduler_alive: true,
+                paused: false,
             },
             Listed {
                 id: "abcd0000".into(),
@@ -370,6 +374,7 @@ pub fn listed() -> Automations {
                     found: None,
                 }],
                 scheduler_alive: false,
+                paused: true,
             },
         ],
         unreadable: vec!["automations/bad.json: expected value at line 1 column 1".into()],

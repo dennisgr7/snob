@@ -607,13 +607,13 @@ impl AutomationsPage {
         };
         let at = suggested_place(edit.state.automation(), step.stage());
         edit.said = None;
-        edit.selected = edit.state.insert(step, at);
+        edit.selected = edit.state.insert_after(step, at, edit.selected);
         let has_a_trigger = crate::state::shelf::has_a_trigger(edit.state.automation());
         let editor = &mut self.editor;
         if editor.shelf.follow(has_a_trigger) {
             editor.shelf_since = Some(now);
             editor.search = None;
-            window.focus(&editor.kinds[0], cx);
+            window.focus(&editor.shelf_search, cx);
         }
         act!(cx, self.backend(), AppAction::AutomationInsert);
         self.keep_the_copy(cx);
@@ -823,6 +823,40 @@ impl AutomationsPage {
             return;
         };
         self.close_the_node_menu(window, cx);
+        self.open_the_configuration_of(id, window, cx);
+    }
+
+    pub(crate) fn go_to_the_problem(
+        &mut self,
+        node: Option<NodeId>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.keep_editing(window, cx);
+        let Some(edit) = self.edit.as_ref() else {
+            return;
+        };
+        let Some(id) = node else {
+            let name = edit.name.clone();
+            name.update(cx, |input, cx| input.focus(window, cx));
+            return;
+        };
+        let Some(at) = edit.state.automation().node(id).map(|node| node.at) else {
+            return;
+        };
+        if let Some(edit) = self.edit_mut() {
+            edit.selected = Some(id);
+        }
+        self.show_a_step_put(at, cx);
+        self.open_the_configuration_of(id, window, cx);
+    }
+
+    pub(crate) fn open_the_configuration_of(
+        &mut self,
+        id: NodeId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let look = Look::now(cx).clone();
         let Some((step, told)) = self.edit_mut().and_then(|edit| {
             let automation = edit.state.automation();
@@ -1471,6 +1505,7 @@ pub(crate) struct LeaveOutcome {
     pub then: Option<Event>,
     pub editing: bool,
     pub open: bool,
+    pub offer_start: bool,
 }
 
 impl AutomationsPage {
@@ -1486,16 +1521,8 @@ impl AutomationsPage {
             then,
             editing: self.is_editing(),
             open: self.has_an_automation_open(),
+            offer_start: false,
         }
-    }
-
-    pub(crate) fn leave_the_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let outcome = self.try_to_leave(None, window, cx);
-        self.shell()
-            .update(cx, |shell, cx| {
-                shell.apply_leave_outcome(outcome, window, cx)
-            })
-            .ok();
     }
 
     pub(crate) fn try_to_leave(
@@ -1551,11 +1578,7 @@ impl AutomationsPage {
                 .iter()
                 .any(|node| matches!(node.step, Step::Schedule { .. }))
         });
-        if edit.state.is_new() && scheduled {
-            self.shell()
-                .update(cx, |shell, cx| shell.offer_start_with_system(window, cx))
-                .ok();
-        }
+        let offer_start = edit.state.is_new() && scheduled;
         self.editor = super::automations::Editor::new(true, cx);
         self.editor.notifies = self.backend.notifications_available();
         match &kept {
@@ -1575,7 +1598,10 @@ impl AutomationsPage {
             self.read_the_history(id, kept, window, cx);
         }
         cx.notify();
-        self.leave_outcome(None, true, then)
+        LeaveOutcome {
+            offer_start,
+            ..self.leave_outcome(None, true, then)
+        }
     }
 
     pub(crate) fn discard_the_changes(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1669,6 +1695,9 @@ impl Shell {
         }
         if outcome.focus_title {
             window.focus(&self.title, cx);
+        }
+        if outcome.offer_start {
+            self.offer_start_with_system(window, cx);
         }
         if let Some(then) = outcome.then {
             self.happened(then, window, cx);

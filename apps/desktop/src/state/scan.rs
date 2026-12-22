@@ -90,6 +90,25 @@ pub struct Question {
     pub can_go: bool,
 }
 
+impl Question {
+    pub fn goes_unasked(&self, asks_before_own_scan: bool) -> bool {
+        self.own
+            && !asks_before_own_scan
+            && self.can_go
+            && !self.lines.iter().any(|said| {
+                matches!(
+                    said,
+                    Said::TooLong(_)
+                        | Said::Days(_)
+                        | Said::Elsewhere(_)
+                        | Said::ReadingHere(_)
+                        | Said::Held(_)
+                        | Said::CostUnknown
+                )
+            })
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Said {
     Consent,
@@ -600,6 +619,24 @@ mod tests {
             [Said::Consent, Said::CostUnknown, Said::GoesOn]
         );
         assert!(!unknown.can_go);
+    }
+
+    #[test]
+    fn only_the_own_account_goes_unasked_and_only_with_nothing_to_warn_of() {
+        let own = question(me(), ME, &Ok(cost()), &[]);
+        assert!(!own.goes_unasked(true), "it asks until told not to");
+        assert!(own.goes_unasked(false));
+        let theirs = question(someone(), ME, &Ok(cost()), &[]);
+        assert!(!theirs.goes_unasked(false), "another account always asks");
+        let days = Cost {
+            day_waits: 2,
+            ..cost()
+        };
+        assert!(!question(me(), ME, &Ok(days), &[]).goes_unasked(false));
+        let here = question(me(), ME, &Ok(cost()), &[Side::Followers]);
+        assert!(!here.goes_unasked(false), "a read here would be stopped");
+        let unknown = question(me(), ME, &Err(Unread::Failed("X".into())), &[]);
+        assert!(!unknown.goes_unasked(false));
     }
 
     #[test]
