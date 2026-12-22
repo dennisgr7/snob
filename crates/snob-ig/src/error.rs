@@ -916,6 +916,156 @@ mod tests {
         assert_eq!(IgError::Network(unbuilt).reaction(), Reaction::Abort);
     }
 
+    #[test]
+    fn every_status_alone_is_classified_as_documented() {
+        use snob_core::budget::RATE_LIMIT_COOLDOWN;
+        use snob_core::telemetry::ErrorClass;
+
+        let html = "<html><body>Forbidden</body></html>";
+        for (status, body, class, reaction, cooldown, dead) in [
+            (
+                400,
+                "",
+                ErrorClass::Unexpected,
+                Reaction::Abort,
+                None,
+                false,
+            ),
+            (
+                401,
+                "",
+                ErrorClass::SessionExpired,
+                Reaction::Abort,
+                None,
+                true,
+            ),
+            (
+                403,
+                "",
+                ErrorClass::SessionExpired,
+                Reaction::Abort,
+                None,
+                true,
+            ),
+            (
+                403,
+                html,
+                ErrorClass::SessionExpired,
+                Reaction::Abort,
+                None,
+                true,
+            ),
+            (404, "", ErrorClass::NotFound, Reaction::Abort, None, false),
+            (
+                429,
+                "",
+                ErrorClass::RateLimited,
+                Reaction::Cooldown,
+                Some(RATE_LIMIT_COOLDOWN),
+                false,
+            ),
+            (
+                500,
+                "",
+                ErrorClass::Unexpected,
+                Reaction::Retry,
+                None,
+                false,
+            ),
+            (
+                502,
+                html,
+                ErrorClass::Unexpected,
+                Reaction::Retry,
+                None,
+                false,
+            ),
+            (
+                503,
+                "",
+                ErrorClass::Unexpected,
+                Reaction::Retry,
+                None,
+                false,
+            ),
+            (
+                504,
+                "",
+                ErrorClass::Unexpected,
+                Reaction::Retry,
+                None,
+                false,
+            ),
+        ] {
+            let error = classify(status, body);
+            assert_eq!(error.class(), class, "{status} {body}: {error:?}");
+            assert_eq!(error.reaction(), reaction, "{status} {body}: {error:?}");
+            assert_eq!(
+                cooldown_for(&error).map(|(_, length)| length),
+                cooldown,
+                "{status} {body}: {error:?}"
+            );
+            assert_eq!(
+                error.invalidates_session(),
+                dead,
+                "{status} {body}: {error:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_body_that_names_a_push_back_outranks_a_403() {
+        use snob_core::telemetry::ErrorClass;
+
+        for (body, class) in [
+            (r#"{"status":"fail","spam":true}"#, ErrorClass::RateLimited),
+            (
+                r#"{"message":"feedback_required","status":"fail"}"#,
+                ErrorClass::FeedbackRequired,
+            ),
+            (
+                r#"{"message":"checkpoint_required","status":"fail"}"#,
+                ErrorClass::Checkpoint,
+            ),
+            (
+                r#"{"message":"challenge_required","status":"fail"}"#,
+                ErrorClass::Challenge,
+            ),
+            (
+                r#"{"message":"Please wait a few minutes before you try again.","status":"fail"}"#,
+                ErrorClass::RateLimited,
+            ),
+        ] {
+            let error = classify(403, body);
+            assert_eq!(error.class(), class, "403 {body}: {error:?}");
+            assert!(cooldown_for(&error).is_some(), "403 {body}: {error:?}");
+            assert!(push_back(403, body).is_some(), "403 {body}: {error:?}");
+            assert_ne!(error.reaction(), Reaction::Retry, "403 {body}: {error:?}");
+        }
+    }
+
+    #[test]
+    fn no_status_alone_earns_a_retry_below_500_or_a_cooldown_but_429() {
+        for status in 100..600 {
+            let error = classify(status, "");
+            assert_eq!(
+                cooldown_for(&error).is_some(),
+                status == 429,
+                "{status}: {error:?}"
+            );
+            assert_eq!(
+                error.reaction() == Reaction::Retry,
+                status >= 500,
+                "{status}: {error:?}"
+            );
+            assert_eq!(
+                error.invalidates_session(),
+                status == 401 || status == 403,
+                "{status}: {error:?}"
+            );
+        }
+    }
+
     use proptest::prelude::*;
 
     proptest! {

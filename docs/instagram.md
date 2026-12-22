@@ -132,7 +132,11 @@ The cooldowns are `snob_core::budget`'s, pinned by `the_cooldowns_are_the_docume
 waiting does not clear a challenge, the person opening the link does: it only keeps a
 scheduled run from knocking again at once. Push-backs on two different accounts within an hour
 (`COMMON_BRAKE_WINDOW`) stop every account until the later cooldown ends, since then Instagram
-is answering the machine. `IgError::reaction` is the single authority (`no_retry_loops.rs`). Once the tab's listener
+is answering the machine. A status alone earns a cooldown only at 429 and a retry only at 500
+and above; a 401 or 403 with no telling body ends the session, which is stricter than any
+cooldown, and a body naming a push-back outranks the status
+(`no_status_alone_earns_a_retry_below_500_or_a_cooldown_but_429`,
+`a_body_that_names_a_push_back_outranks_a_403`). `IgError::reaction` is the single authority (`no_retry_loops.rs`). Once the tab's listener
 hears a push-back on the app's own calls, the tab's guard fails every request the browser
 pauses, snob's own included (`guard::judge_heard`), because a fetch begun before the
 push-back can be paused after it.
