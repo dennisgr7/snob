@@ -2523,6 +2523,7 @@ async fn accessibility(lab: &Lab, asked: &Asked) -> Vec<Outcome> {
         return Vec::new();
     }
     let mut outcomes = Vec::new();
+    lab.world.forget_likes();
     let start = Start {
         reduce_motion: true,
         ..lab.start()

@@ -37,6 +37,13 @@ A tool that makes a worktree runs the same file when it is told to: Cursor does 
 - Bump `rust-toolchain.toml`'s channel together with `tools/ci/Dockerfile`, and the
   `cargo-nextest` pin together in `ci.yml`, `weekly.yml` and the Dockerfile.
 - `tools/ci/ci.sh` stays in step with `ci.yml`.
+- `tools/ci/changes.sh` decides what a pull request's paths run, for `ci.yml` and
+  `desktop.yml`; its samples are its test (`--self-test`), and a path it does not know runs
+  everything. Documentation, the fuzzers and the workflows other than `ci.yml` run the source
+  guards alone; `packaging/` and `tools/` run the root workspace's tests on Linux alone. The
+  harness runs on the three systems for the app and what it links, and its behavior and
+  accessibility on Linux alone for `snob-cli` and `snob-mcp`, which the app only starts. A
+  push to `dev` or `main` runs every platform, and is never canceled.
 - A branch requires `CI`, `Desktop` and the jobs of `supply-chain.yml`, by those names
   (the repository's settings, not a file here).
 - Never hand-edit `Formula/`, `bucket/` or `packaging/winget/`: CI diffs them against
