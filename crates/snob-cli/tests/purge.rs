@@ -96,6 +96,7 @@ fn purge_now() -> PurgeArgs {
     PurgeArgs {
         consent: ConsentArgs { yes: true },
         dry_run: false,
+        output: Default::default(),
     }
 }
 
@@ -161,6 +162,7 @@ fn a_dry_run_deletes_nothing() {
     let args = PurgeArgs {
         consent: ConsentArgs { yes: false },
         dry_run: true,
+        output: Default::default(),
     };
     purge_everything(&paths, store, args).unwrap();
 
@@ -239,6 +241,7 @@ fn an_unattended_run_without_yes_is_refused_rather_than_assumed_no() {
     let args = PurgeArgs {
         consent: ConsentArgs { yes: false },
         dry_run: false,
+        output: Default::default(),
     };
     let error = purge_everything(&paths, store, args)
         .expect_err("silence is not consent, and it is not success either");

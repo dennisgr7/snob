@@ -1,0 +1,22 @@
+---
+source: crates/snob-core/src/doc/watch_unit.rs
+expression: "serde_json::to_string_pretty(&unit.to_json()).unwrap()"
+---
+{
+  "asked": "print",
+  "files": [],
+  "foreign": null,
+  "installed": null,
+  "left": [],
+  "notes": [],
+  "removed": [],
+  "said": [],
+  "scheduler": "systemd",
+  "scheduler_last_asked": null,
+  "started": null,
+  "unchanged": null,
+  "unit": "[Unit]\nDescription=snob watch",
+  "warnings": [
+    "watch.toml names no [webhook]"
+  ]
+}

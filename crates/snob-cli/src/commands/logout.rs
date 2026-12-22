@@ -25,6 +25,10 @@ pub async fn run(args: LogoutArgs) -> Result<Outcome> {
         api::accounts::sign_out::Request { leaving },
     )
     .await?;
+    if args.output.json {
+        crate::case::print_json(&signed_out)?;
+        return Ok(Outcome::Ok);
+    }
 
     let stopped = signed_out.jobs_stopped;
     if stopped > 0 {

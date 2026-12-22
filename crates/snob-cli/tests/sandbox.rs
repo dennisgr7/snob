@@ -13214,3 +13214,129 @@ fn a_command_line_refused_is_the_error_object_when_json_was_asked() {
     assert_eq!(out.status.code(), Some(2));
     assert!(stderr(&out).starts_with("error:"), "{}", stderr(&out));
 }
+
+#[tokio::test]
+async fn json_asks_every_command_for_its_answer_as_json() {
+    let tmp = tempfile::tempdir().unwrap();
+    let instagram = fake_instagram(3, 2).await;
+    knows_the_other_account(&instagram).await;
+
+    let signed_in = paste(tmp.path(), &instagram, SESSIONID, &["--json"]);
+    assert!(signed_in.status.success(), "{}", stderr(&signed_in));
+    let said = json(&signed_in);
+    assert_eq!(said["account"]["pk"], PK.get(), "{said}");
+    let other = paste(tmp.path(), &instagram, OTHER_SESSIONID, &["--json"]);
+    assert_eq!(json(&other)["account"]["pk"], OTHER.get());
+
+    let file = tmp.path().join("followers.csv");
+    let file_named = file.to_str().unwrap();
+    let out = snob(
+        tmp.path(),
+        Some(&instagram),
+        &["--account", "42", "followers", "--json", "-o", file_named],
+    );
+    assert!(out.status.success(), "{}", stderr(&out));
+    let written = std::fs::read_to_string(&file).unwrap();
+    serde_json::from_str::<serde_json::Value>(&written).unwrap_or_else(|e| {
+        panic!("--json did not write JSON over the .csv name ({e}): {written}")
+    });
+    for both in [
+        &["followers", "--json", "--format", "table"][..],
+        &["profile", "someone", "--json", "-i"][..],
+        &["profile", "someone", "--json", "--format", "md"][..],
+    ] {
+        let refused = snob(tmp.path(), None, both);
+        assert_eq!(
+            refused.status.code(),
+            Some(2),
+            "{both:?}: {}",
+            stderr(&refused)
+        );
+        assert_eq!(failure(&refused)["error"]["reason"], "usage", "{both:?}");
+    }
+
+    let used = snob(tmp.path(), None, &["account", "use", "42", "--json"]);
+    assert!(used.status.success(), "{}", stderr(&used));
+    let said = json(&used);
+    assert_eq!(said["active"]["pk"], PK.get(), "{said}");
+    assert_eq!(said["previous"]["pk"], OTHER.get(), "{said}");
+
+    let left = snob(tmp.path(), None, &["--account", "43", "logout", "--json"]);
+    assert!(left.status.success(), "{}", stderr(&left));
+    let said = json(&left);
+    assert_eq!(said["accounts"], serde_json::json!([OTHER.get()]), "{said}");
+    assert_eq!(said["had_session"], true, "{said}");
+
+    let surveyed = snob(tmp.path(), None, &["purge", "--dry-run", "--json"]);
+    assert!(surveyed.status.success(), "{}", stderr(&surveyed));
+    let said = json(&surveyed);
+    assert_eq!(said["removed"], false, "{said}");
+    assert!(!said["removes"].as_array().unwrap().is_empty(), "{said}");
+
+    let unconfirmed = snob(tmp.path(), None, &["purge", "--json"]);
+    assert_eq!(
+        unconfirmed.status.code(),
+        Some(6),
+        "{}",
+        stderr(&unconfirmed)
+    );
+    assert_eq!(failure(&unconfirmed)["error"]["reason"], "consent_required");
+
+    configure(tmp.path(), "schema = 2\nevery = \"6h\"\n");
+    let printed = snob(tmp.path(), None, &["watch", "unit", "schtasks", "--json"]);
+    assert!(printed.status.success(), "{}", stderr(&printed));
+    let said = json(&printed);
+    assert_eq!(
+        (said["scheduler"].clone(), said["asked"].clone()),
+        ("schtasks".into(), "print".into()),
+        "{said}"
+    );
+    assert!(
+        said["unit"]
+            .as_str()
+            .unwrap()
+            .contains("Register-ScheduledTask -TaskName 'snob watch'"),
+        "{said}"
+    );
+    assert!(
+        said["warnings"][0]
+            .as_str()
+            .unwrap()
+            .contains("names no [webhook]"),
+        "{said}"
+    );
+    assert!(stderr(&printed).is_empty(), "{}", stderr(&printed));
+
+    let purged = snob(tmp.path(), None, &["purge", "--yes", "--json"]);
+    assert!(purged.status.success(), "{}", stderr(&purged));
+    assert_eq!(json(&purged)["removed"], true);
+}
+
+#[cfg(feature = "mcp-http")]
+#[test]
+fn mcp_key_says_where_it_is_read_from_as_json_and_never_the_key() {
+    let tmp = tempfile::tempdir().unwrap();
+    let with_key = [("SNOB_MCP_KEY", MCP_KEY)];
+
+    let out = snob_with(
+        tmp.path(),
+        None,
+        &with_key,
+        &["mcp", "key", "show", "--json"],
+    );
+    assert!(out.status.success(), "{}", stderr(&out));
+    let said = json(&out);
+    assert_eq!(said["held"], "environment", "{said}");
+    assert_eq!(said["fingerprint"].as_str().unwrap().len(), 12, "{said}");
+    assert!(!stdout(&out).contains(MCP_KEY), "the key was printed");
+
+    for refused in [
+        &["mcp", "key", "show", "--json", "--reveal"][..],
+        &["mcp", "key", "new", "--json", "--env"][..],
+        &["mcp", "key", "new", "--json", "--print"][..],
+    ] {
+        let out = snob_with(tmp.path(), None, &with_key, refused);
+        assert_eq!(out.status.code(), Some(2), "{refused:?}: {}", stderr(&out));
+        assert_eq!(failure(&out)["error"]["reason"], "usage", "{refused:?}");
+    }
+}

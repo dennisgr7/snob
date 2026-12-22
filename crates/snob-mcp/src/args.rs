@@ -261,7 +261,7 @@ pub enum McpKeyCommand {
     /// Say where the key is read from, and its fingerprint
     Show(McpKeyShowArgs),
     /// Remove the key from the system keyring
-    Revoke,
+    Revoke(McpKeyRevokeArgs),
 }
 
 #[cfg(feature = "http")]
@@ -279,6 +279,11 @@ pub struct McpKeyNewArgs {
     /// keyring left as it is
     #[arg(long, conflicts_with = "force")]
     pub env: bool,
+
+    /// Say what was done as JSON, without the key: it is kept in the system
+    /// keyring, and refused where there is none
+    #[arg(long, conflicts_with_all = ["print", "env"])]
+    pub json: bool,
 }
 
 #[cfg(feature = "http")]
@@ -291,6 +296,18 @@ pub struct McpKeyShowArgs {
     /// With --reveal, print it even when standard output is not a terminal
     #[arg(long, requires = "reveal")]
     pub print: bool,
+
+    /// Return where the key is read from and its fingerprint as JSON
+    #[arg(long, conflicts_with = "reveal")]
+    pub json: bool,
+}
+
+#[cfg(feature = "http")]
+#[derive(Args, Debug)]
+pub struct McpKeyRevokeArgs {
+    /// Return what was removed as JSON
+    #[arg(long)]
+    pub json: bool,
 }
 
 #[derive(Args, Debug)]

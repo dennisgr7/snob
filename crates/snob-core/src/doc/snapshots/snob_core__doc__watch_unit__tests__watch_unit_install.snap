@@ -1,0 +1,24 @@
+---
+source: crates/snob-core/src/doc/watch_unit.rs
+expression: "serde_json::to_string_pretty(&unit.to_json()).unwrap()"
+---
+{
+  "asked": "install",
+  "files": [
+    "/home/someone/.config/systemd/user/snob-watch.timer"
+  ],
+  "foreign": null,
+  "installed": true,
+  "left": [],
+  "notes": [
+    "Enabled the timer."
+  ],
+  "removed": [],
+  "said": [],
+  "scheduler": "systemd",
+  "scheduler_last_asked": null,
+  "started": true,
+  "unchanged": false,
+  "unit": null,
+  "warnings": []
+}

@@ -1,0 +1,22 @@
+---
+source: crates/snob-core/src/doc/watch_unit.rs
+expression: "serde_json::to_string_pretty(&unit.to_json()).unwrap()"
+---
+{
+  "asked": "status",
+  "files": [],
+  "foreign": false,
+  "installed": true,
+  "left": [],
+  "notes": [],
+  "removed": [],
+  "said": [
+    "active"
+  ],
+  "scheduler": "schtasks",
+  "scheduler_last_asked": 1773590400,
+  "started": null,
+  "unchanged": null,
+  "unit": null,
+  "warnings": []
+}

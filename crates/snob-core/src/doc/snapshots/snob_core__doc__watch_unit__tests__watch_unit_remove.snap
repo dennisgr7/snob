@@ -1,0 +1,24 @@
+---
+source: crates/snob-core/src/doc/watch_unit.rs
+expression: "serde_json::to_string_pretty(&unit.to_json()).unwrap()"
+---
+{
+  "asked": "remove",
+  "files": [],
+  "foreign": null,
+  "installed": null,
+  "left": [
+    "snob-watch.service"
+  ],
+  "notes": [],
+  "removed": [
+    "snob-watch.timer"
+  ],
+  "said": [],
+  "scheduler": "systemd",
+  "scheduler_last_asked": null,
+  "started": null,
+  "unchanged": null,
+  "unit": null,
+  "warnings": []
+}
