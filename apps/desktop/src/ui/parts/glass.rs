@@ -9,11 +9,7 @@ use crate::ui::lively::Lively;
 use crate::ui::look::{Look, color, color_at};
 
 pub fn of(look: &Look) -> Glass {
-    if look.translucent() {
-        Glass::of(look.scheme)
-    } else {
-        Glass::opaque(&look.palette)
-    }
+    look.theme.surface.floating
 }
 
 fn shadow(color: Hsla, y: f32, blur: f32, spread: f32) -> BoxShadow {
@@ -98,19 +94,11 @@ pub fn edge(look: &Look) -> Hsla {
 }
 
 pub fn wash(look: &Look) -> Hsla {
-    if look.translucent() {
-        color_at(look.palette.text, of(look).wash)
-    } else {
-        color(look.palette.hover)
-    }
+    look.theme.fill.selected.into()
 }
 
 pub fn lively(look: &Look) -> Lively {
-    if look.translucent() {
-        Lively::tint(&look.palette, of(look).wash)
-    } else {
-        Lively::on_panel(&look.palette)
-    }
+    Lively::flat(&look.theme)
 }
 
 pub fn tooltip(tip: Tooltip, look: &Look) -> Tooltip {

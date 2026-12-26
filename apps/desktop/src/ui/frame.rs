@@ -17,7 +17,7 @@ use crate::state::frame as frame_shape;
 use crate::state::status::Status;
 use crate::system::System;
 use crate::theme::fonts::{MONO, SANS};
-use crate::theme::tokens::{Rgb, frame, shape};
+use crate::theme::tokens::{frame, shape};
 use snob_core::telemetry::How;
 
 pub const CAPTION_WIDTH: f32 = 46.0;
@@ -607,7 +607,7 @@ fn caption(
     let palette = look.palette;
     let close = area == WindowControlArea::Close;
     let (hover, hover_text) = if close {
-        (color(Rgb::hex(0xc42b1c)), color(Rgb::hex(0xffffff)))
+        (color(frame::CLOSE_HOVER), color(frame::CLOSE_INK))
     } else {
         (color_at(palette.text, 0.08), color(palette.text))
     };

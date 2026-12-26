@@ -61,6 +61,7 @@ architecture legitimately changes, in the same commit, saying so. They read
 `apps/desktop` too. `unsafe_reasons.rs` holds that every `unsafe` says why it is sound
 (`// SAFETY:`, or `# Safety` on an `unsafe fn`); `citations.rs` holds that a section a
 doc, a manifest, a script or a string cites by name is a heading of the doc it names.
+`design.rs` holds the app's views to its tokens and parts (docs/DESIGN.md, "The guard").
 
 ## Tests
 

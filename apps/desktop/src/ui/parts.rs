@@ -25,13 +25,13 @@ pub mod kbd;
 use super::assets;
 use super::keys::Keys;
 use super::lively::Lively;
-use super::look::{Look, color, color_at, sp};
+use super::look::{Look, Worded as _, color, color_at, sp};
 use super::turns::{Shift, Thumb};
 use super::{MenuDown, MenuUp};
 use crate::backend::Account;
 use crate::theme::fonts::SANS;
 use crate::theme::motion::RING_TURN;
-use crate::theme::tokens::{Palette, Rgb, shape, text};
+use crate::theme::tokens::{Palette, Rgb, Words, shape};
 
 pub fn said(id: impl Into<ElementId>, text: impl Into<SharedString>) -> Text {
     Text::new(id.into(), text.into())
@@ -261,9 +261,7 @@ pub fn title(
         .aria_level(1)
         .aria_label(text.clone())
         .track_focus(focus)
-        .font_weight(FontWeight::BOLD)
-        .text_size(sp(text::TITLE))
-        .line_height(sp(text::TITLE + 8.))
+        .worded(Words::Title)
         .text_color(color(look.palette.text))
         .text_center()
         .child(text)
@@ -272,8 +270,7 @@ pub fn title(
 pub fn paragraph(id: impl Into<ElementId>, text: impl Into<SharedString>, look: &Look) -> Div {
     div()
         .font_family(SANS)
-        .text_size(sp(15.))
-        .line_height(sp(22.))
+        .worded(Words::Body)
         .text_color(color(look.palette.secondary))
         .text_center()
         .child(said(id, text))

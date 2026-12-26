@@ -1,13 +1,13 @@
 use gpui_kit::base::{FocusTrapElement as _, TestSupportExt as _};
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, ClickEvent, Div, ElementId, FocusHandle, FontWeight, MouseButton,
-    MouseDownEvent, Role, ScrollHandle, SharedString, Window, div, px, relative,
+    AnyElement, App, ClickEvent, Div, ElementId, FocusHandle, MouseButton, MouseDownEvent, Role,
+    ScrollHandle, SharedString, Window, div, px, relative,
 };
 
 use super::{close_button, glass, icon, room_for_focus, said, scrollbar_round_room};
-use crate::theme::tokens::{frame, shape};
-use crate::ui::look::{Look, color, color_at, sp};
+use crate::theme::tokens::{Words, frame, shape};
+use crate::ui::look::{Look, Worded as _, color, color_at, sp};
 
 type OnClick = Box<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>;
 type OnPress = Box<dyn Fn(&MouseDownEvent, &mut Window, &mut App) + 'static>;
@@ -216,9 +216,7 @@ impl Dialog {
             .role(Role::Heading)
             .aria_level(2)
             .aria_label(title.clone())
-            .font_weight(FontWeight::BOLD)
-            .text_size(sp(18.))
-            .line_height(sp(26.))
+            .worded(Words::Dialog)
             .text_color(color(palette.text))
             .child(title.clone());
         let close = close.map(|close| {
