@@ -26,13 +26,15 @@ pub struct ScanJob {
 
 impl ScanJob {
     pub fn command(&self) -> Vec<String> {
-        let mut command = vec!["scan".to_string()];
-        if let Some(name) = &self.target {
-            command.push(name.clone());
-            command.push("-y".into());
-        }
-        command.extend(["--format", "json"].map(String::from));
-        command
+        super::line::build(
+            "scan",
+            &super::line::Wanted {
+                target: self.target.as_deref(),
+                yes: self.target.is_some(),
+                delivery: super::line::Delivery::Json,
+                ..Default::default()
+            },
+        )
     }
 
     pub fn query(&self) -> ListQuery {
@@ -240,15 +242,6 @@ pub(crate) fn target_pk_of(account: &AccountPaths, target: Option<&str>) -> Resu
             }
             None => Ok(None),
         },
-    }
-}
-
-pub fn command_kinds(command: &str) -> &'static [ListKind] {
-    match command {
-        "followers" => &[ListKind::Followers],
-        "following" => &[ListKind::Following],
-        "scan" | "unfollowers" | "fans" | "friends" => &[ListKind::Followers, ListKind::Following],
-        _ => &[],
     }
 }
 

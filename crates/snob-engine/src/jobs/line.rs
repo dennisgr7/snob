@@ -1,7 +1,13 @@
+use std::time::Duration;
+
+use snob_core::filters::Attribute;
 use snob_core::model::ListKind;
 use snob_core::sets::Crossing;
 
 use super::Walk;
+
+pub const NOT_A_WALK: &str =
+    "a job walks a list: followers, following, unfollowers, fans, friends or scan";
 
 pub const ALLOWED: &[&str] = &[
     "--format",
@@ -47,10 +53,86 @@ pub fn command(name: &str) -> Option<(&'static str, &'static [ListKind])> {
     })
 }
 
+pub fn kinds(name: &str) -> &'static [ListKind] {
+    command(name).map_or(&[], |(_, kinds)| kinds)
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Delivery {
+    #[default]
+    AsTyped,
+    Json,
+    ToAnAgent,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Wanted<'a> {
+    pub target: Option<&'a str>,
+    pub yes: bool,
+    pub hide: &'a [Attribute],
+    pub only: &'a [Attribute],
+    pub delivery: Delivery,
+    pub refresh: bool,
+    pub offline: bool,
+    pub max_age: Option<Duration>,
+    pub limit: Option<usize>,
+    pub max_pages: Option<u32>,
+    pub same_day: bool,
+}
+
+pub fn build(name: &str, wanted: &Wanted<'_>) -> Vec<String> {
+    debug_assert!(command(name).is_some(), "{name} walks no list");
+    let mut line = vec![name.to_string()];
+    line.extend(wanted.target.map(str::to_string));
+    if wanted.yes {
+        line.push("-y".into());
+    }
+    line.extend(attributes("--hide", wanted.hide));
+    line.extend(attributes("--only", wanted.only));
+    let delivery: &[&str] = match wanted.delivery {
+        Delivery::AsTyped => &[],
+        Delivery::Json => &["--format", "json"],
+        Delivery::ToAnAgent => &["--format", "json", "--no-interactive", "--no-progress"],
+    };
+    line.extend(delivery.iter().map(|arg| arg.to_string()));
+    if wanted.refresh {
+        line.push("--refresh".into());
+    }
+    if wanted.offline {
+        line.push("--offline".into());
+    }
+    if let Some(age) = wanted.max_age {
+        line.push(format!("--max-age={}", snob_core::duration::format(age)));
+    }
+    if let Some(limit) = wanted.limit {
+        line.push(format!("--limit={limit}"));
+    }
+    if let Some(pages) = wanted.max_pages {
+        line.push(format!("--max-pages={pages}"));
+    }
+    if wanted.same_day {
+        line.push("--same-day".into());
+    }
+    line
+}
+
+fn attributes(flag: &str, given: &[Attribute]) -> Option<String> {
+    let mut named: Vec<&str> = Vec::new();
+    for name in given.iter().map(|attribute| match attribute {
+        Attribute::Verified => "verified",
+        Attribute::Private => "private",
+        Attribute::NoPfp => "no-pfp",
+    }) {
+        if !named.contains(&name) {
+            named.push(name);
+        }
+    }
+    (!named.is_empty()).then(|| format!("{flag}={}", named.join(",")))
+}
+
 pub fn read(args: &[String]) -> Result<Walk, String> {
     let first = args.first().ok_or("a job needs a command to run")?;
-    let (command, kinds) = command(first)
-        .ok_or("a job walks a list: followers, following, unfollowers, fans, friends or scan")?;
+    let (command, kinds) = command(first).ok_or(NOT_A_WALK)?;
     let mut kept = vec![first.clone()];
     let mut target = None;
     let mut max_pages = None;
@@ -259,6 +341,81 @@ mod tests {
         assert!(!walk("followers").overlaps(&walk("following")));
         assert!(walk("fans someone").overlaps(&walk("following @Someone")));
         assert!(!walk("fans someone").overlaps(&walk("fans")));
+    }
+
+    #[test]
+    fn a_built_line_reads_back_as_the_walk_it_was_built_for() {
+        let full = Wanted {
+            target: Some("@Someone"),
+            yes: true,
+            hide: &[Attribute::NoPfp, Attribute::Verified, Attribute::NoPfp],
+            only: &[Attribute::Private],
+            delivery: Delivery::ToAnAgent,
+            refresh: true,
+            offline: false,
+            max_age: Some(Duration::from_secs(6 * 3600)),
+            limit: Some(5),
+            max_pages: Some(3),
+            same_day: true,
+        };
+        assert_eq!(
+            build("fans", &full),
+            line(
+                "fans @Someone -y --hide=no-pfp,verified --only=private --format json \
+                 --no-interactive --no-progress --refresh --max-age=6h --limit=5 \
+                 --max-pages=3 --same-day"
+            )
+        );
+        assert_eq!(build("followers", &Wanted::default()), ["followers"]);
+        assert_eq!(
+            build(
+                "scan",
+                &Wanted {
+                    delivery: Delivery::Json,
+                    offline: true,
+                    ..Default::default()
+                }
+            ),
+            line("scan --format json --offline")
+        );
+
+        for name in [
+            "followers",
+            "following",
+            "unfollowers",
+            "fans",
+            "friends",
+            "mutuals",
+            "scan",
+        ] {
+            for wanted in [Wanted::default(), full.clone()] {
+                let built = build(name, &wanted);
+                let walk = read(&built).unwrap();
+                let (command, kinds) = command(name).unwrap();
+                assert_eq!(walk.command, command, "{name}");
+                assert_eq!(walk.kinds, kinds, "{name}");
+                assert_eq!(walk.kinds, super::kinds(name), "{name}");
+                assert_eq!(
+                    walk.target.as_deref(),
+                    wanted.target.map(|t| t.trim_start_matches('@'))
+                );
+                assert_eq!(walk.max_pages, wanted.max_pages);
+                assert_eq!(walk.args.first().map(String::as_str), Some(name));
+                assert!(!walk.args.iter().any(|arg| arg == "--no-progress"));
+                assert_eq!(read(&walk.args).unwrap().key(), walk.key(), "{name}");
+            }
+        }
+        assert_eq!(super::kinds("mutuals"), super::kinds("friends"));
+        assert_eq!(super::kinds("friends"), Crossing::Friends.walk_order());
+        assert_eq!(
+            super::kinds("scan"),
+            [ListKind::Followers, ListKind::Following]
+        );
+        assert!(super::kinds("profile").is_empty());
+        assert_eq!(
+            read(&line("profile someone")).unwrap_err(),
+            NOT_A_WALK.to_string()
+        );
     }
 
     use proptest::prelude::*;

@@ -65,9 +65,8 @@ fn a_walk_is_its_use_case_run_as_a_job_of_the_same_list() {
             "--no-interactive",
             "--no-progress",
             "--refresh",
+            "--max-pages=3",
             "--same-day",
-            "--max-pages",
-            "3",
         ],
         "the limit is the server's, so it can say the whole list's total"
     );

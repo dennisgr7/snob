@@ -2,17 +2,12 @@ use std::ffi::OsString;
 
 use clap::Parser;
 use snob_core::Pk;
-use snob_core::model::ListKind;
-use snob_core::sets::Crossing;
-use snob_engine::jobs::line::{ALLOWED, TAKES_A_VALUE};
+use snob_engine::jobs::line;
 
 use crate::cli::{Cli, Command, WalkArgs};
 
 pub struct Checked {
-    pub args: Vec<String>,
-    pub command: &'static str,
-    pub kinds: &'static [ListKind],
-    pub target: Option<String>,
+    pub line: snob_engine::jobs::Walk,
     pub typed: Option<String>,
     pub walk: WalkArgs,
 }
@@ -32,121 +27,23 @@ pub fn check(args: &[String]) -> Result<Checked, String> {
                     e.kind().as_str().unwrap_or("it was refused")
                 )
             })?;
-    let (command, kinds, typed, walk) = match parsed.command {
-        Command::Followers(list) => (
-            "followers",
-            &[ListKind::Followers][..],
-            list.target,
-            list.walk,
-        ),
-        Command::Following(list) => (
-            "following",
-            &[ListKind::Following][..],
-            list.target,
-            list.walk,
-        ),
-        Command::Unfollowers(list) => (
-            "unfollowers",
-            Crossing::Unfollowers.walk_order(),
-            list.target,
-            list.walk,
-        ),
-        Command::Fans(list) => ("fans", Crossing::Fans.walk_order(), list.target, list.walk),
-        Command::Friends(list) => (
-            "friends",
-            Crossing::Friends.walk_order(),
-            list.target,
-            list.walk,
-        ),
-        Command::Scan(scan) => (
-            "scan",
-            &[ListKind::Followers, ListKind::Following][..],
-            scan.target,
-            scan.walk,
-        ),
-        _ => {
-            return Err(
-                "a job walks a list: followers, following, unfollowers, fans, friends or scan"
-                    .into(),
-            );
-        }
+    let (typed, walk) = match parsed.command {
+        Command::Followers(list)
+        | Command::Following(list)
+        | Command::Unfollowers(list)
+        | Command::Fans(list)
+        | Command::Friends(list) => (list.target, list.walk),
+        Command::Scan(scan) => (scan.target, scan.walk),
+        _ => return Err(line::NOT_A_WALK.into()),
     };
     if walk.dry_run {
         return Err("a job walks a list; an estimate is not one".into());
     }
-
-    let mut kept = vec![first.clone()];
-    let mut rest = args[1..].iter();
-    while let Some(token) = rest.next() {
-        if !token.starts_with('-') {
-            kept.push(token.clone());
-            continue;
-        }
-        let (flag, inline) = match token.split_once('=') {
-            Some((flag, value)) if flag.starts_with("--") => (flag, Some(value)),
-            _ => (token.as_str(), None),
-        };
-        if !ALLOWED.contains(&flag) {
-            return Err(format!(
-                "a job does not take {}",
-                snob_core::model::printable(flag)
-            ));
-        }
-        let value = if TAKES_A_VALUE.contains(&flag) {
-            match inline {
-                Some(value) => Some(value.to_string()),
-                None => Some(
-                    rest.next()
-                        .ok_or_else(|| format!("{flag} needs a value"))?
-                        .clone(),
-                ),
-            }
-        } else if inline.is_some() {
-            return Err(format!("{flag} takes no value"));
-        } else {
-            None
-        };
-        if flag == "--format" && value.as_deref() != Some("json") {
-            return Err("a job's result is JSON, so --format can only be json".into());
-        }
-        if flag == "--no-progress" {
-            continue;
-        }
-        kept.push(token.clone());
-        if inline.is_none()
-            && let Some(value) = value
-        {
-            kept.push(value);
-        }
-    }
-
-    let target = typed
-        .as_deref()
-        .map(|t| t.strip_prefix('@').unwrap_or(t).to_string());
     Ok(Checked {
-        args: kept,
-        command,
-        kinds,
-        target,
+        line: line::read(args)?,
         typed,
         walk,
     })
-}
-
-impl Checked {
-    pub fn walk(&self) -> snob_engine::jobs::Walk {
-        snob_engine::jobs::Walk {
-            max_pages: self.walk.max_pages,
-            args: self.args.clone(),
-            command: self.command,
-            kinds: self.kinds,
-            target: self.target.clone(),
-        }
-    }
-}
-
-pub fn walk_of(args: &[String]) -> Result<snob_engine::jobs::Walk, String> {
-    check(args).map(|checked| checked.walk())
 }
 
 pub(crate) fn globals(cli: &Cli, account: Pk) -> std::io::Result<Vec<OsString>> {
@@ -198,6 +95,7 @@ fn push_max_wait(args: &mut Vec<OsString>, wait: Option<std::time::Duration>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use snob_core::model::ListKind;
 
     fn line(text: &str) -> Vec<String> {
         text.split_whitespace().map(String::from).collect()
@@ -237,11 +135,15 @@ mod tests {
     #[test]
     fn an_account_called_follow_is_a_list_argument() {
         let checked = check(&line("followers follow -y")).expect("a list of an account");
-        assert_eq!(checked.command, "followers");
-        assert_eq!(checked.target.as_deref(), Some("follow"));
+        assert_eq!(checked.line.command, "followers");
+        assert_eq!(checked.line.target.as_deref(), Some("follow"));
         let checked = check(&line("fans @status")).expect("a list of an account");
-        assert_eq!(checked.target.as_deref(), Some("status"));
-        assert_eq!(checked.kinds, [ListKind::Following, ListKind::Followers]);
+        assert_eq!(checked.line.target.as_deref(), Some("status"));
+        assert_eq!(checked.typed.as_deref(), Some("@status"));
+        assert_eq!(
+            checked.line.kinds,
+            [ListKind::Following, ListKind::Followers]
+        );
     }
 
     #[test]
@@ -249,12 +151,7 @@ mod tests {
         for crossing in snob_core::sets::Crossing::ALL {
             let line = line(crossing.as_str());
             assert_eq!(
-                check(&line).unwrap().kinds,
-                crossing.walk_order(),
-                "{crossing:?}"
-            );
-            assert_eq!(
-                snob_engine::jobs::line::read(&line).unwrap().kinds,
+                check(&line).unwrap().line.kinds,
                 crossing.walk_order(),
                 "{crossing:?}"
             );
@@ -286,7 +183,7 @@ mod tests {
         ))
         .unwrap();
         assert_eq!(
-            checked.args,
+            checked.line.args,
             line(
                 "followers x -y --limit=3 --max-pages 2 --confirmed-via=chat --confirmed-for=client"
             )
@@ -300,7 +197,7 @@ mod tests {
         ))
         .unwrap();
         assert_eq!(
-            checked.args,
+            checked.line.args,
             line("followers --format json --no-interactive")
         );
     }
@@ -431,9 +328,9 @@ mod tests {
         for target in [None, Some("someone".to_string())] {
             let scan = snob_engine::jobs::scan::ScanJob { target };
             let checked = check(&scan.command()).unwrap();
-            assert_eq!(checked.command, "scan");
-            assert_eq!(checked.args, scan.command());
-            assert_eq!(checked.target, scan.target);
+            assert_eq!(checked.line.command, "scan");
+            assert_eq!(checked.line.args, scan.command());
+            assert_eq!(checked.line.target, scan.target);
         }
     }
 
@@ -448,48 +345,27 @@ mod tests {
     }
 
     #[test]
-    fn the_engine_and_the_command_line_read_every_job_line_alike() {
+    fn every_line_the_engine_builds_is_a_job_this_command_line_runs_as_built() {
+        use snob_core::filters::Attribute;
+        use snob_engine::jobs::line::{self, Delivery, Wanted};
+
         const COMMANDS: [&str; 7] = [
             "followers",
             "following",
             "unfollowers",
             "fans",
             "friends",
-            "scan",
             "mutuals",
+            "scan",
         ];
-        const TOKENS: [&str; 30] = [
-            "--format",
-            "json",
-            "--format=json",
-            "--format=csv",
-            "--no-interactive",
-            "--offline",
-            "--refresh",
-            "--limit",
-            "--limit=3",
-            "--max-pages",
-            "--max-pages=2",
-            "7",
-            "--max-age",
-            "6h",
-            "--max-age=2d",
-            "--hide",
-            "--hide=verified,no-pfp",
-            "--only=private",
-            "-y",
-            "--yes",
-            "--confirmed-via=chat",
-            "--confirmed-for",
-            "client 1",
-            "--no-progress",
-            "--same-day",
-            "someone",
-            "@other",
-            "--dry-run",
-            "--",
-            "-i",
+        const ATTRIBUTES: [&[Attribute]; 4] = [
+            &[],
+            &[Attribute::Verified],
+            &[Attribute::NoPfp, Attribute::Private],
+            &[Attribute::Private, Attribute::Verified, Attribute::Private],
         ];
+        const DELIVERIES: [Delivery; 3] = [Delivery::AsTyped, Delivery::Json, Delivery::ToAnAgent];
+        const TARGETS: [Option<&str>; 3] = [None, Some("someone"), Some("@Other")];
         let mut seed: u64 = 0x005e_ed0f_11e5;
         let mut next = |below: usize| {
             seed = seed
@@ -497,18 +373,56 @@ mod tests {
                 .wrapping_add(1_442_695_040_888_963_407);
             (seed >> 33) as usize % below
         };
-        let mut agreed = 0;
+        let mut seen = std::collections::HashSet::new();
         for _ in 0..2_000 {
-            let mut line = vec![COMMANDS[next(COMMANDS.len())].to_string()];
-            for _ in 0..next(7) {
-                line.push(TOKENS[next(TOKENS.len())].to_string());
-            }
-            let Ok(walk) = super::walk_of(&line) else {
-                continue;
+            let command = COMMANDS[next(COMMANDS.len())];
+            let offline = next(4) == 0;
+            let wanted = Wanted {
+                target: TARGETS[next(TARGETS.len())],
+                yes: next(2) == 0,
+                hide: ATTRIBUTES[next(ATTRIBUTES.len())],
+                only: ATTRIBUTES[next(ATTRIBUTES.len())],
+                delivery: DELIVERIES[next(DELIVERIES.len())],
+                refresh: !offline && next(2) == 0,
+                offline,
+                max_age: (next(2) == 0)
+                    .then(|| std::time::Duration::from_secs(60 * (1 + next(5000) as u64))),
+                limit: (command != "scan" && next(2) == 0).then(|| next(100)),
+                max_pages: (!offline && next(2) == 0).then(|| next(50) as u32),
+                same_day: !offline && next(2) == 0,
             };
-            assert_eq!(snob_engine::jobs::line::read(&line), Ok(walk), "{line:?}");
-            agreed += 1;
+            let built = line::build(command, &wanted);
+            let checked = check(&built).unwrap_or_else(|why| panic!("{built:?}: {why}"));
+            assert_eq!(Ok(checked.line.clone()), line::read(&built), "{built:?}");
+            assert_eq!(
+                checked.line.args,
+                built
+                    .iter()
+                    .filter(|arg| *arg != "--no-progress")
+                    .cloned()
+                    .collect::<Vec<_>>()
+            );
+            assert_eq!(checked.line.command, line::command(command).unwrap().0);
+            assert_eq!(checked.line.kinds, line::kinds(command));
+            assert_eq!(
+                checked.line.target.as_deref(),
+                wanted.target.map(|t| t.trim_start_matches('@'))
+            );
+            assert_eq!(checked.typed.as_deref(), wanted.target);
+            assert_eq!(checked.walk.consent.yes, wanted.yes);
+            assert_eq!(checked.walk.refresh, wanted.refresh);
+            assert_eq!(checked.walk.offline, wanted.offline);
+            assert_eq!(
+                checked.walk.max_age,
+                wanted
+                    .max_age
+                    .unwrap_or(snob_engine::actions::lists::DEFAULT_MAX_AGE)
+            );
+            assert_eq!(checked.walk.max_pages, wanted.max_pages);
+            assert_eq!(checked.line.max_pages, wanted.max_pages);
+            assert_eq!(checked.walk.same_day, wanted.same_day);
+            seen.insert(command);
         }
-        assert!(agreed > 200, "too few lines were taken: {agreed}");
+        assert_eq!(seen.len(), COMMANDS.len());
     }
 }

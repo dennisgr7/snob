@@ -124,11 +124,6 @@ fn a_scan_and_a_list_walk_are_job_lines_the_command_line_takes() {
         let after = line.iter().position(|arg| arg == "--").unwrap();
         let checked = snob_cli::jobs::argv::check(&line[after + 1..]);
         assert!(checked.is_ok(), "{tool} {args}: {:?}", checked.err());
-        assert_eq!(
-            snob_engine::jobs::line::read(&line[after + 1..]),
-            snob_cli::jobs::argv::walk_of(&line[after + 1..]),
-            "{tool} {args}"
-        );
     }
 }
 
