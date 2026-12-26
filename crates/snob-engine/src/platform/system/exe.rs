@@ -11,11 +11,6 @@ pub const UPDATE: &str = "__update";
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Work<'a> {
     BrowserOwner,
-    JobStart {
-        account: snob_core::Pk,
-        started_by: &'a str,
-        command: &'a [String],
-    },
     JobRun {
         id: &'a str,
     },
@@ -39,16 +34,6 @@ impl Work<'_> {
         let words = |words: &[&str]| words.iter().map(OsString::from).collect::<Vec<_>>();
         match *self {
             Self::BrowserOwner => args.push(OWNER.into()),
-            Self::JobStart {
-                account,
-                started_by,
-                command,
-            } => {
-                args.extend(["--account".into(), account.to_string().into()]);
-                args.extend(words(&["--stop-when-stdin-closes", JOB, "start"]));
-                args.extend(["--started-by".into(), started_by.into(), "--".into()]);
-                args.extend(command.iter().map(OsString::from));
-            }
             Self::JobRun { id } => args.extend(words(&[JOB, "run", id])),
             Self::Walk { max_wait, command } => {
                 args.extend(words(&[

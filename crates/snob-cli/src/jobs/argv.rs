@@ -1,7 +1,6 @@
 use std::ffi::OsString;
 
 use clap::Parser;
-use snob_core::Pk;
 use snob_engine::jobs::line;
 
 use crate::cli::{Cli, Command, WalkArgs};
@@ -46,12 +45,6 @@ pub fn check(args: &[String]) -> Result<Checked, String> {
     })
 }
 
-pub(crate) fn globals(cli: &Cli, account: Pk) -> std::io::Result<Vec<OsString>> {
-    let mut args: Vec<OsString> = vec!["--account".into(), account.to_string().into()];
-    args.extend(settings(cli)?);
-    Ok(args)
-}
-
 pub fn settings(cli: &Cli) -> std::io::Result<Vec<OsString>> {
     let mut args: Vec<OsString> = Vec::new();
     if cli.no_keyring {
@@ -79,22 +72,10 @@ pub fn settings(cli: &Cli) -> std::io::Result<Vec<OsString>> {
     Ok(args)
 }
 
-pub(crate) fn supervisor(cli: &Cli, account: Pk) -> std::io::Result<Vec<OsString>> {
-    let mut args = globals(cli, account)?;
-    push_max_wait(&mut args, cli.max_wait);
-    Ok(args)
-}
-
-fn push_max_wait(args: &mut Vec<OsString>, wait: Option<std::time::Duration>) {
-    if let Some(wait) = wait {
-        args.push("--max-wait".into());
-        args.push(format!("{}s", wait.as_secs()).into());
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use snob_core::Pk;
     use snob_core::model::ListKind;
 
     fn line(text: &str) -> Vec<String> {
@@ -203,7 +184,7 @@ mod tests {
     }
 
     #[test]
-    fn a_jobs_globals_name_the_account_by_id_and_never_stop_on_stdin() {
+    fn a_hosts_settings_never_stop_on_stdin_nor_wait_a_while() {
         let cli = Cli::try_parse_from([
             "snob",
             "--account",
@@ -216,27 +197,14 @@ mod tests {
             "status",
         ])
         .unwrap();
-        let globals = globals(&cli, Pk::new(42)).unwrap();
-        assert_eq!(
-            globals[..3],
-            ["--account", "42", "--no-keyring"].map(OsString::from)
-        );
-        for never in ["--max-wait", "--stop-when-stdin-closes", "--spend-alone"] {
-            assert!(!globals.iter().any(|arg| arg == never), "{never}");
-        }
+        let settings = settings(&cli).unwrap();
+        assert_eq!(settings, ["--no-keyring"].map(OsString::from));
     }
 
     #[test]
     fn max_wait_is_replaced_not_repeated() {
         let cli = Cli::try_parse_from(["snob", "--max-wait", "90s", "__job", "run", "x"]).unwrap();
         let times = |args: &[OsString]| args.iter().filter(|arg| *arg == "--max-wait").count();
-        let supervisor = supervisor(&cli, Pk::new(42)).unwrap();
-        assert_eq!(times(&supervisor), 1);
-        let at = supervisor
-            .iter()
-            .position(|arg| arg == "--max-wait")
-            .unwrap();
-        assert_eq!(supervisor[at + 1], "90s");
 
         let command = line("followers --limit 3");
         let walk = walk(&cli, &command);
@@ -258,7 +226,10 @@ mod tests {
             max_wait: cli.max_wait,
             command,
         }
-        .argv(globals(cli, Pk::new(42)).unwrap())
+        .argv(snob_engine::jobs::make::globals(
+            Pk::new(42),
+            &settings(cli).unwrap(),
+        ))
     }
 
     fn walk_of(cli: &Cli) -> Vec<OsString> {
@@ -421,6 +392,13 @@ mod tests {
             assert_eq!(checked.walk.max_pages, wanted.max_pages);
             assert_eq!(checked.line.max_pages, wanted.max_pages);
             assert_eq!(checked.walk.same_day, wanted.same_day);
+            let mut read = crate::commands::common::query(&checked.typed, &checked.walk);
+            read.target = checked.line.target.clone();
+            assert_eq!(
+                format!("{:?}", checked.line.query().unwrap()),
+                format!("{read:?}"),
+                "{built:?}"
+            );
             seen.insert(command);
         }
         assert_eq!(seen.len(), COMMANDS.len());

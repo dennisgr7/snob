@@ -22,8 +22,8 @@ impl UseCase for JobStart {
         held: WhenHeld::Answer,
         fronts: Fronts {
             cli: Offer::No(
-                "the command line makes a walk's job in its own process (`--background`, \
-                 `__job start`), which is what this starts",
+                "the command line starts a walk's job from its own command line \
+                 (`--background`, `__job start`), through `jobs::make` as this does",
             ),
             mcp: Offer::No(
                 "an agent's long walk is a task of `snob_list` or `snob_scan`, whose job the \
@@ -56,10 +56,12 @@ impl UseCase for JobStart {
                 target: request.target,
             };
             let started_by = request.started_by;
-            let started =
-                tokio::task::spawn_blocking(move || scan::start(&account, &job, &started_by))
-                    .await
-                    .map_err(anyhow::Error::from)?;
+            let secrets = engine.secrets().session_of(&account);
+            let started = tokio::task::spawn_blocking(move || {
+                scan::start(&account, &secrets, &job, &started_by)
+            })
+            .await
+            .map_err(anyhow::Error::from)?;
             match started {
                 Ok(started) => Ok(Started {
                     job_id: started.id.to_string(),
@@ -75,7 +77,7 @@ impl UseCase for JobStart {
                         Failure::of(anyhow::anyhow!("{DOING} found no snob to start"))
                     }))
                 }
-                Err(NotStarted::Refused(refused)) => Err(Failure::of((*refused).into())),
+                Err(NotStarted::Refused(refused)) => Err(Failure::of(refused)),
             }
         })
     }
