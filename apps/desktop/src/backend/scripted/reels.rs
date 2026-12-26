@@ -10,10 +10,10 @@ use snob_engine::platform::ffmpeg::play::When;
 use snob_engine::platform::system::sync;
 use tokio::sync::oneshot;
 
-use super::{Asked, Scripted};
+use super::{Asked, Scripted, slow_video};
 use crate::backend::reels::{
     CommentId, CommentItem, CommentsPage, FeedUpdate, Liked, PlayStart, Prepared, ReelId, ReelItem,
-    Reels, ReelsError, RepliesPage, Saved, StillAudio, StillVideo, synthetic_meta,
+    Reels, ReelsError, RepliesPage, Saved, StillAudio, StillVideo,
 };
 use crate::backend::{Answer, ReelsBackend, answered};
 use crate::player::{AudioStream, MediaOpener, OpenRequest, OpenedPair, OpenedVideo, ReelMeta};
@@ -295,7 +295,7 @@ impl ScriptedOpener {
                 .items
                 .iter()
                 .find(|item| item.id.get() == reel)
-                .map(|item| synthetic_meta(item.duration, item.source_size))
+                .map(|item| slow_video(item.duration, item.source_size))
         })
     }
 }
@@ -412,7 +412,7 @@ impl Reels for ScriptedReels {
                 let _ = tx.send(Err(ReelsError::Failed("missing".into())));
                 return;
             };
-            let meta = synthetic_meta(item.duration, item.source_size);
+            let meta = slow_video(item.duration, item.source_size);
             s.prepared.insert(item.id.get(), meta);
             let _ = tx.send(Ok(Prepared {
                 id: item.id,

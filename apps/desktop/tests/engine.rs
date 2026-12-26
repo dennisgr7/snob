@@ -276,6 +276,37 @@ fn accounts_are_changed_between_and_signed_out_one_at_a_time() {
 }
 
 #[test]
+fn a_sign_out_leaves_no_picture_of_the_account_in_the_run_scratch() {
+    let Some((_root, sandbox, engine)) = backend() else {
+        return;
+    };
+    signed_in(&engine, &session_id(world::ME, "scratch"));
+    let stories = sandbox.paths.stories_root();
+    let scratch: Vec<_> = ["home", "posts", "reels", "viewer"]
+        .into_iter()
+        .map(|kind| stories.join(format!("{kind}-{}", std::process::id())))
+        .collect();
+    for dir in &scratch {
+        std::fs::create_dir_all(dir).unwrap();
+        std::fs::write(dir.join("DkFeed01.jpg"), b"\xff\xd8\xff").unwrap();
+    }
+
+    engine
+        .sign_out(Pk::new(world::ME))
+        .blocking_recv()
+        .unwrap()
+        .expect("signed out");
+
+    for dir in &scratch {
+        assert!(
+            !dir.exists(),
+            "{} outlived the sign-out with the account's pictures in it",
+            dir.display()
+        );
+    }
+}
+
+#[test]
 fn a_call_as_an_account_signed_out_elsewhere_is_refused_not_made_as_another() {
     use snob_desktop::backend::{NotStarted, Unread, Walked};
     use snob_desktop::state::flow::Named;
