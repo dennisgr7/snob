@@ -31,14 +31,7 @@ version = 2
 unmaintained = "workspace"
 yanked = "deny"
 # Every entry here needs a comment saying why and when it stops applying.
-ignore = [
-  # Yanked after this lockfile recorded them; `cargo update -p sha2 -p
-  # pin-project-lite` is the whole fix (the root workspace already holds `sha2`
-  # 0.11.3). It waits for the first weekly Dependabot pull request for this
-  # workspace, and both entries go with it.
-  { crate = "sha2@0.11.2", reason = "yanked; the lockfile bump is Dependabot's" },
-  { crate = "pin-project-lite@0.2.18", reason = "yanked; the lockfile bump is Dependabot's" },
-]
+ignore = []
 
 [licenses]
 version = 2

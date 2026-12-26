@@ -40,7 +40,7 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           save-if: false
-      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
+      - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
         with:
           # Released 2026-11-01.
           tool: cargo-hack@0.6.46
@@ -69,7 +69,7 @@ jobs:
           workspaces: fuzz
           # As in `feature-powerset`.
           save-if: false
-      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
+      - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
         with:
           # Released 2026-06-09.
           tool: cargo-fuzz@0.13.2
@@ -108,7 +108,7 @@ jobs:
         with:
           # As in `feature-powerset`.
           save-if: false
-      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
+      - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
         with:
           # Released 2026-10-26 and 2026-06-02.
           tool: cargo-nextest@0.9.150, cargo-mutants@27.1.0
@@ -151,7 +151,7 @@ jobs:
         with:
           # As in `feature-powerset`.
           save-if: false
-      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
+      - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
         with:
           # Released 2026-10-26 and 2026-09-06.
           tool: cargo-nextest@0.9.150, cargo-llvm-cov@0.9.1
