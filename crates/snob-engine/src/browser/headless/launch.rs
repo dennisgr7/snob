@@ -191,18 +191,18 @@ async fn attentive(cdp: &Cdp, tab: &str) -> Result<()> {
 }
 
 pub(super) async fn open_reels_tab(live: &mut Live) -> Result<()> {
-    let session = open_tab(live, snob_ig::client::page::Tab::Reels).await?;
-    live.reels = Some(ReelsTab::new(session));
+    let opened = open_tab(live, snob_ig::client::page::Tab::Reels).await?;
+    live.reels = Some(ReelsTab::new(opened));
     Ok(())
 }
 
 pub(super) async fn open_home_tab(live: &mut Live) -> Result<()> {
-    let session = open_tab(live, snob_ig::client::page::Tab::Home).await?;
-    live.home = Some(super::live::TabState::new(session));
+    let opened = open_tab(live, snob_ig::client::page::Tab::Home).await?;
+    live.home = Some(super::live::TabState::of(opened));
     Ok(())
 }
 
-async fn open_tab(live: &mut Live, tab: snob_ig::client::page::Tab) -> Result<String> {
+async fn open_tab(live: &mut Live, tab: snob_ig::client::page::Tab) -> Result<Tab> {
     let created = live
         .cdp
         .browser_call(
@@ -245,11 +245,11 @@ async fn open_tab(live: &mut Live, tab: snob_ig::client::page::Tab) -> Result<St
         live.cdp.connection(),
         tab,
         session.clone(),
-        target,
+        target.clone(),
         Arc::clone(&live.listened),
         live.account_paths.clone(),
     );
-    Ok(session)
+    Ok(Tab { session, target })
 }
 
 async fn dressed(
@@ -338,6 +338,7 @@ fn windowless_flags(user_agent: &str) -> Vec<String> {
         "--blink-settings=primaryPointerType=4,availablePointerTypes=4,\
          primaryHoverType=2,availableHoverTypes=2"
             .to_string(),
+        format!("--disk-cache-size={}", super::caches::PAGES_BYTES),
     ]
 }
 
@@ -504,6 +505,19 @@ mod tests {
             .map(|(kind, id)| json!({ "type": kind, "targetId": id }))
             .collect();
         json!({ "targetInfos": infos })
+    }
+
+    #[test]
+    fn the_pages_cache_is_bounded_and_the_graphics_card_stays_on() {
+        let flags = windowless_flags("a browser");
+        assert!(
+            flags.contains(&"--disk-cache-size=104857600".to_string()),
+            "{flags:?}"
+        );
+        assert!(
+            flags.iter().all(|flag| !flag.contains("gpu")),
+            "drawing in software changes what a page reads of the machine: {flags:?}"
+        );
     }
 
     #[test]

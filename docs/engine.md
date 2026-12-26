@@ -154,6 +154,47 @@ Why the code in `platform/system/` and `store/` that calls the system is shaped 
 - **A decrypted blob is wiped before `LocalFree`** (`store/secrets.rs`): on the decrypt path
   it is the session in the clear, and the heap gets it back as it is.
 
+## What the browser costs
+
+- **A tab nobody uses is closed** (`headless/idle_tabs.rs`), the home tab and the reels
+  tab each on its own clock; the account's tab stays. With nobody waiting on the browser it
+  goes after two minutes: longer than `HOME_FRESH`, so a home page read again so late is
+  loaded again anyway and the closing costs no document, and longer than the slowest step
+  between two pages, so a slowed read of the feed keeps the document its cursor came from.
+  The clock is looked at once a minute, so it is three minutes at most. With somebody
+  there it goes when an unused browser would (`IDLE`), which matters while a walk keeps
+  the browser open. The next read that needs the tab opens it.
+- **A tab goes to `about:blank` before it is closed.** A page sends its last requests as it
+  is left, and closing the target ends snob's hold on them: a beacon the guard refuses in a
+  living tab reached the test server when the tab was closed outright (Chrome 159 on
+  Windows, December 2026).
+- **The caches the browser makes again are removed past 96 MiB**, before it starts and
+  under its profile's lock (`headless/caches.rs`). Nothing of the session is in the list: no
+  cookies, no storage, no service worker. The pages' own cache is held to 100 MiB by
+  `--disk-cache-size`.
+- **A browser with no window keeps no spare page process**
+  (`SpareRendererForSitePerProcess`): Chrome holds one ready for the next site, and snob's
+  tabs opened no slower without it. Chrome reads the last `--disable-features` alone, so
+  the names go in one.
+- **Measured, and left out.** On Chromium 156 (Debian, arm64, five interleaved passes over
+  a page made for it, December 2026):
+  - `--disable-background-networking`, `--metrics-recording-only` and `--mute-audio`
+    changed nothing: the same memory, the same processor time, and the browser still spoke
+    to its maker.
+  - `--disable-gpu` changed nothing either, and would draw in software what a page can read
+    of the graphics card.
+  - `--process-per-site` saved 45 MB with three tabs open and nothing clear at rest. The
+    tabs would share one process, and fall together.
+  - Refusing pictures and fonts to the page saved 197 MB with three tabs open. A browser
+    that asks for the page and none of its pictures is one Instagram can tell apart, so it
+    is not done.
+- **A picture is asked through the account's tab** and only falls back to snob's own client
+  (`fetch_asset`). It costs about 19 ms more for 400 KB on loopback, and keeps the
+  browser's own handshake and headers on a signed address. Videos and tracks are too large
+  for the pipe and already go the other way.
+- `cargo test --release -p snob-engine --lib what_the_browser_costs -- --ignored
+  --nocapture`, on Linux, measures it (`headless/measure.rs`).
+
 ## Updates
 
 How snob was installed decides how it is updated, and an install is updated as the edition

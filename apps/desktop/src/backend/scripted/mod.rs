@@ -1,10 +1,12 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use snob_core::flags::{Build, Flags};
 use snob_core::{Epoch, Pk};
 use snob_engine::api::CancelToken;
+use snob_engine::platform::ffmpeg::play::FrameRate;
 use snob_engine::platform::system::sync;
 use tokio::sync::oneshot;
 
@@ -12,6 +14,8 @@ use super::{
     Account, Answer, Automation, Browsers, Cost, Going, Highlight, Listed, Narrow, Next,
     NotStarted, Run, ScanProgress, ScanRow, ScanSet, SignIn, Storage, Tiles,
 };
+use crate::backend::reels::synthetic_meta;
+use crate::player::ReelMeta;
 use crate::state::flow::{Method, Named, Update};
 use crate::state::prefs::{Appearance, Placement};
 use crate::state::profile::{Side, Tab};
@@ -120,6 +124,13 @@ pub enum Asked {
 }
 
 type Held = Box<dyn FnOnce() + Send>;
+
+fn slow_video(duration: Option<Duration>, size: Option<(u32, u32)>) -> ReelMeta {
+    ReelMeta {
+        rate: FrameRate::new(10, 1).expect("10 fps"),
+        ..synthetic_meta(duration, size)
+    }
+}
 
 struct State {
     accounts: Vec<Account>,
