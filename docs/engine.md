@@ -10,6 +10,9 @@
   looks** (`EngineConfig::find_helper`): a start that finds none asks again, and one found
   is the engine's from then on, the owner of the browsers included
   (`Engine::look_for_the_helper`).
+- **A walk's job is made by the engine** (`jobs::make`), whichever front asks for it: the
+  app's `api::jobs::JobStart`, `snob __job start` and `--background` all make it there,
+  and the one process started is the job's supervisor (`snob __job run`).
 - **A host leaving in order calls `Engine::close` before canceling `EngineConfig::stop`**,
   so the browsers' rotated cookies are written back first.
 

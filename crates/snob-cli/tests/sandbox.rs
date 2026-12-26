@@ -8702,8 +8702,18 @@ async fn a_scan_started_through_the_engine_is_a_job_the_command_line_lists_and_c
     let account = snob_engine::local::paths::AppPaths::rooted_at(tmp.path()).account(PK);
     let started = {
         let account = account.clone();
+        let root = tmp.path().to_path_buf();
         tokio::task::spawn_blocking(move || {
-            scan::start(&account, &ScanJob { target: None }, "snob-desktop 0.0.0")
+            let secrets = snob_engine::sandbox::Sandbox::under(&root, None, false)
+                .unwrap()
+                .secrets()
+                .session_of(&account);
+            scan::start(
+                &account,
+                &secrets,
+                &ScanJob { target: None },
+                "snob-desktop 0.0.0",
+            )
         })
         .await
         .unwrap()

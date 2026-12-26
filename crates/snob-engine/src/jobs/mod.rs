@@ -1,5 +1,6 @@
 pub mod id;
 pub mod line;
+pub mod make;
 pub mod scan;
 pub mod show;
 pub mod supervise;

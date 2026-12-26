@@ -1,8 +1,5 @@
-use std::io::Read;
-use std::process::Stdio;
-use std::time::{Duration, Instant};
-
 use crate::store::paths::{AccountPaths, JobId};
+use crate::store::secrets::SessionStore;
 use anyhow::Result;
 use serde_json::Value;
 use snob_core::model::ListKind;
@@ -10,14 +7,7 @@ use snob_core::{Epoch, EpochMs, Pk};
 
 use super::{Status, show};
 use crate::actions::lists::ListQuery;
-use crate::foundations::exit::ExitError;
 use snob_core::outcome::Outcome;
-
-const ANSWER_WITHIN: Duration = Duration::from_secs(30);
-
-const STOPPED_WITHIN: Duration = Duration::from_secs(15);
-
-const MOST_READ: u64 = 64 * 1024;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ScanJob {
@@ -62,156 +52,42 @@ pub struct Started {
 #[derive(Debug)]
 pub enum NotStarted {
     NoSnob,
-    Refused(Box<ExitError>),
+    Refused(anyhow::Error),
 }
 
 pub fn start(
     account: &AccountPaths,
+    secrets: &SessionStore,
     scan: &ScanJob,
     started_by: &str,
 ) -> Result<Started, NotStarted> {
     if !crate::platform::system::exe::has_snob() {
         return Err(NotStarted::NoSnob);
     }
-    let failed =
-        |message: String| NotStarted::Refused(Box::new(ExitError::new(Outcome::Error, message)));
-    let program = crate::platform::system::exe::program()
-        .map_err(|e| failed(format!("could not find snob to start the scan: {e}")))?;
-    let command = scan.command();
-    let args = crate::platform::system::exe::Work::JobStart {
-        account: account.pk(),
-        started_by,
-        command: &command,
-    }
-    .argv(crate::platform::system::exe::globals());
-    crate::platform::system::exe::told_of_start(&program, &args);
-
-    let mut command = std::process::Command::new(&program);
-    command
-        .args(&args)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    for name in super::NEVER_INHERITED {
-        command.env_remove(name);
-    }
-    #[cfg(windows)]
-    std::os::windows::process::CommandExt::creation_flags(
-        &mut command,
-        windows_sys::Win32::System::Threading::CREATE_NO_WINDOW,
-    );
-    let mut child = command
-        .spawn()
-        .map_err(|e| failed(format!("the scan could not be started: {e}")))?;
-    let mut stdin = child.stdin.take();
-    let out = read_up_to(child.stdout.take());
-    let err = read_up_to(child.stderr.take());
-    let began = Instant::now();
-    let status = loop {
-        match child.try_wait() {
-            Ok(Some(status)) => break Some(status),
-            Ok(None) => {}
-            Err(_) => break None,
-        }
-        if began.elapsed() > ANSWER_WITHIN {
-            drop(stdin.take());
-        }
-        if began.elapsed() > ANSWER_WITHIN + STOPPED_WITHIN {
-            let _ = child.kill();
-            let _ = child.wait();
-            break None;
-        }
-        std::thread::sleep(Duration::from_millis(50));
-    };
-    drop(stdin);
-    let said = out.join().unwrap_or_default();
-    let told = err.join().unwrap_or_default();
-    match status {
-        Some(status) if status.success() => started(account, &said)
-            .ok_or_else(|| failed("the scan's start answered with no job".into())),
-        Some(_) => Err(NotStarted::Refused(Box::new(
-            refusal(&told)
-                .unwrap_or_else(|| ExitError::new(Outcome::Error, "the scan could not be started")),
-        ))),
-        None => Err(NotStarted::Refused(Box::new(ExitError::new(
-            Outcome::Interrupted,
-            "the scan's start did not answer in time; nothing was started",
-        )))),
-    }
-}
-
-fn read_up_to(from: Option<impl Read + Send + 'static>) -> std::thread::JoinHandle<String> {
-    std::thread::spawn(move || {
-        let Some(mut from) = from else {
-            return String::new();
-        };
-        let mut kept = Vec::new();
-        let _ = (&mut from).take(MOST_READ).read_to_end(&mut kept);
-        let _ = std::io::copy(&mut from, &mut std::io::sink());
-        String::from_utf8_lossy(&kept).into_owned()
+    let walk = super::line::read(&scan.command())
+        .map_err(|why| NotStarted::Refused(anyhow::anyhow!(why)))?;
+    let made = super::make::make(
+        account,
+        secrets,
+        super::make::Wanted {
+            walk,
+            tool: None,
+            arguments: Value::Object(serde_json::Map::new()),
+            started_by: Some(started_by.to_string()),
+            max_wait: None,
+            settings: crate::platform::system::exe::globals(),
+        },
+    )
+    .map_err(NotStarted::Refused)?;
+    let detached = super::look(account, made.id(), now())
+        .ok()
+        .flatten()
+        .and_then(|seen| seen.job?.detached);
+    Ok(Started {
+        id: made.id().clone(),
+        reused: made.reused(),
+        ends_with_the_client: detached == Some(super::Detached::InClientJob),
     })
-}
-
-fn started(account: &AccountPaths, said: &str) -> Option<Started> {
-    let document = said
-        .lines()
-        .rev()
-        .filter_map(|line| serde_json::from_str::<Value>(line.trim()).ok())
-        .find(|value| value.get("job_id").is_some())?;
-    let id = JobId::parse(document["job_id"].as_str()?)?;
-    let detached = match document["detached"].as_str() {
-        Some(detached) => Some(detached == super::Detached::InClientJob.as_str()),
-        None => super::look(account, &id, now())
-            .ok()
-            .flatten()
-            .and_then(|seen| seen.job?.detached)
-            .map(|detached| detached == super::Detached::InClientJob),
-    };
-    Some(Started {
-        id,
-        reused: document["reused"].as_bool().unwrap_or(false),
-        ends_with_the_client: detached.unwrap_or(false),
-    })
-}
-
-fn refusal(told: &str) -> Option<ExitError> {
-    let error = told
-        .lines()
-        .rev()
-        .filter_map(|line| serde_json::from_str::<Value>(line.trim()).ok())
-        .find_map(|value| value.get("error").filter(|e| e.is_object()).cloned())?;
-    let code = error["exit"]
-        .as_i64()
-        .and_then(|number| i32::try_from(number).ok())
-        .and_then(|number| crate::foundations::exit::outcome_told(number, error["reason"].as_str()))
-        .unwrap_or(Outcome::Error);
-    let message = error["message"]
-        .as_str()
-        .map(snob_core::model::printable)
-        .unwrap_or_else(|| "the scan could not be started".into());
-    let mut refused = ExitError::new(code, message);
-    if let Some(reason) = error["reason"].as_str().and_then(known_reason) {
-        refused = refused.with_reason(reason);
-    }
-    if let Some(hint) = error["hint"].as_str() {
-        refused = refused.with_hint(snob_core::model::printable(hint));
-    }
-    let moment = |key: &str| {
-        error[key]
-            .as_i64()
-            .map(|seconds| EpochMs::new(seconds.saturating_mul(1000)))
-    };
-    if let Some(until) = moment("cooldown_until") {
-        refused = refused.with_cooldown_until(until);
-    }
-    if let Some(at) = moment("retry_at") {
-        refused = refused.with_retry_at(at);
-    }
-    Some(refused)
-}
-
-fn known_reason(reason: &str) -> Option<&'static str> {
-    snob_core::doc::error::Reason::parse(reason).map(snob_core::doc::error::Reason::as_str)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -624,15 +500,6 @@ mod tests {
     }
 
     #[test]
-    fn a_refusals_reason_is_kept_only_when_this_build_knows_it() {
-        for reason in snob_core::doc::error::Reason::ALL {
-            assert_eq!(known_reason(reason.as_str()), Some(reason.as_str()));
-        }
-        assert_eq!(known_reason("lmited"), None);
-        assert_eq!(known_reason(""), None);
-    }
-
-    #[test]
     fn a_scan_job_s_progress_line_reads_as_its_list_how_far_and_its_rest() {
         let page = Line::parse(&progress(json!({
             "at": 1_800_000_000_000_i64, "event": "page", "page": 3, "accounts": 36,
@@ -788,35 +655,18 @@ mod tests {
     }
 
     #[test]
-    fn an_end_by_another_walk_of_its_list_is_elsewhere_with_its_retry() {
-        let told = format!(
-            "warning: a line for a person\n{}\n",
-            json!({"viewer": null, "error": {
-                "code": "error", "exit": 1, "message": "j1 stopped without letting go",
-                "hint": "ask again after that", "reason": "walked_elsewhere",
-                "retry_at": 1_800_000_900, "cooldown_until": null,
-            }})
-        );
-        let refused = refusal(&told).unwrap();
-        assert_eq!(refused.code, Outcome::Error);
-        assert_eq!(refused.reason(), Some("walked_elsewhere"));
-        assert_eq!(refused.retry_at(), Some(EpochMs::new(1_800_000_900_000)));
-        assert_eq!(refused.cooldown_until(), None);
-        assert_eq!(refused.hint(), Some("ask again after that"));
-
-        let unknown = refusal(r#"{"error": {"exit": 3, "reason": "something_new"}}"#).unwrap();
-        assert_eq!(unknown.code, Outcome::NoSession);
-        assert_eq!(unknown.reason(), None);
-        assert!(refusal("no JSON at all").is_none());
-    }
-
-    #[test]
     fn without_a_snob_named_or_running_a_scan_is_not_started() {
         let tmp = tempfile::tempdir().unwrap();
         let account = crate::store::paths::AppPaths::rooted_at(tmp.path()).account(Pk::new(7));
         let scan = ScanJob { target: None };
+        let secrets = crate::store::secrets::SecretStore::new(
+            crate::store::paths::AppPaths::rooted_at(tmp.path()),
+            true,
+        )
+        .with_service(&format!("snob-ig-test-scan-start-{}", std::process::id()))
+        .session_of(&account);
         assert!(matches!(
-            start(&account, &scan, "test 1"),
+            start(&account, &secrets, &scan, "test 1"),
             Err(NotStarted::NoSnob)
         ));
         assert!(!account.jobs_dir().exists(), "nothing was made");
@@ -839,6 +689,15 @@ mod tests {
         assert_eq!(walk.target.as_deref(), Some("someone"));
         assert!(theirs.query().yes);
         assert_eq!(theirs.query().target.as_deref(), Some("someone"));
+        assert_eq!(
+            format!("{:?}", walk.query().unwrap()),
+            format!("{:?}", theirs.query())
+        );
+        let own_walk = super::super::line::read(&own.command()).unwrap();
+        assert_eq!(
+            format!("{:?}", own_walk.query().unwrap()),
+            format!("{:?}", own.query())
+        );
     }
 
     use proptest::prelude::*;
@@ -855,7 +714,6 @@ mod tests {
         ) {
             let _ = Line::parse(&text);
             let _ = ServedLine::parse(&text);
-            let _ = refusal(&text);
         }
     }
 }

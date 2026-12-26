@@ -29,7 +29,7 @@ pub async fn dispatch(
     match &cli.command {
         Command::Job(JobCommand::Start(args)) => start::run(cli, args, store, &account).await,
         Command::Job(JobCommand::Run(args)) => {
-            let globals = argv::globals(cli, account.pk())?;
+            let globals = snob_engine::jobs::make::globals(account.pk(), &argv::settings(cli)?);
             supervise::run(&account, &args.id, &globals, cli.max_wait).await
         }
         Command::Jobs(JobsArgs {
