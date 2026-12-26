@@ -545,3 +545,276 @@ fn planted(
         format!("planted.rs:1: {}", (guard.detect)(offense).unwrap())
     );
 }
+
+const NATIVE_SOURCES: &str = "apps/desktop/src/";
+
+const NATIVE_TEXTS: [(&str, usize); 18] = [
+    ("Menu::new(", 0),
+    ("MenuItem::action(", 0),
+    ("MenuItem::os_action(", 0),
+    ("MenuItem::os_submenu(", 0),
+    ("MenuItem::new(", 0),
+    ("MenuItem::with_id(", 1),
+    ("Submenu::new(", 0),
+    ("Submenu::with_id(", 1),
+    ("Submenu::with_items(", 0),
+    ("Submenu::with_id_and_items(", 1),
+    ("CheckMenuItem::new(", 0),
+    ("CheckMenuItem::with_id(", 1),
+    ("IconMenuItem::new(", 0),
+    ("IconMenuItem::with_id(", 1),
+    (".with_tooltip(", 0),
+    (".with_title(", 0),
+    (".set_tooltip(", 0),
+    (".set_title(", 0),
+];
+
+const PREDEFINED: &str = "PredefinedMenuItem::";
+
+const TRAY_WORDS: &str = "Words {";
+
+fn top_level_parts(text: &str, close: char) -> Option<Vec<&str>> {
+    let mut depth = 0usize;
+    let mut parts = Vec::new();
+    let mut start = 0;
+    let mut chars = text.char_indices().peekable();
+    while let Some((at, c)) = chars.next() {
+        match c {
+            '"' => {
+                while let Some((_, inner)) = chars.next() {
+                    match inner {
+                        '\\' => {
+                            chars.next();
+                        }
+                        '"' => break,
+                        _ => {}
+                    }
+                }
+            }
+            '(' | '[' | '{' => depth += 1,
+            ')' | ']' | '}' if depth > 0 => depth -= 1,
+            c if c == close && depth == 0 => {
+                parts.push(&text[start..at]);
+                return Some(parts);
+            }
+            ',' if depth == 0 => {
+                parts.push(&text[start..at]);
+                start = at + 1;
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+fn written_in_the_code(value: &str) -> bool {
+    let mut value = value.trim();
+    loop {
+        let before = value;
+        value = value.trim_start_matches('&').trim();
+        if let Some(inner) = value.strip_prefix("Some(") {
+            value = inner.trim();
+        }
+        if value == before {
+            break;
+        }
+    }
+    value.starts_with('"')
+        || value.starts_with("r\"")
+        || value.starts_with("r#")
+        || ["format!(", "String::from(", "concat!(", "stringify!("]
+            .iter()
+            .any(|call| value.starts_with(call))
+}
+
+fn line_of(contents: &str, at: usize) -> usize {
+    contents[..at].matches('\n').count() + 1
+}
+
+fn marked(contents: &str, at: usize) -> bool {
+    let start = contents[..at].rfind('\n').map_or(0, |n| n + 1);
+    let end = contents[at..].find('\n').map_or(contents.len(), |n| at + n);
+    contents[start..end].contains("i18n-allow")
+}
+
+struct NativeText {
+    line: usize,
+    call: String,
+    literal: bool,
+}
+
+fn native_texts_in(contents: &str) -> Vec<NativeText> {
+    let mut found = Vec::new();
+    let mut calls: Vec<(String, usize, usize)> = Vec::new();
+    for (call, says) in NATIVE_TEXTS {
+        for (at, _) in contents.match_indices(call) {
+            let qualified = call.starts_with('.')
+                || !contents[..at]
+                    .chars()
+                    .next_back()
+                    .is_some_and(|c| c.is_ascii_alphanumeric() || c == '_');
+            if qualified {
+                calls.push((call.trim_end_matches('(').to_string(), at, says));
+            }
+        }
+    }
+    for (at, _) in contents.match_indices(PREDEFINED) {
+        let rest = &contents[at + PREDEFINED.len()..];
+        let method: String = rest
+            .chars()
+            .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
+            .collect();
+        if rest[method.len()..].starts_with('(') {
+            calls.push((format!("{PREDEFINED}{method}"), at, 0));
+        }
+    }
+    for (call, at, says) in calls {
+        let open = contents[at..].find('(').map(|n| at + n + 1);
+        let Some(parts) = open.and_then(|open| top_level_parts(&contents[open..], ')')) else {
+            continue;
+        };
+        let Some(text) = parts.get(says).filter(|text| !text.trim().is_empty()) else {
+            continue;
+        };
+        found.push(NativeText {
+            line: line_of(contents, at),
+            call,
+            literal: written_in_the_code(text) && !marked(contents, at),
+        });
+    }
+    for (at, _) in contents.match_indices(TRAY_WORDS) {
+        if contents[..at].trim_end().ends_with("struct") {
+            continue;
+        }
+        let open = at + TRAY_WORDS.len();
+        let Some(fields) = top_level_parts(&contents[open..], '}') else {
+            continue;
+        };
+        for field in fields {
+            let Some((name, value)) = field.split_once(':') else {
+                continue;
+            };
+            found.push(NativeText {
+                line: line_of(contents, at),
+                call: format!("tray::Words {{ {} }}", name.trim()),
+                literal: written_in_the_code(value) && !marked(contents, at),
+            });
+        }
+    }
+    found.sort_by_key(|text| text.line);
+    found
+}
+
+fn native_sources(root: &Path) -> Vec<(String, String)> {
+    source_files(root, &["rs"])
+        .into_iter()
+        .filter_map(|file| {
+            let relative = relative(root, &file);
+            if !relative.starts_with(NATIVE_SOURCES) {
+                return None;
+            }
+            std::fs::read_to_string(&file)
+                .ok()
+                .map(|contents| (relative, contents))
+        })
+        .collect()
+}
+
+#[test]
+fn every_native_menu_and_status_item_says_its_words_through_the_translations() {
+    let Some(root) = repo_root() else {
+        return;
+    };
+    let mut seen = Vec::new();
+    let mut violations = Vec::new();
+    for (relative, contents) in native_sources(&root) {
+        for text in native_texts_in(&contents) {
+            if text.literal {
+                violations.push(format!("{relative}:{}: {}", text.line, text.call));
+            }
+            seen.push(relative.clone());
+        }
+    }
+    assert!(
+        violations.is_empty(),
+        "{} native menu or status-item text(s) written in the code. The menu bar, the tray's menu \
+         and the tray icon's tooltip and title are read in the person's language: take each one \
+         from `Look::tr` (or `Look::tr_with`, `Look::tr_count`) in `apps/desktop/src/ui/look.rs`, \
+         which reads `i18n::Texts` in `apps/desktop/src/i18n/mod.rs`, and add its message to every \
+         `apps/desktop/locales/*/snob.ftl`. A word that must stay as written carries \
+         `i18n-allow` on the call's line:\n{}",
+        violations.len(),
+        violations.join("\n")
+    );
+    for file in [
+        "apps/desktop/src/ui/mod.rs",
+        "apps/desktop/src/system/tray.rs",
+    ] {
+        assert!(
+            seen.iter().any(|seen| seen == file),
+            "no native menu or status-item text was read in {file}: the menus or the tray moved, \
+             or the calls that name their words changed. Point `NATIVE_TEXTS` in {THIS_FILE} at \
+             them again, or this guard reads nothing"
+        );
+    }
+}
+
+#[test]
+fn a_native_text_written_in_the_code_is_found_and_a_translated_one_is_not() {
+    let planted = r#"
+cx.set_menus([
+    Menu::new("Snob").items([
+        MenuItem::action(look.tr("menu-settings"), OpenSettings),
+        MenuItem::action(
+            "Quit",
+            Quit,
+        ),
+    ]),
+    Menu::new(look.tr("menu-window")),
+]);
+let open = MenuItem::with_id(OPEN, "Open", true, None);
+let quit = MenuItem::with_id(QUIT, &words.quit, true, None);
+let about = PredefinedMenuItem::about(Some("About snob"), None);
+let separator = PredefinedMenuItem::separator();
+let named = Submenu::with_id(ID, format!("{} items", n), true);
+let kept = MenuItem::with_id(ID, "snob", true, None); // i18n-allow
+let builder = TrayIconBuilder::new().with_tooltip("snob").with_title(&words.tooltip);
+icon.set_tooltip(Some(String::from("Working")));
+let words = tray::Words {
+    tooltip: look.tr("tray-tooltip"),
+    open: "Open".into(),
+    quit: look.tr("tray-quit"),
+};
+pub struct Words {
+    pub tooltip: String,
+}
+fn set_title(owner: &Named) -> String { owner.name.clone() }
+"#;
+    let texts = native_texts_in(planted);
+    let literal: Vec<String> = texts
+        .iter()
+        .filter(|text| text.literal)
+        .map(|text| format!("{}:{}", text.line, text.call))
+        .collect();
+    assert_eq!(
+        literal,
+        [
+            "3:Menu::new",
+            "5:MenuItem::action",
+            "12:MenuItem::with_id",
+            "14:PredefinedMenuItem::about",
+            "16:Submenu::with_id",
+            "18:.with_tooltip",
+            "19:.set_tooltip",
+            "20:tray::Words { open }",
+        ]
+    );
+    let translated = texts.iter().filter(|text| !text.literal).count();
+    assert_eq!(
+        translated,
+        7,
+        "two menu items, a window menu, the quit item, the kept word, the title and two tray words \
+         are read and pass: {:#?}",
+        texts.iter().map(|t| (&t.line, &t.call)).collect::<Vec<_>>()
+    );
+}
