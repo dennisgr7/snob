@@ -5,7 +5,10 @@ use std::time::Duration;
 use gpui_kit::{App, Window, WindowBounds};
 use tokio::sync::mpsc;
 
+#[cfg(target_os = "macos")]
+mod appkit;
 pub mod audio;
+pub mod chosen;
 #[cfg(all(feature = "testing", windows))]
 pub mod hidden;
 #[cfg(any(
@@ -41,11 +44,36 @@ pub mod video_surface;
 #[cfg(windows)]
 mod windows;
 
+#[cfg(target_os = "macos")]
+pub use appkit::name_the_window_menu;
+
 pub fn set_app_id(id: &str) {
     #[cfg(windows)]
     windows::set_app_id(id);
     #[cfg(not(windows))]
     let _ = id;
+}
+
+pub fn choose_where(
+    system: &dyn System,
+    proposed: &str,
+    button: String,
+    window: &mut Window,
+    cx: &mut App,
+) -> tokio::sync::oneshot::Receiver<Option<chosen::Chosen>> {
+    use chosen::Chosen;
+    let (asked, kind): (_, fn(PathBuf) -> Chosen) = match system.choose_a_file(proposed, window, cx)
+    {
+        Some(asked) => (asked, Chosen::File),
+        None => (system.choose_folder(Some(button), cx), Chosen::Folder),
+    };
+    let (answer, answered) = tokio::sync::oneshot::channel();
+    cx.background_executor()
+        .spawn(async move {
+            let _ = answer.send(asked.await.ok().flatten().map(kind));
+        })
+        .detach();
+    answered
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -232,7 +260,21 @@ pub trait System {
 
     fn downloads(&self) -> Option<PathBuf>;
 
-    fn choose_folder(&self, cx: &mut App) -> tokio::sync::oneshot::Receiver<Option<PathBuf>>;
+    fn choose_folder(
+        &self,
+        button: Option<String>,
+        cx: &mut App,
+    ) -> tokio::sync::oneshot::Receiver<Option<PathBuf>>;
+
+    fn choose_a_file(
+        &self,
+        proposed: &str,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Option<tokio::sync::oneshot::Receiver<Option<PathBuf>>> {
+        let _ = (proposed, window, cx);
+        None
+    }
 
     fn open_url(&self, url: &str, cx: &mut App);
 

@@ -2251,7 +2251,12 @@ async fn the_app_section_turns_starting_with_the_system_and_the_tray_on_and_off(
         assert_eq!(start.label(), Some("Start with the system"));
         let tray = window.find("settings-keep-in-tray");
         assert_eq!(tray.role(), Some(Role::Switch));
-        assert_eq!(tray.label(), Some("Keep running when the window closes"));
+        let label = if cfg!(target_os = "macos") {
+            "Show only in the menu bar when the window closes"
+        } else {
+            "Keep running when the window closes"
+        };
+        assert_eq!(tray.label(), Some(label));
     });
     let toggled = |app: &App, cx: &mut TestAppContext, id: &'static str| {
         app.in_window(cx, |window, _| window.find(id).checked())

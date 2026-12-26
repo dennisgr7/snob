@@ -157,6 +157,7 @@ fn event_name(event: &Event) -> &'static str {
         Event::Failed { .. } => "sign_in_failed",
         Event::Retry => "retry",
         Event::Back => "back",
+        Event::Forward => "forward",
         Event::Welcomed => "welcomed",
         Event::Go(_) => "go",
         Event::AddAccount => "add_account",
@@ -167,6 +168,12 @@ fn event_name(event: &Event) -> &'static str {
         Event::OpenSet { .. } => "open_set",
         Event::Resumed => "resumed",
     }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Left {
+    viewer: Pk,
+    way: Vec<Screen>,
 }
 
 pub struct Shell {
@@ -235,6 +242,8 @@ pub struct Shell {
     pub(crate) automations_editing: bool,
     pub(crate) automations_open: bool,
     asked_to_open: Option<system::Notice>,
+    came_back_to: Option<Left>,
+    wants_settings: bool,
     pub(crate) introduced: Introduced,
     pub(crate) automation_saves: crate::state::editing::Saves,
     pub(crate) pages: Pages,
@@ -465,6 +474,8 @@ impl Shell {
             _automations_obs: None,
             automations_editing: false,
             asked_to_open: None,
+            came_back_to: None,
+            wants_settings: false,
             automations_open: false,
             automation_saves: crate::state::editing::Saves::default(),
             introduced: Introduced::default(),
@@ -1354,7 +1365,8 @@ impl Shell {
         act!(cx, self.backend, AppAction::ExportAfterFailure);
         self.exporting_after_failure = true;
         cx.notify();
-        let folder = self.system.choose_folder(cx);
+        let button = Some(Look::now(cx).tr("save-here"));
+        let folder = self.system.choose_folder(button, cx);
         let backend = Arc::clone(&self.backend);
         cx.spawn_in(window, async move |this, cx| {
             let Ok(Some(folder)) = folder.await else {
@@ -1455,6 +1467,27 @@ impl Shell {
         cx.notify();
     }
 
+    pub(crate) fn left(&self) -> Option<Left> {
+        if self.came_back_to.is_some() {
+            return self.came_back_to.clone();
+        }
+        let viewer = self.active()?.named.pk;
+        let way = self.flow.way_here();
+        (!way.is_empty()).then_some(Left { viewer, way })
+    }
+
+    pub(crate) fn comes_back_to(&mut self, left: Left) {
+        self.came_back_to = Some(left);
+    }
+
+    pub(crate) fn settings_once_shown(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.shown == Screen::Splash {
+            self.wants_settings = true;
+        } else {
+            self.open_settings(window, cx);
+        }
+    }
+
     fn loaded(&mut self, loaded: Loaded, window: &mut Window, cx: &mut Context<Self>) {
         self.flow.follow_flags(loaded.flags);
         self.introduced.merge(&loaded.introduced);
@@ -1481,6 +1514,24 @@ impl Shell {
             window,
             cx,
         );
+        if let Some(left) = self.came_back_to.take()
+            && signed_in == Some(left.viewer)
+            && self.flow.come_back(left.way)
+        {
+            self.pages.come_back_to = self
+                .flow
+                .way_here()
+                .into_iter()
+                .filter_map(|screen| match screen {
+                    Screen::People { owner, side } => Some((owner.pk, side)),
+                    _ => None,
+                })
+                .collect();
+            tracing::info!(
+                screen = name(self.flow.screen()),
+                "back to the screen the window was closed on"
+            );
+        }
         if signed_in.is_some() {
             self.browser_to_start = signed_in;
             self.check_the_session(window, cx);
@@ -2171,6 +2222,9 @@ impl Shell {
             cx.defer_in(window, |this, window, cx| {
                 this.open_what_was_asked(window, cx);
             });
+        }
+        if std::mem::take(&mut self.wants_settings) {
+            cx.defer_in(window, |this, window, cx| this.open_settings(window, cx));
         }
         cx.notify();
     }

@@ -377,7 +377,8 @@ impl SettingsPage {
             AppAction::ExportRecorded,
             depth = self.depth.as_str()
         );
-        let folder = self.system.choose_folder(cx);
+        let button = Some(Look::now(cx).tr("save-here"));
+        let folder = self.system.choose_folder(button, cx);
         let (backend, depth) = (Arc::clone(&self.backend), self.depth);
         cx.spawn_in(window, async move |this, cx| {
             let Ok(Some(folder)) = folder.await else {
@@ -506,7 +507,7 @@ impl SettingsPage {
     }
 
     pub(crate) fn choose_downloads(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let folder = self.system.choose_folder(cx);
+        let folder = self.system.choose_folder(None, cx);
         cx.spawn_in(window, async move |this, cx| {
             let Ok(Some(folder)) = folder.await else {
                 return;

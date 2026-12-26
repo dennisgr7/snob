@@ -165,6 +165,15 @@ pub fn render(
         .on_action(cx.listener(|shell, _: &super::GoBack, window, cx| {
             shell.go_back(window, cx);
         }))
+        .on_action(cx.listener(|shell, _: &super::GoForward, window, cx| {
+            shell.go_forward(window, cx);
+        }))
+        .on_action(cx.listener(|shell, _: &super::Find, window, cx| {
+            shell.find(window, cx);
+        }))
+        .on_action(cx.listener(|shell, _: &super::Reload, window, cx| {
+            shell.reload(window, cx);
+        }))
         .on_action(cx.listener(|_, _: &super::CloseWindow, window, _| {
             window.remove_window();
         }))
@@ -183,6 +192,10 @@ pub fn render(
         .on_mouse_down(
             MouseButton::Navigate(NavigationDirection::Back),
             cx.listener(|shell, _, window, cx| shell.go_back(window, cx)),
+        )
+        .on_mouse_down(
+            MouseButton::Navigate(NavigationDirection::Forward),
+            cx.listener(|shell, _, window, cx| shell.go_forward(window, cx)),
         )
         .relative()
         .size_full()
@@ -440,7 +453,11 @@ fn band(
         .when(!on_the_material, |band| {
             band.bg(color_at(
                 palette.frame,
-                if look.translucent() { frame::VEIL } else { 1.0 },
+                if look.translucent() && !cfg!(target_os = "macos") {
+                    frame::VEIL
+                } else {
+                    1.0
+                },
             ))
         })
         .when(look.settings.more_contrast, |band| {

@@ -33,6 +33,12 @@ use snob_core::telemetry::Depth;
 mod clients;
 pub(crate) use clients::{allow_question, clients_said_words};
 
+const KEEP_IN_TRAY: &str = if cfg!(target_os = "macos") {
+    "settings-keep-in-tray-mac"
+} else {
+    "settings-keep-in-tray"
+};
+
 const STRIP: f32 = 52.0;
 
 const STRIP_STACKED: f32 = 36.0;
@@ -326,7 +332,7 @@ fn words(row: Row, storage: Option<&Storage>, look: &Look) -> String {
             "settings-start-with-system",
             "settings-start-with-system-keywords",
         ]),
-        Row::KeepInTray => all(&["settings-keep-in-tray", "settings-keep-in-tray-keywords"]),
+        Row::KeepInTray => all(&[KEEP_IN_TRAY, "settings-keep-in-tray-keywords"]),
         Row::AskOwnScan => all(&["settings-ask-own-scan", "settings-ask-own-scan-keywords"]),
         Row::Incognito => all(&[
             "settings-incognito",
@@ -1448,25 +1454,24 @@ fn row(
             .into_any_element()
         }),
         Row::KeepInTray => apart(|| {
-            let on = page_entity.read(cx).keeps_in_tray.unwrap_or(true);
+            let on = page_entity
+                .read(cx)
+                .keeps_in_tray
+                .unwrap_or(crate::background::KEEPS_IN_TRAY);
             let page = page_entity.clone();
             line(
                 "settings-keep-in-tray-label",
-                look.tr("settings-keep-in-tray"),
+                look.tr(KEEP_IN_TRAY),
                 None,
                 first,
                 look,
             )
             .child(
-                toggle(
-                    "settings-keep-in-tray",
-                    look.tr("settings-keep-in-tray"),
-                    on,
-                    look,
-                )
-                .on_click(move |_, _, cx| {
-                    page.update(cx, |page, cx| page.keep_in_tray(!on, cx));
-                }),
+                toggle("settings-keep-in-tray", look.tr(KEEP_IN_TRAY), on, look).on_click(
+                    move |_, _, cx| {
+                        page.update(cx, |page, cx| page.keep_in_tray(!on, cx));
+                    },
+                ),
             )
             .into_any_element()
         }),

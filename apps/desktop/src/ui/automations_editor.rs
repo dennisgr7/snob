@@ -1467,7 +1467,7 @@ impl AutomationsPage {
             return;
         };
         let save_to = save_to.clone();
-        let choosing = system.choose_folder(cx);
+        let choosing = system.choose_folder(None, cx);
         cx.spawn_in(window, async move |_, cx| {
             let Ok(Some(folder)) = choosing.await else {
                 return;

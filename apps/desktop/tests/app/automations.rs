@@ -23,6 +23,13 @@ fn still() -> Settings {
     }
 }
 
+fn zooming() -> Modifiers {
+    Modifiers {
+        platform: cfg!(target_os = "macos"),
+        ..Modifiers::default()
+    }
+}
+
 async fn in_automations(cx: &mut TestAppContext, backend: Scripted, settings: Settings) -> App {
     let app = open_with(cx, backend, settings);
     app.until_screen(cx, |screen| *screen == Screen::Home).await;
@@ -483,7 +490,7 @@ async fn the_wheel_zooms_the_canvas_where_the_pointer_is(cx: &mut TestAppContext
             PlatformInput::Scroll(ScrollEvent {
                 position: corner,
                 delta: ScrollDelta::Pixels(point(px(0.), px(200.))),
-                modifiers: Modifiers::default(),
+                modifiers: zooming(),
                 ..ScrollEvent::default()
             }),
             cx,
@@ -682,8 +689,34 @@ async fn the_wheel_zooms_from_the_middle_of_an_empty_canvas(cx: &mut TestAppCont
             PlatformInput::Scroll(ScrollEvent {
                 position: middle,
                 delta: ScrollDelta::Pixels(point(px(0.), px(240.))),
-                modifiers: Modifiers::default(),
+                modifiers: zooming(),
                 ..ScrollEvent::default()
+            }),
+            cx,
+        );
+    });
+    settle(&app, cx);
+    let percent = app.label_of(cx, "editor-zoom-reset");
+    assert!(!percent.starts_with("Zoom at 100 "), "{percent}");
+}
+
+#[gpui_kit::test]
+async fn a_pinch_zooms_the_canvas(cx: &mut TestAppContext) {
+    let backend = Scripted::with(vec![account(42, "me", true)]);
+    backend.script(|script| {
+        script.introduced(42);
+    });
+    let app = in_automations(cx, backend, still()).await;
+    app.click(cx, "automations-create");
+    settle(&app, cx);
+    app.in_window(cx, |window, cx| {
+        let position = window.find("editor-canvas").bounds().center();
+        window.dispatch_event(
+            PlatformInput::Pinch(gpui_kit::PinchEvent {
+                position,
+                delta: 0.5,
+                modifiers: Modifiers::default(),
+                phase: gpui_kit::TouchPhase::Moved,
             }),
             cx,
         );

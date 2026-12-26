@@ -434,19 +434,14 @@ fn main() -> anyhow::Result<()> {
         let tray_host = native.clone();
         let woke = native.as_ref().map(|native| native.woke());
         let tray = real_system.then(|| {
-            let look = ui::look::Look::now(cx);
-            let words = tray::Words {
-                tooltip: look.tr("tray-tooltip"),
-                open: look.tr("tray-open"),
-                quit: look.tr("tray-quit"),
-            };
-            Tray::show(words, asked.clone())
+            Tray::show(ui::tray_words(ui::look::Look::now(cx)), asked.clone())
                 .inspect_err(|e| tracing::warn!(error = %e, "no icon next to the clock"))
                 .ok()
         });
         let tray_up = match (tray.flatten(), tray_host) {
             (Some(tray), Some(host)) => {
                 host.set_tray(tray);
+                ui::follow_the_tray_words(move |words| host.say_in_the_tray(words), cx);
                 true
             }
             _ => false,
@@ -511,6 +506,18 @@ fn main() -> anyhow::Result<()> {
         }));
         {
             let reopen = Rc::clone(&reopen);
+            ui::window::opens_again_with(
+                move |cx| {
+                    if let Some(open) = &*reopen.borrow() {
+                        open(cx);
+                        cx.activate(true);
+                    }
+                },
+                cx,
+            );
+        }
+        {
+            let reopen = Rc::clone(&reopen);
             cx.spawn(async move |cx| {
                 while let Some(ask) = heard.recv().await {
                     cx.update(|cx| match ask {
@@ -563,7 +570,7 @@ fn main() -> anyhow::Result<()> {
             let keeps = asking.keeps_in_tray();
             let trim_task = Rc::clone(&trim_task);
             cx.spawn(async move |cx| {
-                let keeps = keeps.await.unwrap_or(true);
+                let keeps = keeps.await.unwrap_or(background::KEEPS_IN_TRAY);
                 cx.update(|cx| {
                     if !cx.windows().is_empty() {
                         return;
@@ -588,7 +595,9 @@ fn main() -> anyhow::Result<()> {
                             });
                             *trim_task.borrow_mut() = Some(task);
                         }
-                        Closed::InDock => {}
+                        Closed::InDock => {
+                            tracing::info!("the window closed: snob stays in the Dock");
+                        }
                     }
                 });
             })

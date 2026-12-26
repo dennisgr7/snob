@@ -26,6 +26,7 @@ use crate::state::flow::{Event, Named, Screen};
 use crate::state::people;
 use crate::state::profile::{self, Layout, PictureClick, Rect, Run, Showing, Side, Tab, Way, Zoom};
 use crate::state::status::Status;
+use crate::system::chosen::Chosen;
 use crate::theme::motion;
 use crate::theme::tokens::frame;
 use crate::ui::input::act;
@@ -743,6 +744,13 @@ pub struct PeopleList {
     picture_stop: Option<CancelToken>,
     backend: Arc<dyn Backend>,
     shell: WeakEntity<Shell>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Reads {
+    Itself,
+    OnlyWhatIsKept,
+    Nothing,
 }
 
 pub struct ListMenu {
@@ -1479,6 +1487,7 @@ pub(crate) struct Pages {
     pub parked: people::Parked<(Pk, Side)>,
     pub parked_lists: HashMap<(Pk, Side), Entity<PeopleList>>,
     pub consented: Option<(Pk, Side, Pk)>,
+    pub come_back_to: HashSet<(Pk, Side)>,
     pub results: HashMap<Pk, Entity<PeopleList>>,
     pub parked_results: people::Parked<Pk>,
     pub parked_result_lists: HashMap<Pk, Entity<PeopleList>>,
@@ -1540,6 +1549,91 @@ impl Shell {
             self.menu = None;
             self.happened(Event::Back, window, cx);
         }
+    }
+
+    pub(crate) fn can_go_forward(&self) -> bool {
+        self.has_a_menu()
+            && self.settings.is_none()
+            && self.post.is_none()
+            && self.stories.is_none()
+            && !self.is_editing()
+            && !self.has_an_automation_open()
+            && self.flow.can_go_forward()
+    }
+
+    pub(crate) fn go_forward(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.can_go_forward() {
+            return;
+        }
+        act!(cx, self.backend, AppAction::Forward);
+        self.menu = None;
+        self.happened(Event::Forward, window, cx);
+    }
+
+    pub(crate) fn reload(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.has_a_menu()
+            || self.leaving.is_some()
+            || self.is_editing()
+            || self.something_covers_the_screen(cx)
+        {
+            return;
+        }
+        match self.shown.clone() {
+            Screen::Automations => {
+                let Some(page) = self.automations.clone() else {
+                    return;
+                };
+                act!(cx, self.backend, AppAction::Reload);
+                page.update(cx, |page, cx| page.refresh_from_files(window, cx));
+            }
+            Screen::Home => {
+                if self.reads_held_back() || self.home.read(cx).reads_first() {
+                    return;
+                }
+                act!(cx, self.backend, AppAction::Reload);
+                self.home.update(cx, |home, cx| home.forget(cx));
+                self.show_home(window, cx);
+            }
+            Screen::Profile(who) => {
+                let reading = self
+                    .profile_page()
+                    .is_some_and(|page| page.read(cx).is_loading());
+                if self.reads_held_back() || reading {
+                    return;
+                }
+                act!(cx, self.backend, AppAction::Reload);
+                if let Some(page) = self.pages.profiles.remove(&who.pk) {
+                    page.update(cx, |page, _| {
+                        page.stop_reading_on();
+                        page.let_go_of_the_blurs(window);
+                    });
+                }
+                self.read_the_profile(who, window, cx);
+            }
+            _ => {}
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(page) = self.settings.clone() {
+            let search = page.read(cx).search.clone();
+            search.update(cx, |search, cx| search.focus(window, cx));
+            return;
+        }
+        if self.palette.is_some() {
+            return;
+        }
+        if self.shown == Screen::Automations
+            && !self.something_covers_the_screen(cx)
+            && let Some(page) = self.automations.clone()
+        {
+            let found = page.update(cx, |page, cx| page.find(window, cx));
+            if found {
+                return;
+            }
+        }
+        self.toggle_the_palette(window, cx);
     }
 
     pub(super) fn settle_the_pages(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1617,7 +1711,9 @@ impl Shell {
             Screen::People { owner, side } if !self.pages.lists.contains_key(&(owner.pk, side)) => {
                 self.find_the_scan(window, cx);
                 let claimed = self.claims(owner.pk, side, cx);
+                let came_back = self.pages.come_back_to.remove(&(owner.pk, side));
                 let may_read = !claimed
+                    && !came_back
                     && self.active().is_some_and(|viewer| {
                         let viewer = viewer.named.pk;
                         consented == Some((owner.pk, side, viewer))
@@ -1655,7 +1751,12 @@ impl Shell {
                         }
                     }
                     (None, None) => {
-                        self.open_the_list(owner, side, may_read, window, cx);
+                        let reads = match (may_read, came_back) {
+                            (true, _) => Reads::Itself,
+                            (false, true) => Reads::OnlyWhatIsKept,
+                            (false, false) => Reads::Nothing,
+                        };
+                        self.open_the_list(owner, side, reads, window, cx);
                         if let Some(list) = self.pages.lists.get(&key) {
                             list.update(cx, |list, _| list.claimed = claimed);
                         }
@@ -2092,6 +2193,33 @@ impl Shell {
         }
     }
 
+    pub(crate) fn pinch_the_picture(
+        &mut self,
+        delta: f32,
+        at: (f32, f32),
+        size: (f32, f32),
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(viewer) = &mut self.pages.viewer {
+            viewer.zoom = viewer
+                .zoom
+                .scaled(crate::state::gestures::pinched(delta), at, size);
+            cx.notify();
+        }
+    }
+
+    pub(crate) fn move_the_picture(
+        &mut self,
+        by: (f32, f32),
+        size: (f32, f32),
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(viewer) = &mut self.pages.viewer {
+            viewer.zoom = viewer.zoom.dragged(by, size);
+            cx.notify();
+        }
+    }
+
     pub(crate) fn drag_the_picture(
         &mut self,
         to: Point<Pixels>,
@@ -2153,29 +2281,44 @@ impl Shell {
         let (who, seen_as) = (viewer.who.clone(), viewer.seen_as);
         window.focus(&viewer.focus.clone(), cx);
         act!(cx, self.backend, AppAction::SaveProfilePicture, ask);
-        let folder = if ask {
-            self.system.choose_folder(cx)
+        let chosen = if ask {
+            let stem = who.username.as_deref().unwrap_or("picture");
+            let button = Look::now(cx).tr("save-here");
+            crate::system::choose_where(&*self.system, &format!("{stem}.jpg"), button, window, cx)
         } else {
-            crate::backend::answered(self.system.downloads())
+            crate::backend::answered(self.system.downloads().map(Chosen::Folder))
         };
         let backend = self.backend.clone();
         cx.spawn_in(window, async move |this, cx| {
-            let Ok(Some(folder)) = folder.await else {
+            let Ok(Some(chosen)) = chosen.await else {
                 return;
             };
-            let Ok(saved) = backend.save_picture(who, seen_as, folder).await else {
-                return;
+            let saved = match chosen.began() {
+                Some(saving) => {
+                    let Ok(saved) = backend.save_picture(who, seen_as, saving.folder()).await
+                    else {
+                        return;
+                    };
+                    match saved {
+                        Some(path) => {
+                            let name = path
+                                .file_name()
+                                .unwrap_or_default()
+                                .to_string_lossy()
+                                .into_owned();
+                            cx.background_executor()
+                                .spawn(async move { saving.settled(&name) })
+                                .await
+                        }
+                        None => None,
+                    }
+                }
+                None => None,
             };
             this.update(cx, |this, cx| {
                 let look = Look::now(cx).clone();
                 let said = match &saved {
-                    Some(path) => look.tr_with(
-                        "viewer-saved",
-                        &[(
-                            "file",
-                            &path.file_name().unwrap_or_default().to_string_lossy(),
-                        )],
-                    ),
+                    Some(name) => look.tr_with("viewer-saved", &[("file", name)]),
                     None => look.tr("viewer-not-saved"),
                 };
                 if let Some(viewer) = &mut this.pages.viewer {
@@ -2267,6 +2410,7 @@ impl Shell {
             });
             cx.notify();
         } else {
+            self.pages.come_back_to.remove(&(profile.named.pk, side));
             self.happened(
                 Event::OpenList {
                     owner: profile.named,
@@ -2293,6 +2437,9 @@ impl Shell {
         if let Some(asked) = self.pages.asking.take() {
             act!(cx, self.backend, AppAction::ConsentToList);
             self.pages.consented = Some((asked.owner.pk, asked.side, asked.viewer));
+            self.pages
+                .come_back_to
+                .remove(&(asked.owner.pk, asked.side));
             self.happened(
                 Event::OpenList {
                     owner: asked.owner,
@@ -2308,7 +2455,7 @@ impl Shell {
         &mut self,
         owner: Named,
         side: Side,
-        may_read: bool,
+        reads: Reads,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -2319,10 +2466,11 @@ impl Shell {
         let pk = owner.pk;
         let list = cx.new(|cx| PeopleList::new(owner.clone(), side, viewer, backend, shell, cx));
         self.pages.lists.insert((owner.pk, side), list.clone());
-        let kept = self.backend.list_kept(owner, side, viewer);
+        let kept = self.backend.list_kept(owner.clone(), side, viewer);
         cx.spawn_in(window, async move |this, cx| {
             let kept = kept.await.ok().flatten();
             this.update_in(cx, |this, window, cx| {
+                let nothing_kept = kept.is_none();
                 if let Some(kept) = kept {
                     list.update(cx, |list, cx| list.show_kept(kept, cx));
                 }
@@ -2339,8 +2487,16 @@ impl Shell {
                         cx.notify();
                     });
                 }
-                if may_read && shown && unread && !claimed {
+                if reads == Reads::Itself && shown && unread && !claimed {
                     this.read_the_rows(&list, window, cx);
+                }
+                let here = Screen::People { owner, side };
+                if reads == Reads::OnlyWhatIsKept
+                    && nothing_kept
+                    && !claimed
+                    && *this.flow.screen() == here
+                {
+                    this.happened(Event::Back, window, cx);
                 }
             })
             .ok();

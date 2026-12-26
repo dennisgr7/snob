@@ -197,7 +197,7 @@ fn changed(paths: &AppPaths, change: &Change) -> anyhow::Result<()> {
             stored.language.clone_from(language);
         }
         if let Some(keep) = change.keep_in_tray {
-            stored.keep_in_tray = keep;
+            stored.set_keep_in_tray(keep);
         }
         if let Some(depth) = change.diagnostics {
             stored.diagnostics = depth;
@@ -211,7 +211,7 @@ fn changed(paths: &AppPaths, change: &Change) -> anyhow::Result<()> {
 
 fn shown(paths: &AppPaths, done: Done) -> AppSettings {
     let stored = app_settings::read(paths);
-    let incognito = stored.incognito();
+    let (incognito, keep_in_tray) = (stored.incognito(), stored.keeps_in_tray());
     let program = app_settings::program(&stored);
     let start_with_system = program
         .clone()
@@ -223,7 +223,7 @@ fn shown(paths: &AppPaths, done: Done) -> AppSettings {
         language: stored
             .language
             .filter(|tag| LANGUAGES.contains(&tag.as_str())),
-        keep_in_tray: stored.keep_in_tray,
+        keep_in_tray,
         start_with_system,
         diagnostics: stored.diagnostics,
         incognito,
@@ -285,7 +285,8 @@ mod tests {
             .unwrap();
         assert!(!shown.installed && !shown.start_with_system);
         assert_eq!(shown.theme, Theme::System);
-        assert!(shown.keep_in_tray && shown.diagnostics == Depth::Stats);
+        assert_eq!(shown.keep_in_tray, !cfg!(target_os = "macos"));
+        assert_eq!(shown.diagnostics, Depth::Stats);
         assert!(shown.incognito, "on unless turned off");
 
         let refused = engine
@@ -409,7 +410,7 @@ mod tests {
                 .unwrap_err();
             assert_eq!(refused.reason(), Some(Reason::ConsentRequired));
         }
-        assert!(!app_settings::read(&paths).keep_in_tray);
+        assert!(!app_settings::read(&paths).keeps_in_tray());
 
         let yes = Yes::Agent(AgentYes {
             via: Via::Chat,
