@@ -33,11 +33,7 @@ What no test can undo or judge:
   person's act, or an agent's under the person's own setting in "What agents may do"
   (asked each time unless they chose Always allow there).
 - Ask consent before enumerating someone else's lists, before the account is resolved.
-- A JSON shape someone reads is a contract: add fields, never remove or redefine one.
-- English, US spelling, no comments. Kept: every `// SAFETY:` (or `# Safety` doc section),
-  the doc comments clap turns into `--help`, doctests, and the markers a guard reads
-  (`// contract:`, `i18n-allow`, `spelling-allow`, `layout-allow`, `keyring-allow`); a
-  directive such as a shebang, `shellcheck` or `@ts-check` stays too. The why of a rule
+- No comments (docs/release.md, "Comments", names the few that stay). The why of a rule
   goes in the doc of its area, never beside the code.
 - Work goes to `dev` by pull request. A commit subject is an English sentence in the
   imperative saying what the change does for the person using snob; the body says why.
