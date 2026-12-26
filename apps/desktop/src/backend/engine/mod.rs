@@ -70,6 +70,12 @@ fn scratch_dir(paths: &AppPaths, kind: &str) -> std::path::PathBuf {
         .join(format!("{kind}-{}", std::process::id()))
 }
 
+fn forget_scratch(paths: &AppPaths) {
+    for kind in SCRATCH {
+        let _ = std::fs::remove_dir_all(scratch_dir(paths, kind));
+    }
+}
+
 impl EngineBackend {
     fn remember(&self, change: impl FnOnce(&mut Prefs) + Send + 'static) {
         let paths = self.paths.clone();

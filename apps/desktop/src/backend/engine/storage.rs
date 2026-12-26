@@ -282,9 +282,7 @@ impl StorageBackend for EngineBackend {
                 .get_or_init(|| async move {
                     engine.close().await;
                     let written = runtime.handle().spawn_blocking(move || {
-                        for kind in super::SCRATCH {
-                            let _ = std::fs::remove_dir_all(super::scratch_dir(&paths, kind));
-                        }
+                        super::forget_scratch(&paths);
                         snob_engine::telemetry::record(snob_core::telemetry::Event::Window {
                             what: snob_core::telemetry::WindowEvent::Closed,
                         });
