@@ -291,6 +291,8 @@ impl AuthBackend for EngineBackend {
             tracing::info!("signing out");
             let (call, request) = leaving(pk);
             let ran = engine.run::<api::accounts::SignOut>(call, request).await;
+            let scratch = paths.clone();
+            let _ = tokio::task::spawn_blocking(move || super::forget_scratch(&scratch)).await;
             signed_out(&engine, &paths, pk, ran).await
         })
     }

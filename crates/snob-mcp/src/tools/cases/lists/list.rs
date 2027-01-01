@@ -90,16 +90,7 @@ fn planned(args: &Map<String, Value>) -> Result<Found, String> {
         return Ok(super::stored_list::found(ask, target, common.filter, shape));
     }
 
-    let mut line = common.line(ask.as_str(), target.as_deref());
-    if let Some((age, _)) = &common.max_age {
-        line.push(format!("--max-age={age}"));
-    }
-    if common.same_day {
-        line.push("--same-day".into());
-    }
-    if let Some(pages) = common.max_pages {
-        line.extend(["--max-pages".to_string(), pages.to_string()]);
-    }
+    let line = common.line(ask.as_str(), target.as_deref());
     let request = api::lists::list::Request {
         ask,
         walk: common.walk(target),

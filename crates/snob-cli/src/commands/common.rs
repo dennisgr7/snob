@@ -370,7 +370,7 @@ pub fn filter_from(args: &FilterArgs) -> Result<Filter> {
     })
 }
 
-fn attribute(a: Attr) -> Attribute {
+pub(crate) fn attribute(a: Attr) -> Attribute {
     match a {
         Attr::Verified => Attribute::Verified,
         Attr::Private => Attribute::Private,

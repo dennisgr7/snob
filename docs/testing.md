@@ -58,9 +58,7 @@ A tool that makes a worktree runs the same file when it is told to: Cursor does 
 Source-reading tests in `crates/snob-core/tests/` hold the rules that span files; each
 one's failure message says the rule and what to do. A guard changes only when the
 architecture legitimately changes, in the same commit, saying so. They read
-`apps/desktop` too. `unsafe_reasons.rs` holds that every `unsafe` says why it is sound
-(`// SAFETY:`, or `# Safety` on an `unsafe fn`); `citations.rs` holds that a section a
-doc, a manifest, a script or a string cites by name is a heading of the doc it names.
+`apps/desktop` too.
 
 ## Tests
 

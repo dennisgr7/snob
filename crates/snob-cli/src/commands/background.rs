@@ -56,46 +56,31 @@ pub async fn run(
 }
 
 fn job_command(command: &str, args: &ListArgs) -> Vec<String> {
-    let mut line = vec![command.to_string()];
-    if let Some(target) = &args.target {
-        line.push(target.clone());
-        line.push("-y".into());
-    } else if args.walk.consent.yes {
-        line.push("-y".into());
-    }
-    if args.walk.refresh {
-        line.push("--refresh".into());
-    }
-    if args.walk.offline {
-        line.push("--offline".into());
-    }
-    if args.walk.max_age != engine::DEFAULT_MAX_AGE {
-        line.push(format!(
-            "--max-age={}",
-            snob_core::duration::format(args.walk.max_age)
-        ));
-    }
-    if let Some(limit) = args.limit {
-        line.push(format!("--limit={limit}"));
-    }
-    if let Some(pages) = args.walk.max_pages {
-        line.push(format!("--max-pages={pages}"));
-    }
-    let attr_name = |attr: &crate::cli::Attr| match attr {
-        crate::cli::Attr::Verified => "verified",
-        crate::cli::Attr::Private => "private",
-        crate::cli::Attr::NoPfp => "no-pfp",
+    let attributes = |given: &[crate::cli::Attr]| -> Vec<snob_core::filters::Attribute> {
+        given
+            .iter()
+            .copied()
+            .map(super::common::attribute)
+            .collect()
     };
-    for attr in &args.filter.hide {
-        line.push(format!("--hide={}", attr_name(attr)));
-    }
-    for attr in &args.filter.only {
-        line.push(format!("--only={}", attr_name(attr)));
-    }
-    if args.walk.same_day {
-        line.push("--same-day".into());
-    }
-    line
+    let hide = attributes(&args.filter.hide);
+    let only = attributes(&args.filter.only);
+    snob_engine::jobs::line::build(
+        command,
+        &snob_engine::jobs::line::Wanted {
+            target: args.target.as_deref(),
+            yes: args.target.is_some() || args.walk.consent.yes,
+            hide: &hide,
+            only: &only,
+            delivery: snob_engine::jobs::line::Delivery::AsTyped,
+            refresh: args.walk.refresh,
+            offline: args.walk.offline,
+            max_age: (args.walk.max_age != engine::DEFAULT_MAX_AGE).then_some(args.walk.max_age),
+            limit: args.limit,
+            max_pages: args.walk.max_pages,
+            same_day: args.walk.same_day,
+        },
+    )
 }
 
 #[cfg(test)]
@@ -135,15 +120,37 @@ mod tests {
                 "followers",
                 "someone",
                 "-y",
+                "--hide=verified",
+                "--only=no-pfp",
                 "--refresh",
                 "--max-age=1h",
                 "--limit=5",
-                "--hide=verified",
-                "--only=no-pfp",
                 "--same-day"
             ]
         );
         assert!(crate::jobs::argv::check(&line).is_ok());
+
+        let args = list_args(&[
+            "snob",
+            "followers",
+            "--background",
+            "--hide",
+            "verified",
+            "--hide",
+            "no-pfp,verified",
+            "--max-pages",
+            "3",
+            "--max-age",
+            "24h",
+        ]);
+        let line = job_command("followers", &args);
+        assert_eq!(
+            line,
+            ["followers", "--hide=verified,no-pfp", "--max-pages=3"]
+        );
+        let checked = crate::jobs::argv::check(&line).unwrap();
+        assert_eq!(checked.line.max_pages, Some(3));
+        assert_eq!(checked.walk.max_pages, Some(3));
     }
 
     #[test]

@@ -644,7 +644,9 @@ with what the app shows instead:
   that takes the frames gives way only once it has none left: on a machine that draws
   slower than the video plays the test never goes on, its own time limit included, and the
   frames left waiting fill the memory. A debug build on a Raspberry Pi 5 drew about 18 a
-  second, and at 30 six tests of `tests/app` never ended there, five of them past 3 GB.
+  second, and at 30 six tests of `tests/app` never ended there, five of them past 3 GB;
+  at 10 each ended in 5 to 11 s under 250 MB. The same runaway is taken to be why
+  `tests/app` was killed with `SIGKILL` on `macos-latest` (2026-12-22), with no test failed.
 - **What is said to a screen reader is read from `said`**, the last 16 announcements of a
   test build, when another can follow it at once: after a switch of account, Home's feed
   answers right after "Now using", and without the browser it says it could not be read.

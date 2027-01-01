@@ -248,7 +248,7 @@ async fn going_of(engine: &snob_engine::Engine, paths: &AppPaths, viewer: Pk) ->
     } else {
         Going::Walk {
             owner_pk: target_pk,
-            sides: snob_engine::jobs::scan::command_kinds(command)
+            sides: snob_engine::jobs::line::kinds(command)
                 .iter()
                 .copied()
                 .map(side_of)

@@ -10,6 +10,7 @@ use serde_json::{Map, Value};
 use snob_core::filters::{Attribute, Filter};
 use snob_engine::agents::mcp_server::{LEAST_MAX_AGE, MOST_MAX_AGE};
 use snob_engine::api;
+use snob_engine::jobs::line;
 
 use crate::tools::cases::Found;
 use crate::tools::{Offer, Unplannable, count, echoed, flag, wait_seconds};
@@ -36,13 +37,11 @@ pub(crate) enum Mode {
 #[derive(Debug, Clone)]
 pub(crate) struct Common {
     pub mode: Mode,
-    pub max_age: Option<(String, Duration)>,
+    pub max_age: Option<Duration>,
     pub same_day: bool,
     pub max_pages: Option<u32>,
     pub dry_run: bool,
     pub filter: Filter,
-    pub hide_flag: Option<String>,
-    pub only_flag: Option<String>,
     pub wait: u64,
 }
 
@@ -52,10 +51,7 @@ impl Common {
             refresh: self.mode == Mode::Refresh,
             max_age: self
                 .max_age
-                .as_ref()
-                .map_or(snob_engine::actions::lists::DEFAULT_MAX_AGE, |(_, age)| {
-                    *age
-                }),
+                .unwrap_or(snob_engine::actions::lists::DEFAULT_MAX_AGE),
             max_pages: self.max_pages,
             same_day: self.same_day,
             ..api::lists::Walk::of(target)
@@ -63,15 +59,20 @@ impl Common {
     }
 
     pub(crate) fn line(&self, command: &str, target: Option<&str>) -> Vec<String> {
-        let mut line = vec![command.to_string()];
-        line.extend(target.map(str::to_string));
-        line.extend(self.hide_flag.clone());
-        line.extend(self.only_flag.clone());
-        line.extend(["--format", "json", "--no-interactive", "--no-progress"].map(String::from));
-        if self.mode == Mode::Refresh {
-            line.push("--refresh".into());
-        }
-        line
+        line::build(
+            command,
+            &line::Wanted {
+                target,
+                hide: &self.filter.hide,
+                only: &self.filter.only,
+                delivery: line::Delivery::ToAnAgent,
+                refresh: self.mode == Mode::Refresh,
+                max_age: self.max_age,
+                max_pages: self.max_pages,
+                same_day: self.same_day,
+                ..Default::default()
+            },
+        )
     }
 }
 
@@ -105,13 +106,13 @@ pub(crate) fn common(args: &Map<String, Value>) -> Result<Common, String> {
         .map(|n| u32::try_from(n).map_err(|_| "max_pages is too large".to_string()))
         .transpose()?;
     let dry_run = flag(args, "dry_run")?;
-    let (hide, hide_flag) = attributes(args, "hide")?;
-    let (only, only_flag) = attributes(args, "only")?;
+    let hide = attributes(args, "hide")?;
+    let only = attributes(args, "only")?;
     if dry_run {
         if mode == Mode::Stored {
             return Err("dry_run says what a walk would cost; it takes no mode \"stored\"".into());
         }
-        if hide_flag.is_some() || only_flag.is_some() {
+        if !hide.is_empty() || !only.is_empty() {
             return Err("dry_run estimates a walk; hide and only filter its result".into());
         }
     }
@@ -130,13 +131,11 @@ pub(crate) fn common(args: &Map<String, Value>) -> Result<Common, String> {
             only,
             excluded: Default::default(),
         },
-        hide_flag,
-        only_flag,
         wait,
     })
 }
 
-fn max_age(args: &Map<String, Value>, mode: &str) -> Result<Option<(String, Duration)>, String> {
+fn max_age(args: &Map<String, Value>, mode: &str) -> Result<Option<Duration>, String> {
     let given = match args.get("max_age") {
         None | Some(Value::Null) => return Ok(None),
         Some(Value::String(given)) => given,
@@ -171,15 +170,12 @@ fn max_age(args: &Map<String, Value>, mode: &str) -> Result<Option<(String, Dura
              \"auto\" decides; mode \"{mode}\" does not"
         ));
     }
-    Ok(Some((given.clone(), age)))
+    Ok(Some(age))
 }
 
-fn attributes(
-    args: &Map<String, Value>,
-    key: &str,
-) -> Result<(Vec<Attribute>, Option<String>), String> {
+fn attributes(args: &Map<String, Value>, key: &str) -> Result<Vec<Attribute>, String> {
     let given = match args.get(key) {
-        None | Some(Value::Null) => return Ok((Vec::new(), None)),
+        None | Some(Value::Null) => return Ok(Vec::new()),
         Some(Value::Array(items)) if !items.is_empty() => items,
         Some(Value::Array(_)) => return Err(format!("{key} must not be empty")),
         Some(other) => {
@@ -189,16 +185,15 @@ fn attributes(
             ));
         }
     };
-    let mut kept = Vec::new();
     let mut attrs = Vec::new();
     for item in given {
         let Some(name) = item.as_str() else {
             return Err(format!("{key} takes strings, not {}", echoed(item)));
         };
-        let (flag_name, attr) = match name {
-            "verified" => ("verified", Attribute::Verified),
-            "private" => ("private", Attribute::Private),
-            "no_pfp" => ("no-pfp", Attribute::NoPfp),
+        let attr = match name {
+            "verified" => Attribute::Verified,
+            "private" => Attribute::Private,
+            "no_pfp" => Attribute::NoPfp,
             _ => {
                 return Err(format!(
                     "{key} {} is not verified, private or no_pfp",
@@ -206,10 +201,9 @@ fn attributes(
                 ));
             }
         };
-        if !kept.contains(&flag_name) {
-            kept.push(flag_name);
+        if !attrs.contains(&attr) {
             attrs.push(attr);
         }
     }
-    Ok((attrs, Some(format!("--{key}={}", kept.join(",")))))
+    Ok(attrs)
 }
