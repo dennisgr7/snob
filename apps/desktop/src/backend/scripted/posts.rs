@@ -9,14 +9,12 @@ use snob_engine::platform::ffmpeg::play::When;
 use snob_engine::platform::system::sync;
 use tokio::sync::oneshot;
 
-use super::Scripted;
+use super::{Scripted, slow_video};
 use crate::backend::posts::{
     ItemId, ItemTag, Music, Opened, Person, PostComments, PostItem, PostShown, Posts, PostsError,
     Role, Shown, Spot,
 };
-use crate::backend::reels::{
-    CommentId, CommentItem, RepliesPage, StillAudio, StillVideo, synthetic_meta,
-};
+use crate::backend::reels::{CommentId, CommentItem, RepliesPage, StillAudio, StillVideo};
 use crate::backend::{Answer, PostsBackend, TileKind};
 use crate::player::{AudioStream, MediaOpener, OpenRequest, OpenedPair, OpenedVideo, ReelMeta};
 use crate::state::profile::Tab;
@@ -529,7 +527,7 @@ impl Posts for ScriptedPosts {
                     command,
                 });
             }
-            sync::lock(prepared).insert(item.get(), synthetic_meta(shown.lasts, shown.size));
+            sync::lock(prepared).insert(item.get(), slow_video(shown.lasts, shown.size));
             Ok(Shown::Video {
                 has_audio: shown.sound,
             })

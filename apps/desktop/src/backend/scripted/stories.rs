@@ -10,9 +10,9 @@ use snob_engine::platform::ffmpeg::play::When;
 use snob_engine::platform::system::sync;
 use tokio::sync::oneshot;
 
-use super::{Asked, Scripted};
+use super::{Asked, Scripted, slow_video};
 use crate::backend::feed::FeedUnread;
-use crate::backend::reels::{StillAudio, StillVideo, synthetic_meta};
+use crate::backend::reels::{StillAudio, StillVideo};
 use crate::backend::stories::{
     Open, Opened, Saved, SavedAll, Shown, Song, Stories, StoriesError, StoryId, StoryItem,
     StoryReel, Whole,
@@ -456,7 +456,7 @@ impl Stories for ScriptedStories {
                 });
             }
             s.prepared
-                .insert(id.get(), synthetic_meta(item.lasts, Some((1080, 1920))));
+                .insert(id.get(), slow_video(item.lasts, Some((1080, 1920))));
             Ok(Shown::Video {
                 has_audio: item.sound,
             })

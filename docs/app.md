@@ -639,6 +639,14 @@ with what the app shows instead:
   itself with `TerminateProcess`. The quits CI saw take more than 10 s after
   `reels-loading`, whose app has just started a browser on a runner of 4 threads, are taken
   to be that.
+- **The videos of the scripted backend run at 10 frames a second** (`scripted::slow_video`),
+  the harness's at 30. In a test GPUI draws the whole window for each frame, and the task
+  that takes the frames gives way only once it has none left: on a machine that draws
+  slower than the video plays the test never goes on, its own time limit included, and the
+  frames left waiting fill the memory. A debug build on a Raspberry Pi 5 drew about 18 a
+  second, and at 30 six tests of `tests/app` never ended there, five of them past 3 GB;
+  at 10 each ended in 5 to 11 s under 250 MB. The same runaway is taken to be why
+  `tests/app` was killed with `SIGKILL` on `macos-latest` (2026-12-22), with no test failed.
 - **What is said to a screen reader is read from `said`**, the last 16 announcements of a
   test build, when another can follow it at once: after a switch of account, Home's feed
   answers right after "Now using", and without the browser it says it could not be read.
