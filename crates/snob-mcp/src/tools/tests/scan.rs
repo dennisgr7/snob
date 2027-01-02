@@ -58,9 +58,8 @@ fn a_scan_is_its_use_case_run_as_a_job_and_a_stored_one_is_read_in_the_call() {
             "json",
             "--no-interactive",
             "--no-progress",
-            "--max-pages",
-            "3",
             "--max-age=12h",
+            "--max-pages=3",
             "--same-day",
         ]
     );

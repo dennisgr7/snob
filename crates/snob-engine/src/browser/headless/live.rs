@@ -48,9 +48,9 @@ pub(super) struct ReelsTab {
 }
 
 impl ReelsTab {
-    pub(super) fn new(session: String) -> Self {
+    pub(super) fn new(opened: super::launch::Tab) -> Self {
         Self {
-            state: TabState::new(session),
+            state: TabState::of(opened),
             entered: Entered::No,
             served: Served::default(),
             seeded: None,
@@ -258,6 +258,8 @@ impl ServedStories {
 
 pub(super) struct TabState {
     pub(super) tab: String,
+    pub(super) target: Option<String>,
+    pub(super) used: std::time::Instant,
     pub(super) origin: String,
     pub(super) world: Option<(String, i64)>,
     pub(super) page: snob_ig::page_values::PageValues,
@@ -270,12 +272,21 @@ impl TabState {
     pub(super) fn new(tab: impl Into<String>) -> Self {
         Self {
             tab: tab.into(),
+            target: None,
+            used: std::time::Instant::now(),
             origin: "about:blank".to_string(),
             world: None,
             page: snob_ig::page_values::PageValues::default(),
             frame: None,
             token_named: None,
             asked_document: None,
+        }
+    }
+
+    pub(super) fn of(opened: super::launch::Tab) -> Self {
+        Self {
+            target: Some(opened.target),
+            ..Self::new(opened.session)
         }
     }
 
