@@ -17,7 +17,7 @@ use crate::backend::feed::{FeedPost, TrayEntry};
 use crate::backend::{Account, TileKind};
 use crate::state::home::{self as design};
 use crate::state::stories::age;
-use crate::theme::tokens::{Rgb, shape};
+use crate::theme::tokens::{Rgb, media, shape};
 use crate::ui::assets;
 use crate::ui::glow::{Fit, Key, Picture};
 use crate::ui::lively::Lively;
@@ -34,8 +34,6 @@ const TRAY_ARROW: f32 = 32.0;
 const TRAY_ARROW_INSET: f32 = 4.0;
 
 const FEED_OVERSCAN_POSTS: usize = 3;
-
-const INK: Rgb = Rgb(0xff, 0xff, 0xff);
 
 fn feed_at_most(window: &Window, look: &Look) -> u32 {
     if window.scale_factor() * look.settings.text_scale() > 1.25 {
@@ -645,7 +643,7 @@ fn card(
                 .absolute()
                 .top(sp(10.))
                 .right(sp(10.))
-                .child(icon(drawing, 18.).text_color(color(INK)))
+                .child(icon(drawing, 18.).text_color(color(media::INK)))
         }))
         .on_click(cx.listener(move |shell, _, window, cx| {
             shell.open_a_feed_post(&code, window, cx);

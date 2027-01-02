@@ -7,6 +7,7 @@ use gpui_kit::{
 
 use super::look::{Look, color, color_at, sp};
 use crate::state::touch;
+use crate::theme::semantic::Theme;
 use crate::theme::tokens::{Palette, Rgb, shape};
 
 #[derive(Clone, Copy)]
@@ -34,6 +35,10 @@ pub struct Lively {
 impl Lively {
     pub fn on_panel(palette: &Palette) -> Self {
         Self::of(color(palette.hover), color_at(palette.text, 0.1))
+    }
+
+    pub fn flat(theme: &Theme) -> Self {
+        Self::of(theme.fill.hover.into(), theme.fill.press.into())
     }
 
     pub fn on_accent(palette: &Palette) -> Self {

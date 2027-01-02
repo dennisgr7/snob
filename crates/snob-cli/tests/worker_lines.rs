@@ -59,16 +59,6 @@ fn every_worker_line_the_engine_writes_is_a_command_snob_takes() {
 
     let works = [
         Work::BrowserOwner,
-        Work::JobStart {
-            account: snob_core::Pk::new(42),
-            started_by: "snob app",
-            command: &own_scan,
-        },
-        Work::JobStart {
-            account: snob_core::Pk::new(42),
-            started_by: "snob app",
-            command: &their_scan,
-        },
         Work::JobRun { id: &job_id },
         Work::Walk {
             max_wait: None,
@@ -78,6 +68,10 @@ fn every_worker_line_the_engine_writes_is_a_command_snob_takes() {
             max_wait: Some(Duration::from_secs(90)),
             command: &own_scan,
         },
+        Work::Walk {
+            max_wait: None,
+            command: &their_scan,
+        },
         Work::AutomationRun { id: "a1" },
         Work::WhenDue,
         Work::UpdateFetch,
@@ -85,22 +79,11 @@ fn every_worker_line_the_engine_writes_is_a_command_snob_takes() {
     ];
     for globals in globals() {
         for work in works {
-            if matches!(work, Work::JobStart { .. }) && globals.iter().any(|arg| arg == "--account")
-            {
-                continue;
-            }
             let line = work.argv(globals.iter().cloned());
             assert!(line.starts_with(&globals), "{line:?}");
             let cli = parsed(&line);
             match (work, &cli.command) {
                 (Work::BrowserOwner, Command::BrowserOwner) => {}
-                (Work::JobStart { command, .. }, Command::Job(JobCommand::Start(start))) => {
-                    assert_eq!(start.command, command, "{line:?}");
-                    assert_eq!(start.started_by.as_deref(), Some("snob app"));
-                    assert_eq!(cli.account.as_deref(), Some("42"));
-                    assert!(cli.stop_when_stdin_closes);
-                    snob_cli::jobs::argv::check(command).unwrap();
-                }
                 (Work::JobRun { id }, Command::Job(JobCommand::Run(run))) => {
                     assert_eq!(run.id, id);
                 }

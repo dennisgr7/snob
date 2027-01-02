@@ -1,6 +1,6 @@
 # AGENTS.md
 
-Docs, read the one your change touches before you start: [engine](docs/engine.md) (any action or rule, the door, use cases, the fronts' exceptions, the crates and the engine's parts, storage, secrets, the monitor, automations, updates, telemetry, development flags) · [instagram](docs/instagram.md) (anything sent to Instagram: transport, allowlist, pace, push-back, consent, the writes, stored lists, known walls, open questions) · [cli](docs/cli.md) (commands, the output contract, exit codes, the terminal views, the hidden workers) · [mcp](docs/mcp.md) (protocol revisions, tools, settings, the yes, the card, limits, jobs and tasks, HTTP) · [app](docs/app.md) (`apps/desktop`: its screens, how it is put together, its harness) · [icons](docs/icons.md) (the app icon, and what each system does with it) · [plugins](docs/plugins.md) (the plugins and skills, which live in snob-plugins: what a change to a command or a tool owes them, their cross-check, what this repository loads for its own agents) · [testing](docs/testing.md) (the flows, setting up a checkout, CI, the guards, the rules every test keeps) · [release](docs/release.md) (platforms, packaging, releasing, git, comments and language).
+Docs, read the one your change touches before you start: [engine](docs/engine.md) (any action or rule, the door, use cases, the fronts' exceptions, the crates and the engine's parts, storage, secrets, the monitor, automations, updates, telemetry, development flags) · [instagram](docs/instagram.md) (anything sent to Instagram: transport, allowlist, pace, push-back, consent, the writes, stored lists, known walls, open questions) · [cli](docs/cli.md) (commands, the output contract, exit codes, the terminal views, the hidden workers) · [mcp](docs/mcp.md) (protocol revisions, tools, settings, the yes, the card, limits, jobs and tasks, HTTP) · [app](docs/app.md) (`apps/desktop`: its screens, how it is put together, its harness) · [design](docs/DESIGN.md) (how `apps/desktop` looks: tokens, components, states, motion) · [icons](docs/icons.md) (the app icon, and what each system does with it) · [plugins](docs/plugins.md) (the plugins and skills, which live in snob-plugins: what a change to a command or a tool owes them, their cross-check, what this repository loads for its own agents) · [testing](docs/testing.md) (the flows, setting up a checkout, CI, the guards, the rules every test keeps) · [release](docs/release.md) (platforms, packaging, releasing, git, comments and language).
 
 snob is a native Instagram client for the desktop with its tools beside it: the `snob`
 command line, the MCP server for AI agents and the monitor. It signs in as the user and
@@ -33,11 +33,7 @@ What no test can undo or judge:
   person's act, or an agent's under the person's own setting in "What agents may do"
   (asked each time unless they chose Always allow there).
 - Ask consent before enumerating someone else's lists, before the account is resolved.
-- A JSON shape someone reads is a contract: add fields, never remove or redefine one.
-- English, US spelling, no comments. Kept: every `// SAFETY:` (or `# Safety` doc section),
-  the doc comments clap turns into `--help`, doctests, and the markers a guard reads
-  (`// contract:`, `i18n-allow`, `spelling-allow`, `layout-allow`, `keyring-allow`); a
-  directive such as a shebang, `shellcheck` or `@ts-check` stays too. The why of a rule
+- No comments (docs/release.md, "Comments", names the few that stay). The why of a rule
   goes in the doc of its area, never beside the code.
 - Work goes to `dev` by pull request. A commit subject is an English sentence in the
   imperative saying what the change does for the person using snob; the body says why.

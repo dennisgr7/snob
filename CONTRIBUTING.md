@@ -24,6 +24,7 @@ Thank you for helping. This page tells you how to set up, what a change must kee
 | a command or its output | [cli](docs/cli.md) |
 | the MCP server | [mcp](docs/mcp.md) |
 | the desktop app (`apps/desktop`) | [app](docs/app.md) |
+| how the desktop app looks | [design](docs/DESIGN.md) |
 | the app icon | [icons](docs/icons.md) |
 | a command or a tool the agent skills use (they live in [snob-plugins](https://github.com/dennisgr7/snob-plugins)) | [plugins](docs/plugins.md) |
 | tests, CI, a checkout | [testing](docs/testing.md) |
