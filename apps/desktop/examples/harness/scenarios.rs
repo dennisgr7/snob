@@ -2278,7 +2278,7 @@ async fn automations_introduced_once(stage: &mut Stage<'_>) -> anyhow::Result<()
     app.point(
         left + width / 2.0,
         top + height / 2.0,
-        Pointing::Wheel(-240.0),
+        Pointing::Zoom(-240.0),
     )
     .await?;
     let seen = app

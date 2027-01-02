@@ -51,6 +51,20 @@ pub const BACK: Keys = if MAC {
     }
 };
 
+pub const FORWARD: Keys = if MAC {
+    Keys {
+        binding: "cmd-]",
+        caps: &["\u{2318}", "]"],
+        aria: "Meta+]",
+    }
+} else {
+    Keys {
+        binding: "alt-right",
+        caps: &["Alt", "\u{2192}"],
+        aria: "Alt+ArrowRight",
+    }
+};
+
 const fn section(
     binding: &'static str,
     mac: &'static str,
@@ -92,10 +106,11 @@ pub const UP_DOWN: &[&str] = &["\u{2191}", "\u{2193}"];
 pub const ENTER: &[&str] = &["\u{21b5}"];
 pub const ESCAPE: &[&str] = &["Esc"];
 
-pub const ALL: [Keys; 7] = [
+pub const ALL: [Keys; 8] = [
     SETTINGS,
     PALETTE,
     BACK,
+    FORWARD,
     SECTIONS[0],
     SECTIONS[1],
     SECTIONS[2],

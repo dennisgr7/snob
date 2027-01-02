@@ -2136,6 +2136,27 @@ fn in_its_window<R>(
 }
 
 #[gpui_kit::test]
+async fn closing_the_window_of_a_list_closes_it_alone(cx: &mut TestAppContext) {
+    let app = own_followers(cx, me()).await;
+    let list = moved_out(&app, cx).await;
+    in_its_window(cx, list, |window, cx| {
+        window.dispatch_action(Box::new(snob_desktop::ui::CloseWindow), cx);
+    });
+    cx.run_until_parked();
+    assert_eq!(cx.update(|cx| cx.windows()), [app.window]);
+}
+
+#[gpui_kit::test]
+async fn the_settings_asked_for_from_a_list_s_window_open_in_the_main_one(cx: &mut TestAppContext) {
+    let app = own_followers(cx, me()).await;
+    let list = moved_out(&app, cx).await;
+    in_its_window(cx, list, |window, cx| {
+        window.dispatch_action(Box::new(snob_desktop::ui::OpenSettings), cx);
+    });
+    app.until_settings(cx).await;
+}
+
+#[gpui_kit::test]
 async fn a_batch_of_pictures_a_scroll_stopped_is_asked_again_and_one_batch_goes_at_a_time(
     cx: &mut TestAppContext,
 ) {
@@ -2644,4 +2665,41 @@ async fn a_tab_that_could_not_be_read_is_read_again_on_a_press(cx: &mut TestAppC
         .filter(|asked| *asked == Asked::Tiles(Pk::new(42), Tab::Posts))
         .count();
     assert_eq!(reads, 2);
+}
+
+#[gpui_kit::test]
+async fn a_picture_saved_as_proposes_the_account_s_name(cx: &mut TestAppContext) {
+    let app = own_profile(cx, me()).await;
+    app.system.set_chosen_file(None);
+    app.click(cx, "profile-picture");
+    app.until(cx, |window, _| window.try_find("viewer-close").is_some())
+        .await;
+    app.in_window(cx, |window, cx| {
+        let at = window.find("viewer-picture").bounds().center();
+        for event in [
+            gpui_kit::PlatformInput::MouseDown(gpui_kit::MouseDownEvent {
+                button: gpui_kit::MouseButton::Right,
+                position: at,
+                click_count: 1,
+                ..Default::default()
+            }),
+            gpui_kit::PlatformInput::MouseUp(gpui_kit::MouseUpEvent {
+                button: gpui_kit::MouseButton::Right,
+                position: at,
+                click_count: 1,
+                ..Default::default()
+            }),
+        ] {
+            window.dispatch_event(event, cx);
+        }
+    });
+    app.click(cx, "viewer-menu-save");
+    cx.run_until_parked();
+    assert_eq!(app.system.names_proposed(), ["me.jpg"]);
+    assert!(
+        !app.backend
+            .asked()
+            .contains(&Asked::SavePicture(Pk::new(42))),
+        "a panel given up saves nothing"
+    );
 }

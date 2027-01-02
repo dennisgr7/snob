@@ -6,10 +6,10 @@ use gpui_kit::{
     TitlebarOptions, WeakEntity, Window, WindowBounds, WindowOptions, div, size,
 };
 
-use super::Dismiss;
 use super::look::{Look, color};
 use super::screens::people;
 use super::shell::{PeopleList, Shell};
+use super::{CloseWindow, Dismiss};
 use crate::system::System;
 use crate::theme::fonts::SANS;
 use crate::ui::look::sp;
@@ -60,6 +60,7 @@ impl Render for Detached {
         div()
             .id("detached")
             .key_context("Snob")
+            .on_action(|_: &CloseWindow, window, _| window.remove_window())
             .on_action(move |_: &Dismiss, window, cx| {
                 list.update(cx, |list, cx| list.dismiss(window, cx));
             })
@@ -143,12 +144,14 @@ pub fn open(
             let lost = cx.on_focus_lost(window, |detached: &mut Detached, window, cx| {
                 window.focus(&detached.title, cx);
             });
+            let title = cx.focus_handle();
+            window.focus(&title, cx);
             Detached {
                 list,
                 shell,
                 main,
                 system: kept,
-                title: cx.focus_handle(),
+                title,
                 _watching: [redraw, gone, looked, lost],
             }
         })
