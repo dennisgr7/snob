@@ -3317,3 +3317,116 @@ async fn the_window_opens_on_one_home_document_which_a_profile_leaves_alone() {
     assert_eq!(home_documents(&server).await, 2);
     headless.release(None).await;
 }
+
+async fn pages_open(live: &Live, expected: usize) -> usize {
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    loop {
+        let found = live
+            .cdp
+            .browser_call("Target.getTargets", json!({}))
+            .await
+            .unwrap()["targetInfos"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|target| target["type"] == "page")
+            .count();
+        if found == expected || std::time::Instant::now() >= deadline {
+            return found;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
+async fn as_unused_for(headless: &Headless, pk: Pk, tab: Tab, since: Duration) -> bool {
+    let account = headless.account(pk);
+    let mut slot = account.live.lock().await;
+    let state = slot.as_mut().unwrap().tab_state_mut(tab).unwrap();
+    match std::time::Instant::now().checked_sub(since) {
+        Some(at) => {
+            state.used = at;
+            true
+        }
+        None => false,
+    }
+}
+
+#[tokio::test]
+async fn a_tab_nobody_uses_is_closed_and_opened_again_when_asked() {
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, ResponseTemplate};
+
+    let server = site(None).await;
+    Mock::given(method("GET"))
+        .and(path("/"))
+        .respond_with(ResponseTemplate::new(200).set_body_raw(
+            shaped(
+                42,
+                "me",
+                1,
+                "relay",
+                "addEventListener('pagehide', () => {
+                    navigator.sendBeacon('/ajax/bz?leaving', 'left');
+                    fetch('/api/v1/leaving/', { method: 'POST', keepalive: true, body: 'left' });
+                });",
+            ),
+            "text/html",
+        ))
+        .with_priority(1)
+        .mount(&server)
+        .await;
+    let tmp = tempfile::tempdir().unwrap();
+    let headless = Headless::new(never_signed_out(tmp.path()));
+    let pk = Pk::new(42);
+    let session = made("42%3Aidle%3A1", 1_000);
+    if !started(&headless, &session, answer(&server)).await {
+        return;
+    }
+    let home = || {
+        intent(
+            &server,
+            Ask::Home {
+                tray: true,
+                feed: true,
+            },
+            "/",
+        )
+    };
+    headless.ask_as(&session, home()).await.unwrap();
+    let open = async |expected: usize| {
+        let account = headless.account(pk);
+        let slot = account.live.lock().await;
+        let live = slot.as_ref().expect("the browser stays");
+        (live.home.is_some(), pages_open(live, expected).await)
+    };
+    assert_eq!(open(2).await, (true, 2));
+
+    let unattended = idle_tabs::UNATTENDED;
+    headless.attend(pk, true);
+    if !as_unused_for(&headless, pk, Tab::Home, unattended).await {
+        eprintln!("this machine's clock started too recently to say; skipping");
+        return;
+    }
+    let reaped = headless.reap(|_| false).await;
+    assert_eq!(open(2).await, (true, 2), "kept while somebody is there");
+    assert!(reaped.next.is_some_and(|next| next <= IDLE - unattended));
+
+    headless.attend(pk, false);
+    let reaped = headless.reap(|_| false).await;
+    assert_eq!(reaped.open, 1);
+    assert_eq!(open(1).await, (false, 1), "the account's tab alone is left");
+
+    headless.ask_as(&session, answer(&server)).await.unwrap();
+    assert_eq!(loads(&server).await, 2, "the account's tab was left alone");
+    let told = headless.ask_as(&session, home()).await.unwrap();
+    assert!(matches!(&told, Told::Home(h) if h.path == "/"), "{told:?}");
+    assert_eq!(loads(&server).await, 3, "one document opens it again");
+    assert_eq!(open(2).await, (true, 2));
+    let sent = server.received_requests().await.unwrap_or_default();
+    assert!(
+        sent.iter()
+            .all(|r| !r.url.path().contains("bz") && !r.url.path().contains("leaving")),
+        "what the page sent on its way out was judged as any other call"
+    );
+    headless.release(None).await;
+}

@@ -112,6 +112,9 @@ fn launch_in(
     #[cfg(unix)]
     clear_a_lock_left_by_another_host(profile);
 
+    if windowless {
+        crate::browser::headless::caches::trim(profile);
+    }
     let _ = std::fs::remove_file(profile.join("DevToolsActivePort"));
     keep_passwords_unsaved(profile);
 
@@ -121,7 +124,7 @@ fn launch_in(
         "--disable-blink-features=AutomationControlled".to_string(),
         "--no-first-run".to_string(),
         "--no-default-browser-check".to_string(),
-        "--disable-features=Translate".to_string(),
+        features_off(windowless).to_string(),
         "--disable-component-update".to_string(),
         "--disable-extensions".to_string(),
         "--disable-default-apps".to_string(),
@@ -145,6 +148,14 @@ fn launch_in(
         windowless,
         held,
     })
+}
+
+fn features_off(windowless: bool) -> &'static str {
+    if windowless {
+        "--disable-features=Translate,SpareRendererForSitePerProcess"
+    } else {
+        "--disable-features=Translate"
+    }
 }
 
 fn keep_passwords_unsaved(profile: &Path) {
@@ -564,6 +575,19 @@ mod tests {
             !profile.join("Default").exists(),
             "the profile was prepared"
         );
+    }
+
+    #[test]
+    fn a_browser_with_no_window_keeps_no_spare_page_process() {
+        let spare = "SpareRendererForSitePerProcess";
+        assert!(features_off(true).contains(spare));
+        assert!(!features_off(false).contains(spare));
+        for windowless in [true, false] {
+            assert!(
+                features_off(windowless).starts_with("--disable-features=Translate"),
+                "Chrome reads the last --disable-features alone"
+            );
+        }
     }
 
     #[test]
