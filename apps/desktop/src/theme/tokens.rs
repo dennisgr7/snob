@@ -1,3 +1,5 @@
+use gpui_kit::{FontWeight, Rems, rems};
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Rgb(pub u8, pub u8, pub u8);
 
@@ -8,6 +10,13 @@ impl Rgb {
 
     pub const fn as_hex(self) -> u32 {
         ((self.0 as u32) << 16) | ((self.1 as u32) << 8) | self.2 as u32
+    }
+
+    pub const fn at(self, percent: u8) -> Veiled {
+        Veiled {
+            color: self,
+            percent,
+        }
     }
 
     pub fn luminance(self) -> f64 {
@@ -261,6 +270,10 @@ pub fn over(fg: Rgb, alpha: f32, under: Rgb) -> Rgb {
 }
 
 pub mod frame {
+    use super::Rgb;
+
+    pub const CLOSE_HOVER: Rgb = Rgb::hex(0xc42b1c);
+    pub const CLOSE_INK: Rgb = Rgb::hex(0xffffff);
     pub const BAND: f32 = 42.0;
     pub const SIDE: f32 = 14.0;
     pub const PANEL_RADIUS: f32 = 22.0;
@@ -281,7 +294,6 @@ pub mod shape {
     pub const MEDIA_RADIUS: f32 = 12.0;
     pub const TINT: f32 = 0.07;
     pub const HOVER_TINT: f32 = 0.06;
-    pub const PRESS_TINT: f32 = 0.1;
     pub const ICON_BUTTON: f32 = 32.0;
     pub const ICON_BUTTON_LARGE: f32 = 40.0;
     pub const RING_SMALL: f32 = 14.0;
@@ -317,13 +329,63 @@ pub mod media {
     pub const BACKDROP: f32 = 0.86;
 }
 
-pub mod text {
-    pub const TITLE: f32 = 26.0;
-    pub const HEADING: f32 = 17.0;
-    pub const BODY: f32 = 15.0;
-    pub const LABEL: f32 = 14.0;
-    pub const SMALL: f32 = 13.0;
-    pub const CAPTION: f32 = super::shape::MIN_TEXT;
+pub mod space {
+    use super::{Rems, rems};
+
+    const fn at(size: f32) -> Rems {
+        rems(size / 16.0)
+    }
+
+    pub const HAIR: Rems = at(2.0);
+    pub const XS: Rems = at(4.0);
+    pub const SNUG: Rems = at(6.0);
+    pub const S: Rems = at(8.0);
+    pub const M: Rems = at(12.0);
+    pub const L: Rems = at(16.0);
+    pub const XL: Rems = at(24.0);
+    pub const XXL: Rems = at(32.0);
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Words {
+    Title,
+    Number,
+    Dialog,
+    Heading,
+    Body,
+    Label,
+    Text,
+    Small,
+    Caption,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Type {
+    pub size: f32,
+    pub line: f32,
+    pub weight: FontWeight,
+}
+
+impl Type {
+    const fn of(size: f32, line: f32, weight: FontWeight) -> Self {
+        Self { size, line, weight }
+    }
+}
+
+impl Words {
+    pub const fn set(self) -> Type {
+        match self {
+            Self::Title => Type::of(26.0, 34.0, FontWeight::BOLD),
+            Self::Number => Type::of(20.0, 26.0, FontWeight::BOLD),
+            Self::Dialog => Type::of(18.0, 26.0, FontWeight::BOLD),
+            Self::Heading => Type::of(17.0, 24.0, FontWeight::SEMIBOLD),
+            Self::Body => Type::of(15.0, 22.0, FontWeight::NORMAL),
+            Self::Label => Type::of(14.0, 20.0, FontWeight::MEDIUM),
+            Self::Text => Type::of(14.0, 20.0, FontWeight::NORMAL),
+            Self::Small => Type::of(13.0, 18.0, FontWeight::NORMAL),
+            Self::Caption => Type::of(12.0, 16.0, FontWeight::NORMAL),
+        }
+    }
 }
 
 pub mod page {

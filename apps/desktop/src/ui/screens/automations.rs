@@ -438,14 +438,7 @@ fn list(
                         .flex()
                         .items_center()
                         .justify_center()
-                        .bg(color_at(
-                            palette.accent,
-                            if look.scheme == Scheme::Dark {
-                                0.24
-                            } else {
-                                0.12
-                            },
-                        ))
+                        .bg(look.theme.accent.soft)
                         .when(look.settings.more_contrast, |circle| {
                             circle.border_1().border_color(color(palette.line))
                         })

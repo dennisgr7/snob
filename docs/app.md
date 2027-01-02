@@ -17,6 +17,8 @@ whether or not it is enabled.
 
 ## What it shows
 
+How it looks, the tokens, the components and the rule for each, is in docs/DESIGN.md.
+
 ### The frame
 
 - **What a press ends in is shown, not only said** (`ui::toast`): a refusal, a download, a

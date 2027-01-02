@@ -21,12 +21,12 @@ use crate::state::profile::{
     self, Ending, Follow, Layout, Mark, Over, Showing, Side, Tab, TabLook,
 };
 use crate::theme::motion;
-use crate::theme::tokens::{Rgb, frame, page, shape, text};
+use crate::theme::tokens::{Words, frame, media, page, shape};
 use crate::ui::assets;
 use crate::ui::frame::clock;
 use crate::ui::glow::{Fit, Glow, Key, Picture};
 use crate::ui::lively::Lively;
-use crate::ui::look::{Look, color, color_at, sp};
+use crate::ui::look::{Look, Worded as _, color, color_at, sp};
 use crate::ui::parts::{self, Tone, icon};
 use crate::ui::shell::{
     Further, Measured, Phase, PopupKind, ProfilePage, ReadDue, Shell, TabRead, eased,
@@ -51,8 +51,6 @@ const CARD_SHARE: f32 = 0.4;
 
 const VEIL: f32 = 0.55;
 const VEIL_OPAQUE: f32 = 0.8;
-const INK: Rgb = Rgb(0xff, 0xff, 0xff);
-const SHADE: Rgb = Rgb(0x00, 0x00, 0x00);
 
 const STACKED_WIDTH: f32 = 980.0;
 
@@ -1045,9 +1043,7 @@ fn names(
                 .children(full.map(|full| {
                     div()
                         .max_w_full()
-                        .font_weight(FontWeight::BOLD)
-                        .text_size(sp(text::TITLE))
-                        .line_height(sp(34.))
+                        .worded(Words::Title)
                         .text_color(color(palette.text))
                         .child(full)
                 }))
@@ -2151,7 +2147,7 @@ fn tile_over(
             .flex()
             .items_center()
             .gap(sp(6.))
-            .child(icon(drawing, 18.).text_color(color(INK)))
+            .child(icon(drawing, 18.).text_color(color(media::INK)))
             .child(grouped(count, language))
     };
     div()
@@ -2172,7 +2168,7 @@ fn tile_over(
                 .id(("profile-tile-blur", at))
                 .test_support()
         }))
-        .child(div().absolute().inset_0().bg(color_at(SHADE, veil)))
+        .child(div().absolute().inset_0().bg(color_at(media::SHADE, veil)))
         .child(
             div()
                 .absolute()
@@ -2187,7 +2183,7 @@ fn tile_over(
                 .gap_y(sp(6.))
                 .text_size(sp(15.))
                 .font_weight(FontWeight::BOLD)
-                .text_color(color(INK))
+                .text_color(color(media::INK))
                 .children(
                     over.likes
                         .map(|likes| count("profile-tile-likes", assets::HEART_FILLED, likes)),

@@ -21,10 +21,10 @@ use crate::state::people::{self, RowMark, Said, Whose};
 use crate::state::profile::{self, Side};
 use crate::state::scan::{self as scan_state, Line};
 use crate::theme::motion;
-use crate::theme::tokens::{page, shape, text};
+use crate::theme::tokens::{Words, page, shape};
 use crate::ui::assets;
 use crate::ui::lively::Lively;
-use crate::ui::look::{Look, color, color_at, sp};
+use crate::ui::look::{Look, Worded as _, color, color_at, sp};
 use crate::ui::parts::{self, Tone};
 use crate::ui::screens::profile::{as_account, grouped, unread_words};
 use crate::ui::shell::{PeopleList, Phase, Results, Shell, eased};
@@ -381,9 +381,7 @@ pub fn body(
                     .aria_level(1)
                     .aria_label(named.clone())
                     .track_focus(title_focus)
-                    .font_weight(FontWeight::BOLD)
-                    .text_size(sp(text::TITLE))
-                    .line_height(sp(34.))
+                    .worded(Words::Title)
                     .text_color(color(palette.text))
                     .child(named),
             ),
@@ -1170,10 +1168,7 @@ fn row(
         ));
     }
     let who = person.named.clone();
-    let wash = match look.scheme {
-        crate::theme::tokens::Scheme::Light => 0.1,
-        crate::theme::tokens::Scheme::Dark => 0.2,
-    };
+    let accent = look.theme.accent;
     let button = Button::new(("person", at));
     let button = match drawn.chosen {
         Some(chosen) => {
@@ -1186,7 +1181,7 @@ fn row(
                     Toggled::False
                 })
                 .accessibility_label(look.tr_with("people-choose", &[("username", &username)]))
-                .when(chosen, |row| row.bg(color_at(palette.accent, wash)))
+                .when(chosen, |row| row.bg(accent.chosen))
                 .on_click(move |_, _, cx| list.update(cx, |list, cx| list.toggle(pk, cx)))
         }
         None => button
@@ -1212,7 +1207,7 @@ fn row(
         .opacity(drawn.here)
         .hover(move |style| {
             style.bg(if drawn.chosen == Some(true) {
-                color_at(palette.accent, wash + 0.06)
+                accent.chosen_hover.into()
             } else {
                 color(palette.frame)
             })

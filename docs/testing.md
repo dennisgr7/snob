@@ -58,7 +58,8 @@ A tool that makes a worktree runs the same file when it is told to: Cursor does 
 Source-reading tests in `crates/snob-core/tests/` hold the rules that span files; each
 one's failure message says the rule and what to do. A guard changes only when the
 architecture legitimately changes, in the same commit, saying so. They read
-`apps/desktop` too.
+`apps/desktop` too. `design.rs` holds the app's views to its tokens and parts
+(docs/DESIGN.md, "The guard").
 
 ## Tests
 
